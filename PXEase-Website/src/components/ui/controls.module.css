@@ -1,0 +1,179 @@
+.button,
+.linkButton,
+.iconButton {
+  position: relative;
+  display: inline-flex;
+  min-height: var(--ipx-control-min);
+  align-items: center;
+  justify-content: center;
+  gap: var(--ipx-space-2);
+  border: var(--ipx-border-hairline) solid transparent;
+  border-radius: var(--ipx-radius-control);
+  font-family: var(--ipx-font-sans);
+  font-size: 0.9375rem;
+  font-weight: 640;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color var(--ipx-duration-quick) var(--ipx-ease-standard),
+    border-color var(--ipx-duration-quick) var(--ipx-ease-standard),
+    color var(--ipx-duration-quick) var(--ipx-ease-standard),
+    transform var(--ipx-duration-quick) var(--ipx-ease-standard);
+}
+
+.button,
+.linkButton {
+  padding: 0.72rem 1rem;
+}
+
+.button:not(:disabled),
+.linkButton:not([aria-disabled="true"]),
+.iconButton:not(:disabled) {
+  cursor: pointer;
+}
+
+.button:not(:disabled):active,
+.linkButton:not([aria-disabled="true"]):active,
+.iconButton:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.button[data-appearance="primary"],
+.linkButton[data-appearance="primary"] {
+  color: var(--ipx-button-primary-text);
+  background: var(--ipx-button-primary-bg);
+}
+
+.button[data-appearance="primary"]:not(:disabled):hover,
+.linkButton[data-appearance="primary"]:not([aria-disabled="true"]):hover {
+  background: color-mix(in srgb, var(--ipx-button-primary-bg) 84%, white);
+}
+
+.button[data-appearance="secondary"],
+.linkButton[data-appearance="secondary"] {
+  color: var(--ipx-button-secondary-text);
+  border-color: var(--ipx-button-border);
+  background: var(--ipx-button-secondary-bg);
+}
+
+.button[data-appearance="secondary"]:not(:disabled):hover,
+.linkButton[data-appearance="secondary"]:not([aria-disabled="true"]):hover {
+  border-color: var(--ipx-color-border-strong);
+  background: var(--ipx-color-surface-hover);
+}
+
+.button[data-appearance="quiet"],
+.linkButton[data-appearance="quiet"],
+.iconButton {
+  color: var(--ipx-button-quiet-text);
+  border-color: transparent;
+  background: var(--ipx-button-quiet-bg);
+}
+
+.button[data-appearance="quiet"]:not(:disabled):hover,
+.linkButton[data-appearance="quiet"]:not([aria-disabled="true"]):hover,
+.iconButton:not(:disabled):hover {
+  color: var(--ipx-color-text);
+  border-color: var(--ipx-color-border);
+  background: var(--ipx-color-surface-hover);
+}
+
+.button[data-appearance="danger"] {
+  color: var(--ipx-button-danger-text);
+  background: var(--ipx-button-danger-bg);
+}
+
+.button[data-appearance="danger"]:not(:disabled):hover {
+  background: color-mix(in srgb, var(--ipx-button-danger-bg) 84%, white);
+}
+
+.button:disabled,
+.linkButton[aria-disabled="true"],
+.iconButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.buttonContent {
+  grid-area: 1 / 1;
+}
+
+.button[data-pending="true"] {
+  display: inline-grid;
+}
+
+.button[data-pending="true"] .buttonContent {
+  visibility: hidden;
+}
+
+.pendingContent {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ipx-space-2);
+}
+
+.spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: ipx-button-spin 0.8s linear infinite;
+}
+
+.iconButton {
+  width: var(--ipx-control-min);
+  min-width: var(--ipx-control-min);
+  padding: 0;
+}
+
+.iconButton > :where(svg) {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.copyControl {
+  display: inline-grid;
+  gap: var(--ipx-space-1);
+}
+
+.copyStatus {
+  display: block;
+  min-height: 1.25rem;
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+@keyframes ipx-button-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .button,
+  .linkButton,
+  .iconButton {
+    color: ButtonText;
+    border-color: ButtonBorder;
+    background: ButtonFace;
+    forced-color-adjust: auto;
+  }
+
+  .button[data-appearance="danger"] {
+    border-width: var(--ipx-border-emphasis);
+  }
+}

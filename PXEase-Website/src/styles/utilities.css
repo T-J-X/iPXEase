@@ -1,0 +1,77 @@
+@layer ipxease.base {
+  html,
+  body {
+    color: var(--ipx-color-text);
+    background: var(--ipx-color-page);
+  }
+
+  body {
+    font-family: var(--ipx-font-sans);
+  }
+
+  ::selection {
+    color: var(--ipx-color-on-selection);
+    background: var(--ipx-color-selection);
+  }
+
+  .ipx-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .ipx-focus-target:focus-visible,
+  :where(
+    a,
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [tabindex]
+  ):focus-visible {
+    outline: 3px solid var(--ipx-color-focus);
+    outline-offset: 3px;
+  }
+
+  :where([id], :focus) {
+    scroll-margin-block: 6rem 2rem;
+  }
+
+  .ipx-break-technical {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+
+  .ipx-tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ipx-static-fallback {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+  }
+
+  @media (forced-colors: active) {
+    .ipx-focus-target:focus-visible,
+    :where(
+      a,
+      button,
+      input,
+      select,
+      textarea,
+      summary,
+      [tabindex]
+    ):focus-visible {
+      outline-color: Highlight;
+    }
+  }
+}

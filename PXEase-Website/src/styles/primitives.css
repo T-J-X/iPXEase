@@ -1,0 +1,59 @@
+@layer ipxease.tokens {
+  :root {
+    /* Raw palette: page and component code consume semantic aliases instead. */
+    --ipx-ink-950: #07090c;
+    --ipx-ink-900: #0c1118;
+    --ipx-graphite-850: #111720;
+    --ipx-graphite-750: #1a2330;
+    --ipx-graphite-650: #263243;
+    --ipx-steel-500: #667589;
+    --ipx-steel-400: #8592a3;
+    --ipx-steel-250: #b8c3d0;
+    --ipx-frost-50: #f1f8fc;
+    --ipx-paper-50: #f7f6f2;
+    --ipx-paper-100: #eceae4;
+    --ipx-signal-cyan: #35c7e6;
+    --ipx-packet-blue: #315cff;
+    --ipx-violet-edge: #7467e8;
+    --ipx-success: #43c982;
+    --ipx-warning: #f5ab3d;
+    --ipx-danger: #f0645d;
+
+    --ipx-space-0: 0;
+    --ipx-space-1: 0.25rem;
+    --ipx-space-2: 0.5rem;
+    --ipx-space-3: 0.75rem;
+    --ipx-space-4: 1rem;
+    --ipx-space-5: 1.5rem;
+    --ipx-space-6: 2rem;
+    --ipx-space-7: 3rem;
+    --ipx-space-8: 4rem;
+    --ipx-space-9: 6rem;
+
+    --ipx-radius-control: 0.5rem;
+    --ipx-radius-group: 0.75rem;
+    --ipx-radius-panel: 1rem;
+    --ipx-radius-media: 1.125rem;
+    --ipx-radius-pill: 999px;
+
+    --ipx-border-hairline: 1px;
+    --ipx-border-emphasis: 2px;
+
+    --ipx-duration-instant: 1ms;
+    --ipx-duration-quick: 120ms;
+    --ipx-duration-base: 180ms;
+    --ipx-duration-calm: 240ms;
+    --ipx-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+    --ipx-ease-exit: cubic-bezier(0.7, 0, 0.84, 0);
+    --ipx-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+    --ipx-shadow-raised: 0 1rem 3rem rgb(0 0 0 / 18%);
+    --ipx-shadow-dialog: 0 1.5rem 5rem rgb(0 0 0 / 38%);
+
+    --ipx-gutter: clamp(1rem, 3vw, 2.5rem);
+    --ipx-canvas: 90rem;
+    --ipx-reading: 68ch;
+    --ipx-measure-compact: 48ch;
+    --ipx-control-min: 2.75rem;
+  }
+}

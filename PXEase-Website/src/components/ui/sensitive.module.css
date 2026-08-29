@@ -1,0 +1,102 @@
+.gate,
+.secret {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-4);
+}
+
+.secret {
+  padding: var(--ipx-space-4);
+  border: var(--ipx-border-hairline) solid var(--ipx-color-border);
+  border-radius: var(--ipx-radius-group);
+  background: var(--ipx-color-surface);
+}
+
+.secretHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ipx-space-3);
+}
+
+.secretLabel,
+.secretHelp,
+.secretValue,
+.consequenceIntro {
+  margin: 0;
+}
+
+.secretLabel {
+  color: var(--ipx-color-text);
+  font-family: var(--ipx-font-sans);
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.secretHelp,
+.consequenceIntro {
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-sans);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.secretValue {
+  min-width: 0;
+  padding: var(--ipx-space-3);
+  border: var(--ipx-border-hairline) solid var(--ipx-color-border-strong);
+  border-radius: var(--ipx-radius-control);
+  color: var(--ipx-color-text);
+  background: var(--ipx-color-page-raised);
+  font-family: var(--ipx-font-mono);
+  font-size: clamp(0.875rem, 0.82rem + 0.25vw, 1rem);
+  font-variant-numeric: tabular-nums slashed-zero;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.secretActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ipx-space-3);
+}
+
+.consequences {
+  display: grid;
+  gap: var(--ipx-space-3);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.consequences li {
+  position: relative;
+  padding-inline-start: 1.5rem;
+  color: var(--ipx-color-text);
+  font-family: var(--ipx-font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.consequences li::before {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  color: var(--ipx-color-danger);
+  content: "×";
+  font-family: var(--ipx-font-mono);
+  font-weight: 700;
+}
+
+@media (forced-colors: active) {
+  .secret,
+  .secretValue {
+    color: CanvasText;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+}

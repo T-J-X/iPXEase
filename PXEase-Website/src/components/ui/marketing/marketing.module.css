@@ -1,0 +1,489 @@
+.aperture,
+.shortAnswer,
+.ledger,
+.chapter,
+.matrix,
+.transcript,
+.release {
+  position: relative;
+  min-width: 0;
+  color: var(--ipx-color-text);
+}
+
+.aperture {
+  display: grid;
+  min-height: min(52rem, calc(100vh - 4rem));
+  min-height: min(52rem, calc(100svh - 4rem));
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(var(--ipx-space-6), 7vw, var(--ipx-space-9));
+  padding-block: clamp(var(--ipx-space-7), 8vw, var(--ipx-space-9));
+  overflow: hidden;
+  overflow: clip;
+  isolation: isolate;
+}
+
+.aperture::before {
+  position: absolute;
+  z-index: -1;
+  inset: 8% -18% auto auto;
+  width: min(70vw, 58rem);
+  aspect-ratio: 1;
+  border: var(--ipx-border-hairline) solid
+    color-mix(in srgb, var(--ipx-color-signal) 32%, transparent);
+  border-radius: 50%;
+  content: "";
+  opacity: 0.68;
+}
+
+.apertureCopy {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-5);
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--ipx-color-signal);
+  font-family: var(--ipx-font-mono);
+  font-size: var(--ipx-type-telemetry-size);
+  font-weight: 620;
+  letter-spacing: var(--ipx-type-telemetry-tracking);
+  line-height: var(--ipx-type-telemetry-leading);
+  text-transform: uppercase;
+}
+
+.apertureTitle,
+.sectionTitle,
+.chapterTitle,
+.releaseTitle {
+  margin: 0;
+  font-family: var(--ipx-font-sans);
+  text-wrap: balance;
+}
+
+.apertureTitle {
+  max-width: 12ch;
+  font-size: var(--ipx-type-display-size);
+  font-weight: var(--ipx-type-display-weight);
+  line-height: var(--ipx-type-display-leading);
+  letter-spacing: var(--ipx-type-display-tracking);
+}
+
+.apertureDescription,
+.sectionIntro,
+.chapterBody,
+.releaseDescription,
+.shortAnswerDetail {
+  margin: 0;
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-body-size);
+  font-weight: var(--ipx-type-body-weight);
+  line-height: var(--ipx-type-body-leading);
+  letter-spacing: var(--ipx-type-body-tracking);
+  text-wrap: pretty;
+}
+
+.apertureDescription {
+  max-width: 58ch;
+}
+
+.apertureActions,
+.releaseActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ipx-space-3);
+}
+
+.apertureSignal {
+  position: relative;
+  min-width: 0;
+  min-height: clamp(16rem, 54vw, 36rem);
+  border-block: var(--ipx-border-hairline) solid var(--ipx-color-border);
+}
+
+.apertureProduct {
+  min-width: 0;
+}
+
+.shortAnswer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ipx-space-5);
+  padding-block: clamp(var(--ipx-space-6), 6vw, var(--ipx-space-8));
+  border-block: var(--ipx-border-hairline) solid var(--ipx-color-border);
+}
+
+.shortAnswerStatement {
+  max-width: 26ch;
+  margin: 0;
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-heading-size);
+  font-weight: var(--ipx-type-heading-weight);
+  line-height: var(--ipx-type-heading-leading);
+  letter-spacing: var(--ipx-type-heading-tracking);
+  text-wrap: balance;
+}
+
+.shortAnswerEvidence {
+  align-self: end;
+}
+
+.ledger,
+.matrix,
+.transcript {
+  display: grid;
+  gap: clamp(var(--ipx-space-6), 6vw, var(--ipx-space-8));
+}
+
+.sectionHeader,
+.chapterCopy,
+.releaseCopy {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-4);
+}
+
+.sectionTitle,
+.chapterTitle,
+.releaseTitle {
+  max-width: 20ch;
+  font-size: var(--ipx-type-title-size);
+  font-weight: var(--ipx-type-title-weight);
+  line-height: var(--ipx-type-title-leading);
+  letter-spacing: var(--ipx-type-title-tracking);
+}
+
+.sectionIntro,
+.chapterBody,
+.releaseDescription {
+  max-width: var(--ipx-reading);
+}
+
+.ledgerList,
+.requirementsList {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  border-block-start: var(--ipx-border-hairline) solid var(--ipx-color-border);
+  list-style: none;
+}
+
+.ledgerStep {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  gap: var(--ipx-space-4);
+  padding-block: clamp(var(--ipx-space-5), 4vw, var(--ipx-space-7));
+  border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-border);
+}
+
+.stepNumber {
+  color: var(--ipx-color-signal);
+  font-family: var(--ipx-font-mono);
+  font-size: var(--ipx-type-telemetry-size);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--ipx-type-telemetry-weight);
+  line-height: var(--ipx-type-telemetry-leading);
+}
+
+.stepContent {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-5);
+}
+
+.stepTitle {
+  margin: 0;
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-heading-size);
+  font-weight: var(--ipx-type-heading-weight);
+  line-height: var(--ipx-type-heading-leading);
+  letter-spacing: var(--ipx-type-heading-tracking);
+}
+
+.stepFacts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ipx-space-4);
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: var(--ipx-space-2);
+}
+
+.fact dt,
+.requirementLabel,
+.matrix thead th {
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-mono);
+  font-size: var(--ipx-type-label-size);
+  font-weight: var(--ipx-type-label-weight);
+  letter-spacing: var(--ipx-type-label-tracking);
+  line-height: var(--ipx-type-label-leading);
+  text-transform: uppercase;
+}
+
+.fact dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--ipx-color-text);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-data-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.fact[data-kind="blocked"] {
+  padding-inline-start: var(--ipx-space-3);
+  border-inline-start: var(--ipx-border-emphasis) solid var(--ipx-color-warning);
+}
+
+.chapter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(var(--ipx-space-6), 7vw, var(--ipx-space-9));
+  align-items: center;
+  padding-block: clamp(var(--ipx-space-7), 8vw, var(--ipx-space-9));
+}
+
+.chapterMedia {
+  min-width: 0;
+}
+
+.chapterTopology {
+  min-width: 0;
+  padding-block-start: var(--ipx-space-4);
+  border-block-start: var(--ipx-border-hairline) solid var(--ipx-color-border);
+}
+
+.matrixWrap {
+  min-width: 0;
+}
+
+.matrixTable {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.matrixTable th,
+.matrixTable td {
+  min-width: 0;
+  padding: var(--ipx-space-4);
+  border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-border);
+  color: var(--ipx-color-text);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-data-size);
+  line-height: 1.5;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.matrixTable tbody th {
+  width: 22%;
+  color: var(--ipx-color-text);
+  font-weight: 650;
+}
+
+.matrixCellLabel {
+  display: none;
+}
+
+.matrixCellValue {
+  min-width: 0;
+}
+
+.requirement {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(8rem, 0.7fr) minmax(0, 1.3fr);
+  gap: var(--ipx-space-4);
+  padding-block: var(--ipx-space-4);
+  border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-border);
+}
+
+.requirementContent {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-2);
+  color: var(--ipx-color-text);
+  font-family: var(--ipx-font-sans);
+  font-size: var(--ipx-type-data-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.requirementEvidence {
+  color: var(--ipx-color-text-muted);
+  font-size: var(--ipx-type-telemetry-size);
+}
+
+.release {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(var(--ipx-space-6), 8vw, var(--ipx-space-9));
+  align-items: end;
+  padding: clamp(var(--ipx-space-5), 5vw, var(--ipx-space-8));
+  border-block: var(--ipx-border-hairline) solid var(--ipx-color-border);
+  background:
+    linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--ipx-color-selection) 9%, transparent),
+      transparent 46%
+    ),
+    var(--ipx-color-page-raised);
+}
+
+.releaseMeta {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-4);
+}
+
+@media (min-width: 48rem) {
+  .shortAnswer {
+    grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.6fr);
+  }
+
+  .stepFacts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .release {
+    grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.6fr);
+  }
+}
+
+@media (min-width: 64rem) {
+  .aperture {
+    grid-template-columns: minmax(0, 5fr) minmax(22rem, 4fr);
+  }
+
+  .apertureProduct {
+    grid-column: 1 / -1;
+    width: min(82%, 68rem);
+    margin-inline-start: auto;
+  }
+
+  .stepFacts {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .chapter {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .chapter[data-order="copy-leading"] .chapterCopy {
+    grid-column: 1 / span 4;
+  }
+
+  .chapter[data-order="copy-leading"] .chapterMedia {
+    grid-column: 6 / -1;
+  }
+
+  .chapter[data-order="media-leading"] .chapterMedia {
+    grid-column: 1 / span 7;
+  }
+
+  .chapter[data-order="media-leading"] .chapterCopy {
+    grid-column: 9 / -1;
+  }
+}
+
+@media (max-width: 47.999rem) {
+  .matrixTable,
+  .matrixTable tbody,
+  .matrixTable tr,
+  .matrixTable th,
+  .matrixTable td {
+    display: block;
+    width: 100%;
+  }
+
+  .matrixTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .matrixTable tbody {
+    display: grid;
+    gap: var(--ipx-space-4);
+  }
+
+  .matrixTable tr {
+    padding: var(--ipx-space-3);
+    border: var(--ipx-border-hairline) solid var(--ipx-color-border);
+    border-radius: var(--ipx-radius-group);
+  }
+
+  .matrixTable tbody th {
+    width: auto;
+    padding-block-end: var(--ipx-space-3);
+  }
+
+  .matrixTable td {
+    display: grid;
+    grid-template-columns: minmax(6rem, 0.6fr) minmax(0, 1.4fr);
+    gap: var(--ipx-space-3);
+    padding-block: var(--ipx-space-2);
+  }
+
+  .matrixCellLabel {
+    display: block;
+    color: var(--ipx-color-text-muted);
+    font-family: var(--ipx-font-mono);
+    font-size: var(--ipx-type-telemetry-size);
+    font-weight: 620;
+  }
+
+  .matrixTable td:last-child {
+    border-block-end: 0;
+  }
+}
+
+@media (max-width: 27rem) {
+  .requirement,
+  .matrixTable td {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aperture,
+  .chapter {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .aperture::before,
+  .release {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .ledgerList,
+  .ledgerStep,
+  .matrixTable th,
+  .matrixTable td,
+  .requirementsList,
+  .requirement {
+    border-color: CanvasText;
+  }
+}

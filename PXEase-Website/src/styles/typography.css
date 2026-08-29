@@ -1,0 +1,200 @@
+@font-face {
+  font-family: "IPXEase Sans Fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Helvetica");
+  size-adjust: 100%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "IPXEase Mono Fallback";
+  src: local("Menlo"), local("Liberation Mono"), local("Courier New");
+  size-adjust: 93%;
+  ascent-override: 100%;
+  descent-override: 25%;
+  line-gap-override: 0%;
+}
+
+@layer ipxease.tokens {
+  :root {
+    --ipx-font-sans:
+      "Instrument Sans Variable", "Instrument Sans", "IPXEase Sans Fallback",
+      Arial, sans-serif;
+    --ipx-font-mono:
+      "Geist Mono Variable", "Geist Mono", "IPXEase Mono Fallback", Menlo,
+      monospace;
+
+    --ipx-type-display-size: clamp(3rem, 1.9rem + 5.5vw, 7.75rem);
+    --ipx-type-display-leading: 0.89;
+    --ipx-type-display-weight: 680;
+    --ipx-type-display-tracking: -0.048em;
+
+    --ipx-type-title-size: clamp(2.35rem, 1.7rem + 3.2vw, 4.75rem);
+    --ipx-type-title-leading: 0.96;
+    --ipx-type-title-weight: 650;
+    --ipx-type-title-tracking: -0.036em;
+
+    --ipx-type-heading-size: clamp(1.65rem, 1.25rem + 1.8vw, 3rem);
+    --ipx-type-heading-leading: 1.04;
+    --ipx-type-heading-weight: 620;
+    --ipx-type-heading-tracking: -0.025em;
+
+    --ipx-type-deck-size: clamp(1.22rem, 1.08rem + 0.7vw, 1.75rem);
+    --ipx-type-deck-leading: 1.32;
+    --ipx-type-deck-weight: 460;
+    --ipx-type-deck-tracking: -0.012em;
+
+    --ipx-type-body-size: clamp(1.0625rem, 1.02rem + 0.2vw, 1.1875rem);
+    --ipx-type-body-leading: 1.58;
+    --ipx-type-body-weight: 450;
+    --ipx-type-body-tracking: -0.006em;
+
+    --ipx-type-label-size: 0.8125rem;
+    --ipx-type-label-leading: 1.3;
+    --ipx-type-label-weight: 640;
+    --ipx-type-label-tracking: 0.075em;
+
+    --ipx-type-telemetry-size: clamp(0.75rem, 0.72rem + 0.15vw, 0.875rem);
+    --ipx-type-telemetry-leading: 1.45;
+    --ipx-type-telemetry-weight: 520;
+    --ipx-type-telemetry-tracking: 0.025em;
+
+    --ipx-type-data-size: clamp(0.875rem, 0.84rem + 0.18vw, 1rem);
+    --ipx-type-data-leading: 1.45;
+    --ipx-type-data-weight: 480;
+    --ipx-type-data-tracking: -0.012em;
+  }
+}
+
+@layer ipxease.base {
+  .ipx-type-display,
+  .ipx-type-title,
+  .ipx-type-heading,
+  .ipx-type-deck,
+  .ipx-type-body,
+  .ipx-type-label,
+  .ipx-type-telemetry,
+  .ipx-type-data {
+    margin: 0;
+    color: inherit;
+  }
+
+  .ipx-type-display {
+    max-width: 13ch;
+    font-family: var(--ipx-font-sans);
+    font-size: var(--ipx-type-display-size);
+    font-weight: var(--ipx-type-display-weight);
+    line-height: var(--ipx-type-display-leading);
+    letter-spacing: var(--ipx-type-display-tracking);
+    text-wrap: balance;
+  }
+
+  .ipx-type-title {
+    max-width: 17ch;
+    font-family: var(--ipx-font-sans);
+    font-size: var(--ipx-type-title-size);
+    font-weight: var(--ipx-type-title-weight);
+    line-height: var(--ipx-type-title-leading);
+    letter-spacing: var(--ipx-type-title-tracking);
+    text-wrap: balance;
+  }
+
+  .ipx-type-heading {
+    max-width: 24ch;
+    font-family: var(--ipx-font-sans);
+    font-size: var(--ipx-type-heading-size);
+    font-weight: var(--ipx-type-heading-weight);
+    line-height: var(--ipx-type-heading-leading);
+    letter-spacing: var(--ipx-type-heading-tracking);
+    text-wrap: balance;
+  }
+
+  .ipx-type-deck {
+    max-width: 52ch;
+    font-family: var(--ipx-font-sans);
+    font-size: var(--ipx-type-deck-size);
+    font-weight: var(--ipx-type-deck-weight);
+    line-height: var(--ipx-type-deck-leading);
+    letter-spacing: var(--ipx-type-deck-tracking);
+    text-wrap: pretty;
+  }
+
+  .ipx-type-body {
+    max-width: var(--ipx-reading);
+    font-family: var(--ipx-font-sans);
+    font-size: var(--ipx-type-body-size);
+    font-weight: var(--ipx-type-body-weight);
+    line-height: var(--ipx-type-body-leading);
+    letter-spacing: var(--ipx-type-body-tracking);
+    text-wrap: pretty;
+  }
+
+  .ipx-type-label {
+    font-family: var(--ipx-font-sans);
+    font-size: var(--ipx-type-label-size);
+    font-weight: var(--ipx-type-label-weight);
+    line-height: var(--ipx-type-label-leading);
+    letter-spacing: var(--ipx-type-label-tracking);
+    text-transform: uppercase;
+  }
+
+  .ipx-type-telemetry,
+  .ipx-type-data {
+    overflow-wrap: anywhere;
+    font-family: var(--ipx-font-mono);
+    font-variant-numeric: tabular-nums slashed-zero;
+  }
+
+  .ipx-type-telemetry {
+    font-size: var(--ipx-type-telemetry-size);
+    font-weight: var(--ipx-type-telemetry-weight);
+    line-height: var(--ipx-type-telemetry-leading);
+    letter-spacing: var(--ipx-type-telemetry-tracking);
+  }
+
+  .ipx-type-data {
+    font-size: var(--ipx-type-data-size);
+    font-weight: var(--ipx-type-data-weight);
+    line-height: var(--ipx-type-data-leading);
+    letter-spacing: var(--ipx-type-data-tracking);
+  }
+
+  br[data-ipx-break] {
+    display: none;
+  }
+
+  br[data-ipx-break="compact"] {
+    display: initial;
+  }
+
+  @media (min-width: 48rem) {
+    br[data-ipx-break="compact"] {
+      display: none;
+    }
+
+    br[data-ipx-break="tablet"] {
+      display: initial;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    br[data-ipx-break="tablet"] {
+      display: none;
+    }
+
+    br[data-ipx-break="desktop"] {
+      display: initial;
+    }
+  }
+
+  @media (min-width: 90rem) {
+    br[data-ipx-break="desktop"] {
+      display: none;
+    }
+
+    br[data-ipx-break="wide"] {
+      display: initial;
+    }
+  }
+}
