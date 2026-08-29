@@ -1,3 +1,4 @@
+// @vitest-environment node
 // cspell:words uidx
 
 import { readFileSync } from "node:fs";
