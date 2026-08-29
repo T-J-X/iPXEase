@@ -22,6 +22,11 @@ describe("metadata and structured data", () => {
     expect(workflowPage.route.id).toBe("workflow");
     expect(productPage.claims.length).toBeGreaterThan(0);
     expect(workflowPage.claims.length).toBeGreaterThan(0);
+    for (const page of [productPage, workflowPage]) {
+      const claimIds = page.claims.map((claim) => claim.id);
+      expect(claimIds).toEqual(expect.arrayContaining(page.release.claimIds));
+      expect(claimIds).toHaveLength(new Set(claimIds).size);
+    }
     expect(productPage.structuredData).toMatchObject({ enabled: false, items: [] });
     expect(workflowPage.media).toHaveLength(5);
   });

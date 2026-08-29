@@ -84,13 +84,15 @@ function assembleProductPage(at: Date): AssembledRouteDocument<{
   limitationsAndRecovery: typeof productLimitationsAndRecovery;
   faq: typeof productFaq;
 }> {
+  const release = getCurrentReleasePresentation();
+
   return {
     route: getRoute("product"),
     metadata: getRouteMetadata("product"),
     structuredData: disabledProductStructuredData(),
-    claims: resolvePageClaims(productClaimReferences, "product", at),
+    claims: resolvePageClaims([...productClaimReferences, ...release.claimIds], "product", at),
     media: [getMediaPresentationForRoute("/product", "product-primary", at)],
-    release: getCurrentReleasePresentation(),
+    release,
     content: {
       statement: productStatement,
       shortAnswer: productShortAnswer,
@@ -109,11 +111,13 @@ function assembleWorkflowPage(at: Date): AssembledRouteDocument<{
   introduction: typeof workflowIntroduction;
   ledger: typeof workflowLedger;
 }> {
+  const release = getCurrentReleasePresentation();
+
   return {
     route: getRoute("workflow"),
     metadata: getRouteMetadata("workflow"),
     structuredData: disabledProductStructuredData(),
-    claims: resolvePageClaims(workflowClaimReferences, "workflow", at),
+    claims: resolvePageClaims([...workflowClaimReferences, ...release.claimIds], "workflow", at),
     media: [
       getMediaPresentationForRoute("/workflow", "workflow-discover", at),
       getMediaPresentationForRoute("/workflow", "workflow-prepare", at),
@@ -121,7 +125,7 @@ function assembleWorkflowPage(at: Date): AssembledRouteDocument<{
       getMediaPresentationForRoute("/workflow", "workflow-observe", at),
       getMediaPresentationForRoute("/workflow", "workflow-diagnose-recover", at),
     ],
-    release: getCurrentReleasePresentation(),
+    release,
     content: {
       introduction: workflowIntroduction,
       ledger: workflowLedger,
