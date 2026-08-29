@@ -1,6 +1,6 @@
 # W27 IPXEase contracts, auth, commerce, and licensing audit
 
-<!-- cspell:words arm64 BOLA Darwin dedupe HMAC IPXEASE ipxease Keygen liveness macOS noindex nonblocking nosniff outbox Paddle pcre PostgreSQL pseudonymisation SQLSTATE tsgolint WebAuthn -->
+<!-- cspell:words arm64 BOLA Darwin dedupe HMAC IPXEASE ipxease Keygen liveness macOS noindex nonblocking nosniff outbox Paddle pcre PostgreSQL pseudonymisation pxease SQLSTATE tsgolint WebAuthn -->
 
 > **Phase status:** `phase_b_complete_candidate_blocked`
 > **Candidate verdict:** **NOT READY**; four high-severity launch blockers
@@ -9,25 +9,25 @@
 
 ## Candidate and audit boundary
 
-| Field | Exact value |
-| --- | --- |
-| Planning baseline (`P0`) | `275b000c155a097966ef8503d9f633d9c84f308a` |
-| Integrated candidate (`I1`) | `6570e80a1aa471feca71cd2551d391c11934be38` |
-| Candidate tree | `dc66f99a492dd24e9c742614b54ff9e533ce45ee` |
-| Candidate parent | `f6231209451e0e00113f434c49472feb3f79bdac` |
-| Candidate subject/time | `fix: degrade unavailable account dependencies`; `2026-08-29T14:32:34+01:00` |
-| Candidate checkout | fresh detached disposable worktree at `/tmp/ipxease-w27-i1.a5ViqA/PXE`; never merged or rebased into W27 |
-| W27 branch and pre-report parent | `codex/website-w27-contracts-commerce`; `d21e8e9bb61b60db9ae332b7838f06f1f28949a7` |
-| Host | macOS 27.0 build `26A5421a`, Darwin `27.0.0`, arm64 |
-| Runtime | exact Node.js `26.8.1`; exact npm `12.0.2` |
-| Vendor/environment binding | `IPXEASE_VENDOR_MODE=fake`; no database, vendor, email, deployment, or production credentials |
-| Preview identity | local immutable production build served on `127.0.0.1:4197`; no deployed preview |
-| Package manifest SHA-256 | `2b5377668257113015ed203e9fc1b3d12b76e64285630c89a0a3034953b9a12d` |
-| Lockfile SHA-256 | `0790d4280a5532b01ba58a66608334b5195e61ea710259bd9a98c83c19e564a1` |
-| Migration head | `0002_contract_reliability_hardening` |
+| Field                                     | Exact value                                                                                                                             |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Planning baseline (`P0`)                  | `275b000c155a097966ef8503d9f633d9c84f308a`                                                                                              |
+| Integrated candidate (`I1`)               | `6570e80a1aa471feca71cd2551d391c11934be38`                                                                                              |
+| Candidate tree                            | `dc66f99a492dd24e9c742614b54ff9e533ce45ee`                                                                                              |
+| Candidate parent                          | `f6231209451e0e00113f434c49472feb3f79bdac`                                                                                              |
+| Candidate subject/time                    | `fix: degrade unavailable account dependencies`; `2026-08-29T14:32:34+01:00`                                                            |
+| Candidate checkout                        | fresh detached disposable worktree at `/tmp/ipxease-w27-i1.a5ViqA/PXE`; never merged or rebased into W27                                |
+| W27 branch and pre-report parent          | `codex/website-w27-contracts-commerce`; `d21e8e9bb61b60db9ae332b7838f06f1f28949a7`                                                      |
+| Host                                      | macOS 27.0 build `26A5421a`, Darwin `27.0.0`, arm64                                                                                     |
+| Runtime                                   | exact Node.js `26.8.1`; exact npm `12.0.2`                                                                                              |
+| Vendor/environment binding                | `IPXEASE_VENDOR_MODE=fake`; no database, vendor, email, deployment, or production credentials                                           |
+| Preview identity                          | local immutable production build served on `127.0.0.1:4197`; no deployed preview                                                        |
+| Package manifest SHA-256                  | `2b5377668257113015ed203e9fc1b3d12b76e64285630c89a0a3034953b9a12d`                                                                      |
+| Lockfile SHA-256                          | `0790d4280a5532b01ba58a66608334b5195e61ea710259bd9a98c83c19e564a1`                                                                      |
+| Migration head                            | `0002_contract_reliability_hardening`                                                                                                   |
 | Migration journal / head snapshot SHA-256 | `c0287c86dca18689c09f81abee89262e0e3ce83edf362fa53d45f05cce9fcfbb` / `cf763b400640a561cf7d2ad0146e978a871df958c6a0779be6931d483b25f47a` |
-| Evidence window | 29 August 2026, Europe/London; final binding check `2026-08-29T14:08:24Z` |
-| Production/live activity | none; prohibited |
+| Evidence window                           | 29 August 2026, Europe/London; final binding check `2026-08-29T14:08:24Z`                                                               |
+| Production/live activity                  | none; prohibited                                                                                                                        |
 
 I1 remained detached and clean throughout. W27 wrote no candidate code, schema,
 configuration, package, snapshot, fixture, vendor data, or evidence file. All
@@ -80,16 +80,16 @@ fabricated swarm result.
 
 ## Authority and architecture checked
 
-| Domain | Authority | I1 mapping and result |
-| --- | --- | --- |
-| Identity, session, organisations | Better Auth plus direct server authorisation | Policy/application code is extensive, but both production application and HTTP providers return no runtime; **FAIL H1** |
-| Money, tax, transactions, subscriptions | Paddle verified state | Catalogue, gateway, normalisation, state machine, and fixture tests exist; no production `BillingStore` or installer caller; **FAIL H1** |
-| Entitlement projection | PostgreSQL projection sourced from verified event order | Canonical schema/contracts and isolated state tests exist; no durable W16 adapter, dispatcher, or reconciliation composition; **FAIL H1** |
-| Licence, machine, activation | Keygen | Typed gateway, policy validation, signed webhook, and isolated replay logic exist; runtime/installers are absent and Trial expiry contracts contradict; **FAIL H1/H2** |
-| Release eligibility and bytes | signed native pipeline artifact plus approved release state | Public prelaunch state fails safe; configured repository/grant/artifact runtime returns null; **PASS prelaunch / FAIL launch H1** |
-| Email intent | local transaction/outbox; provider owns delivery | Organisation transactions persist deduped intents and Resend uses provider idempotency, but no durable worker adapter/dispatcher is installed; **FAIL H1** |
-| Durable jobs | PostgreSQL claim/lease/retry/reconciliation | Interfaces and scheduler verification exist; scheduler dependencies are hard-coded null and no repository/drainer exists; **FAIL H1** |
-| Native OAuth/API | Better Auth OAuth/OIDC plus endpoint scopes when enabled | Provider is not mounted and native licensing endpoints return private no-store 404; **PASS disabled** |
+| Domain                                  | Authority                                                   | I1 mapping and result                                                                                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity, session, organisations        | Better Auth plus direct server authorisation                | Policy/application code is extensive, but both production application and HTTP providers return no runtime; **FAIL H1**                                                |
+| Money, tax, transactions, subscriptions | Paddle verified state                                       | Catalogue, gateway, normalisation, state machine, and fixture tests exist; no production `BillingStore` or installer caller; **FAIL H1**                               |
+| Entitlement projection                  | PostgreSQL projection sourced from verified event order     | Canonical schema/contracts and isolated state tests exist; no durable W16 adapter, dispatcher, or reconciliation composition; **FAIL H1**                              |
+| Licence, machine, activation            | Keygen                                                      | Typed gateway, policy validation, signed webhook, and isolated replay logic exist; runtime/installers are absent and Trial expiry contracts contradict; **FAIL H1/H2** |
+| Release eligibility and bytes           | signed native pipeline artifact plus approved release state | Public prelaunch state fails safe; configured repository/grant/artifact runtime returns null; **PASS prelaunch / FAIL launch H1**                                      |
+| Email intent                            | local transaction/outbox; provider owns delivery            | Organisation transactions persist deduped intents and Resend uses provider idempotency, but no durable worker adapter/dispatcher is installed; **FAIL H1**             |
+| Durable jobs                            | PostgreSQL claim/lease/retry/reconciliation                 | Interfaces and scheduler verification exist; scheduler dependencies are hard-coded null and no repository/drainer exists; **FAIL H1**                                  |
+| Native OAuth/API                        | Better Auth OAuth/OIDC plus endpoint scopes when enabled    | Provider is not mounted and native licensing endpoints return private no-store 404; **PASS disabled**                                                                  |
 
 ### Checked authority flow
 
@@ -125,68 +125,68 @@ system.
 that the integrated vendor/database path passed. `OPEN` requires an unavailable
 external or durable environment. `FAIL` is an I1 defect.
 
-| ID | Surface | Evidence and result | Status |
-| --- | --- | --- | --- |
-| R01 | Better Auth catch-all/config/plugins | deny-by-default policy and cookie/origin tests pass; allowed passkey endpoint is 503 because both providers return null; permanent production origin/RP ID unresolved | **FAIL H1/H3** |
-| R02 | registration/verification/password/reset/change | forms return generic unavailable state with no mutation; durable action-grant, identity/audit/outbox transaction is unimplemented, and audited session deletion contradicts append-only audit storage | **FAIL H1/H4; OPEN PostgreSQL** |
-| R03 | passkey/TOTP/recovery/fresh auth | isolated replay, cookie, CSRF, and step-up tests pass; no integrated provider or PostgreSQL CAS; audited session revocation cannot satisfy current FK/trigger policy | **FAIL H1/H4; OPEN manual/DB** |
-| R04 | `/account/**` queries/actions | pages render honest degraded/no-entitlement states; principal provider is unavailable | **FAIL H1** |
-| R05 | organisations/invitations/roles | W05 transaction locks org rows, binds recipient/member limits, protects owner, and co-commits audit/email/outbox; auth actor is unavailable, hard deletion conflicts with audit FK/trigger policy, and live races were not run | **FAIL H1/H4; PASS isolated; OPEN DB race** |
-| R06 | pricing/checkout/portal | server offer allowlist and Paddle price authority pass isolated tests; all production endpoints are 503 and capability switch is unreachable | **FAIL H1** |
-| R07 | Paddle webhook/projection | bounded raw body, signature, duplicate/conflict, order, and terminal guards pass isolated tests; webhook endpoint is 503 before verification because billing is uninstalled | **FAIL H1; PASS isolated** |
-| R08 | renewal/past due/change/cancel/refund/chargeback | policy and shuffled/replayed fixture tests pass, including manual review; no persistent store/reconciliation worker | **FAIL H1; PASS isolated** |
-| R09 | Keygen webhook/provision | signed webhook fails safe with 503/Retry-After; policy/idempotency fixtures pass; no store/runtime and Trial expiry is contradictory | **FAIL H1/H2** |
-| R10 | reveal/rotate/revoke/summary | BOLA/fresh-MFA/masking tests pass; reveal route returns an untyped 500 without no-store when runtime is absent | **FAIL H1/M1** |
-| R11 | activation/deactivation/transfer | durable activation-receipt adapter and outage fixtures exist; no installed application and Trial first-success transaction is absent | **FAIL H1/H2; OPEN Keygen/DB** |
-| R12 | public release/current/publish | public current route returns `200 {"state":"prelaunch"}`; publication/signature/recall tests pass isolated; configured runtime is null | **PASS prelaunch / FAIL launch H1** |
-| R13 | download issuance/artifact | entitlement/grant/range/substitution/recall tests pass isolated; both configured endpoints return private no-store 503 | **FAIL H1; PASS isolated** |
-| R14 | email-intent producers | organisation writes are atomic in code; auth and general email worker composition are absent | **FAIL H1; OPEN DB/provider** |
-| R15 | jobs/reconciliation | signed request, nonce, lease and deadline logic pass isolated tests; route returns 503 because dependencies are null | **FAIL H1** |
-| R16 | native `/me` | no route/provider is mounted | **PASS disabled** |
-| R17 | native licence | private no-store 404 | **PASS disabled** |
-| R18 | native activation | private no-store 404 | **PASS disabled** |
-| R19 | native deactivation | private no-store 404 | **PASS disabled** |
+| ID  | Surface                                          | Evidence and result                                                                                                                                                                                                            | Status                                      |
+| --- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| R01 | Better Auth catch-all/config/plugins             | deny-by-default policy and cookie/origin tests pass; allowed passkey endpoint is 503 because both providers return null; permanent production origin/RP ID unresolved                                                          | **FAIL H1/H3**                              |
+| R02 | registration/verification/password/reset/change  | forms return generic unavailable state with no mutation; durable action-grant, identity/audit/outbox transaction is unimplemented, and audited session deletion contradicts append-only audit storage                          | **FAIL H1/H4; OPEN PostgreSQL**             |
+| R03 | passkey/TOTP/recovery/fresh auth                 | isolated replay, cookie, CSRF, and step-up tests pass; no integrated provider or PostgreSQL CAS; audited session revocation cannot satisfy current FK/trigger policy                                                           | **FAIL H1/H4; OPEN manual/DB**              |
+| R04 | `/account/**` queries/actions                    | pages render honest degraded/no-entitlement states; principal provider is unavailable                                                                                                                                          | **FAIL H1**                                 |
+| R05 | organisations/invitations/roles                  | W05 transaction locks org rows, binds recipient/member limits, protects owner, and co-commits audit/email/outbox; auth actor is unavailable, hard deletion conflicts with audit FK/trigger policy, and live races were not run | **FAIL H1/H4; PASS isolated; OPEN DB race** |
+| R06 | pricing/checkout/portal                          | server offer allowlist and Paddle price authority pass isolated tests; all production endpoints are 503 and capability switch is unreachable                                                                                   | **FAIL H1**                                 |
+| R07 | Paddle webhook/projection                        | bounded raw body, signature, duplicate/conflict, order, and terminal guards pass isolated tests; webhook endpoint is 503 before verification because billing is uninstalled                                                    | **FAIL H1; PASS isolated**                  |
+| R08 | renewal/past due/change/cancel/refund/chargeback | policy and shuffled/replayed fixture tests pass, including manual review; no persistent store/reconciliation worker                                                                                                            | **FAIL H1; PASS isolated**                  |
+| R09 | Keygen webhook/provision                         | signed webhook fails safe with 503/Retry-After; policy/idempotency fixtures pass; no store/runtime and Trial expiry is contradictory                                                                                           | **FAIL H1/H2**                              |
+| R10 | reveal/rotate/revoke/summary                     | BOLA/fresh-MFA/masking tests pass; reveal route returns an untyped 500 without no-store when runtime is absent                                                                                                                 | **FAIL H1/M1**                              |
+| R11 | activation/deactivation/transfer                 | durable activation-receipt adapter and outage fixtures exist; no installed application and Trial first-success transaction is absent                                                                                           | **FAIL H1/H2; OPEN Keygen/DB**              |
+| R12 | public release/current/publish                   | public current route returns `200 {"state":"prelaunch"}`; publication/signature/recall tests pass isolated; configured runtime is null                                                                                         | **PASS prelaunch / FAIL launch H1**         |
+| R13 | download issuance/artifact                       | entitlement/grant/range/substitution/recall tests pass isolated; both configured endpoints return private no-store 503                                                                                                         | **FAIL H1; PASS isolated**                  |
+| R14 | email-intent producers                           | organisation writes are atomic in code; auth and general email worker composition are absent                                                                                                                                   | **FAIL H1; OPEN DB/provider**               |
+| R15 | jobs/reconciliation                              | signed request, nonce, lease and deadline logic pass isolated tests; route returns 503 because dependencies are null                                                                                                           | **FAIL H1**                                 |
+| R16 | native `/me`                                     | no route/provider is mounted                                                                                                                                                                                                   | **PASS disabled**                           |
+| R17 | native licence                                   | private no-store 404                                                                                                                                                                                                           | **PASS disabled**                           |
+| R18 | native activation                                | private no-store 404                                                                                                                                                                                                           | **PASS disabled**                           |
+| R19 | native deactivation                              | private no-store 404                                                                                                                                                                                                           | **PASS disabled**                           |
 
 ## Scenario matrix
 
-| Scenario | Result | Evidence classification |
-| --- | --- | --- |
-| Registration, verification, password and session lifecycle | generic fail-closed UI/action results; no positive integrated lifecycle; audited sign-out/revocation contradicts audit storage | **FAIL H1/H4; OPEN DB/mail/browser** |
-| Passkey, TOTP, recovery and fresh-auth lifecycle | isolated policies pass; production provider absent; origin decision and real Safari rehearsal open | **FAIL H1/H3; OPEN** |
-| Invitations, roles, active organisation and last owner | synthetic BOLA/role/replay tests pass; W05 transaction and deferred exactly-one-owner trigger are present; live concurrent transaction proof absent | **PASS isolated; FAIL reachability H1; OPEN DB** |
-| Trial eligibility/start/expiry/conversion/reinstall/clock/outage | no durable first-success transition; provisioner deliberately sends null expiry into a schema that requires Trial licence expiry | **FAIL H2** |
-| Personal checkout to entitlement/licence/account/download | one-time/current-major policy and event fixtures pass; no production store or composition | **FAIL H1** |
-| Pro monthly/annual renewal/past due/cancel/change | server catalogue and transition tests pass; no persistent projection/reconciliation | **FAIL H1** |
-| Business checkout/organisation ownership/limits | 5-member/10-Mac policy and owner-kind guards pass isolated tests; no production store/composition | **FAIL H1** |
-| Duplicate/out-of-order/delayed Paddle and Keygen events | duplicate, stale, shuffled, terminal, and ambiguous fixtures pass | **PASS isolated; OPEN durable/sandbox** |
-| Ambiguous vendor timeout | deterministic keys and reconciliation candidates pass isolated tests | **PASS isolated; FAIL worker H1; OPEN sandbox** |
-| Refund/chargeback/manual review | full refund, chargeback hold, terminal guards, and reconciliation repair pass isolated tests | **PASS isolated; FAIL runtime H1** |
-| Key reveal/rotation/revoke | object/fresh-MFA and no-raw-persistence tests pass; missing-runtime reveal response violates its failure contract | **FAIL H1/M1** |
-| Activation limit/deactivation/transfer | Keygen remains limit authority and outage fixtures are safe; live race and Trial transition absent | **FAIL H1/H2; OPEN sandbox/DB** |
-| Release available/paused/recalled/download expiry/substitution | manifest, publication, recall, grant, range, and object metadata tests pass; actual release remains intentionally prelaunch | **PASS isolated/prelaunch; OPEN signed staging** |
-| Outbox lease/retry/dead letter/reconciliation/provider outage | interfaces and isolated scheduler/email retry logic exist; no durable repository, drainer, or dispatcher | **FAIL H1** |
-| Email exactly-once-enough and secret-free | Resend uses stable idempotency; content/security tests pass; no W05 email-state adapter/worker | **FAIL H1; PASS isolated** |
-| Schema migration/backward compatibility/constraints/indexes | static schema/migration tests pass; live migration/roles/plans unavailable; append-only audit conflicts with FK deletion and nine FK groups lack a sufficient leading supporting index | **FAIL H4/M2; OPEN DB** |
-| Native public client/PKCE/scopes | all native provider/API capability is disabled | **PASS disabled** |
+| Scenario                                                         | Result                                                                                                                                                                                 | Evidence classification                          |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Registration, verification, password and session lifecycle       | generic fail-closed UI/action results; no positive integrated lifecycle; audited sign-out/revocation contradicts audit storage                                                         | **FAIL H1/H4; OPEN DB/mail/browser**             |
+| Passkey, TOTP, recovery and fresh-auth lifecycle                 | isolated policies pass; production provider absent; origin decision and real Safari rehearsal open                                                                                     | **FAIL H1/H3; OPEN**                             |
+| Invitations, roles, active organisation and last owner           | synthetic BOLA/role/replay tests pass; W05 transaction and deferred exactly-one-owner trigger are present; live concurrent transaction proof absent                                    | **PASS isolated; FAIL reachability H1; OPEN DB** |
+| Trial eligibility/start/expiry/conversion/reinstall/clock/outage | no durable first-success transition; provisioner deliberately sends null expiry into a schema that requires Trial licence expiry                                                       | **FAIL H2**                                      |
+| Personal checkout to entitlement/licence/account/download        | one-time/current-major policy and event fixtures pass; no production store or composition                                                                                              | **FAIL H1**                                      |
+| Pro monthly/annual renewal/past due/cancel/change                | server catalogue and transition tests pass; no persistent projection/reconciliation                                                                                                    | **FAIL H1**                                      |
+| Business checkout/organisation ownership/limits                  | 5-member/10-Mac policy and owner-kind guards pass isolated tests; no production store/composition                                                                                      | **FAIL H1**                                      |
+| Duplicate/out-of-order/delayed Paddle and Keygen events          | duplicate, stale, shuffled, terminal, and ambiguous fixtures pass                                                                                                                      | **PASS isolated; OPEN durable/sandbox**          |
+| Ambiguous vendor timeout                                         | deterministic keys and reconciliation candidates pass isolated tests                                                                                                                   | **PASS isolated; FAIL worker H1; OPEN sandbox**  |
+| Refund/chargeback/manual review                                  | full refund, chargeback hold, terminal guards, and reconciliation repair pass isolated tests                                                                                           | **PASS isolated; FAIL runtime H1**               |
+| Key reveal/rotation/revoke                                       | object/fresh-MFA and no-raw-persistence tests pass; missing-runtime reveal response violates its failure contract                                                                      | **FAIL H1/M1**                                   |
+| Activation limit/deactivation/transfer                           | Keygen remains limit authority and outage fixtures are safe; live race and Trial transition absent                                                                                     | **FAIL H1/H2; OPEN sandbox/DB**                  |
+| Release available/paused/recalled/download expiry/substitution   | manifest, publication, recall, grant, range, and object metadata tests pass; actual release remains intentionally prelaunch                                                            | **PASS isolated/prelaunch; OPEN signed staging** |
+| Outbox lease/retry/dead letter/reconciliation/provider outage    | interfaces and isolated scheduler/email retry logic exist; no durable repository, drainer, or dispatcher                                                                               | **FAIL H1**                                      |
+| Email exactly-once-enough and secret-free                        | Resend uses stable idempotency; content/security tests pass; no W05 email-state adapter/worker                                                                                         | **FAIL H1; PASS isolated**                       |
+| Schema migration/backward compatibility/constraints/indexes      | static schema/migration tests pass; live migration/roles/plans unavailable; append-only audit conflicts with FK deletion and nine FK groups lack a sufficient leading supporting index | **FAIL H4/M2; OPEN DB**                          |
+| Native public client/PKCE/scopes                                 | all native provider/API capability is disabled                                                                                                                                         | **PASS disabled**                                |
 
 ## State, replay, and race evidence
 
-| Test | Result |
-| --- | --- |
-| Direct protected action without page navigation | safe degraded/denied state; no privilege; positive integrated path unavailable |
-| Reused request key with changed payload | isolated billing/licensing receipt tests reject or retain original result; durable DB proof open |
-| Concurrent duplicate provider event | unique schema indexes and fixture dedupe pass; live PostgreSQL contention open |
-| Newer event then older event | per-resource cursor and semantic terminal guards pass shuffled fixture tests |
-| Terminal refund/chargeback around provision | fixture state remains refund/hold/revoked unless explicit reconciliation evidence repairs it |
-| Vendor accepts then response is lost | fixture retrieves by deterministic key or queues reconciliation; sandbox proof open |
-| Two workers claim one job | scheduler port requires atomic lease, but no implementation exists; **FAIL H1** |
-| Worker dies after external call | idempotency design exists, but no integrated durable dispatcher; **FAIL H1** |
-| Two first Trial activations race | no transaction can establish Trial timestamps/expiry; **FAIL H2** |
-| Two last-owner changes race | org row lock, expected versions, owner guard, and deferred trigger exist; live PostgreSQL barrier test open |
-| Active organisation switches during stale request | request-bound synthetic tests deny cross-tenant objects; integrated auth/runtime unavailable |
-| Recall between eligibility and artifact use | every isolated artifact request re-resolves principal, entitlement, release state, grant, and S3 metadata; signed staging proof open |
-| Duplicate email intent/provider timeout | unique digest plus Resend idempotency pass fakes; durable claim/lease adapter absent |
-| Serialization/deadlock retry | release runbook requires bounded `40001` retry; no live database evidence |
+| Test                                              | Result                                                                                                                               |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Direct protected action without page navigation   | safe degraded/denied state; no privilege; positive integrated path unavailable                                                       |
+| Reused request key with changed payload           | isolated billing/licensing receipt tests reject or retain original result; durable DB proof open                                     |
+| Concurrent duplicate provider event               | unique schema indexes and fixture dedupe pass; live PostgreSQL contention open                                                       |
+| Newer event then older event                      | per-resource cursor and semantic terminal guards pass shuffled fixture tests                                                         |
+| Terminal refund/chargeback around provision       | fixture state remains refund/hold/revoked unless explicit reconciliation evidence repairs it                                         |
+| Vendor accepts then response is lost              | fixture retrieves by deterministic key or queues reconciliation; sandbox proof open                                                  |
+| Two workers claim one job                         | scheduler port requires atomic lease, but no implementation exists; **FAIL H1**                                                      |
+| Worker dies after external call                   | idempotency design exists, but no integrated durable dispatcher; **FAIL H1**                                                         |
+| Two first Trial activations race                  | no transaction can establish Trial timestamps/expiry; **FAIL H2**                                                                    |
+| Two last-owner changes race                       | org row lock, expected versions, owner guard, and deferred trigger exist; live PostgreSQL barrier test open                          |
+| Active organisation switches during stale request | request-bound synthetic tests deny cross-tenant objects; integrated auth/runtime unavailable                                         |
+| Recall between eligibility and artifact use       | every isolated artifact request re-resolves principal, entitlement, release state, grant, and S3 metadata; signed staging proof open |
+| Duplicate email intent/provider timeout           | unique digest plus Resend idempotency pass fakes; durable claim/lease adapter absent                                                 |
+| Serialization/deadlock retry                      | release runbook requires bounded `40001` retry; no live database evidence                                                            |
 
 Evidence IDs: `W27-6570e80a-PAD-REPLAY-010-TEST`,
 `W27-6570e80a-KEY-REPLAY-011-TEST`,
@@ -202,20 +202,20 @@ approval, and activation-claim constraints. Migrations are forward-only:
 hardening, and `0002` adds payload-bound activation claims, Keygen retry-token
 uniqueness, operation-keyed email intent linkage, and current-major projection.
 
-| Area | Result |
-| --- | --- |
-| Better Auth identity/plugin schema | official 1.7.2-compatible shape and named indexes present; real adapter/migration test open |
-| Exactly-one licence/entitlement owner | schema checks present and static tests pass |
-| Paddle/Keygen external identity and event uniqueness | provider/environment/event and Keygen idempotency unique indexes present |
-| Entitlement/catalogue lineage | source event/provider/version, limits, windows, and owner/source checks present |
-| Outbox/idempotency/email intent | due/lease/attempt/digest constraints and claim indexes present; implementations absent |
-| Audit and release history | append-only triggers present, but audit FK `SET NULL` actions require forbidden child updates; **FAIL H4** |
-| Release publication | manifest digest, complete evidence, two distinct approvals, monotonic head, and rollback checks present |
-| Time/money types | `timestamptz`, integer minor units, uppercase currency, non-negative limits present |
-| Trial lifecycle | contradictory licence-expiry and activation transition contracts; **FAIL H2** |
-| Foreign-key index coverage | nine local FK groups have no sufficient index with the FK columns as a leading prefix; **FAIL M2** |
-| Roles/TLS/pools/query plans | recommended roles and bounded pools documented; no live grants or `EXPLAIN` evidence |
-| Empty/prior migration and phased rollout | not run without a disposable PostgreSQL service; `0002` intentionally stops for pre-contract receipts or duplicate Keygen digests and requires reviewed repair |
+| Area                                                 | Result                                                                                                                                                         |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Better Auth identity/plugin schema                   | official 1.7.2-compatible shape and named indexes present; real adapter/migration test open                                                                    |
+| Exactly-one licence/entitlement owner                | schema checks present and static tests pass                                                                                                                    |
+| Paddle/Keygen external identity and event uniqueness | provider/environment/event and Keygen idempotency unique indexes present                                                                                       |
+| Entitlement/catalogue lineage                        | source event/provider/version, limits, windows, and owner/source checks present                                                                                |
+| Outbox/idempotency/email intent                      | due/lease/attempt/digest constraints and claim indexes present; implementations absent                                                                         |
+| Audit and release history                            | append-only triggers present, but audit FK `SET NULL` actions require forbidden child updates; **FAIL H4**                                                     |
+| Release publication                                  | manifest digest, complete evidence, two distinct approvals, monotonic head, and rollback checks present                                                        |
+| Time/money types                                     | `timestamptz`, integer minor units, uppercase currency, non-negative limits present                                                                            |
+| Trial lifecycle                                      | contradictory licence-expiry and activation transition contracts; **FAIL H2**                                                                                  |
+| Foreign-key index coverage                           | nine local FK groups have no sufficient index with the FK columns as a leading prefix; **FAIL M2**                                                             |
+| Roles/TLS/pools/query plans                          | recommended roles and bounded pools documented; no live grants or `EXPLAIN` evidence                                                                           |
+| Empty/prior migration and phased rollout             | not run without a disposable PostgreSQL service; `0002` intentionally stops for pre-contract receipts or duplicate Keygen digests and requires reviewed repair |
 
 `drizzle-kit check --config drizzle.config.ts` could not run because I1 contains
 no Drizzle configuration file. Existing tests compare selected SQL strings and
@@ -228,30 +228,30 @@ All project commands below used
 `node /Users/terry/.npm/_npx/92aea20eff85f4be/node_modules/npm/bin/npm-cli.js`
 to bind npm 12.0.2.
 
-| Command/check | Result |
-| --- | --- |
-| candidate SHA/tree/status/diff check | exact I1 and tree above; detached clean; P0-to-I1 `git diff --check` passed |
-| `IPXEASE_VENDOR_MODE=fake npm ci` | PASS; 1,284 packages; zero audit vulnerabilities |
-| `npm run check:static` | PASS: Prettier, 92 Markdown files, 1,036 spelling files, type-aware Oxlint with zero warnings, and TypeScript 7.0.2 |
-| `npm run test:unit` | PASS: 205 files plus 1 intentional skip; 2,199 tests plus 1 skip |
-| `npm run test:integration` | PASS: 4 files, 12/12 |
-| `npm run test:contract` | PASS: 3 files, 7/7 |
-| `npm run test:foundation` | PASS: 5/5 |
-| `npm run test:coverage` | PASS: 212 files plus 1 skip; 2,218 tests plus 1 skip; 91.54% statements, 87.84% branches, 96.53% functions, 93.35% lines |
-| W00 integrated coverage evidence | 91.53% statements, 87.84% branches, 96.49% functions, 93.35% lines; small reporting difference retained separately |
-| focused org/DB/email batch | PASS: 8 files, 132/132 |
-| focused billing/licensing/release batch | PASS: 18 files, 291/291 |
-| `npm run build` | PASS: Next.js 16.3.3 production build, 30 static pages |
-| `npm run bundle:assert` | PASS: 473 JavaScript files, 10,696,111 bytes; route-aware isolation accepted |
-| `npm run security:sca` | PASS: zero vulnerabilities |
-| source/build secret scans | PASS: 1,055 source text files and 1,307 build text files; no finding printed |
-| SBOM | generated outside tracked evidence: 1,417 components; candidate remained clean |
-| `npm run test:browser:foundation` | PASS at 320 px and 1,440 px; framework not-found returned 404 |
-| full fixture `test:e2e` | 76 passed, 216 skipped, 5 failed only because disposable checkout lacked Darwin visual baselines; no snapshot was created or updated |
-| W00 browser gate | supplied integrated evidence: Axe/keyboard 21 pass and 1 expected no-JavaScript skip |
-| `npm run db:migrate` / synthetic seed without credentials | expected guard exit 1 with generic secret-free message; live migration remains OPEN |
-| Drizzle migration consistency command | OPEN: no `drizzle.config.ts`; command exited without changing the tree |
-| official package/version research | PASS: no relevant lock drift on 29 August 2026 |
+| Command/check                                             | Result                                                                                                                               |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| candidate SHA/tree/status/diff check                      | exact I1 and tree above; detached clean; P0-to-I1 `git diff --check` passed                                                          |
+| `IPXEASE_VENDOR_MODE=fake npm ci`                         | PASS; 1,284 packages; zero audit vulnerabilities                                                                                     |
+| `npm run check:static`                                    | PASS: Prettier, 92 Markdown files, 1,036 spelling files, type-aware Oxlint with zero warnings, and TypeScript 7.0.2                  |
+| `npm run test:unit`                                       | PASS: 205 files plus 1 intentional skip; 2,199 tests plus 1 skip                                                                     |
+| `npm run test:integration`                                | PASS: 4 files, 12/12                                                                                                                 |
+| `npm run test:contract`                                   | PASS: 3 files, 7/7                                                                                                                   |
+| `npm run test:foundation`                                 | PASS: 5/5                                                                                                                            |
+| `npm run test:coverage`                                   | PASS: 212 files plus 1 skip; 2,218 tests plus 1 skip; 91.54% statements, 87.84% branches, 96.53% functions, 93.35% lines             |
+| W00 integrated coverage evidence                          | 91.53% statements, 87.84% branches, 96.49% functions, 93.35% lines; small reporting difference retained separately                   |
+| focused org/DB/email batch                                | PASS: 8 files, 132/132                                                                                                               |
+| focused billing/licensing/release batch                   | PASS: 18 files, 291/291                                                                                                              |
+| `npm run build`                                           | PASS: Next.js 16.3.3 production build, 30 static pages                                                                               |
+| `npm run bundle:assert`                                   | PASS: 473 JavaScript files, 10,696,111 bytes; route-aware isolation accepted                                                         |
+| `npm run security:sca`                                    | PASS: zero vulnerabilities                                                                                                           |
+| source/build secret scans                                 | PASS: 1,055 source text files and 1,307 build text files; no finding printed                                                         |
+| SBOM                                                      | generated outside tracked evidence: 1,417 components; candidate remained clean                                                       |
+| `npm run test:browser:foundation`                         | PASS at 320 px and 1,440 px; framework not-found returned 404                                                                        |
+| full fixture `test:e2e`                                   | 76 passed, 216 skipped, 5 failed only because disposable checkout lacked Darwin visual baselines; no snapshot was created or updated |
+| W00 browser gate                                          | supplied integrated evidence: Axe/keyboard 21 pass and 1 expected no-JavaScript skip                                                 |
+| `npm run db:migrate` / synthetic seed without credentials | expected guard exit 1 with generic secret-free message; live migration remains OPEN                                                  |
+| Drizzle migration consistency command                     | OPEN: no `drizzle.config.ts`; command exited without changing the tree                                                               |
+| official package/version research                         | PASS: no relevant lock drift on 29 August 2026                                                                                       |
 
 The local coverage rerun is authoritative for W27's checkout and differs only
 slightly from the W00 aggregate supplied with I1. Neither aggregate coverage nor
@@ -262,20 +262,20 @@ the green build changes the runtime-composition findings.
 Requests used synthetic bodies and same-origin headers. No vendor call, email,
 database write, token, or user account was involved.
 
-| Request | Observed status/state | Cache/recovery observation |
-| --- | --- | --- |
-| allowed Better Auth passkey options endpoint | 503 typed `temporarily_unavailable` | private/CDN no-store |
-| `GET /api/public/pricing` | 503 billing unavailable | private no-store |
-| checkout and portal POST | 503 billing unavailable | private no-store |
-| Paddle webhook POST | 503 billing unavailable | private no-store; no acknowledgement claim |
-| Keygen webhook POST | 503 empty | no-store; `Retry-After: 5` |
-| `GET /api/public/releases/current` | 200 `prelaunch` | public revalidate; honest state |
-| download issuance and artifact read | 503 typed unavailable | private no-store |
-| scheduler drain POST | 503 `unavailable` | no-store |
-| native licence/activation/deactivation | 404 empty | private no-store |
-| licence reveal POST with valid same-origin mutation headers and `{}` | 500 empty | **no Cache-Control**; M1 |
-| liveness / readiness | 200 alive / 503 not ready | no-store |
-| account, billing, licence, device, download pages | 200 honest degraded/no-entitlement UI | no authority inferred; no secret observed |
+| Request                                                              | Observed status/state                 | Cache/recovery observation                 |
+| -------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------ |
+| allowed Better Auth passkey options endpoint                         | 503 typed `temporarily_unavailable`   | private/CDN no-store                       |
+| `GET /api/public/pricing`                                            | 503 billing unavailable               | private no-store                           |
+| checkout and portal POST                                             | 503 billing unavailable               | private no-store                           |
+| Paddle webhook POST                                                  | 503 billing unavailable               | private no-store; no acknowledgement claim |
+| Keygen webhook POST                                                  | 503 empty                             | no-store; `Retry-After: 5`                 |
+| `GET /api/public/releases/current`                                   | 200 `prelaunch`                       | public revalidate; honest state            |
+| download issuance and artifact read                                  | 503 typed unavailable                 | private no-store                           |
+| scheduler drain POST                                                 | 503 `unavailable`                     | no-store                                   |
+| native licence/activation/deactivation                               | 404 empty                             | private no-store                           |
+| licence reveal POST with valid same-origin mutation headers and `{}` | 500 empty                             | **no Cache-Control**; M1                   |
+| liveness / readiness                                                 | 200 alive / 503 not ready             | no-store                                   |
+| account, billing, licence, device, download pages                    | 200 honest degraded/no-entitlement UI | no authority inferred; no secret observed  |
 
 The runtime matrix is
 `W27-6570e80a-OBS-RUNTIME-001-HTTP`. The registration/login browser forms also
@@ -692,18 +692,18 @@ These passes are limited to the evidence level stated; none overrides H1–H4.
 
 ## Sandbox and manual limitations
 
-| Requirement | Result / remaining gate |
-| --- | --- |
-| Disposable PostgreSQL/Neon | absent; migrations, constraints, roles, locks, race barriers, query plans, and old/new compatibility OPEN |
-| Paddle sandbox | no credentials/webhook endpoint; catalogue, checkout, event signature/order, adjustment, timeout, portal and reconciliation rehearsal OPEN |
-| Keygen sandbox | no credentials/environment; policy snapshot, issue/activate/deactivate/rotate/revoke, signed webhook, Trial basis, and timeout recovery OPEN |
-| Email sandbox/fake inbox | fake tests only; no approved sender/domain/recipient rehearsal or durable worker |
-| Signed release/object staging | no real signed/notarised manifest or versioned object; pause/recall/range/substitution staging OPEN |
-| Production origin/passkey | owner-controlled permanent origin and RP ID not approved; real Safari/macOS passkey OPEN and enrolment blocked |
-| Native OAuth | disabled-state accepted; if enabled later, real external-user-agent S256 PKCE/scopes/refresh/revocation rehearsal required |
-| Full browser matrix | W00 gate supplied; W27 real-app smoke and direct requests passed, but disposable fixture lacked five Darwin visual baselines |
-| Independent review swarm | four lenses applied locally; no independent sub-agent execution facility exposed |
-| Legal/provider/deployment | owner approvals, credentials, secret rotation, alert routing, data residency, and production rehearsal OPEN |
+| Requirement                   | Result / remaining gate                                                                                                                      |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Disposable PostgreSQL/Neon    | absent; migrations, constraints, roles, locks, race barriers, query plans, and old/new compatibility OPEN                                    |
+| Paddle sandbox                | no credentials/webhook endpoint; catalogue, checkout, event signature/order, adjustment, timeout, portal and reconciliation rehearsal OPEN   |
+| Keygen sandbox                | no credentials/environment; policy snapshot, issue/activate/deactivate/rotate/revoke, signed webhook, Trial basis, and timeout recovery OPEN |
+| Email sandbox/fake inbox      | fake tests only; no approved sender/domain/recipient rehearsal or durable worker                                                             |
+| Signed release/object staging | no real signed/notarised manifest or versioned object; pause/recall/range/substitution staging OPEN                                          |
+| Production origin/passkey     | owner-controlled permanent origin and RP ID not approved; real Safari/macOS passkey OPEN and enrolment blocked                               |
+| Native OAuth                  | disabled-state accepted; if enabled later, real external-user-agent S256 PKCE/scopes/refresh/revocation rehearsal required                   |
+| Full browser matrix           | W00 gate supplied; W27 real-app smoke and direct requests passed, but disposable fixture lacked five Darwin visual baselines                 |
+| Independent review swarm      | four lenses applied locally; no independent sub-agent execution facility exposed                                                             |
+| Legal/provider/deployment     | owner approvals, credentials, secret rotation, alert routing, data residency, and production rehearsal OPEN                                  |
 
 No sandbox credential absence was converted into a failure of isolated logic or
 a pass of live integration. Production mutation is not an acceptable way to
