@@ -21,9 +21,25 @@ const booleanFromString = z.preprocess((value) => {
   return value;
 }, z.boolean().default(false));
 
-const optionalSecret = z.preprocess(
+const optionalNonEmptyString = z.preprocess(
   (value) => (value === "" ? undefined : value),
   z.string().min(1).optional(),
+);
+const optionalSecret = optionalNonEmptyString;
+const optionalUuid = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().uuid().optional(),
+);
+const optionalPositiveInteger = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.coerce.number().int().positive().optional(),
+);
+const optionalDevicePseudonymKey = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z
+    .string()
+    .refine((value) => Buffer.byteLength(value, "utf8") >= 32)
+    .optional(),
 );
 
 export const env = createEnv({
@@ -40,8 +56,31 @@ export const env = createEnv({
     BETTER_AUTH_TRUSTED_ORIGINS: optionalSecret,
     IPXEASE_DATA_CLASSIFICATION: z.literal("synthetic-only").optional(),
     IPXEASE_DEPLOYMENT_ENVIRONMENT: z.enum(["test", "sandbox", "production"]).optional(),
+    IPXEASE_DEVICE_PSEUDONYM_HMAC_KEY_V1: optionalDevicePseudonymKey,
     IPXEASE_RATE_LIMIT_HMAC_KEY_V1: optionalSecret,
+    KEYGEN_ACCOUNT_ID: optionalUuid,
     KEYGEN_API_TOKEN: optionalSecret,
+    KEYGEN_BUSINESS_POLICY_ID: optionalUuid,
+    KEYGEN_ENABLE_LIVE_MUTATIONS: booleanFromString,
+    KEYGEN_ENVIRONMENT_CODE: optionalNonEmptyString,
+    KEYGEN_ENVIRONMENT_ID: optionalUuid,
+    KEYGEN_ENVIRONMENT_TOKEN: optionalSecret,
+    KEYGEN_MAX_RESPONSE_BYTES: optionalPositiveInteger,
+    KEYGEN_MODE: z.enum(["sandbox", "live"]).optional(),
+    KEYGEN_PERSONAL_POLICY_ID: optionalUuid,
+    KEYGEN_PRODUCT_ID: optionalUuid,
+    KEYGEN_PRO_POLICY_ID: optionalUuid,
+    KEYGEN_SIGNATURE_ALGORITHM: z
+      .enum(["ed25519", "ecdsa-p256", "rsa-pss-sha256", "rsa-sha256"])
+      .optional(),
+    KEYGEN_SIGNATURE_PUBLIC_KEY: optionalSecret,
+    KEYGEN_TIMEOUT_MS: optionalPositiveInteger,
+    KEYGEN_TRIAL_POLICY_ID: optionalUuid,
+    KEYGEN_WEBHOOK_HOST: optionalNonEmptyString,
+    KEYGEN_WEBHOOK_PATH: z.preprocess(
+      (value) => (value === "" ? undefined : value),
+      z.string().startsWith("/").optional(),
+    ),
     KEYGEN_WEBHOOK_SECRET: optionalSecret,
     PADDLE_API_KEY: optionalSecret,
     PADDLE_WEBHOOK_SECRET: optionalSecret,
@@ -65,7 +104,24 @@ export const env = createEnv({
     CSP_REPORT_URI: process.env.CSP_REPORT_URI,
     DATABASE_URL: process.env.DATABASE_URL,
     DATABASE_URL_UNPOOLED: process.env.DATABASE_URL_UNPOOLED,
+    KEYGEN_ACCOUNT_ID: process.env.KEYGEN_ACCOUNT_ID,
     KEYGEN_API_TOKEN: process.env.KEYGEN_API_TOKEN,
+    KEYGEN_BUSINESS_POLICY_ID: process.env.KEYGEN_BUSINESS_POLICY_ID,
+    KEYGEN_ENABLE_LIVE_MUTATIONS: process.env.KEYGEN_ENABLE_LIVE_MUTATIONS,
+    KEYGEN_ENVIRONMENT_CODE: process.env.KEYGEN_ENVIRONMENT_CODE,
+    KEYGEN_ENVIRONMENT_ID: process.env.KEYGEN_ENVIRONMENT_ID,
+    KEYGEN_ENVIRONMENT_TOKEN: process.env.KEYGEN_ENVIRONMENT_TOKEN,
+    KEYGEN_MAX_RESPONSE_BYTES: process.env.KEYGEN_MAX_RESPONSE_BYTES,
+    KEYGEN_MODE: process.env.KEYGEN_MODE,
+    KEYGEN_PERSONAL_POLICY_ID: process.env.KEYGEN_PERSONAL_POLICY_ID,
+    KEYGEN_PRODUCT_ID: process.env.KEYGEN_PRODUCT_ID,
+    KEYGEN_PRO_POLICY_ID: process.env.KEYGEN_PRO_POLICY_ID,
+    KEYGEN_SIGNATURE_ALGORITHM: process.env.KEYGEN_SIGNATURE_ALGORITHM,
+    KEYGEN_SIGNATURE_PUBLIC_KEY: process.env.KEYGEN_SIGNATURE_PUBLIC_KEY,
+    KEYGEN_TIMEOUT_MS: process.env.KEYGEN_TIMEOUT_MS,
+    KEYGEN_TRIAL_POLICY_ID: process.env.KEYGEN_TRIAL_POLICY_ID,
+    KEYGEN_WEBHOOK_HOST: process.env.KEYGEN_WEBHOOK_HOST,
+    KEYGEN_WEBHOOK_PATH: process.env.KEYGEN_WEBHOOK_PATH,
     KEYGEN_WEBHOOK_SECRET: process.env.KEYGEN_WEBHOOK_SECRET,
     NEXT_PUBLIC_PADDLE_CLIENT_TOKEN: process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN,
     NEXT_PUBLIC_PADDLE_ENVIRONMENT: process.env.NEXT_PUBLIC_PADDLE_ENVIRONMENT,
@@ -77,6 +133,7 @@ export const env = createEnv({
     IPXEASE_ENABLE_HSTS: process.env.IPXEASE_ENABLE_HSTS,
     IPXEASE_DATA_CLASSIFICATION: process.env.IPXEASE_DATA_CLASSIFICATION,
     IPXEASE_DEPLOYMENT_ENVIRONMENT: process.env.IPXEASE_DEPLOYMENT_ENVIRONMENT,
+    IPXEASE_DEVICE_PSEUDONYM_HMAC_KEY_V1: process.env.IPXEASE_DEVICE_PSEUDONYM_HMAC_KEY_V1,
     IPXEASE_RATE_LIMIT_HMAC_KEY_V1: process.env.IPXEASE_RATE_LIMIT_HMAC_KEY_V1,
     IPXEASE_VENDOR_MODE: process.env.IPXEASE_VENDOR_MODE,
     RESEND_API_KEY: process.env.RESEND_API_KEY,
