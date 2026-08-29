@@ -506,9 +506,15 @@ struct WindowsInstallTests {
         #expect(script.contains("/runtime/wimboot"))
         #expect(script.contains("--name BCD"))
         #expect(script.contains("--name boot.sdi"))
+        #expect(script.contains("--name pxease-media.iso.wim"))
         #expect(script.contains("--name boot.wim"))
         #expect(script.contains("--name install.bat"))
         #expect(script.contains("--name winpeshl.ini"))
+        let mediaPosition = try #require(script.range(of: "--name pxease-media.iso.wim")?.lowerBound)
+        let bootWIMPosition = try #require(script.range(of: "--name boot.wim")?.lowerBound)
+        let installScriptPosition = try #require(script.range(of: "--name install.bat")?.lowerBound)
+        #expect(mediaPosition < bootWIMPosition)
+        #expect(bootWIMPosition < installScriptPosition)
 
         var unqualified = fixture.image
         unqualified.sha256 = String(repeating: "0", count: 64)
@@ -543,6 +549,10 @@ struct WindowsInstallTests {
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
             expiresAt: Date().addingTimeInterval(3_600)
         )
+        let mediaBinding = try windowsMediaBindingArtifact(
+            at: fixture.root.appendingPathComponent("ManualMediaBindings", isDirectory: true),
+            identity: admission.sessionID
+        )
         let context = WindowsBootPublicationContext(
             imageID: fixture.image.id,
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
@@ -555,7 +565,8 @@ struct WindowsInstallTests {
             credentialHandoff: try windowsCredentialHandoff(
                 sessionID: admission.sessionID,
                 address: fixture.endpoint.address
-            )
+            ),
+            mediaBinding: mediaBinding
         )
         let wimboot = fixture.root.appendingPathComponent("wimboot")
         try Data("verified-wimboot".utf8).write(to: wimboot)
@@ -564,7 +575,8 @@ struct WindowsInstallTests {
             faultInjector: { _, _ in },
             windowsWimbootURL: wimboot,
             windowsPublicationContexts: [fixture.image.id: context],
-            windowsMediaQualifications: [fixture.qualification]
+            windowsMediaQualifications: [fixture.qualification],
+            publicationBlockReasonForFamily: { _ in nil }
         )
         let generation = fixture.root.appendingPathComponent("WindowsAssetSealing", isDirectory: true)
         try FileManager.default.createDirectory(at: generation, withIntermediateDirectories: true)
@@ -578,8 +590,121 @@ struct WindowsInstallTests {
         ))
         #expect(sealedBatch == context.installScript)
         #expect(assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/pxease-media.iso.wim") })
         #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
+        let sealedMediaBinding = generation.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/pxease-media.iso.wim"
+        )
+        #expect(try Data(contentsOf: sealedMediaBinding) == Data(contentsOf: mediaBinding.containerURL))
+
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [fixture.image]),
+            serverAddress: fixture.endpoint.address.rawValue,
+            httpPort: fixture.endpoint.port
+        )
+        let manifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(!manifest.assets.contains {
+            $0.route == "/assets/\(fixture.image.id.uuidString)/source.iso"
+        })
+        #expect(manifest.assets.contains {
+            $0.route == "/assets/\(fixture.image.id.uuidString)/session/pxease-media.iso.wim"
+        })
+        #expect(!FileManager.default.fileExists(atPath: publication.generationURL.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/source.iso"
+        ).path))
+        let imageScript = try String(
+            contentsOf: publication.generationURL.appendingPathComponent(
+                "Images/\(fixture.image.id.uuidString).ipxe"
+            ),
+            encoding: .utf8
+        )
+        #expect(!imageScript.contains("/source.iso"))
+        #expect(imageScript.contains("/session/pxease-media.iso.wim"))
+    }
+
+    @Test("the system media-binding builder emits a mountable WIM-free Setup layout")
+    func systemMediaBindingBuilderProducesQualifiedLocalLayout() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("QualifiedSource", isDirectory: true)
+        let boot = source.appendingPathComponent("Boot", isDirectory: true)
+        let efi = source.appendingPathComponent("Efi", isDirectory: true)
+        let sources = source.appendingPathComponent("Sources", isDirectory: true)
+        for directory in [boot, efi, sources] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data("bcd".utf8).write(to: boot.appendingPathComponent("BCD"))
+        try Data("bootx64".utf8).write(to: efi.appendingPathComponent("bootx64.efi"))
+        let setupHostData = Data("qualified setup host".utf8)
+        try setupHostData.write(to: sources.appendingPathComponent("SetupHost.exe"))
+        try Data("excluded boot image".utf8).write(to: sources.appendingPathComponent("boot.wim"))
+        try Data("excluded install image".utf8).write(to: sources.appendingPathComponent("install.wim"))
+        try Data("excluded split image".utf8).write(to: sources.appendingPathComponent("install2.swm"))
+        try Data("setup engine".utf8).write(to: source.appendingPathComponent("setup.exe"))
+
+        let qualification = WindowsMediaQualification(
+            isoSHA256: String(repeating: "a", count: 64),
+            isoByteCount: 1,
+            displayName: "Synthetic exact Windows media",
+            metadata: testWindowsMetadata(),
+            requiredFiles: [
+                .init(
+                    relativePath: "sources/setuphost.exe",
+                    byteCount: Int64(setupHostData.count),
+                    sha256: windowsDigest(setupHostData)
+                ),
+            ]
+        )
+        let stateRoot = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: stateRoot, withIntermediateDirectories: true)
+        let builder = SystemWindowsSetupMediaBindingBuilder(stateRoot: stateRoot)
+        let artifact = try await builder.build(
+            sourceRoot: source,
+            qualification: qualification,
+            identity: UUID()
+        )
+        #expect(artifact.byteCount >= 34 * 1_024)
+        #expect(artifact.byteCount % 2_048 == 0)
+        #expect(artifact.sha256 == windowsDigest(try Data(contentsOf: artifact.containerURL)))
+
+        let mounter = SystemDiskImageMounter(
+            stagingRoot: root.appendingPathComponent("MountedBinding", isDirectory: true)
+        )
+        let mounted = try await mounter.mountReadOnly(imageURL: artifact.containerURL)
+        do {
+            #expect(FileManager.default.fileExists(atPath: mounted.mountPoint.appendingPathComponent("Boot").path))
+            #expect(FileManager.default.fileExists(atPath: mounted.mountPoint.appendingPathComponent("Efi").path))
+            #expect(FileManager.default.fileExists(atPath: mounted.mountPoint.appendingPathComponent("Sources").path))
+            #expect(try Data(contentsOf: mounted.mountPoint.appendingPathComponent(
+                "Sources/SetupHost.exe"
+            )) == setupHostData)
+            let mountedSources = try FileManager.default.contentsOfDirectory(
+                atPath: mounted.mountPoint.appendingPathComponent("Sources").path
+            ).sorted()
+            let mountedMarker = try? Data(contentsOf: mounted.mountPoint.appendingPathComponent(
+                "Sources/install.wim"
+            ))
+            #expect(
+                mountedMarker == SystemWindowsSetupMediaBindingBuilder.markerData,
+                "Mounted Sources entries: \(mountedSources)"
+            )
+            #expect(!FileManager.default.fileExists(atPath: mounted.mountPoint.appendingPathComponent(
+                "Sources/boot.wim"
+            ).path))
+            #expect(!FileManager.default.fileExists(atPath: mounted.mountPoint.appendingPathComponent(
+                "Sources/install2.swm"
+            ).path))
+            try await mounter.unmount(mounted)
+        } catch {
+            try? await mounter.unmount(mounted)
+            throw error
+        }
+        try builder.remove(artifact)
+        #expect(!FileManager.default.fileExists(atPath: artifact.containerURL.path))
     }
 
     @Test("Local Windows setup launcher selects install media with an absolute drive root")
@@ -643,6 +768,10 @@ struct WindowsInstallTests {
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
             expiresAt: Date().addingTimeInterval(3_600)
         )
+        let mediaBinding = try windowsMediaBindingArtifact(
+            at: fixture.root.appendingPathComponent("UnattendedMediaBindings", isDirectory: true),
+            identity: admission.sessionID
+        )
         let context = WindowsBootPublicationContext(
             imageID: fixture.image.id,
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
@@ -656,7 +785,8 @@ struct WindowsInstallTests {
             credentialHandoff: try windowsCredentialHandoff(
                 sessionID: admission.sessionID,
                 address: fixture.endpoint.address
-            )
+            ),
+            mediaBinding: mediaBinding
         )
         let wimboot = fixture.root.appendingPathComponent("wimboot")
         try Data("verified-wimboot".utf8).write(to: wimboot)
@@ -679,6 +809,7 @@ struct WindowsInstallTests {
         ))
         #expect(sealedUnattend == unattendData)
         #expect(assets.contains { $0.route.hasSuffix("/runtime/wimboot") })
+        #expect(assets.contains { $0.route.hasSuffix("/session/pxease-media.iso.wim") })
         #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
         #expect(assets.contains { $0.route.hasSuffix("/session/winpeshl.ini") })
         #expect(assets.contains { $0.route.hasSuffix("/session/unattend.xml") })
@@ -938,7 +1069,10 @@ struct WindowsInstallTests {
             mounter: mounter,
             admissionProvider: provider,
             timeToLive: 60,
-            qualifications: [qualification]
+            qualifications: [qualification],
+            mediaBindingBuilder: WindowsFakeMediaBindingBuilder(
+                root: state.appendingPathComponent("TestMediaBindings", isDirectory: true)
+            )
         )
 
         let contexts = try await manager.prepare(
@@ -947,6 +1081,7 @@ struct WindowsInstallTests {
             clientBinding: "windows-client-01"
         )
         let context = try #require(contexts[image.id])
+        let contextMediaBinding = try #require(context.mediaBinding)
         #expect(context.admission.shareName == context.shareName)
         #expect(context.admission.sessionID != PXECoreContractIdentifiers.zeroUUID)
         #expect(!context.installScript.contains(Data("password".utf8)))
@@ -962,6 +1097,11 @@ struct WindowsInstallTests {
         #expect(installScript.contains("deviceless authenticated UNC source"))
         #expect(installScript.contains(#"if not exist X:\setup.exe goto setup_engine_missing"#))
         #expect(installScript.contains(#"X:\setup.exe /installfrom %PXE_INSTALL_IMAGE%"#))
+        #expect(installScript.contains("--media pxease-media.iso.wim"))
+        #expect(installScript.contains("--media-bytes \(contextMediaBinding.byteCount)"))
+        #expect(installScript.contains("--media-sha256 \(contextMediaBinding.sha256)"))
+        #expect(installScript.contains("--marker-bytes \(SystemWindowsSetupMediaBindingBuilder.markerData.count)"))
+        #expect(installScript.contains("--marker-sha256 \(SystemWindowsSetupMediaBindingBuilder.markerSHA256)"))
         #expect(!installScript.contains(#"X:\sources\setup.exe"#))
         #expect(!installScript.contains(#"Z:\setup.exe"#))
         #expect(!installScript.contains("SymlinkEvaluation"))
@@ -1332,7 +1472,10 @@ private func makeWindowsManager(
         admissionProvider: provider,
         timeToLive: 60,
         admissionTimeout: admissionTimeout,
-        qualifications: [qualification]
+        qualifications: [qualification],
+        mediaBindingBuilder: WindowsFakeMediaBindingBuilder(
+            root: state.appendingPathComponent("TestMediaBindings", isDirectory: true)
+        )
     )
     return PreparedWindowsManager(manager: manager, provider: provider, smb: smb, mounter: mounter, image: image)
 }
@@ -1378,7 +1521,10 @@ private func makeFullPreparationWindowsManager(
         admissionProvider: provider,
         timeToLive: 60,
         sourcePreparationTimeout: .seconds(2),
-        qualifications: [qualification]
+        qualifications: [qualification],
+        mediaBindingBuilder: WindowsFakeMediaBindingBuilder(
+            root: state.appendingPathComponent("TestMediaBindings", isDirectory: true)
+        )
     )
     return FullPreparedWindowsManager(
         manager: manager,
@@ -1403,6 +1549,79 @@ private func testWindowsMetadata() -> WindowsMediaMetadata {
 
 private func windowsDigest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
+
+private struct WindowsFakeMediaBindingBuilder: WindowsSetupMediaBindingBuilding {
+    let root: URL
+
+    func build(
+        sourceRoot _: URL,
+        qualification _: WindowsMediaQualification,
+        identity: UUID
+    ) async throws -> WindowsSetupMediaBindingArtifact {
+        try windowsMediaBindingArtifact(at: root, identity: identity)
+    }
+
+    func remove(_ artifact: WindowsSetupMediaBindingArtifact) throws {
+        let artifactRoot = artifact.containerURL.deletingLastPathComponent()
+        guard artifactRoot.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else {
+            throw ServiceError.unsafePath("The synthetic Windows media-binding cleanup escaped its test root.")
+        }
+        if FileManager.default.fileExists(atPath: artifactRoot.path) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: artifactRoot.path)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: artifact.containerURL.path
+            )
+            try FileManager.default.removeItem(at: artifactRoot)
+        }
+    }
+
+    func cleanOrphans() throws {
+        guard FileManager.default.fileExists(atPath: root.path) else { return }
+        for entry in try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil
+        ) {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: entry.path)
+            let container = entry.appendingPathComponent("pxease-media.iso")
+            if FileManager.default.fileExists(atPath: container.path) {
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: container.path)
+            }
+            try FileManager.default.removeItem(at: entry)
+        }
+    }
+}
+
+private func windowsMediaBindingArtifact(
+    at root: URL,
+    identity: UUID
+) throws -> WindowsSetupMediaBindingArtifact {
+    try FileManager.default.createDirectory(
+        at: root,
+        withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700]
+    )
+    let artifactRoot = root.appendingPathComponent(identity.uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: artifactRoot,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    let container = artifactRoot.appendingPathComponent("pxease-media.iso")
+    let data = Data(repeating: 0xA5, count: 34 * 1_024)
+    try data.write(to: container, options: .withoutOverwriting)
+    guard chmod(container.path, 0o400) == 0,
+          chmod(artifactRoot.path, 0o500) == 0 else {
+        throw ServiceError.invalidConfiguration("The synthetic Windows media binding could not be sealed.")
+    }
+    return WindowsSetupMediaBindingArtifact(
+        containerURL: container,
+        byteCount: Int64(data.count),
+        sha256: windowsDigest(data),
+        markerByteCount: Int64(SystemWindowsSetupMediaBindingBuilder.markerData.count),
+        markerSHA256: SystemWindowsSetupMediaBindingBuilder.markerSHA256
+    )
 }
 
 private func windowsAdmission(

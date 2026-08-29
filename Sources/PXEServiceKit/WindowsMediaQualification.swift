@@ -6,10 +6,12 @@ public struct WindowsMediaQualification: Sendable, Equatable {
     public struct RequiredFile: Sendable, Equatable {
         public var relativePath: String
         public var byteCount: Int64
+        public var sha256: String?
 
-        public init(relativePath: String, byteCount: Int64) {
+        public init(relativePath: String, byteCount: Int64, sha256: String? = nil) {
             self.relativePath = relativePath
             self.byteCount = byteCount
+            self.sha256 = sha256
         }
     }
 
@@ -70,6 +72,15 @@ public struct WindowsMediaQualification: Sendable, Equatable {
                     "The exact Windows qualification matched the ISO digest, but \(required.relativePath) did not match its qualified byte count."
                 )
             }
+            if let expectedSHA256 = required.sha256 {
+                guard expectedSHA256.count == 64,
+                      expectedSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+                      try bootPublicationSHA256(of: candidate) == expectedSHA256 else {
+                    throw ServiceError.importFailed(
+                        "The exact Windows qualification matched the ISO digest, but \(required.relativePath) did not match its qualified content identity."
+                    )
+                }
+            }
         }
     }
 
@@ -129,6 +140,11 @@ public enum WindowsMediaQualificationCatalog {
                 .init(relativePath: "boot/boot.sdi", byteCount: 3_170_304),
                 .init(relativePath: "sources/boot.wim", byteCount: 539_092_340),
                 .init(relativePath: "sources/install.wim", byteCount: 4_332_322_774),
+                .init(
+                    relativePath: "sources/setuphost.exe",
+                    byteCount: 910_776,
+                    sha256: "38ff494411bcf5d43d8d60924a5592e3a703aae9b2785930c058cb1c291e6f11"
+                ),
                 .init(relativePath: "setup.exe", byteCount: 99_896),
             ]
         ),

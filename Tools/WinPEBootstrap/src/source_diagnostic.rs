@@ -1,3 +1,4 @@
+use crate::media_binding::MediaBindingObservation;
 use sha2::{Digest, Sha256};
 use std::{
     env,
@@ -177,7 +178,7 @@ pub(super) fn verify_deviceless_unc_after_detach(
     match result {
         Ok(()) => {
             reporter.line(
-                "diagnostic-result=PASS temporary-drive=detached authenticated-unc=ready-for-setup",
+                "diagnostic-stage-result=PASS stage=deviceless-unc-after-detach authenticated-unc=ready-for-setup",
             )?;
             Ok(())
         }
@@ -188,6 +189,22 @@ pub(super) fn verify_deviceless_unc_after_detach(
             Err(message)
         }
     }
+}
+
+pub(super) fn record_local_media_binding(
+    observation: &MediaBindingObservation,
+) -> Result<(), String> {
+    let mut reporter = Reporter::append()?;
+    reporter.line(&format!(
+        "local-media-binding result=PASS container=[{}] media-root=[{}] setuphost-sha256={} marker-sha256={} attachment=read-only-permanent-lifetime install-image=protected-unc-only",
+        observation.container_path.display(),
+        observation.media_root,
+        observation.setup_host_sha256,
+        observation.marker_sha256
+    ))?;
+    reporter.line(
+        "diagnostic-result=PASS temporary-drive=detached authenticated-unc=ready-for-setup local-media-layout=ready install-image=protected-unc-only",
+    )
 }
 
 fn compare_source_layouts(

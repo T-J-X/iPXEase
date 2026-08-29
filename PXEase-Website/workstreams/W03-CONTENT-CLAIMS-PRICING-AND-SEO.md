@@ -8,6 +8,8 @@ You own the typed content truth layer for the PXEase website. Work mostly unatte
 
 Start immediately from the reviewed `P0` planning baseline and follow [the canonical seam contract](../docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md). Do not wait for another implementation chat before completing safe Phase A work in your exclusive paths. Production code imports the documented producer paths; temporary fixtures or type doubles stay test-only inside your owned subtree. Do not duplicate an upstream source of truth or edit shared files to make an isolated branch green. Record checks that require integration as pending, not passed. When W00 supplies the named Phase B baseline, continue in this same chat, remove or prove all fixtures test-only, run the full required checks, and report the exact integrated commit.
 
+Treat **29 August 2026, Europe/London** as the planning research and version freeze. Before adding or changing a dependency, skill, browser assumption, vendor integration, font, icon, or licence source, recheck current official evidence and use the latest stable mutually compatible option. Never use prereleases, `--force`, or `--legacy-peer-deps` to bypass compatibility.
+
 ### Mission
 
 Create the schemas and reviewed source data that drive routes, navigation, messaging, pricing, claims, FAQs, release/media metadata, SEO, and release-state CTAs. Make false or stale claims difficult to publish and give every downstream page one authoritative content source.
@@ -42,6 +44,8 @@ Own `src/content/**` and `content/**`. Do not edit page components, root metadat
 - Release-state/CTA model (`prelaunch`, private beta, public trial, available, paused, recalled).
 - Screenshot/media manifest schema with `product-preview` versus verified screenshot and UI generation.
 - Home/product/workflow/pricing/business/security/support/404/error copy briefs; no filler/fake social proof.
+- Typed `/product` records for product statement, short answer, evidence ribbon, situations, control boundaries, verified capability index, requirements, limitations/recovery, and FAQ; every fact links to a claim/evidence ID.
+- Typed `/workflow` operational-ledger records for Discover, Prepare, Publish, Observe, and Diagnose/Recover with input, authority, action, evidence, blocked/degraded state, and next action; media chapter IDs reference the approved manifest.
 - Versioned legal-document registry with slug, source, `draft/approved/expired` status, version, effective/review dates, and named qualified approver; use placeholders rather than invented legal text.
 - FAQ and objection content grounded in evidence.
 - Metadata, canonical, Open Graph, sitemap, robots, and JSON-LD source models with tests prohibiting fabricated ratings/offers.

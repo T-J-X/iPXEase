@@ -8,6 +8,8 @@ You own `/product` and `/workflow` plus their dedicated components. Work mostly 
 
 Start immediately from the reviewed `P0` planning baseline and follow [the canonical seam contract](../docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md). Do not wait for another implementation chat before completing safe Phase A work in your exclusive paths. Production code imports the documented producer paths; temporary fixtures or type doubles stay test-only inside your owned subtree. Do not duplicate an upstream source of truth or edit shared files to make an isolated branch green. Record checks that require integration as pending, not passed. When W00 supplies the named Phase B baseline, continue in this same chat, remove or prove all fixtures test-only, run the full required checks, and report the exact integrated commit.
 
+Treat **29 August 2026, Europe/London** as the planning research and version freeze. Before adding or changing a dependency, skill, browser assumption, vendor integration, font, icon, or licence source, recheck current official evidence and use the latest stable mutually compatible option. Never use prereleases, `--force`, or `--legacy-peer-deps` to bypass compatibility.
+
 ### Mission
 
 Implement the deeper PXEase story: Discover → Prepare → Publish → Observe → Diagnose/Recover. Show boundaries, evidence, requirements, failure states, and versioned media with progressive disclosure, strong responsive behaviour, and no generic feature grid.
@@ -15,6 +17,8 @@ Implement the deeper PXEase story: Discover → Prepare → Publish → Observe 
 ### Unique context
 
 Native truths are conservative: ProxyDHCP only, router DHCP authority, explicit listener start/stop, desired versus immutable active state, media/firmware/client qualification separated, user media safety, unsupported/unqualified paths fail closed. The app is not fully qualified; public support comes only from W03 verified claims.
+
+The owner wants a substantially more refined PXEase version of Bolder Apps’ React Native technology page for product/features/how-it-works, combined with the cinematic product-media rhythm of Patriot Dreams. The live references were reviewed on 29 August 2026. Retain only their explanatory progression, commanding media, anchored chapters, asymmetry, and scene rhythm. Use markedly better typography and section design. Do not copy phone frames, red/black treatment, terrain, transition geometry, coloured-word headings, generic scenario/stack card grids, fake metrics, sales overlays, copy, or layout. Correct observed compact clipping, trigger-created blank fields, heavy scripts/fonts, and weak static fallback.
 
 ### Required reading
 
@@ -31,7 +35,9 @@ Use the frozen W01/W02–W04 baseline. Do not edit packages, root layout/CSS/nav
 ### Deliverables
 
 - Editorial product overview anchored in approved claims/media.
-- Workflow sequence with explicit inputs, authority, evidence, blockers, next actions.
+- `/product` sequence from doc 03: product statement, short answer, evidence ribbon, situations index, control-boundary matrix, verified capability index, requirements/support, limitations/recovery, and questions.
+- `/workflow` operational ledger for Discover, Prepare, Publish, Observe, Diagnose/Recover with explicit inputs, authority, action, evidence, blockers, and next actions.
+- PXEase evidence chapters with useful-scale verified Mac windows or labelled previews, anchored copy, topology fields, deliberate field changes, and restrained non-pinned masks/reveals that remain complete without JavaScript or motion.
 - Requirements/supported-state panels generated from claims, not hard-coded optimism.
 - Accessible technical detail/disclosure patterns and diagram text equivalents.
 - Versioned screenshot/product-preview figures resilient to native redesign.
@@ -41,7 +47,7 @@ Use the frozen W01/W02–W04 baseline. Do not edit packages, root layout/CSS/nav
 
 ### Required checks
 
-Lint/type/unit; route/claim selector tests; Playwright matrix at 320–2560, zoom/reflow/touch/no-hover/themes/motion; axe/keyboard/screen-reader spot; Lighthouse/bundle/media budgets; all external/internal links; search for unsupported “supports/works with/ready” language; no feature claim without evidence ID.
+Lint/type/unit; route/claim selector tests; Playwright matrix at 320–2560, zoom/reflow/touch/no-hover/themes/motion; stepped-scroll screenshots plus animation-disabled/no-JS full-page captures; typography/paragraph-rag/font-failure/30%-expansion snapshots; axe/keyboard/screen-reader spot; Lighthouse/bundle/media budgets; all external/internal links; search for unsupported “supports/works with/ready” language; no feature claim without evidence ID; no clipped copy, blank trigger field, intrusive overlay, device mock-up, generic card carpet, or second pinned narrative.
 
 ### Stop conditions
 

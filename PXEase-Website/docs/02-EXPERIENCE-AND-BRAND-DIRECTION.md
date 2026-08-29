@@ -17,7 +17,7 @@ This is the one pinned/scrollytelling sequence. Everything else uses quiet hiera
 
 ## Directional benchmark: Bolder Apps
 
-The live [Bolder Apps homepage](https://www.bolderapps.com/) was reviewed on 29 August 2026. It is a benchmark for visual confidence, not a template or asset source.
+The live [Bolder Apps homepage](https://www.bolderapps.com/), [Patriot Dreams project page](https://www.bolderapps.com/projects/patriot-dreams), and [React Native technology page](https://www.bolderapps.com/technology/react-native) were reviewed on 29 August 2026. They are benchmarks for visual confidence, product choreography, and long-form explanation, not templates or asset sources.
 
 Qualities worth translating into PXEase:
 
@@ -26,6 +26,8 @@ Qualities worth translating into PXEase:
 - asymmetric crops and negative space that make the page feel directed;
 - a compact navigation and unmistakable primary action;
 - scroll pacing that changes the scene instead of applying the same reveal everywhere.
+- product media used at commanding scale, with anchored copy and chapter-like field transitions;
+- a useful explanation sequence: direct answer, real situations, operating model, capability detail, comparison, requirements, and questions.
 
 PXEase must improve on the reference:
 
@@ -36,8 +38,13 @@ PXEase must improve on the reference:
 - use at most two self-hosted font families and a much smaller, route-scoped script footprint, with no sales-chat overlay obscuring content;
 - make reduced motion, keyboard use, semantics, reflow, and truthful product evidence part of the art direction rather than cleanup work;
 - replace generic “AI-native” positioning and undifferentiated agency proof with PXEase’s specific evidence model.
+- keep every section present in the static document; animation-disabled and full-page captures must not become long blank fields while waiting for scroll triggers;
+- avoid device mock-ups, sticky sales widgets, clipped mobile copy, generic card carpets, repeated red-word headlines, and decorative terrain borrowed from the references;
+- use more refined typography, section geometry, information density, and mobile line breaking than any reference page.
 
 The PXEase opening may use one large edge-entering **signal aperture**: a cropped field generated from the PXEase mark and topology grammar that resolves into the Discover → Prepare → Publish → Observe path. It must remain original, readable, lightweight, and useful without motion.
+
+For long-form product explanation, translate the technology page’s information architecture into an original **operational ledger**, not a stack of agency cards. A concise “short answer” leads to claim-backed situations, then numbered stages with explicit input, authority, evidence, blocked state, and recovery. It concludes with control-boundary and support matrices generated from typed evidence. Patriot Dreams contributes the commanding product-media rhythm: useful-scale verified Mac windows or labelled previews alternate with anchored copy and topology fields. There is still only one pinned narrative site-wide.
 
 ## What makes it recognisably PXEase
 
@@ -107,11 +114,16 @@ Geist is deliberately excluded from headlines and body copy because it has becom
 
 ### Type behaviour
 
-- Headlines are concise and shaped by content, not a fixed `font-size: 8vw` formula.
-- Body width targets 58–72 characters.
+- Typography must look designed at every breakpoint, not like a default bold grotesk. W02 produces at least three full-page type studies before locking the family, including the licensed recommendation and open-source fallback.
+- Headlines are concise and shaped by content, not a fixed `font-size: 8vw` formula. Desktop display type uses deliberate line breaks and optical scale; mobile receives its own breaks instead of shrinking or clipping the desktop composition.
+- Use weight contrast rather than maximum weight everywhere: approximately 430–500 for body, 550–650 for functional emphasis, and 650–760 only where the chosen family remains optically clean.
+- Tighten display tracking and leading by measured size; body copy keeps generous leading. No line is compressed merely to preserve a screenshot composition.
+- Body width targets 58–72 characters and defaults to 17–20 px equivalent on marketing pages after device testing.
 - Telemetry labels use mono sparingly and remain readable at 12–14 px equivalent.
 - Use tabular figures for prices, versions, hashes, and counts.
-- Avoid all-caps paragraphs; uppercase is limited to tiny labels with adequate tracking.
+- Use `text-wrap: balance` for short headings and `text-wrap: pretty` for prose only as progressive enhancement; control orphaned words and awkward rag manually in key compositions.
+- Avoid all-caps paragraphs, repeated colour-highlighted words, and faux code styling. Uppercase is limited to tiny labels with adequate tracking.
+- Self-hosted font subsets use metric-compatible fallbacks, explicit preload policy, and no layout shift. The critical path remains within the font budget.
 
 ## Iconography and illustration
 
@@ -139,7 +151,9 @@ Geist is deliberately excluded from headlines and body copy because it has becom
 
 ### Product/workflow
 
-Use a deeper sequence of source → preparation → publication → observation. Technical details can expand progressively. Never imply that every operating system, firmware, or deployment mode is supported.
+Use a deeper sequence of source → preparation → publication → observation. The product page answers what PXEase is, who it fits, what it controls, what it deliberately leaves to the router, and which capabilities are verified. The workflow page renders the numbered operational ledger: Discover, Prepare, Publish, Observe, Diagnose/Recover. Each row exposes input, authority, evidence, blocked state, and next action rather than decorative statistics.
+
+Translate the strongest Patriot Dreams quality into PXEase-specific **evidence chapters**: useful-scale verified app windows or labelled previews alternate with concise anchored copy, topology/evidence fields, and deliberate dark/light scene changes. Chapters may use lightweight non-pinned mask/reveal transitions, but the complete static reading order is present without JavaScript. Do not use device frames, stone/terrain imagery, a generic case-study layout, or the reference pages’ transition geometry. Technical details can expand progressively. Never imply that every operating system, firmware, or deployment mode is supported.
 
 ### Pricing
 

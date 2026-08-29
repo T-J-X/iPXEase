@@ -372,6 +372,21 @@ enum BootImageScriptFactory {
                     source: PXECore.ManagedRelativePath(assetPrefix + "boot/boot.sdi"),
                     destinationName: "boot.sdi"
                 ),
+            ]
+            if windowsSourceMode == .authenticatedSession {
+                // The path-preserving local Setup layout is an ISO whose
+                // virtual filename intentionally ends in `.wim`. Stock
+                // wimboot therefore excludes its 250+ MB payload from WIM
+                // injection. It must precede the real boot.wim so the latter
+                // remains wimboot's selected boot image.
+                files.append(try PXECore.WIMBootFile(
+                    source: PXECore.ManagedRelativePath(
+                        assetPrefix + "session/\(SystemWindowsSetupMediaBindingBuilder.virtualFilename)"
+                    ),
+                    destinationName: SystemWindowsSetupMediaBindingBuilder.virtualFilename
+                ))
+            }
+            files.append(contentsOf: try [
                 PXECore.WIMBootFile(
                     source: PXECore.ManagedRelativePath(assetPrefix + "sources/boot.wim"),
                     destinationName: "boot.wim"
@@ -384,7 +399,7 @@ enum BootImageScriptFactory {
                     source: PXECore.ManagedRelativePath(assetPrefix + "session/winpeshl.ini"),
                     destinationName: "winpeshl.ini"
                 ),
-            ]
+            ])
             if windowsSourceMode == .authenticatedSession {
                 files.append(
                     try PXECore.WIMBootFile(

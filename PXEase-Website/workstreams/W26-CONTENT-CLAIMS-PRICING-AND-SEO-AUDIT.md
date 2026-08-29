@@ -29,6 +29,7 @@ Work unattended through read-only crawls, validators, native-evidence checks, an
 ### Audit areas
 
 - route/message hierarchy and first-scan comprehension;
+- `/product` and `/workflow` follow the evidence-backed short-answer → situations → control boundary → operational ledger → requirements → limitations/questions structure without duplication or generic card filler;
 - no “revolutionise/seamless/AI” filler, fake testimonials/logos/counts/badges;
 - every support/compatibility/security/download claim maps to accepted evidence/date/version;
 - screenshot/product-preview labels and no sensitive/impossible UI;

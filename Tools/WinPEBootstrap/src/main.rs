@@ -15,6 +15,7 @@ use std::{
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
+mod media_binding;
 mod source_diagnostic;
 mod wire_contract;
 
@@ -32,6 +33,11 @@ struct Arguments {
     server: Ipv4Addr,
     share: String,
     drive: String,
+    media: String,
+    media_bytes: u64,
+    media_sha256: String,
+    marker_bytes: u64,
+    marker_sha256: String,
 }
 
 struct CredentialPayload {
@@ -97,8 +103,16 @@ fn run() -> Result<(), String> {
 
         detach_mapped_share_windows(&arguments.drive)?;
         source_diagnostic::verify_deviceless_unc_after_detach(&arguments.drive, &credentials.unc)?;
+        let media = media_binding::attach_and_verify(&media_binding::ExpectedMediaBinding {
+            filename: arguments.media.clone(),
+            container_bytes: arguments.media_bytes,
+            container_sha256: arguments.media_sha256.clone(),
+            marker_bytes: arguments.marker_bytes,
+            marker_sha256: arguments.marker_sha256.clone(),
+        })?;
+        source_diagnostic::record_local_media_binding(&media)?;
         println!(
-            "PXEase controlled SMB diagnostic complete: {} detached; authenticated UNC source remains ready",
+            "PXEase controlled SMB diagnostic complete: {} detached; authenticated UNC and local media layout are ready",
             arguments.drive
         );
         Ok(())
@@ -127,6 +141,15 @@ fn parse_arguments() -> Result<Arguments, String> {
     let server = Ipv4Addr::from_str(&next("--server")?).map_err(|_| "invalid SMB address")?;
     let share = next("--share")?;
     let drive = next("--drive")?;
+    let media = next("--media")?;
+    let media_bytes = next("--media-bytes")?
+        .parse::<u64>()
+        .map_err(|_| "invalid local media byte count")?;
+    let media_sha256 = next("--media-sha256")?;
+    let marker_bytes = next("--marker-bytes")?
+        .parse::<u64>()
+        .map_err(|_| "invalid media marker byte count")?;
+    let marker_sha256 = next("--marker-sha256")?;
     if values.next().is_some()
         || !(1024..=65535).contains(&port)
         || !is_uuid(&session)
@@ -146,6 +169,14 @@ fn parse_arguments() -> Result<Arguments, String> {
     {
         return Err("the handoff arguments are not canonical".into());
     }
+    media_binding::ExpectedMediaBinding {
+        filename: media.clone(),
+        container_bytes: media_bytes,
+        container_sha256: media_sha256.clone(),
+        marker_bytes,
+        marker_sha256: marker_sha256.clone(),
+    }
+    .validate()?;
     Ok(Arguments {
         host,
         port,
@@ -155,6 +186,11 @@ fn parse_arguments() -> Result<Arguments, String> {
         server,
         share,
         drive,
+        media,
+        media_bytes,
+        media_sha256,
+        marker_bytes,
+        marker_sha256,
     })
 }
 

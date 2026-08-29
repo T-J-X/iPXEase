@@ -52,6 +52,10 @@ The copy-ready, mostly unattended task prompts live in [workstreams](workstreams
 
 The exact package and skill inventory is in [the dependency lock plan](docs/11-SKILLS-TOOLS-MCPS-AND-DEPENDENCIES.md). “Latest” always means the latest **stable, mutually compatible** release verified on 29 August 2026. The plan forbids `--force`, `--legacy-peer-deps`, prerelease drift, and silently accepting an unsupported peer graph.
 
+## Design benchmark rule
+
+The owner’s directional references are Bolder Apps’ home, Patriot Dreams, and React Native pages. PXEase takes only their confidence, scale, asymmetry, product-media rhythm, scroll pacing, and explanatory progression. The required result has more modern typography, more refined and varied information-led sections, stronger product truth, better compact composition, smaller route-scoped scripts/fonts, and complete accessibility/static fallbacks. Copying the references’ red/black treatment, phone/terrain imagery, logo or transition geometry, repeated card grids, arbitrary colour-word headlines, copy, code, or section order is prohibited. The detailed translation is in docs 02–04.
+
 ## Parallel execution rule
 
 Create all tasks immediately from the reviewed planning baseline. [Parallel-start and seam contracts](docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md) lets every task perform independent work in a disjoint path while [the execution map](docs/12-PARALLEL-EXECUTION-MAP.md) controls merge, integrated-test, live-audit, and remediation gates. One owner retains exclusive write authority for every path.

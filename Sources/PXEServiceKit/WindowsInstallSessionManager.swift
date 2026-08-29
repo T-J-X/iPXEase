@@ -12,6 +12,7 @@ public struct WindowsBootPublicationContext: Codable, Sendable, Equatable {
     public var winpeshlConfiguration: Data
     public var unattendConfiguration: Data?
     public var credentialHandoff: WindowsSMBCredentialHandoff
+    public var mediaBinding: WindowsSetupMediaBindingArtifact?
 
     public init(
         imageID: UUID,
@@ -23,7 +24,8 @@ public struct WindowsBootPublicationContext: Codable, Sendable, Equatable {
         installScript: Data,
         winpeshlConfiguration: Data,
         unattendConfiguration: Data? = nil,
-        credentialHandoff: WindowsSMBCredentialHandoff
+        credentialHandoff: WindowsSMBCredentialHandoff,
+        mediaBinding: WindowsSetupMediaBindingArtifact? = nil
     ) {
         self.imageID = imageID
         self.shareName = shareName
@@ -35,6 +37,7 @@ public struct WindowsBootPublicationContext: Codable, Sendable, Equatable {
         self.winpeshlConfiguration = winpeshlConfiguration
         self.unattendConfiguration = unattendConfiguration
         self.credentialHandoff = credentialHandoff
+        self.mediaBinding = mediaBinding
     }
 }
 
@@ -52,6 +55,7 @@ public actor WindowsInstallSessionManager {
         var shareRemoved: Bool
         var admissionRevoked: Bool
         var mountDetached: Bool
+        var mediaBindingRemoved: Bool
     }
 
     public static let defaultTimeToLive: TimeInterval = 12 * 60 * 60
@@ -63,6 +67,7 @@ public actor WindowsInstallSessionManager {
     private let smb: TemporarySMBShareManager
     private let admissionProvider: any WindowsSMBSessionAdmissionProviding
     private let mounter: any DiskImageMounting
+    private let mediaBindingBuilder: any WindowsSetupMediaBindingBuilding
     private let timeToLive: TimeInterval
     private let now: @Sendable () -> Date
     private let qualifications: [WindowsMediaQualification]
@@ -87,7 +92,8 @@ public actor WindowsInstallSessionManager {
         admissionTimeout: Duration = .seconds(15),
         sourcePreparationTimeout: Duration = .seconds(600),
         now: @escaping @Sendable () -> Date = Date.init,
-        qualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn
+        qualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
+        mediaBindingBuilder: (any WindowsSetupMediaBindingBuilding)? = nil
     ) throws {
         guard libraryRoot.isFileURL, stateRoot.isFileURL,
               (60...Self.maximumTimeToLive).contains(timeToLive) else {
@@ -107,6 +113,8 @@ public actor WindowsInstallSessionManager {
         self.mounter = mounter ?? SystemDiskImageMounter(
             stagingRoot: self.libraryRoot.appendingPathComponent("WindowsSessions/Mounts", isDirectory: true)
         )
+        self.mediaBindingBuilder = mediaBindingBuilder
+            ?? SystemWindowsSetupMediaBindingBuilder(stateRoot: self.stateRoot)
     }
 
     public static func readyWindowsImagesRequiringClientBinding(
@@ -263,24 +271,26 @@ public actor WindowsInstallSessionManager {
         stateRoot: URL
     ) async throws {
         let ledgerRoot = stateRoot.appendingPathComponent("windows-mounts", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: ledgerRoot.path) else { return }
-        let entries = try FileManager.default.contentsOfDirectory(
-            at: ledgerRoot,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        )
-        guard entries.count <= 128 else {
-            throw ServiceError.invalidConfiguration("The Windows mount-recovery ledger exceeds its bounded entry count.")
-        }
-        let imagesRoot = libraryRoot.appendingPathComponent("Images", isDirectory: true)
-        for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            guard entry.pathExtension == "json",
-                  UUID(uuidString: entry.deletingPathExtension().lastPathComponent) != nil else {
-                throw ServiceError.invalidConfiguration("The Windows mount-recovery directory contains an unexpected entry.")
+        if FileManager.default.fileExists(atPath: ledgerRoot.path) {
+            let entries = try FileManager.default.contentsOfDirectory(
+                at: ledgerRoot,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )
+            guard entries.count <= 128 else {
+                throw ServiceError.invalidConfiguration("The Windows mount-recovery ledger exceeds its bounded entry count.")
             }
-            let ledger = try DiskImageMountLedger(ledgerURL: entry, allowedImagesRoot: imagesRoot)
-            try await ledger.cleanOrphan()
+            let imagesRoot = libraryRoot.appendingPathComponent("Images", isDirectory: true)
+            for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                guard entry.pathExtension == "json",
+                      UUID(uuidString: entry.deletingPathExtension().lastPathComponent) != nil else {
+                    throw ServiceError.invalidConfiguration("The Windows mount-recovery directory contains an unexpected entry.")
+                }
+                let ledger = try DiskImageMountLedger(ledgerURL: entry, allowedImagesRoot: imagesRoot)
+                try await ledger.cleanOrphan()
+            }
         }
+        try SystemWindowsSetupMediaBindingBuilder(stateRoot: stateRoot).cleanOrphans()
     }
 
     private func prepare(
@@ -327,6 +337,7 @@ public actor WindowsInstallSessionManager {
         )
         try ledger.recordProvisional(imageURL: imageURL)
         let mounted: MountedDiskImage
+        var mediaBinding: WindowsSetupMediaBindingArtifact?
         do {
             mounted = try await mounter.mountReadOnly(imageURL: imageURL)
         } catch {
@@ -479,6 +490,15 @@ public actor WindowsInstallSessionManager {
                 credentialHandoff = try await handoffProvider.createCredentialHandoff(for: admission)
             }
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
+            mediaBinding = try await mediaBindingBuilder.build(
+                sourceRoot: mounted.mountPoint,
+                qualification: qualification,
+                identity: sessionID
+            )
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
+            guard let mediaBinding else {
+                throw ServiceError.invalidConfiguration("The Windows Setup media binding was not retained.")
+            }
             let context = try Self.publicationContext(
                 imageID: image.id,
                 shareName: share.name,
@@ -486,7 +506,8 @@ public actor WindowsInstallSessionManager {
                 serverAddress: serverAddress,
                 createdAt: createdAt,
                 expiresAt: admission.expiresAt,
-                credentialHandoff: credentialHandoff
+                credentialHandoff: credentialHandoff,
+                mediaBinding: mediaBinding
             )
             try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
             sessions[image.id] = ActiveSession(
@@ -495,7 +516,8 @@ public actor WindowsInstallSessionManager {
                 ledger: ledger,
                 shareRemoved: false,
                 admissionRevoked: false,
-                mountDetached: false
+                mountDetached: false,
+                mediaBindingRemoved: false
             )
             scheduleExpiry(imageID: image.id, expiresAt: admission.expiresAt)
         } catch {
@@ -503,7 +525,8 @@ public actor WindowsInstallSessionManager {
                 mounted: mounted,
                 ledger: ledger,
                 shareName: share.name,
-                admission: admission
+                admission: admission,
+                mediaBinding: mediaBinding
             )
             if !cleanupErrors.isEmpty {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
@@ -609,7 +632,8 @@ public actor WindowsInstallSessionManager {
         mounted: MountedDiskImage,
         ledger: DiskImageMountLedger,
         shareName: String,
-        admission: WindowsSMBSessionAdmission?
+        admission: WindowsSMBSessionAdmission?,
+        mediaBinding: WindowsSetupMediaBindingArtifact? = nil
     ) async -> [String] {
         var errors: [String] = []
         if let admission {
@@ -635,6 +659,9 @@ public actor WindowsInstallSessionManager {
             shareRemoved = true
         } catch {
             errors.append("share")
+        }
+        if let mediaBinding {
+            do { try mediaBindingBuilder.remove(mediaBinding) } catch { errors.append("media-binding") }
         }
         // Never detach a mount while its externally registered share is still
         // present. A failed share phase remains ledgered for retry.
@@ -700,7 +727,23 @@ public actor WindowsInstallSessionManager {
         } else if !session.shareRemoved {
             failures.append("mount-preserved")
         }
-        if session.admissionRevoked, session.shareRemoved, session.mountDetached {
+        if !session.mediaBindingRemoved {
+            if let mediaBinding = session.context.mediaBinding {
+                do {
+                    try mediaBindingBuilder.remove(mediaBinding)
+                    session.mediaBindingRemoved = true
+                    sessions[imageID] = session
+                } catch {
+                    failures.append("media-binding")
+                }
+            } else {
+                failures.append("media-binding-missing")
+            }
+        }
+        if session.admissionRevoked,
+           session.shareRemoved,
+           session.mountDetached,
+           session.mediaBindingRemoved {
             do {
                 try session.ledger.clear()
                 sessions.removeValue(forKey: imageID)
@@ -745,7 +788,8 @@ public actor WindowsInstallSessionManager {
         serverAddress: PXECore.IPv4Address,
         createdAt: Date,
         expiresAt: Date,
-        credentialHandoff: WindowsSMBCredentialHandoff
+        credentialHandoff: WindowsSMBCredentialHandoff,
+        mediaBinding: WindowsSetupMediaBindingArtifact
     ) throws -> WindowsBootPublicationContext {
         guard shareName.hasPrefix("PXEStudio-"),
               shareName.utf8.count == "PXEStudio-".utf8.count + 32,
@@ -763,6 +807,15 @@ public actor WindowsInstallSessionManager {
               credentialHandoff.brokerAddress == serverAddress else {
             throw ServiceError.invalidConfiguration("The Windows credential handoff is not bound to this admitted source.")
         }
+        guard mediaBinding.byteCount >= 34 * 1_024,
+              mediaBinding.byteCount <= SystemWindowsSetupMediaBindingBuilder.maximumContainerByteCount,
+              mediaBinding.byteCount % 2_048 == 0,
+              mediaBinding.sha256.count == 64,
+              mediaBinding.sha256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+              mediaBinding.markerByteCount == Int64(SystemWindowsSetupMediaBindingBuilder.markerData.count),
+              mediaBinding.markerSHA256 == SystemWindowsSetupMediaBindingBuilder.markerSHA256 else {
+            throw ServiceError.invalidConfiguration("The Windows Setup media binding is not canonical.")
+        }
         let batch = [
             "@echo off",
             "setlocal",
@@ -770,7 +823,7 @@ public actor WindowsInstallSessionManager {
             "set \"PXE_BOOTSTRAP=%~dp0pxease-winpe-bootstrap.exe\"",
             "if not exist \"%PXE_BOOTSTRAP%\" set \"PXE_BOOTSTRAP=pxease-winpe-bootstrap.exe\"",
             "if not exist \"%PXE_BOOTSTRAP%\" goto handoff_failed",
-            "\"%PXE_BOOTSTRAP%\" --host \(credentialHandoff.brokerAddress.rawValue) --port \(credentialHandoff.brokerPort) --session \(admission.sessionID.uuidString) --token \(credentialHandoff.oneTimeToken) --binding \(admission.clientBinding) --server \(serverAddress.rawValue) --share \(shareName) --drive Z:",
+            "\"%PXE_BOOTSTRAP%\" --host \(credentialHandoff.brokerAddress.rawValue) --port \(credentialHandoff.brokerPort) --session \(admission.sessionID.uuidString) --token \(credentialHandoff.oneTimeToken) --binding \(admission.clientBinding) --server \(serverAddress.rawValue) --share \(shareName) --drive Z: --media \(SystemWindowsSetupMediaBindingBuilder.virtualFilename) --media-bytes \(mediaBinding.byteCount) --media-sha256 \(mediaBinding.sha256) --marker-bytes \(mediaBinding.markerByteCount) --marker-sha256 \(mediaBinding.markerSHA256)",
             "if errorlevel 1 goto handoff_failed",
             "if not exist X:\\PXEaseSetupLogs\\PXEaseSMBSourceDiagnostic.txt goto diagnostic_missing",
             "mode COM1: BAUD=115200 PARITY=n DATA=8 STOP=1 >nul 2>&1",
@@ -841,7 +894,8 @@ public actor WindowsInstallSessionManager {
             expiresAt: expiresAt,
             installScript: Data(batchScript.utf8),
             winpeshlConfiguration: Data(winpeshl.utf8),
-            credentialHandoff: credentialHandoff
+            credentialHandoff: credentialHandoff,
+            mediaBinding: mediaBinding
         )
     }
 

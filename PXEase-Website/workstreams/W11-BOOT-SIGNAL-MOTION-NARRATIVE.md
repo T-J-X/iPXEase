@@ -8,6 +8,8 @@ You own the one signature PXEase marketing motion system. Work mostly unattended
 
 Start immediately from the reviewed `P0` planning baseline and follow [the canonical seam contract](../docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md). Do not wait for another implementation chat before completing safe Phase A work in your exclusive paths. Production code imports the documented producer paths; temporary fixtures or type doubles stay test-only inside your owned subtree. Do not duplicate an upstream source of truth or edit shared files to make an isolated branch green. Record checks that require integration as pending, not passed. When W00 supplies the named Phase B baseline, continue in this same chat, remove or prove all fixtures test-only, run the full required checks, and report the exact integrated commit.
 
+Treat **29 August 2026, Europe/London** as the planning research and version freeze. Before adding or changing a dependency, skill, browser assumption, vendor integration, font, icon, or licence source, recheck current official evidence and use the latest stable mutually compatible option. Never use prereleases, `--force`, or `--legacy-peer-deps` to bypass compatibility.
+
 ### Mission
 
 Implement Boot Signal: a finite evidence path from Discover through Prepare, Publish, and Observe, resolving into approved product media. Use GSAP/ScrollTrigger only where coordination adds meaning; provide a complete static/reduced-motion/small-screen/no-JS experience. Do not animate the rest of the site indiscriminately.
@@ -16,7 +18,7 @@ Implement Boot Signal: a finite evidence path from Discover through Prepare, Pub
 
 Motion should feel like a signal acquiring evidence, not particles decorating a SaaS page. One pinned narrative is allowed at desktop only. Content must never be hidden behind a trigger. Native app/screenshots are redesignable and may be product previews. Auth/account/billing/key UI receives none of this motion.
 
-The Bolder Apps reference establishes the desired confidence and scene-changing scroll pace, not a visual treatment to reproduce. Animate PXEase’s original signal aperture and evidence path; do not recreate its red slab, headline crop, logo transition, or generic text reveals. PXEase must have a cleaner static fallback, smaller scope, stronger reduced-motion behaviour, and no accidental mobile clipping.
+The three Bolder Apps references establish the desired confidence, media scale, anchored chapter rhythm, and scene-changing scroll pace, not visual treatments to reproduce. Animate PXEase’s original signal aperture and evidence path; do not recreate their red slab, phone/terrain imagery, headline treatment, logo/transition geometry, or generic text reveals. PXEase must have more refined motion typography, a cleaner static fallback, smaller scope, stronger reduced-motion behaviour, and no accidental mobile clipping or trigger-created empty page fields. W09’s evidence chapters remain non-pinned and do not import GSAP.
 
 ### Required reading
 

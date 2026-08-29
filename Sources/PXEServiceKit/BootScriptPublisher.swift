@@ -734,7 +734,11 @@ public actor BootScriptPublisher {
                 }
                 assets.append(contentsOf: unattendedAssets)
                 if collectedImageIDs.insert(image.id).inserted {
-                    assets.append(contentsOf: try collectAssets(for: image, generationRoot: stagingURL))
+                    assets.append(contentsOf: try collectAssets(
+                        for: image,
+                        generationRoot: stagingURL,
+                        publishSourceISO: windowsSourceMode != .authenticatedSession
+                    ))
                     if let windowsSourceMode {
                         switch windowsSourceMode {
                         case .notRequired:
@@ -846,7 +850,11 @@ public actor BootScriptPublisher {
                           recipe: recipe(for: image)
                       ) else { continue }
 
-                let imageAssets = try collectAssets(for: image, generationRoot: stagingURL)
+                let imageAssets = try collectAssets(
+                    for: image,
+                    generationRoot: stagingURL,
+                    publishSourceISO: windowsContext == nil
+                )
                 let script = try PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry)
                 let filename = "\(image.id.uuidString).ipxe"
                 let relativePath = "Images/\(filename)"
@@ -1095,7 +1103,8 @@ public actor BootScriptPublisher {
 
     private func collectAssets(
         for image: ManagedBootImage,
-        generationRoot: URL
+        generationRoot: URL,
+        publishSourceISO: Bool = true
     ) throws -> [BootGenerationAsset] {
         var result: [BootGenerationAsset] = []
         let sourceURL: URL
@@ -1120,20 +1129,22 @@ public actor BootScriptPublisher {
               image.sourceIntegrity?.sha256 == sourceDigest else {
             throw ServiceError.invalidConfiguration("The source ISO changed while its boot generation was staged.")
         }
-        let sourceSnapshotPath = "Payloads/\(image.id.uuidString)/source.iso"
-        try snapshotFile(
-            sourceURL,
-            relativePath: sourceSnapshotPath,
-            generationRoot: generationRoot,
-            expectedByteCount: image.byteCount,
-            expectedSHA256: sourceDigest
-        )
-        result.append(BootGenerationAsset(
-            route: "/assets/\(image.id.uuidString)/source.iso",
-            relativePath: sourceSnapshotPath,
-            byteCount: image.byteCount,
-            sha256: sourceDigest
-        ))
+        if publishSourceISO {
+            let sourceSnapshotPath = "Payloads/\(image.id.uuidString)/source.iso"
+            try snapshotFile(
+                sourceURL,
+                relativePath: sourceSnapshotPath,
+                generationRoot: generationRoot,
+                expectedByteCount: image.byteCount,
+                expectedSHA256: sourceDigest
+            )
+            result.append(BootGenerationAsset(
+                route: "/assets/\(image.id.uuidString)/source.iso",
+                relativePath: sourceSnapshotPath,
+                byteCount: image.byteCount,
+                sha256: sourceDigest
+            ))
+        }
 
         let assetRoot = libraryRoot.appendingPathComponent("Assets/\(image.id.uuidString)", isDirectory: true)
         try validateAssetDirectory(assetRoot)
@@ -1410,7 +1421,8 @@ public actor BootScriptPublisher {
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         guard let wimboot = windowsWimbootURL,
-              context.imageID == image.id else {
+              context.imageID == image.id,
+              let mediaBinding = context.mediaBinding else {
             throw ServiceError.invalidConfiguration("The Windows publication resources do not match the image.")
         }
         var metadata = stat()
@@ -1437,6 +1449,35 @@ public actor BootScriptPublisher {
             byteCount: Int64(metadata.st_size),
             sha256: wimbootDigest
         )]
+        try validateRegularFile(
+            mediaBinding.containerURL,
+            expectedPermissions: 0o400,
+            expectedByteCount: mediaBinding.byteCount,
+            expectedOwner: geteuid()
+        )
+        guard mediaBinding.byteCount >= 34 * 1_024,
+              mediaBinding.byteCount <= SystemWindowsSetupMediaBindingBuilder.maximumContainerByteCount,
+              mediaBinding.byteCount % 2_048 == 0,
+              mediaBinding.sha256.count == 64,
+              try bootPublicationSHA256(of: mediaBinding.containerURL) == mediaBinding.sha256,
+              mediaBinding.markerByteCount == Int64(SystemWindowsSetupMediaBindingBuilder.markerData.count),
+              mediaBinding.markerSHA256 == SystemWindowsSetupMediaBindingBuilder.markerSHA256 else {
+            throw ServiceError.invalidConfiguration("The Windows media binding changed before publication.")
+        }
+        let mediaBindingRelativePath = "\(prefix)/session/\(SystemWindowsSetupMediaBindingBuilder.virtualFilename)"
+        try snapshotFile(
+            mediaBinding.containerURL,
+            relativePath: mediaBindingRelativePath,
+            generationRoot: generationRoot,
+            expectedByteCount: mediaBinding.byteCount,
+            expectedSHA256: mediaBinding.sha256
+        )
+        assets.append(BootGenerationAsset(
+            route: "/assets/\(image.id.uuidString)/session/\(SystemWindowsSetupMediaBindingBuilder.virtualFilename)",
+            relativePath: mediaBindingRelativePath,
+            byteCount: mediaBinding.byteCount,
+            sha256: mediaBinding.sha256
+        ))
         assets.append(try writeGeneratedAsset(
             context.installScript,
             route: "/assets/\(image.id.uuidString)/session/install.bat",
@@ -2072,8 +2113,8 @@ public actor BootScriptPublisher {
             }
         }
         let expectedSourceRoutes = Set(imageIDs.map { "/assets/\($0.uuidString)/source.iso" })
-        guard sourceRoutes == expectedSourceRoutes else {
-            throw ServiceError.invalidConfiguration("Every published image must have exactly one source ISO route.")
+        guard sourceRoutes.isSubset(of: expectedSourceRoutes) else {
+            throw ServiceError.invalidConfiguration("A published source ISO route does not belong to this generation.")
         }
         let requiredUnattendedFilenames: Set<String> = ["user-data", "meta-data"]
         guard unattendedFilenamesByProfile.values.allSatisfy({
