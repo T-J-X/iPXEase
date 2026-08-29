@@ -1,0 +1,34 @@
+{
+  "compilerOptions": {
+    "exactOptionalPropertyTypes": true,
+    "jsx": "react-jsx",
+    "lib": ["DOM", "ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "paths": {
+      "@/*": ["../../../../../src/*"]
+    },
+    "skipLibCheck": false,
+    "strict": true,
+    "target": "ES2022"
+  },
+  "files": [
+    "../__fixtures__/phase-a-modules.d.ts",
+    "../__fixtures__/home-page-model.ts",
+    "../compose-home-page-model.ts",
+    "../home-page-model.test.ts",
+    "../home-page-model.ts",
+    "../HomeBootSignalAperture.tsx",
+    "../HomeHero.tsx",
+    "../HomePage.tsx",
+    "../HomeProductPreview.tsx",
+    "../HomeSections.tsx",
+    "../../../../app/(marketing)/(home)/error.tsx",
+    "../../../../app/(marketing)/(home)/loading.tsx",
+    "../../../../app/(marketing)/(home)/page.tsx"
+  ]
+}
