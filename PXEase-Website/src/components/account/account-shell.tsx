@@ -17,7 +17,7 @@ export function AccountShell({ children }: AccountShellProps) {
           <AccountNavigation />
         </div>
       </aside>
-      <main className={styles.content} id="account-main" tabIndex={-1}>
+      <main className={styles.content} id="main-content" tabIndex={-1}>
         {children}
       </main>
     </div>
