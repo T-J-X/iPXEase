@@ -228,6 +228,4 @@ export function authProblemCopy(view: AuthActionView): string | undefined {
     case "unknown":
       return "We couldn’t complete that action safely. Try again or use the recovery option on this page.";
   }
-
-  return undefined;
 }
