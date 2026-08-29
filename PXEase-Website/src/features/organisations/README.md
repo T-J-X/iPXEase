@@ -71,8 +71,9 @@ organisation licence reveal by virtue of its role.
   W13 supplies invitation transaction policy; W05 derives role-change,
   removal, and two ownership-transfer intents from locked rows. W15 constructs
   no recipient or presentation payload.
-- W14 owns the account shell and presentation primitives consumed during
-  integrated Phase B. No W14 fixture or presentation DTO is authority.
+- W14 producer `2a29d1ea6f545ab00a16b970f262823d6ad258dc` owns the
+  account shell and presentation primitives consumed during integrated Phase
+  B. No W14 fixture or presentation DTO is authority.
 
 The ordinary path-mapped modules under `__fixtures__` are compile-only Phase A
 doubles for missing producers. They are not imported by production code and
@@ -120,12 +121,27 @@ retention, recovery, and customer-notification consequences are approved.
 An authorised fresh-MFA attempt records a blocked audit event and performs no
 deletion.
 
-## Phase A verification
+## Verification
 
 Twenty-eight synthetic tests cover all four roles, two unrelated
 organisations, active-org switching, object substitution, invitation
 expiry/replay/email binding, last-owner protection, concurrent role/ownership
 races, billing/licence boundaries and handoffs, transactional removal
 consequences, denied audit events, rate limits, and cross-request query
-isolation. Integrated PostgreSQL isolation tests and browser/a11y/VoiceOver
-evidence remain Phase B gates on W00's corrected C1 composition baseline.
+isolation.
+
+The final source was overlaid on corrected C1
+`1667ab5e0487c37d177c448f242a78618298e310` with the frozen W13, W14,
+W16, W17, W19, and W20 producer seams above. Static checks, the focused 28-test
+suite, the production build, and shared browser accessibility checks pass.
+Focused browser checks cover all three organisation routes at 320 pixels and
+desktop widths in light and dark modes, a 200% text-resize reflow check,
+keyboard traversal through W15 controls, axe WCAG A/AA checks, no horizontal
+overflow, `noindex`, and private `no-store` responses.
+
+Live PostgreSQL transaction/isolation evidence, authenticated multi-tenant RSC
+evidence, and VoiceOver remain integration/manual gates while W13's configured
+organisation gateway is deliberately unavailable. Corrected C1's root skip
+link also targets `#main-content`, while W14's account shell names its main
+landmark `#account-main`; that shared-shell mismatch is an external integration
+request and is not worked around in W15.

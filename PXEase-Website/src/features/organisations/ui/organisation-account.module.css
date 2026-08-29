@@ -4,7 +4,8 @@
   width: min(100% - 2rem, 72rem);
   margin-inline: auto;
   padding-block: clamp(2rem, 6vw, 5rem);
-  color: var(--color-text, #f4f7f6);
+  color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-page, Canvas);
 }
 
 .pageHeader {
@@ -35,7 +36,7 @@
 
 .eyebrow {
   margin-block-end: 0.65rem;
-  color: var(--color-accent, #8ddfca);
+  color: var(--ipx-color-signal, LinkText);
   font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -44,7 +45,7 @@
 
 .intro {
   max-width: 46rem;
-  color: var(--color-text-muted, #b8c6c2);
+  color: var(--ipx-color-text-muted, CanvasText);
   font-size: clamp(1rem, 2.5vw, 1.18rem);
   line-height: 1.65;
 }
@@ -53,14 +54,14 @@
 .dangerPanel {
   margin-block: 1rem;
   padding: clamp(1rem, 4vw, 1.75rem);
-  border: 1px solid var(--color-border, #34443f);
+  border: 1px solid var(--ipx-color-border, GrayText);
   border-radius: var(--radius-panel, 1rem);
-  background: var(--color-surface, #14201d);
+  background: var(--ipx-color-surface, Canvas);
 }
 
 .dangerPanel {
-  border-color: var(--color-danger-border, #9b554e);
-  background: var(--color-danger-surface, #271a18);
+  border-color: var(--ipx-color-danger, Mark);
+  background: var(--ipx-color-surface, Canvas);
 }
 
 .sectionHeader,
@@ -82,15 +83,15 @@
   display: grid;
   gap: 0.35rem;
   padding: 1rem;
-  border: 1px solid var(--color-border, #34443f);
+  border: 1px solid var(--ipx-color-border, GrayText);
   border-radius: var(--radius-card, 0.75rem);
-  background: var(--color-surface-raised, #1a2925);
+  background: var(--ipx-color-surface-raised, Canvas);
 }
 
 .metricCard span,
 .secondaryText,
 .hint {
-  color: var(--color-text-muted, #b8c6c2);
+  color: var(--ipx-color-text-muted, CanvasText);
 }
 
 .metricCard strong {
@@ -109,9 +110,9 @@
 .recordCard {
   min-width: 0;
   padding: 1rem;
-  border: 1px solid var(--color-border, #34443f);
+  border: 1px solid var(--ipx-color-border, GrayText);
   border-radius: var(--radius-card, 0.75rem);
-  background: var(--color-surface-raised, #1a2925);
+  background: var(--ipx-color-surface-raised, Canvas);
 }
 
 .recordTitle {
@@ -128,7 +129,7 @@
 
 .privateValue {
   margin-block-end: 0;
-  color: var(--color-text-muted, #b8c6c2);
+  color: var(--ipx-color-text-muted, CanvasText);
 }
 
 .roleBadge,
@@ -137,9 +138,9 @@
   align-items: center;
   min-height: 1.75rem;
   padding-inline: 0.65rem;
-  border: 1px solid var(--color-border-strong, #527066);
+  border: 1px solid var(--ipx-color-border-strong, GrayText);
   border-radius: 999px;
-  color: var(--color-accent, #8ddfca);
+  color: var(--ipx-color-signal, LinkText);
   font-size: 0.78rem;
   font-weight: 700;
   white-space: nowrap;
@@ -149,7 +150,7 @@
   min-height: 1.45rem;
   margin-inline-start: 0.5rem;
   padding-inline: 0.5rem;
-  color: var(--color-text, #f4f7f6);
+  color: var(--ipx-color-text, CanvasText);
   font-size: 0.7rem;
   vertical-align: middle;
 }
@@ -167,7 +168,7 @@
 }
 
 .definitionList dt {
-  color: var(--color-text-muted, #b8c6c2);
+  color: var(--ipx-color-text-muted, CanvasText);
 }
 
 .definitionList dd {
@@ -184,7 +185,7 @@
 
 .dangerForm {
   padding-block-start: 1rem;
-  border-block-start: 1px solid var(--color-danger-border, #9b554e);
+  border-block-start: 1px solid var(--ipx-color-danger, Mark);
 }
 
 .inlineForm {
@@ -222,16 +223,16 @@
   width: 100%;
   min-height: 2.75rem;
   padding: 0.65rem 0.75rem;
-  border: 1px solid var(--color-input-border, #527066);
+  border: 1px solid var(--ipx-color-border-strong, GrayText);
   border-radius: 0.5rem;
-  color: var(--color-text, #f4f7f6);
-  background: var(--color-input, #0d1715);
+  color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-page-raised, Canvas);
   font: inherit;
 }
 
 .field input[aria-invalid="true"],
 .field select[aria-invalid="true"] {
-  border-color: var(--color-danger, #ff9b8f);
+  border-color: var(--ipx-color-danger, Mark);
 }
 
 .checkboxLabel {
@@ -270,27 +271,27 @@
 
 .primaryButton,
 .primaryLink {
-  color: var(--color-button-text, #07110f);
-  background: var(--color-accent, #8ddfca);
+  color: var(--ipx-color-on-signal, Canvas);
+  background: var(--ipx-color-signal, ButtonFace);
 }
 
 .dangerButton {
-  color: var(--color-danger-button-text, #240807);
-  background: var(--color-danger, #ff9b8f);
+  color: var(--ipx-color-on-danger, Canvas);
+  background: var(--ipx-color-danger, ButtonFace);
 }
 
 .textButton,
 .textDangerButton {
   min-height: 2.75rem;
   padding-inline: 0.75rem;
-  border-color: var(--color-border-strong, #527066);
-  color: var(--color-text, #f4f7f6);
+  border-color: var(--ipx-color-border-strong, GrayText);
+  color: var(--ipx-color-text, CanvasText);
   background: transparent;
 }
 
 .textDangerButton {
-  border-color: var(--color-danger-border, #9b554e);
-  color: var(--color-danger, #ff9b8f);
+  border-color: var(--ipx-color-danger, Mark);
+  color: var(--ipx-color-danger, MarkText);
 }
 
 .primaryButton:disabled,
@@ -312,7 +313,7 @@
 .compactField select:focus-visible,
 .checkboxLabel input:focus-visible,
 .linkList a:focus-visible {
-  outline: 3px solid var(--color-focus, #f7d77a);
+  outline: 3px solid var(--ipx-color-focus, Highlight);
   outline-offset: 3px;
 }
 
@@ -328,7 +329,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
-  color: var(--color-accent, #8ddfca);
+  color: var(--ipx-color-signal, LinkText);
   text-underline-offset: 0.2em;
 }
 
@@ -339,12 +340,12 @@
   grid-column: 1 / -1;
   padding: 0.75rem;
   border-radius: 0.5rem;
-  background: var(--color-status-surface, #20342e);
+  background: var(--ipx-color-surface-raised, Canvas);
 }
 
 .actionError {
-  color: var(--color-danger, #ffb0a7);
-  background: var(--color-danger-surface, #351e1b);
+  color: var(--ipx-color-danger, MarkText);
+  background: var(--ipx-color-surface-raised, Canvas);
 }
 
 .actionStatus p,
@@ -366,16 +367,16 @@
 .fieldErrors {
   margin: 0;
   padding-inline-start: 1.25rem;
-  color: var(--color-danger, #ffb0a7);
+  color: var(--ipx-color-danger, MarkText);
 }
 
 .consequence {
-  color: var(--color-danger, #ffb0a7);
+  color: var(--ipx-color-danger, MarkText);
 }
 
 .emptyState {
   padding-block: 0.75rem;
-  color: var(--color-text-muted, #b8c6c2);
+  color: var(--ipx-color-text-muted, CanvasText);
 }
 
 @media (max-width: 34rem) {
