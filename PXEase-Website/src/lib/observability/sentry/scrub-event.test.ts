@@ -97,4 +97,91 @@ describe("Sentry event scrubbing", () => {
     expect(scrubbed).not.toHaveProperty("user");
     expect(scrubbed).not.toHaveProperty("breadcrumbs");
   });
+
+  it("drops malformed optional metadata and unsafe frame fields", () => {
+    const scrubbed = scrubSentryEvent({
+      type: undefined,
+      event_id: "not-an-event-id",
+      timestamp: 123,
+      release: "not-a-release",
+      dist: "unsafe/dist",
+      environment: "staging",
+      tags: {
+        "ipxease.component": "contains spaces",
+      },
+      contexts: { ipxease: {} },
+      debug_meta: { images: [] },
+      exception: {
+        values: [
+          {
+            type: "PrivateError",
+            value: "private message",
+            stacktrace: {
+              frames: [
+                {},
+                {
+                  filename: "/srv/app/.next/server/private.js?token=secret",
+                  function: "unsafe\nfunction",
+                  lineno: -1,
+                  colno: -1,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    expect(scrubbed).toMatchObject({
+      level: "error",
+      platform: "javascript",
+      timestamp: 123,
+      exception: {
+        values: [
+          {
+            type: "IPXEaseSafeError",
+            stacktrace: {
+              frames: [{}, { filename: "app:///.next/server/private.js" }],
+            },
+          },
+        ],
+      },
+    });
+    expect(scrubbed).not.toHaveProperty("event_id");
+    expect(scrubbed).not.toHaveProperty("release");
+    expect(scrubbed).not.toHaveProperty("dist");
+    expect(scrubbed).not.toHaveProperty("environment");
+    expect(scrubbed).not.toHaveProperty("tags");
+    expect(scrubbed).not.toHaveProperty("contexts");
+    expect(scrubbed).not.toHaveProperty("debug_meta");
+    expect(JSON.stringify(scrubbed)).not.toMatch(/private message|token=secret|unsafe\\nfunction/);
+  });
+
+  it("retains only a canonical request ID and valid distribution metadata", () => {
+    const requestId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const scrubbed = scrubSentryEvent({
+      type: undefined,
+      level: "warning",
+      dist: "web-1",
+      contexts: { ipxease: { request_id: requestId } },
+    });
+
+    expect(scrubbed).toMatchObject({
+      level: "warning",
+      dist: "web-1",
+      contexts: { ipxease: { request_id: requestId } },
+    });
+  });
+
+  it.each(["debug", "info", "fatal"] as const)("preserves safe level %s", (level) => {
+    expect(scrubSentryEvent({ type: undefined, level }).level).toBe(level);
+  });
+
+  it("builds a minimal default event when no optional fields are safe", () => {
+    expect(scrubSentryEvent({ type: undefined })).toEqual({
+      type: undefined,
+      platform: "javascript",
+      level: "error",
+    });
+  });
 });

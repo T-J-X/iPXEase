@@ -17,6 +17,26 @@ describe("public telemetry route policy", () => {
     });
   });
 
+  it.each([
+    "pricing",
+    "//product",
+    ["/product%", "2F", "private"].join(""),
+    ["/product", "private"].join(String.fromCharCode(92)),
+  ])("rejects malformed pathname %s", (pathname) => {
+    expect(classifyPublicTelemetryPath(pathname)).toEqual({ allowed: false });
+  });
+
+  it("normalizes root and one trailing slash without widening the allowlist", () => {
+    expect(classifyPublicTelemetryPath("/")).toEqual({
+      allowed: true,
+      route: "/",
+    });
+    expect(classifyPublicTelemetryPath("/product/")).toEqual({
+      allowed: true,
+      route: "/product",
+    });
+  });
+
   it("removes query data before sending an allowed event", () => {
     expect(
       filterPublicTelemetryEvent(
@@ -42,5 +62,21 @@ describe("public telemetry route policy", () => {
         "https://ipxease.test",
       ),
     ).toBeNull();
+  });
+
+  it("rewrites an existing route field and rejects malformed URLs", () => {
+    expect(
+      filterPublicTelemetryEvent(
+        {
+          route: "/release-notes/private-value",
+          url: "/release-notes/2.4.1",
+        },
+        "https://ipxease.test",
+      ),
+    ).toEqual({
+      route: "/release-notes/[slug]",
+      url: "https://ipxease.test/release-notes/[slug]",
+    });
+    expect(filterPublicTelemetryEvent({ url: "/product" }, "not an origin")).toBeNull();
   });
 });

@@ -58,4 +58,18 @@ describe("integrated readiness probes", () => {
     await expect(probe?.check(controller.signal)).resolves.toBe("unhealthy");
     expect(sql).not.toHaveBeenCalled();
   });
+
+  it("cancels a query when the budget expires during query creation", async () => {
+    const controller = new AbortController();
+    const query = successfulQuery();
+    const sql = vi.fn<SqlTag>(() => {
+      controller.abort("readiness-timeout");
+      return query;
+    });
+    database.getRuntimeDatabaseClient.mockReturnValue({ sql });
+
+    const probe = getReadinessProbes()[0];
+    await expect(probe?.check(controller.signal)).resolves.toBe("unhealthy");
+    expect(query.cancel).toHaveBeenCalledOnce();
+  });
 });

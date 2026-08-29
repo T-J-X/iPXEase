@@ -147,4 +147,89 @@ describe("scheduled durable job drain", () => {
     expect(response.status).toBe(401);
     expect(leaseStore.tryAcquire).not.toHaveBeenCalled();
   });
+
+  it("rejects a non-empty body before authentication or durable state", async () => {
+    const leaseStore: SchedulerLeaseStore = {
+      tryAcquire: vi.fn<SchedulerLeaseStore["tryAcquire"]>(),
+      finish: vi.fn<SchedulerLeaseStore["finish"]>(),
+    };
+    const response = await handleScheduledDrain(
+      new Request("https://ipxease.test/api/internal/jobs/drain", {
+        method: "POST",
+        headers: { "content-length": "0" },
+        body: "unexpected",
+      }),
+      dependencies({ leaseStore, work: [] }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(leaseStore.tryAcquire).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the durable lease store is unavailable", async () => {
+    const leaseStore: SchedulerLeaseStore = {
+      tryAcquire: vi.fn<SchedulerLeaseStore["tryAcquire"]>(async () => {
+        throw new Error("database unavailable");
+      }),
+      finish: vi.fn<SchedulerLeaseStore["finish"]>(),
+    };
+
+    const response = await handleScheduledDrain(
+      request("scheduler_nonce_lease_unavailable_1"),
+      dependencies({ leaseStore, work: [] }),
+    );
+    expect(response.status).toBe(503);
+  });
+
+  it("records failed drain outcomes and tolerates lease-finalisation failure", async () => {
+    const work: Array<() => Promise<void>> = [];
+    const finish = vi.fn<SchedulerLeaseStore["finish"]>(async () => {
+      throw new Error("finish unavailable");
+    });
+    const leaseStore: SchedulerLeaseStore = {
+      tryAcquire: vi.fn<SchedulerLeaseStore["tryAcquire"]>(async () => ({
+        status: "acquired" as const,
+        leaseId: "lease-failed-drain",
+      })),
+      finish,
+    };
+    const drain = vi.fn<DurableJobDrainer["drain"]>(async () => ({
+      processed: 2,
+      failed: 1,
+      remaining: 3,
+    }));
+    const deps = dependencies({ leaseStore, drainer: { drain }, work });
+
+    expect(
+      (await handleScheduledDrain(request("scheduler_nonce_failed_drain_1"), deps)).status,
+    ).toBe(202);
+    await work[0]?.();
+
+    expect(finish).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed" }));
+    expect(deps.logWriter).toHaveBeenCalledWith(
+      expect.stringContaining('"event":"job_lease_finish_failed"'),
+    );
+    expect(deps.logWriter).toHaveBeenCalledWith(expect.stringContaining('"outcome":"failed"'));
+  });
+
+  it("releases the durable lease when local scheduling throws", async () => {
+    const finish = vi.fn<SchedulerLeaseStore["finish"]>(async () => undefined);
+    const leaseStore: SchedulerLeaseStore = {
+      tryAcquire: vi.fn<SchedulerLeaseStore["tryAcquire"]>(async () => ({
+        status: "acquired" as const,
+        leaseId: "lease-schedule-failed",
+      })),
+      finish,
+    };
+    const deps: SchedulerDependencies = {
+      ...dependencies({ leaseStore, work: [] }),
+      schedule: () => {
+        throw new Error("scheduler unavailable");
+      },
+    };
+
+    const response = await handleScheduledDrain(request("scheduler_nonce_schedule_failed_1"), deps);
+    expect(response.status).toBe(503);
+    expect(finish).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed" }));
+  });
 });

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { createSafeSentryBuildOptions } from "./build-options";
-import { createBrowserSentryOptions, createServerSentryOptions } from "./options";
+import {
+  createBrowserSentryOptions,
+  createEdgeSentryOptions,
+  createServerSentryOptions,
+} from "./options";
 
 describe("Sentry privacy options", () => {
   it("stays disabled without explicit approval", () => {
@@ -26,6 +30,44 @@ describe("Sentry privacy options", () => {
 
   it("disables Node local-variable capture", () => {
     expect(createServerSentryOptions({ approved: false }).includeLocalVariables).toBe(false);
+  });
+
+  it("enables only an approved HTTPS DSN and keeps every send hook scrubbed", () => {
+    expect(createEdgeSentryOptions({ approved: true, dsn: "not a URL" })).toMatchObject({
+      enabled: false,
+    });
+    expect(
+      createEdgeSentryOptions({
+        approved: true,
+        dsn: "http://public@example.ingest.sentry.io/123",
+      }),
+    ).toMatchObject({ enabled: false });
+
+    const options = createEdgeSentryOptions({
+      approved: true,
+      dsn: "https://public@example.ingest.sentry.io/123",
+      environment: "preview",
+    });
+    expect(options).toMatchObject({ enabled: true, environment: "preview" });
+    expect(options.beforeBreadcrumb?.({}, {})).toBeNull();
+    expect(
+      options.beforeSend?.(
+        {
+          type: undefined,
+          message: "Bearer private-token",
+        },
+        {},
+      ),
+    ).toMatchObject({ level: "error", platform: "javascript" });
+    expect(
+      options.beforeSendTransaction?.(
+        {
+          type: "transaction",
+          transaction: "GET /account/private-value",
+        },
+        {},
+      ),
+    ).toBeNull();
   });
 
   it("deletes uploaded source maps and disables automatic monitors", () => {

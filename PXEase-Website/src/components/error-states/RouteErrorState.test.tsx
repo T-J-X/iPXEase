@@ -37,6 +37,17 @@ describe("route recovery components", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(retry).toHaveBeenCalledOnce();
 
+    view.rerender(
+      <RouteErrorState
+        component="support"
+        error={firstError}
+        errorCode="support_submission_failed"
+        retry={retry}
+        routeClass="unknown"
+      />,
+    );
+    expect(mocks.captureException).toHaveBeenCalledOnce();
+
     const nextError = Object.assign(new Error("second private error"), {
       digest: "digest_02",
     });
@@ -73,6 +84,21 @@ describe("route recovery components", () => {
       />,
     );
     expect(screen.getByRole("link", { name: "Continue" }).getAttribute("href")).toBe("/support");
+  });
+
+  it("renders a bounded reference with a secondary-only recovery action", () => {
+    render(
+      <RecoveryState
+        kind="degraded"
+        reference="ref_safe-01"
+        secondaryAction={{ label: "Read support", href: "/support/licensing" }}
+      />,
+    );
+
+    expect(screen.getByText("Reference: ref_safe-01")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Read support" }).getAttribute("href")).toBe(
+      "/support/licensing",
+    );
   });
 
   it("announces loading while reserving a stable region", () => {
