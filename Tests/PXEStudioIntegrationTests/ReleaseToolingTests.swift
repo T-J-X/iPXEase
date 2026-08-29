@@ -52,6 +52,8 @@ struct ReleaseToolingTests {
             "Scripts/run-pass07-windows-unattended-smb-build84.sh",
             "Scripts/run-pass07-windows-attended-smb-build85.sh",
             "Scripts/run-pass07-windows-unattended-smb-build85.sh",
+            "Scripts/run-pass07-windows-attended-smb-build86.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build86.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -162,6 +164,8 @@ struct ReleaseToolingTests {
         let build84Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build84.sh")
         let build85Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build85.sh")
         let build85Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build85.sh")
+        let build86Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build86.sh")
+        let build86Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build86.sh")
         let convenienceRunner = try scriptSource("Scripts/run.sh")
         let unattendedConvenienceRunner = try scriptSource("Scripts/run-unattended.sh")
         #expect(build73Attended.contains("--capture-startup-stabilization 90"))
@@ -262,14 +266,26 @@ struct ReleaseToolingTests {
         #expect(build85Unattended.contains("8e2a312e6b6439a4c60b1fc959b910824ab29e5b14049bc09c4ea659baee666a"))
         #expect(build85Attended.contains("5de1b03e6c6639bffe9422977106e1f0560d30f065992a4ccd238dedf17e7d5c"))
         #expect(build85Unattended.contains("5de1b03e6c6639bffe9422977106e1f0560d30f065992a4ccd238dedf17e7d5c"))
+        #expect(build86Attended.contains("--capture-startup-stabilization 90"))
+        #expect(build86Unattended.contains("--capture-startup-stabilization 90"))
+        #expect(build86Attended.contains("--server-stabilization 240"))
+        #expect(build86Unattended.contains("--server-stabilization 240"))
+        #expect(build86Attended.contains("expected 86"))
+        #expect(build86Unattended.contains("expected 86"))
+        #expect(build86Attended.contains("--restart-helper-before-launch"))
+        #expect(build86Unattended.contains("--restart-helper-before-launch"))
+        #expect(build86Attended.contains("c10b08fcc44950dcdbc4574d346464ab7b4d78d86a5e1cde47068ad6a01cdf24"))
+        #expect(build86Unattended.contains("c10b08fcc44950dcdbc4574d346464ab7b4d78d86a5e1cde47068ad6a01cdf24"))
+        #expect(build86Attended.contains("a2a1538251a818209a196ba82a3ea02b8aa4871a9a6ee9df5fb77b8abc67b9ed"))
+        #expect(build86Unattended.contains("a2a1538251a818209a196ba82a3ea02b8aa4871a9a6ee9df5fb77b8abc67b9ed"))
         #expect(!convenienceRunner.contains("sleep 90"))
         #expect(!unattendedConvenienceRunner.contains("sleep 90"))
-        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build85.sh\""))
-        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build85.sh\""))
-        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-85-20260828T232805Z.pkg"))
-        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-85-20260828T232805Z.pkg"))
-        #expect(convenienceRunner.contains("bb24fa5f56298d0f4cd8b6cc2c89a7f4b0f07f7adac84d81f28f90daf08b9f88"))
-        #expect(unattendedConvenienceRunner.contains("bb24fa5f56298d0f4cd8b6cc2c89a7f4b0f07f7adac84d81f28f90daf08b9f88"))
+        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build86.sh\""))
+        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build86.sh\""))
+        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-86-20260829T000832Z.pkg"))
+        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-86-20260829T000832Z.pkg"))
+        #expect(convenienceRunner.contains("445999ac9e0b592f22cb58b329b32de7dad8abe080f699be67b0a38ac30c13e8"))
+        #expect(unattendedConvenienceRunner.contains("445999ac9e0b592f22cb58b329b32de7dad8abe080f699be67b0a38ac30c13e8"))
         #expect(!convenienceRunner.contains("pkill"))
         #expect(!unattendedConvenienceRunner.contains("pkill"))
         #expect(!convenienceRunner.contains("sharing -r"))

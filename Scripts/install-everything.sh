@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Hash-bound whole-package installer for PXE Studio Build 85 and its helper.
+# Hash-bound whole-package installer for PXE Studio Build 86 and its helper.
 (( EUID == 0 )) || {
   print -u2 -- 'install-everything: run with sudo (sudo ./Scripts/install-everything.sh)'
   exit 64
@@ -10,12 +10,12 @@ set -euo pipefail
 project_root="${0:A:h:h}"
 dist_root="$project_root/dist/pass07-smb-ntlm-fix"
 
-pkg_path="$dist_root/PXEStudio-local-helper-0.1.0-85-20260828T232805Z.pkg"
-expected_pkg_sha256='bb24fa5f56298d0f4cd8b6cc2c89a7f4b0f07f7adac84d81f28f90daf08b9f88'
-[[ -f "$pkg_path" && ! -L "$pkg_path" ]] || { print -u2 -- "install-everything: Build 85 package not found or symbolic: $pkg_path"; exit 66; }
+pkg_path="$dist_root/PXEStudio-local-helper-0.1.0-86-20260829T000832Z.pkg"
+expected_pkg_sha256='445999ac9e0b592f22cb58b329b32de7dad8abe080f699be67b0a38ac30c13e8'
+[[ -f "$pkg_path" && ! -L "$pkg_path" ]] || { print -u2 -- "install-everything: Build 86 package not found or symbolic: $pkg_path"; exit 66; }
 observed_pkg_sha256="$(/usr/bin/shasum -a 256 "$pkg_path" | /usr/bin/awk '{print $1}')"
 [[ "$observed_pkg_sha256" == "$expected_pkg_sha256" ]] || {
-  print -u2 -- "install-everything: Build 85 package SHA-256 mismatch: $observed_pkg_sha256"
+  print -u2 -- "install-everything: Build 86 package SHA-256 mismatch: $observed_pkg_sha256"
   exit 66
 }
 
@@ -51,8 +51,8 @@ fi
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
 installed_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$installed_app/Contents/Info.plist" 2>/dev/null || true)"
-[[ "$receipt_version" == 85 && "$installed_build" == 85 ]] || {
-  print -u2 -- "Expected installed receipt/app Build 85, got receipt='${receipt_version:-none}' app='${installed_build:-none}'."
+[[ "$receipt_version" == 86 && "$installed_build" == 86 ]] || {
+  print -u2 -- "Expected installed receipt/app Build 86, got receipt='${receipt_version:-none}' app='${installed_build:-none}'."
   exit 66
 }
 print "==> Installation complete! Installed receipt version: $receipt_version"
