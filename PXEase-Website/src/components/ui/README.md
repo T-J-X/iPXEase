@@ -106,4 +106,4 @@ Typed semantic, component, spacing, layout, shape, motion, and type maps—and t
 
 ## Catalogue integration
 
-`catalogue/ComponentCatalogue.tsx` exports the route-ready `ComponentCatalogue`. W01 must assign and wire the non-production route, then set `IPXEASE_COMPONENT_CATALOGUE_URL` when running `catalogue/catalogue.spec.ts`. The browser suite stays skipped until that producer seam exists; a skipped integration check is not a pass.
+`catalogue/ComponentCatalogue.tsx` exports the route-ready `ComponentCatalogue`. W01 must assign and wire the non-production route, then set `IPXEASE_COMPONENT_CATALOGUE_URL` when running `playwright test --config src/components/ui/catalogue/playwright.config.ts`. The Playwright-only filename and local config keep the browser suite outside Vitest discovery. The browser suite stays skipped until that producer seam exists; a skipped integration check is not a pass.
