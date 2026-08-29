@@ -61,14 +61,8 @@ export function RadioGroup({
           return (
             <label className={styles.choice} htmlFor={optionId} key={option.id}>
               <input
-                checked={
-                  value === undefined ? undefined : value === option.value
-                }
-                defaultChecked={
-                  value === undefined
-                    ? defaultValue === option.value
-                    : undefined
-                }
+                checked={value === undefined ? undefined : value === option.value}
+                defaultChecked={value === undefined ? defaultValue === option.value : undefined}
                 disabled={option.disabled}
                 id={optionId}
                 name={name}
@@ -80,9 +74,7 @@ export function RadioGroup({
               <span className={styles.choiceText}>
                 <span>{option.label}</span>
                 {option.description ? (
-                  <span className={styles.optionDescription}>
-                    {option.description}
-                  </span>
+                  <span className={styles.optionDescription}>{option.description}</span>
                 ) : null}
               </span>
             </label>

@@ -28,9 +28,7 @@ test.describe("IPXEase component catalogue", () => {
 
   for (const width of widths) {
     for (const mode of modes) {
-      test(`${width}px · ${mode.name} has no horizontal overflow`, async ({
-        page,
-      }, testInfo) => {
+      test(`${width}px · ${mode.name} has no horizontal overflow`, async ({ page }, testInfo) => {
         await page.setViewportSize({ height: 900, width });
         await page.goto(catalogueUrl!);
         await page.evaluate((attributes) => {
@@ -46,9 +44,7 @@ test.describe("IPXEase component catalogue", () => {
         await expect(page.locator("[data-component-catalogue]")).toBeVisible();
         await expect
           .poll(() =>
-            page.evaluate(
-              () => document.documentElement.scrollWidth <= window.innerWidth,
-            ),
+            page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
           )
           .toBe(true);
 
@@ -73,26 +69,20 @@ test.describe("IPXEase component catalogue", () => {
     expect(blocking).toEqual([]);
   });
 
-  test("password composition has one id and an unambiguous label", async ({
-    page,
-  }) => {
+  test("password composition has one id and an unambiguous label", async ({ page }) => {
     await page.goto(catalogueUrl!);
 
     const password = page.locator("#catalogue-password");
 
     await expect(password).toHaveCount(1);
-    await expect(page.getByLabel("Current password")).toHaveAttribute(
-      "id",
+    await expect(page.getByLabel("Current password")).toHaveAttribute("id", "catalogue-password");
+    await expect(page.getByRole("button", { name: "Show password" })).toHaveAttribute(
+      "aria-controls",
       "catalogue-password",
     );
-    await expect(
-      page.getByRole("button", { name: "Show password" }),
-    ).toHaveAttribute("aria-controls", "catalogue-password");
   });
 
-  test("native dialog closes with Escape and restores trigger focus", async ({
-    page,
-  }) => {
+  test("native dialog closes with Escape and restores trigger focus", async ({ page }) => {
     await page.goto(catalogueUrl!);
 
     const trigger = page.getByRole("button", { name: "Open account notice" });
@@ -122,18 +112,12 @@ test.describe("IPXEase component catalogue", () => {
       await page.setViewportSize({ height: 900, width });
       await page.goto(catalogueUrl!);
       await expect
-        .poll(() =>
-          page.evaluate(
-            () => document.documentElement.scrollWidth <= window.innerWidth,
-          ),
-        )
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
         .toBe(true);
       await page.screenshot({
         animations: "disabled",
         fullPage: true,
-        path: testInfo.outputPath(
-          `catalogue-forced-colours-${zoom}-percent.png`,
-        ),
+        path: testInfo.outputPath(`catalogue-forced-colours-${zoom}-percent.png`),
       });
     });
   }

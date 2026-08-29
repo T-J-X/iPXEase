@@ -14,18 +14,11 @@ export type EvidenceItem = {
   value: ReactNode;
 };
 
-export type EvidenceListProps = Omit<
-  ComponentPropsWithRef<"ul">,
-  "children"
-> & {
+export type EvidenceListProps = Omit<ComponentPropsWithRef<"ul">, "children"> & {
   items: readonly EvidenceItem[];
 };
 
-export function EvidenceList({
-  className,
-  items,
-  ...props
-}: EvidenceListProps) {
+export function EvidenceList({ className, items, ...props }: EvidenceListProps) {
   return (
     <ul className={clsx(styles.evidenceList, className)} {...props}>
       {items.map((item) => (
@@ -33,15 +26,10 @@ export function EvidenceList({
           <p className={styles.evidenceTerm}>{item.label}</p>
           <div className={styles.evidenceContent}>
             {item.status ? (
-              <StatusLabel
-                label={item.status}
-                state={item.state ?? "neutral"}
-              />
+              <StatusLabel label={item.status} state={item.state ?? "neutral"} />
             ) : null}
             <p className={styles.evidenceValue}>{item.value}</p>
-            {item.detail ? (
-              <p className={styles.evidenceDetail}>{item.detail}</p>
-            ) : null}
+            {item.detail ? <p className={styles.evidenceDetail}>{item.detail}</p> : null}
           </div>
         </li>
       ))}

@@ -11,13 +11,7 @@ export type GridProps = ComponentPropsWithRef<"div"> & {
 };
 
 export function Grid({ className, layout = "auto", ...props }: GridProps) {
-  return (
-    <div
-      className={clsx(styles.grid, className)}
-      data-layout={layout}
-      {...props}
-    />
-  );
+  return <div className={clsx(styles.grid, className)} data-layout={layout} {...props} />;
 }
 
 export function EditorialGrid(props: Omit<GridProps, "layout">) {

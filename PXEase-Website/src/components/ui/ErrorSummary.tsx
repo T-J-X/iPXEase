@@ -9,10 +9,7 @@ export type ErrorSummaryItem = {
   message: string;
 };
 
-export type ErrorSummaryProps = Omit<
-  ComponentPropsWithRef<"div">,
-  "children"
-> & {
+export type ErrorSummaryProps = Omit<ComponentPropsWithRef<"div">, "children"> & {
   errors: readonly ErrorSummaryItem[];
   headingLevel?: "h2" | "h3" | "h4";
   title?: string;
@@ -32,12 +29,7 @@ export function ErrorSummary({
   const Heading = headingLevel;
 
   return (
-    <div
-      className={clsx(styles.summary, className)}
-      role="alert"
-      tabIndex={-1}
-      {...props}
-    >
+    <div className={clsx(styles.summary, className)} role="alert" tabIndex={-1} {...props}>
       <Heading className={styles.summaryTitle}>{title}</Heading>
       <ul className={styles.summaryList}>
         {errors.map((error) => (

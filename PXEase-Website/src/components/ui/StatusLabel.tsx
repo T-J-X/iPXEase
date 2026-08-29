@@ -4,13 +4,9 @@ import clsx from "clsx";
 
 import styles from "./feedback.module.css";
 
-export type StatusState =
-  "neutral" | "signal" | "success" | "warning" | "danger";
+export type StatusState = "neutral" | "signal" | "success" | "warning" | "danger";
 
-export type StatusLabelProps = Omit<
-  ComponentPropsWithRef<"span">,
-  "children"
-> & {
+export type StatusLabelProps = Omit<ComponentPropsWithRef<"span">, "children"> & {
   detail?: ReactNode;
   label: ReactNode;
   live?: "off" | "polite";

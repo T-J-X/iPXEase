@@ -65,37 +65,22 @@ export function CatalogueInteractions() {
         <p className={styles.sampleLabel}>FreshAuthGate · all states</p>
         <FreshAuthGate state="fresh">
           <p className={styles.dialogCopy}>
-            Protected content is mounted only while the authentication freshness
-            contract is satisfied.
+            Protected content is mounted only while the authentication freshness contract is
+            satisfied.
           </p>
         </FreshAuthGate>
-        <FreshAuthGate
-          action={<PrimaryButton>Confirm identity</PrimaryButton>}
-          state="required"
-        />
+        <FreshAuthGate action={<PrimaryButton>Confirm identity</PrimaryButton>} state="required" />
         <FreshAuthGate state="pending" />
-        <FreshAuthGate
-          action={<QuietButton>Try again</QuietButton>}
-          state="error"
-        />
+        <FreshAuthGate action={<QuietButton>Try again</QuietButton>} state="error" />
       </Stack>
 
       <Stack gap="control">
-        <p className={styles.sampleLabel}>
-          Native dialog and focus restoration
-        </p>
-        <SecondaryButton
-          onClick={() => setDialogOpen(true)}
-          ref={dialogTriggerRef}
-        >
+        <p className={styles.sampleLabel}>Native dialog and focus restoration</p>
+        <SecondaryButton onClick={() => setDialogOpen(true)} ref={dialogTriggerRef}>
           Open account notice
         </SecondaryButton>
         <Dialog
-          actions={
-            <PrimaryButton onClick={() => setDialogOpen(false)}>
-              Acknowledge
-            </PrimaryButton>
-          }
+          actions={<PrimaryButton onClick={() => setDialogOpen(false)}>Acknowledge</PrimaryButton>}
           description="The native dialog supplies modality, Escape handling, and focus containment."
           onOpenChange={setDialogOpen}
           open={dialogOpen}
@@ -103,31 +88,25 @@ export function CatalogueInteractions() {
           title="Session boundary changed"
         >
           <p className={styles.dialogCopy}>
-            Sign-in state changed in another tab. Recheck protected operations
-            before continuing.
+            Sign-in state changed in another tab. Recheck protected operations before continuing.
           </p>
         </Dialog>
       </Stack>
 
       <Stack gap="control">
         <p className={styles.sampleLabel}>Sensitive confirmation shell</p>
-        <SecondaryButton
-          onClick={() => setConfirmationOpen(true)}
-          ref={confirmationTriggerRef}
-        >
+        <SecondaryButton onClick={() => setConfirmationOpen(true)} ref={confirmationTriggerRef}>
           Review destructive action
         </SecondaryButton>
         <SensitiveActionDialog
           confirmLabel="Remove this licence"
           consequences={[
             {
-              content:
-                "The selected device will lose access after its next licence check.",
+              content: "The selected device will lose access after its next licence check.",
               id: "device-access",
             },
             {
-              content:
-                "This confirmation does not delete invoices or audit evidence.",
+              content: "This confirmation does not delete invoices or audit evidence.",
               id: "retained-records",
             },
           ]}

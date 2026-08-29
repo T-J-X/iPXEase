@@ -21,9 +21,7 @@ describe("MaskedSecret", () => {
     );
 
     expect(container.textContent).toContain("•••• •••• 88BZ");
-    expect(
-      container.textContent?.includes("ipxe_test_7X4M-19AQ-2KPL-88BZ"),
-    ).toBe(false);
+    expect(container.textContent?.includes("ipxe_test_7X4M-19AQ-2KPL-88BZ")).toBe(false);
     expect(
       (
         screen.getByRole("button", {
@@ -48,10 +46,9 @@ describe("MaskedSecret", () => {
     );
 
     expect(screen.getByText("ipxe_test_7X4M-19AQ-2KPL-88BZ")).toBeTruthy();
-    expect(
-      (screen.getByRole("button", { name: "Copy" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
+    expect((screen.getByRole("button", { name: "Copy" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 });
 
@@ -66,10 +63,7 @@ describe("FreshAuthGate", () => {
     expect(screen.getByText("Protected synthetic value")).toBeTruthy();
 
     rerender(
-      <FreshAuthGate
-        action={<button type="button">Confirm identity</button>}
-        state="required"
-      />,
+      <FreshAuthGate action={<button type="button">Confirm identity</button>} state="required" />,
     );
 
     expect(screen.queryByText("Protected synthetic value")).toBeNull();

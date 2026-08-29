@@ -36,8 +36,7 @@ export function FreshAuthGate(props: FreshAuthGateProps) {
 
   const defaults = {
     error: {
-      description:
-        "Re-authentication could not be completed. Try again before continuing.",
+      description: "Re-authentication could not be completed. Try again before continuing.",
       title: "Fresh authentication failed",
       tone: "danger" as const,
     },
@@ -47,8 +46,7 @@ export function FreshAuthGate(props: FreshAuthGateProps) {
       tone: "info" as const,
     },
     required: {
-      description:
-        "Confirm your identity before this protected information is shown.",
+      description: "Confirm your identity before this protected information is shown.",
       title: "Confirm your identity",
       tone: "warning" as const,
     },

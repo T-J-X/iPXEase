@@ -9,13 +9,7 @@ export type CodePurpose = "one-time-code" | "recovery-code" | "licence-key";
 
 export type CodeFieldProps = Omit<
   ComponentPropsWithRef<"input">,
-  | "autoCapitalize"
-  | "autoComplete"
-  | "id"
-  | "inputMode"
-  | "name"
-  | "spellCheck"
-  | "type"
+  "autoCapitalize" | "autoComplete" | "id" | "inputMode" | "name" | "spellCheck" | "type"
 > & {
   error?: ReactNode;
   hint?: ReactNode;

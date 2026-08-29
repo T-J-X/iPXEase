@@ -47,11 +47,7 @@ export function Select({
         {...props}
       >
         {options.map((option) => (
-          <option
-            disabled={option.disabled}
-            key={option.value}
-            value={option.value}
-          >
+          <option disabled={option.disabled} key={option.value} value={option.value}>
             {option.label}
           </option>
         ))}

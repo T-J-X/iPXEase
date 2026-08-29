@@ -4,10 +4,7 @@ import clsx from "clsx";
 
 import styles from "./feedback.module.css";
 
-type ProgressBaseProps = Omit<
-  ComponentPropsWithRef<"progress">,
-  "children" | "max" | "value"
-> & {
+type ProgressBaseProps = Omit<ComponentPropsWithRef<"progress">, "children" | "max" | "value"> & {
   label: string;
 };
 
@@ -27,20 +24,11 @@ export type ProgressStateProps =
 
 export function ProgressState(props: ProgressStateProps) {
   if (props.kind === "determinate") {
-    const {
-      className,
-      kind,
-      label,
-      max = 100,
-      value,
-      valueLabel,
-      ...progressProps
-    } = props;
+    const { className, kind, label, max = 100, value, valueLabel, ...progressProps } = props;
     const validMax = Number.isFinite(max) && max > 0 ? max : 100;
     const finiteValue = Number.isFinite(value) ? value : 0;
     const displayedValue = Math.min(Math.max(finiteValue, 0), validMax);
-    const displayedLabel =
-      valueLabel ?? `${Math.round((displayedValue / validMax) * 100)}%`;
+    const displayedLabel = valueLabel ?? `${Math.round((displayedValue / validMax) * 100)}%`;
 
     return (
       <div className={styles.progress} data-kind={kind}>
@@ -60,13 +48,7 @@ export function ProgressState(props: ProgressStateProps) {
     );
   }
 
-  const {
-    className,
-    kind,
-    label,
-    valueLabel = "In progress",
-    ...progressProps
-  } = props;
+  const { className, kind, label, valueLabel = "In progress", ...progressProps } = props;
 
   return (
     <div className={styles.progress} data-kind={kind}>

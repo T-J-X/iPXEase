@@ -10,12 +10,7 @@ export type PlanSummaryProps = {
   status?: ReactNode;
 };
 
-export function PlanSummary({
-  description,
-  name,
-  price,
-  status,
-}: PlanSummaryProps) {
+export function PlanSummary({ description, name, price, status }: PlanSummaryProps) {
   return (
     <div className={styles.planSummary}>
       <strong className={styles.planName}>{name}</strong>

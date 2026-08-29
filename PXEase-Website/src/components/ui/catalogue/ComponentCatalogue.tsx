@@ -1,11 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 
-import {
-  DangerButton,
-  PrimaryButton,
-  QuietButton,
-  SecondaryButton,
-} from "../Button";
+import { DangerButton, PrimaryButton, QuietButton, SecondaryButton } from "../Button";
 import { Checkbox } from "../Checkbox";
 import { CheckoutAction } from "../CheckoutAction";
 import { Cluster } from "../Cluster";
@@ -17,28 +12,15 @@ import { EvidenceList } from "../EvidenceList";
 import { InlineError, TextField } from "../Field";
 import { Grid } from "../Grid";
 import { IconButton } from "../IconButton";
-import {
-  LinkButton,
-  PrimaryLinkButton,
-  QuietLinkButton,
-  SecondaryLinkButton,
-} from "../LinkButton";
-import {
-  DangerNotice,
-  InfoNotice,
-  SuccessNotice,
-  WarningNotice,
-} from "../Notice";
+import { LinkButton, PrimaryLinkButton, QuietLinkButton, SecondaryLinkButton } from "../LinkButton";
+import { DangerNotice, InfoNotice, SuccessNotice, WarningNotice } from "../Notice";
 import { PasswordField } from "../PasswordField";
 import { PlanComparison } from "../PlanComparison";
 import { PlanSummary } from "../PlanSummary";
 import { PricePreview } from "../PricePreview";
 import { DeterminateProgress, IndeterminateProgress } from "../ProgressState";
 import { RadioGroup } from "../RadioGroup";
-import {
-  ResponsiveRecords,
-  type ResponsiveRecordColumns,
-} from "../ResponsiveRecords";
+import { ResponsiveRecords, type ResponsiveRecordColumns } from "../ResponsiveRecords";
 import { Section } from "../Section";
 import { Select } from "../Select";
 import { SkeletonBlock, SkeletonCircle, SkeletonText } from "../Skeleton";
@@ -48,10 +30,7 @@ import { Tooltip } from "../Tooltip";
 import { DesktopBreak } from "../TypeBreak";
 import { ControlBoundaryMatrix } from "../marketing/ControlBoundaryMatrix";
 import { CopyLeadingEvidenceChapter } from "../marketing/EvidenceChapter";
-import {
-  OperationalLedger,
-  OperationalLedgerStep,
-} from "../marketing/OperationalLedger";
+import { OperationalLedger, OperationalLedgerStep } from "../marketing/OperationalLedger";
 import { ReleaseCTA } from "../marketing/ReleaseCTA";
 import { RequirementsTranscript } from "../marketing/RequirementsTranscript";
 import { ShortAnswerSlab } from "../marketing/ShortAnswerSlab";
@@ -67,13 +46,7 @@ type CatalogueSectionProps = {
   title: ReactNode;
 };
 
-function CatalogueSection({
-  children,
-  description,
-  id,
-  index,
-  title,
-}: CatalogueSectionProps) {
+function CatalogueSection({ children, description, id, index, title }: CatalogueSectionProps) {
   const titleId = `${id}-title`;
 
   return (
@@ -121,15 +94,7 @@ type SwatchStyle = CSSProperties & {
   "--ipx-swatch-text"?: string;
 };
 
-function Swatch({
-  label,
-  text,
-  token,
-}: {
-  label: string;
-  text?: string;
-  token: string;
-}) {
+function Swatch({ label, text, token }: { label: string; text?: string; token: string }) {
   const style: SwatchStyle = {
     "--ipx-swatch": `var(${token})`,
     "--ipx-swatch-text": text ? `var(${text})` : "var(--ipx-color-text)",
@@ -176,11 +141,9 @@ const records: readonly CatalogueRecord[] = [
     status: <StatusLabel label="Qualified" state="success" />,
   },
   {
-    evidence:
-      "Replay required after the next release-candidate identity changes.",
+    evidence: "Replay required after the next release-candidate identity changes.",
     id: "catalogue-uefi",
-    scope:
-      "UEFI virtual machine with an intentionally long technical platform label",
+    scope: "UEFI virtual machine with an intentionally long technical platform label",
     status: <StatusLabel label="Open" state="warning" />,
   },
 ];
@@ -191,16 +154,12 @@ export function ComponentCatalogue() {
       <header className={styles.masthead}>
         <Container>
           <Stack gap="content">
-            <p className={styles.eyebrow}>
-              IPXEase · first-party interface substrate
-            </p>
-            <h1 className={styles.mastheadTitle}>
-              Boot signal, without borrowed chrome.
-            </h1>
+            <p className={styles.eyebrow}>IPXEase · first-party interface substrate</p>
+            <h1 className={styles.mastheadTitle}>Boot signal, without borrowed chrome.</h1>
             <p className={styles.mastheadDeck}>
-              A non-production catalogue for semantic tokens, resilient type,
-              accessible controls, responsive records, and protected-value
-              shells. Every claim and identifier on this route is synthetic.
+              A non-production catalogue for semantic tokens, resilient type, accessible controls,
+              responsive records, and protected-value shells. Every claim and identifier on this
+              route is synthetic.
             </p>
             <dl className={styles.metadata}>
               <div className={styles.metadataItem}>
@@ -234,31 +193,15 @@ export function ComponentCatalogue() {
           <div className={styles.swatches}>
             <Swatch label="Page" token="--ipx-color-page" />
             <Swatch label="Surface" token="--ipx-color-surface" />
-            <Swatch
-              label="Signal"
-              text="--ipx-color-on-signal"
-              token="--ipx-color-signal"
-            />
+            <Swatch label="Signal" text="--ipx-color-on-signal" token="--ipx-color-signal" />
             <Swatch
               label="Selection"
               text="--ipx-color-on-selection"
               token="--ipx-color-selection"
             />
-            <Swatch
-              label="Success"
-              text="--ipx-color-page"
-              token="--ipx-color-success"
-            />
-            <Swatch
-              label="Warning"
-              text="--ipx-color-page"
-              token="--ipx-color-warning"
-            />
-            <Swatch
-              label="Danger"
-              text="--ipx-color-page"
-              token="--ipx-color-danger"
-            />
+            <Swatch label="Success" text="--ipx-color-page" token="--ipx-color-success" />
+            <Swatch label="Warning" text="--ipx-color-page" token="--ipx-color-warning" />
+            <Swatch label="Danger" text="--ipx-color-page" token="--ipx-color-danger" />
           </div>
         </Sample>
 
@@ -271,44 +214,30 @@ export function ComponentCatalogue() {
             <div className={styles.modePanel} data-theme="dark">
               <p className={styles.modeLabel}>Dark</p>
               <StatusLabel label="Signal acquired" state="signal" />
-              <p className={styles.sampleCopy}>
-                Graphite page, restrained cyan edge.
-              </p>
+              <p className={styles.sampleCopy}>Graphite page, restrained cyan edge.</p>
             </div>
             <div className={styles.modePanel} data-theme="light">
               <p className={styles.modeLabel}>Light</p>
               <StatusLabel label="Evidence current" state="success" />
               <p className={styles.sampleCopy}>Warm paper, technical ink.</p>
             </div>
-            <div
-              className={styles.modePanel}
-              data-contrast="more"
-              data-theme="dark"
-            >
+            <div className={styles.modePanel} data-contrast="more" data-theme="dark">
               <p className={styles.modeLabel}>Increased contrast</p>
               <StatusLabel label="Boundary visible" state="warning" />
-              <p className={styles.sampleCopy}>
-                Muted copy rises to text colour.
-              </p>
+              <p className={styles.sampleCopy}>Muted copy rises to text colour.</p>
             </div>
             <div className={styles.modePanel} data-motion="reduced">
               <p className={styles.modeLabel}>Reduced motion</p>
               <SkeletonText />
-              <p className={styles.sampleCopy}>
-                Animation settles to one instant frame.
-              </p>
+              <p className={styles.sampleCopy}>Animation settles to one instant frame.</p>
             </div>
             <div className={styles.modePanel} data-transparency="reduced">
               <p className={styles.modeLabel}>Reduced transparency</p>
-              <p className={styles.sampleCopy}>
-                Translucent surfaces become opaque.
-              </p>
+              <p className={styles.sampleCopy}>Translucent surfaces become opaque.</p>
             </div>
             <div className={styles.modePanel} data-font="fallback">
               <p className={styles.modeLabel}>Font failure</p>
-              <p className={styles.sampleCopy}>
-                Fallback metrics preserve the rag.
-              </p>
+              <p className={styles.sampleCopy}>Fallback metrics preserve the rag.</p>
             </div>
           </div>
         </Sample>
@@ -320,10 +249,7 @@ export function ComponentCatalogue() {
         index="02 / 09"
         title="Editorial type under technical pressure"
       >
-        <Sample
-          label="ipx-type-*"
-          title="Role specimens and compact line breaking"
-        >
+        <Sample label="ipx-type-*" title="Role specimens and compact line breaking">
           <div className={styles.typeSpecimen}>
             <p className="ipx-type-display">
               Start clean.
@@ -336,20 +262,15 @@ export function ComponentCatalogue() {
               Evidence stays attached to the exact release identity.
             </p>
             <p className="ipx-type-deck">
-              IPXEase prepares a network-boot path while keeping router
-              authority, operator choices, and generated bytes distinct.
+              IPXEase prepares a network-boot path while keeping router authority, operator choices,
+              and generated bytes distinct.
             </p>
             <p className="ipx-type-body">
-              Punctuation stress: “quoted evidence”, parenthetical qualifiers,
-              paths/with/slashes, en dashes, colons: semicolons; and a final
-              question?
+              Punctuation stress: “quoted evidence”, parenthetical qualifiers, paths/with/slashes,
+              en dashes, colons: semicolons; and a final question?
             </p>
-            <p className="ipx-type-label">
-              Evidence chapter · release candidate
-            </p>
-            <p className="ipx-type-telemetry">
-              2026-08-29T14:03:27.184Z · eth0 · 192.0.2.42:4011
-            </p>
+            <p className="ipx-type-label">Evidence chapter · release candidate</p>
+            <p className="ipx-type-telemetry">2026-08-29T14:03:27.184Z · eth0 · 192.0.2.42:4011</p>
             <p className={styles.technicalLine}>
               sha256:6f9c77b3af0a405de6aaec72198ca8bb6b8bb42ec40be432ee1f26e8139b8d31
             </p>
@@ -362,9 +283,8 @@ export function ComponentCatalogue() {
           title="Expanded copy fixture"
         >
           <p className={styles.expansionSample}>
-            Confirm the complete device identity again before permanently
-            removing this licence assignment from the organisation’s carefully
-            retained operational record.
+            Confirm the complete device identity again before permanently removing this licence
+            assignment from the organisation’s carefully retained operational record.
           </p>
         </Sample>
       </CatalogueSection>
@@ -403,10 +323,7 @@ export function ComponentCatalogue() {
         index="04 / 09"
         title="Controls with complete non-hover states"
       >
-        <Sample
-          label="default · disabled · pending"
-          title="Button and link variants"
-        >
+        <Sample label="default · disabled · pending" title="Button and link variants">
           <div className={styles.controlSurface}>
             <Stack gap="content">
               <Cluster>
@@ -420,22 +337,15 @@ export function ComponentCatalogue() {
                 <SecondaryButton isPending pendingLabel="Verifying…">
                   Verify release
                 </SecondaryButton>
-                <PrimaryLinkButton href="#feedback">
-                  View states
-                </PrimaryLinkButton>
-                <SecondaryLinkButton href="#forms">
-                  Review fields
-                </SecondaryLinkButton>
+                <PrimaryLinkButton href="#feedback">View states</PrimaryLinkButton>
+                <SecondaryLinkButton href="#forms">Review fields</SecondaryLinkButton>
                 <QuietLinkButton href="#tokens">Token contract</QuietLinkButton>
                 <LinkButton disabled href="#layout">
                   Disabled link
                 </LinkButton>
               </Cluster>
               <Cluster>
-                <Tooltip
-                  content="Inspect the synthetic boot signal"
-                  id="catalogue-inspect-tooltip"
-                >
+                <Tooltip content="Inspect the synthetic boot signal" id="catalogue-inspect-tooltip">
                   <IconButton label="Inspect boot signal">
                     <span aria-hidden="true">↗</span>
                   </IconButton>
@@ -455,10 +365,7 @@ export function ComponentCatalogue() {
         index="05 / 09"
         title="Account forms that tolerate autofill and failure"
       >
-        <Sample
-          label="valid · hint · error · disabled"
-          title="Field compositions"
-        >
+        <Sample label="valid · hint · error · disabled" title="Field compositions">
           <div className={styles.formSurface}>
             <div className={styles.formColumns}>
               <Stack gap="content">
@@ -577,14 +484,9 @@ export function ComponentCatalogue() {
         index="06 / 09"
         title="Feedback, evidence, progress, and records"
       >
-        <Sample
-          label="info · success · warning · danger"
-          title="Notice and status states"
-        >
+        <Sample label="info · success · warning · danger" title="Notice and status states">
           <Grid layout="records">
-            <InfoNotice title="Method note">
-              No live service is called.
-            </InfoNotice>
+            <InfoNotice title="Method note">No live service is called.</InfoNotice>
             <SuccessNotice title="Evidence attached">
               The synthetic checksum is bound to this fixture.
             </SuccessNotice>
@@ -604,10 +506,7 @@ export function ComponentCatalogue() {
           </Cluster>
         </Sample>
 
-        <Sample
-          label="determinate · indeterminate · static"
-          title="Progress and loading"
-        >
+        <Sample label="determinate · indeterminate · static" title="Progress and loading">
           <Grid layout="records">
             <DeterminateProgress label="Evidence replay" value={68} />
             <IndeterminateProgress label="Checking candidate identity" />
@@ -623,10 +522,7 @@ export function ComponentCatalogue() {
           </Grid>
         </Sample>
 
-        <Sample
-          label="table → labelled records"
-          title="Responsive operational records"
-        >
+        <Sample label="table → labelled records" title="Responsive operational records">
           <div className={styles.recordSurface}>
             <Stack gap="content">
               <ResponsiveRecords
@@ -658,8 +554,7 @@ export function ComponentCatalogue() {
                 value: "6f9c77b3…8d31",
               },
               {
-                detail:
-                  "A real release claim requires the frozen evidence packet.",
+                detail: "A real release claim requires the frozen evidence packet.",
                 id: "scope",
                 label: "Qualification scope",
                 state: "warning",
@@ -692,24 +587,16 @@ export function ComponentCatalogue() {
           <SignalAperture
             actions={
               <Cluster>
-                <PrimaryLinkButton href="#commerce">
-                  Review plans
-                </PrimaryLinkButton>
-                <QuietLinkButton href="#feedback">
-                  See evidence states
-                </QuietLinkButton>
+                <PrimaryLinkButton href="#commerce">Review plans</PrimaryLinkButton>
+                <QuietLinkButton href="#feedback">See evidence states</QuietLinkButton>
               </Cluster>
             }
             description="A synthetic aperture specimen with asymmetric copy, signal, and product-frame slots."
             eyebrow="Signal aperture · static fixture"
             headingLevel="h3"
-            productFrame={
-              <div className={styles.mediaPlaceholder}>Product frame slot</div>
-            }
+            productFrame={<div className={styles.mediaPlaceholder}>Product frame slot</div>}
             releaseStatus={<StatusLabel label="Fixture" state="signal" />}
-            signal={
-              <div className={styles.mediaPlaceholder}>Boot signal slot</div>
-            }
+            signal={<div className={styles.mediaPlaceholder}>Boot signal slot</div>}
             title="Know what will answer before the first packet leaves."
           />
           <ShortAnswerSlab
@@ -738,15 +625,13 @@ export function ComponentCatalogue() {
           <CopyLeadingEvidenceChapter
             body={
               <p>
-                Copy and media occupy unequal rails so screenshot changes do not
-                redefine the component geometry.
+                Copy and media occupy unequal rails so screenshot changes do not redefine the
+                component geometry.
               </p>
             }
             eyebrow="Evidence chapter"
             headingLevel="h3"
-            media={
-              <div className={styles.mediaPlaceholder}>Evidence media slot</div>
-            }
+            media={<div className={styles.mediaPlaceholder}>Evidence media slot</div>}
             title="Show what the product observed, then say what it means"
             topology={<StatusLabel label="Copy leading" state="neutral" />}
           />
@@ -785,14 +670,8 @@ export function ComponentCatalogue() {
             description="The action pair and release status keep their own rail at wide widths and reflow naturally on compact screens."
             eyebrow="Release action"
             headingLevel="h3"
-            primaryAction={
-              <PrimaryLinkButton href="#tokens">
-                Inspect tokens
-              </PrimaryLinkButton>
-            }
-            secondaryAction={
-              <QuietLinkButton href="#forms">Review fields</QuietLinkButton>
-            }
+            primaryAction={<PrimaryLinkButton href="#tokens">Inspect tokens</PrimaryLinkButton>}
+            secondaryAction={<QuietLinkButton href="#forms">Review fields</QuietLinkButton>}
             status={<StatusLabel label="Catalogue only" state="neutral" />}
             title="Carry the interface contract into a real route"
           />
@@ -805,10 +684,7 @@ export function ComponentCatalogue() {
         index="09 / 09"
         title="Price and checkout presentation seams"
       >
-        <Sample
-          label="loading · ready · unavailable · error"
-          title="Price previews"
-        >
+        <Sample label="loading · ready · unavailable · error" title="Price previews">
           <Grid layout="records">
             <PricePreview label="Loading price" state="loading" />
             <PricePreview
@@ -831,10 +707,7 @@ export function ComponentCatalogue() {
           </Grid>
         </Sample>
 
-        <Sample
-          label="summary · comparison · checkout"
-          title="Plan composition"
-        >
+        <Sample label="summary · comparison · checkout" title="Plan composition">
           <Stack gap="content">
             <PlanSummary
               description="Synthetic plan text for spacing and expansion review."
@@ -870,16 +743,9 @@ export function ComponentCatalogue() {
             />
             <Divider />
             <Grid layout="records">
+              <CheckoutAction label="Preparing synthetic checkout…" state="pending" />
               <CheckoutAction
-                label="Preparing synthetic checkout…"
-                state="pending"
-              />
-              <CheckoutAction
-                action={
-                  <PrimaryLinkButton href="#commerce">
-                    Continue to fixture
-                  </PrimaryLinkButton>
-                }
+                action={<PrimaryLinkButton href="#commerce">Continue to fixture</PrimaryLinkButton>}
                 note="The caller owns vendor readiness and redirect policy."
                 state="ready"
               />
@@ -887,10 +753,7 @@ export function ComponentCatalogue() {
                 message="Checkout is not available in this non-production catalogue."
                 state="unavailable"
               />
-              <CheckoutAction
-                message="The synthetic checkout preparation failed."
-                state="error"
-              />
+              <CheckoutAction message="The synthetic checkout preparation failed." state="error" />
             </Grid>
           </Stack>
         </Sample>
@@ -899,8 +762,8 @@ export function ComponentCatalogue() {
       <Section surface="contrast">
         <Container>
           <p className={styles.technicalLine}>
-            End of catalogue · test every mode in a real browser before
-            integration evidence is marked passed.
+            End of catalogue · test every mode in a real browser before integration evidence is
+            marked passed.
           </p>
         </Container>
       </Section>

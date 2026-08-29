@@ -63,8 +63,7 @@ export function CopyButton({
     resetTimer.current = window.setTimeout(() => setState("idle"), 3000);
   }
 
-  const status =
-    state === "copied" ? copiedLabel : state === "error" ? errorLabel : "";
+  const status = state === "copied" ? copiedLabel : state === "error" ? errorLabel : "";
 
   return (
     <span className={styles.copyControl}>

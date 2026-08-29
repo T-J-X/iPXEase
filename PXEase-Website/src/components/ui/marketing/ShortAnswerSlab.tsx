@@ -9,12 +9,7 @@ export type ShortAnswerSlabProps = {
   eyebrow: ReactNode;
 };
 
-export function ShortAnswerSlab({
-  answer,
-  detail,
-  evidence,
-  eyebrow,
-}: ShortAnswerSlabProps) {
+export function ShortAnswerSlab({ answer, detail, evidence, eyebrow }: ShortAnswerSlabProps) {
   return (
     <div className={styles.shortAnswer}>
       <div className={styles.sectionHeader}>

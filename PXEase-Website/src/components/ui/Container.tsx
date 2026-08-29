@@ -10,18 +10,8 @@ export type ContainerProps = ComponentPropsWithRef<"div"> & {
   size?: ContainerSize;
 };
 
-export function Container({
-  className,
-  size = "page",
-  ...props
-}: ContainerProps) {
-  return (
-    <div
-      className={clsx(styles.container, className)}
-      data-size={size}
-      {...props}
-    />
-  );
+export function Container({ className, size = "page", ...props }: ContainerProps) {
+  return <div className={clsx(styles.container, className)} data-size={size} {...props} />;
 }
 
 export function PageContainer(props: Omit<ContainerProps, "size">) {

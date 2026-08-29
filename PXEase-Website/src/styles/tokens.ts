@@ -129,8 +129,7 @@ export const typeTokens = {
 export type SemanticTokenName = keyof typeof semanticTokens;
 export type SemanticTokenVariable = (typeof semanticTokens)[SemanticTokenName];
 export type ComponentTokenName = keyof typeof componentTokens;
-export type ComponentTokenVariable =
-  (typeof componentTokens)[ComponentTokenName];
+export type ComponentTokenVariable = (typeof componentTokens)[ComponentTokenName];
 export type SpacingTokenName = keyof typeof spacingTokens;
 export type SpacingTokenVariable = (typeof spacingTokens)[SpacingTokenName];
 export type LayoutTokenName = keyof typeof layoutTokens;
@@ -161,8 +160,6 @@ export const publicTokenVariables = [
   ...Object.values(typeTokens),
 ] as const satisfies readonly PublicTokenVariable[];
 
-export function tokenValue(
-  token: PublicTokenVariable,
-): `var(${PublicTokenVariable})` {
+export function tokenValue(token: PublicTokenVariable): `var(${PublicTokenVariable})` {
   return `var(${token})`;
 }

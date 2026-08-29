@@ -53,25 +53,19 @@ export function ControlBoundaryMatrix({
                   <span aria-hidden="true" className={styles.matrixCellLabel}>
                     IPXEase
                   </span>
-                  <div className={styles.matrixCellValue}>
-                    {boundary.product}
-                  </div>
+                  <div className={styles.matrixCellValue}>{boundary.product}</div>
                 </td>
                 <td data-label="Router">
                   <span aria-hidden="true" className={styles.matrixCellLabel}>
                     Router
                   </span>
-                  <div className={styles.matrixCellValue}>
-                    {boundary.router}
-                  </div>
+                  <div className={styles.matrixCellValue}>{boundary.router}</div>
                 </td>
                 <td data-label="Operator">
                   <span aria-hidden="true" className={styles.matrixCellLabel}>
                     Operator
                   </span>
-                  <div className={styles.matrixCellValue}>
-                    {boundary.operator}
-                  </div>
+                  <div className={styles.matrixCellValue}>{boundary.operator}</div>
                 </td>
               </tr>
             ))}

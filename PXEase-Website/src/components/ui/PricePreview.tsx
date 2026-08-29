@@ -46,11 +46,7 @@ export function PricePreview(props: PricePreviewProps) {
       <Notice
         action={props.recovery}
         live={props.state === "error" ? "assertive" : "polite"}
-        title={
-          props.state === "error"
-            ? "Price could not be loaded"
-            : "Price unavailable"
-        }
+        title={props.state === "error" ? "Price could not be loaded" : "Price unavailable"}
         tone={props.state === "error" ? "danger" : "warning"}
       >
         {props.message}
@@ -63,9 +59,7 @@ export function PricePreview(props: PricePreviewProps) {
       <span className={styles.priceLabel}>{props.label}</span>
       <span className={styles.priceLine}>
         <span className={styles.priceAmount}>{props.amount}</span>
-        {props.cadence ? (
-          <span className={styles.priceCadence}>{props.cadence}</span>
-        ) : null}
+        {props.cadence ? <span className={styles.priceCadence}>{props.cadence}</span> : null}
       </span>
       <p className={styles.priceNote}>{props.note}</p>
     </div>

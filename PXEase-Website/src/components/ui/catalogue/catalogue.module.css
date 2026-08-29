@@ -235,8 +235,7 @@
   max-width: 55ch;
   margin: 0;
   padding-inline-start: var(--ipx-space-4);
-  border-inline-start: var(--ipx-border-emphasis) solid
-    var(--ipx-color-atmosphere);
+  border-inline-start: var(--ipx-border-emphasis) solid var(--ipx-color-atmosphere);
   color: var(--ipx-color-text-muted);
   font-family: var(--ipx-font-sans);
   font-size: var(--ipx-type-body-size);

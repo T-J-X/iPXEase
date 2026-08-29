@@ -10,11 +10,7 @@ export type SkeletonProps = ComponentPropsWithRef<"span"> & {
   shape?: SkeletonShape;
 };
 
-export function Skeleton({
-  className,
-  shape = "text",
-  ...props
-}: SkeletonProps) {
+export function Skeleton({ className, shape = "text", ...props }: SkeletonProps) {
   return (
     <span
       {...props}

@@ -29,9 +29,7 @@ export function CheckoutAction(props: CheckoutActionProps) {
   if (props.state === "pending") {
     return (
       <output aria-busy="true" className={styles.checkout}>
-        <span className="ipx-sr-only">
-          {props.label ?? "Preparing checkout…"}
-        </span>
+        <span className="ipx-sr-only">{props.label ?? "Preparing checkout…"}</span>
         <SkeletonText className={styles.checkoutSkeleton} />
       </output>
     );
@@ -42,11 +40,7 @@ export function CheckoutAction(props: CheckoutActionProps) {
       <Notice
         action={props.recovery}
         live={props.state === "error" ? "assertive" : "polite"}
-        title={
-          props.state === "error"
-            ? "Checkout could not be prepared"
-            : "Checkout unavailable"
-        }
+        title={props.state === "error" ? "Checkout could not be prepared" : "Checkout unavailable"}
         tone={props.state === "error" ? "danger" : "warning"}
       >
         {props.message}

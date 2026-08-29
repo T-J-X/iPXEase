@@ -4,10 +4,7 @@ import clsx from "clsx";
 
 import styles from "./controls.module.css";
 
-export type IconButtonProps = Omit<
-  ComponentPropsWithRef<"button">,
-  "aria-label" | "children"
-> & {
+export type IconButtonProps = Omit<ComponentPropsWithRef<"button">, "aria-label" | "children"> & {
   children: ReactNode;
   label: string;
 };

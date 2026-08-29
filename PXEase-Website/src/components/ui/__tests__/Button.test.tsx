@@ -62,9 +62,7 @@ describe("control states", () => {
     );
 
     expect(
-      screen
-        .getByRole("button", { name: "Inspect signal" })
-        .getAttribute("aria-describedby"),
+      screen.getByRole("button", { name: "Inspect signal" }).getAttribute("aria-describedby"),
     ).toBe("existing-description more-context");
     expect(screen.getByRole("tooltip").textContent).toContain("More context");
   });

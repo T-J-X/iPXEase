@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -16,14 +10,8 @@ import { SensitiveActionDialog } from "../SensitiveActionDialog";
 
 afterEach(cleanup);
 
-const originalShowModal = Object.getOwnPropertyDescriptor(
-  HTMLDialogElement.prototype,
-  "showModal",
-);
-const originalClose = Object.getOwnPropertyDescriptor(
-  HTMLDialogElement.prototype,
-  "close",
-);
+const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
 
 beforeAll(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -43,11 +31,7 @@ beforeAll(() => {
 
 afterAll(() => {
   if (originalShowModal) {
-    Object.defineProperty(
-      HTMLDialogElement.prototype,
-      "showModal",
-      originalShowModal,
-    );
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", originalShowModal);
   } else {
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   }
@@ -69,9 +53,7 @@ function DialogHarness() {
         Open dialog
       </button>
       <Dialog
-        actions={
-          <PrimaryButton onClick={() => setOpen(false)}>Continue</PrimaryButton>
-        }
+        actions={<PrimaryButton onClick={() => setOpen(false)}>Continue</PrimaryButton>}
         description="Review the session boundary."
         onOpenChange={setOpen}
         open={open}
@@ -126,9 +108,7 @@ describe("Dialog", () => {
 
     await waitFor(() => expect(dialog.hasAttribute("open")).toBe(true));
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Close" }),
-      ),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" })),
     );
 
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
@@ -149,9 +129,7 @@ describe("Dialog", () => {
 
     await waitFor(() => expect(dialog.hasAttribute("open")).toBe(true));
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Cancel" }),
-      ),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" })),
     );
     expect(screen.getByRole("button", { name: "Remove licence" })).toBeTruthy();
 

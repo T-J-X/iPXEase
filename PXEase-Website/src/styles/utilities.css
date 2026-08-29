@@ -27,15 +27,7 @@
   }
 
   .ipx-focus-target:focus-visible,
-  :where(
-    a,
-    button,
-    input,
-    select,
-    textarea,
-    summary,
-    [tabindex]
-  ):focus-visible {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
     outline: 3px solid var(--ipx-color-focus);
     outline-offset: 3px;
   }
@@ -62,15 +54,7 @@
 
   @media (forced-colors: active) {
     .ipx-focus-target:focus-visible,
-    :where(
-      a,
-      button,
-      input,
-      select,
-      textarea,
-      summary,
-      [tabindex]
-    ):focus-visible {
+    :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
       outline-color: Highlight;
     }
   }

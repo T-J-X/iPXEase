@@ -156,8 +156,7 @@
 @media (prefers-contrast: more) {
   .section[data-surface="signal-edge"] {
     background: var(--ipx-color-page);
-    border-inline-start: var(--ipx-border-emphasis) solid
-      var(--ipx-color-signal);
+    border-inline-start: var(--ipx-border-emphasis) solid var(--ipx-color-signal);
   }
 }
 

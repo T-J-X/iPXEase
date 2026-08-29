@@ -54,11 +54,9 @@ describe("Field composition", () => {
     fireEvent.click(reveal);
 
     expect(input.getAttribute("type")).toBe("text");
-    expect(
-      screen
-        .getByRole("button", { name: "Hide password" })
-        .getAttribute("aria-pressed"),
-    ).toBe("true");
+    expect(screen.getByRole("button", { name: "Hide password" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
     expect(container.querySelectorAll("#account-password")).toHaveLength(1);
   });
 });

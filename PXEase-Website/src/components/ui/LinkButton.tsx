@@ -6,21 +6,16 @@ import styles from "./controls.module.css";
 
 export type LinkButtonAppearance = "primary" | "secondary" | "quiet";
 
-type LinkButtonBaseProps = Omit<
-  ComponentPropsWithRef<"a">,
-  "children" | "href"
-> & {
+type LinkButtonBaseProps = Omit<ComponentPropsWithRef<"a">, "children" | "href"> & {
   appearance?: LinkButtonAppearance;
   children: ReactNode;
 };
 
-type LinkButtonState =
-  { disabled: true; href?: string } | { disabled?: false; href: string };
+type LinkButtonState = { disabled: true; href?: string } | { disabled?: false; href: string };
 
 export type LinkButtonProps = LinkButtonBaseProps & LinkButtonState;
 
-type NamedLinkButtonProps = Omit<LinkButtonBaseProps, "appearance"> &
-  LinkButtonState;
+type NamedLinkButtonProps = Omit<LinkButtonBaseProps, "appearance"> & LinkButtonState;
 
 export function LinkButton({
   appearance = "secondary",

@@ -34,8 +34,7 @@ export type MaskedSecretProps =
     });
 
 export function MaskedSecret(props: MaskedSecretProps) {
-  const displayedValue =
-    props.state === "revealed" ? props.value : props.maskedValue;
+  const displayedValue = props.state === "revealed" ? props.value : props.maskedValue;
 
   return (
     <div className={styles.secret}>
@@ -50,15 +49,11 @@ export function MaskedSecret(props: MaskedSecretProps) {
       <p className={styles.secretValue} translate="no">
         {displayedValue}
       </p>
-      {props.helpText ? (
-        <p className={styles.secretHelp}>{props.helpText}</p>
-      ) : null}
+      {props.helpText ? <p className={styles.secretHelp}>{props.helpText}</p> : null}
       {props.state === "error" ? (
         <Notice
           action={
-            props.onRetry ? (
-              <QuietButton onClick={props.onRetry}>Try again</QuietButton>
-            ) : undefined
+            props.onRetry ? <QuietButton onClick={props.onRetry}>Try again</QuietButton> : undefined
           }
           live="assertive"
           title="The secret remains masked"

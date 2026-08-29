@@ -45,9 +45,7 @@ function ButtonBase({
           {pendingLabel}
         </span>
       ) : null}
-      {isPending ? (
-        <output className="ipx-sr-only">{pendingLabel}</output>
-      ) : null}
+      {isPending ? <output className="ipx-sr-only">{pendingLabel}</output> : null}
     </button>
   );
 }

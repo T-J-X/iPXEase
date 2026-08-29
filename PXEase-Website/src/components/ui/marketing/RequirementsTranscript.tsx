@@ -45,9 +45,7 @@ export function RequirementsTranscript({
               <StatusLabel label={item.status} state={item.state} />
               <span>{item.value}</span>
               {item.evidence ? (
-                <span className={styles.requirementEvidence}>
-                  {item.evidence}
-                </span>
+                <span className={styles.requirementEvidence}>{item.evidence}</span>
               ) : null}
             </span>
           </li>

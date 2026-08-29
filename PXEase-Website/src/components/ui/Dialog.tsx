@@ -51,9 +51,7 @@ export function Dialog({
     if (open && !dialog.open) {
       capturedReturnFocus.current =
         returnFocusRef?.current ??
-        (document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null);
+        (document.activeElement instanceof HTMLElement ? document.activeElement : null);
       dialog.showModal();
 
       queueMicrotask(() => {
@@ -66,9 +64,7 @@ export function Dialog({
         );
         const preferredFocus = initialFocusRef?.current;
         const focusTarget =
-          preferredFocus?.matches(
-            ":disabled, [aria-disabled='true'], [inert]",
-          ) === false
+          preferredFocus?.matches(":disabled, [aria-disabled='true'], [inert]") === false
             ? preferredFocus
             : firstFocusable;
         focusTarget?.focus();
@@ -85,10 +81,7 @@ export function Dialog({
   }
 
   function handleBackdropClick(event: MouseEvent<HTMLDialogElement>) {
-    if (
-      dismissal === "escape-and-backdrop" &&
-      event.target === event.currentTarget
-    ) {
+    if (dismissal === "escape-and-backdrop" && event.target === event.currentTarget) {
       event.currentTarget.close();
     }
   }

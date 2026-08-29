@@ -1,9 +1,4 @@
-import {
-  cloneElement,
-  type ComponentPropsWithRef,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { cloneElement, type ComponentPropsWithRef, type ReactElement, type ReactNode } from "react";
 
 import clsx from "clsx";
 
@@ -29,9 +24,7 @@ export type FieldProps = Omit<ComponentPropsWithRef<"div">, "children"> & {
 };
 
 function joinIds(...ids: Array<string | undefined>) {
-  const uniqueIds = new Set(
-    ids.flatMap((value) => value?.split(/\s+/).filter(Boolean) ?? []),
-  );
+  const uniqueIds = new Set(ids.flatMap((value) => value?.split(/\s+/).filter(Boolean) ?? []));
 
   return [...uniqueIds].join(" ") || undefined;
 }
@@ -51,11 +44,7 @@ export function Field({
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const isRequired = required || children.props.required;
-  const describedBy = joinIds(
-    children.props["aria-describedby"],
-    hintId,
-    errorId,
-  );
+  const describedBy = joinIds(children.props["aria-describedby"], hintId, errorId);
   const control = cloneElement(children, {
     "aria-describedby": describedBy,
     "aria-errormessage": errorId ?? children.props["aria-errormessage"],
@@ -70,9 +59,7 @@ export function Field({
         <label className={styles.label} htmlFor={id}>
           {label}
         </label>
-        {!isRequired ? (
-          <span className={styles.optional}>{optionalLabel}</span>
-        ) : null}
+        {!isRequired ? <span className={styles.optional}>{optionalLabel}</span> : null}
       </span>
       {controlAfter ? (
         <span className={styles.controlSlot}>
@@ -95,9 +82,7 @@ export function Field({
 export type InlineErrorProps = ComponentPropsWithRef<"p">;
 
 export function InlineError({ className, ...props }: InlineErrorProps) {
-  return (
-    <p className={clsx(styles.error, className)} role="alert" {...props} />
-  );
+  return <p className={clsx(styles.error, className)} role="alert" {...props} />;
 }
 
 export type TextFieldProps = Omit<

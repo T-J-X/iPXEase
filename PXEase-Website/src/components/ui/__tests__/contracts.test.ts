@@ -57,9 +57,7 @@ function resolveHex(name: string, variables: Map<string, string>): string {
   }
 
   if (!/^#[0-9a-f]{6}$/i.test(value)) {
-    throw new Error(
-      `Expected a six-digit hex value for ${name}, received ${value}`,
-    );
+    throw new Error(`Expected a six-digit hex value for ${name}, received ${value}`);
   }
 
   return value;
@@ -70,9 +68,7 @@ function relativeLuminance(hex: string) {
     .slice(1)
     .match(/.{2}/g)
     ?.map((channel) => Number.parseInt(channel, 16) / 255)
-    .map((channel) =>
-      channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
-    );
+    .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4));
 
   const [red, green, blue] = channels ?? [];
 
@@ -84,10 +80,9 @@ function relativeLuminance(hex: string) {
 }
 
 function contrastRatio(foreground: string, background: string) {
-  const [lighter, darker] = [
-    relativeLuminance(foreground),
-    relativeLuminance(background),
-  ].toSorted((a, b) => b - a);
+  const [lighter, darker] = [relativeLuminance(foreground), relativeLuminance(background)].toSorted(
+    (a, b) => b - a,
+  );
 
   if (lighter === undefined || darker === undefined) {
     throw new Error("Could not order colour luminance values");
@@ -109,10 +104,7 @@ describe("primitive source boundaries", () => {
   });
 
   it("uses bounded transition properties rather than transition all", () => {
-    const css = [
-      ...filesBelow(stylesRoot, /\.css$/),
-      ...filesBelow(uiRoot, /\.css$/),
-    ]
+    const css = [...filesBelow(stylesRoot, /\.css$/), ...filesBelow(uiRoot, /\.css$/)]
       .map((path) => readFileSync(path, "utf8"))
       .join("\n");
 
@@ -127,17 +119,13 @@ describe("primitive source boundaries", () => {
       .map((path) => readFileSync(path, "utf8"))
       .join("\n");
 
-    expect(/font-size\s*:\s*(?:\d|clamp\(\s*\d)/.test(pageLevelCss)).toBe(
-      false,
-    );
+    expect(/font-size\s*:\s*(?:\d|clamp\(\s*\d)/.test(pageLevelCss)).toBe(false);
   });
 
   it("keeps production primitive CSS below the Phase A raw-source budget", () => {
     const bytes = [
       ...filesBelow(stylesRoot, /\.css$/),
-      ...filesBelow(uiRoot, /\.css$/).filter(
-        (path) => !path.includes("/catalogue/"),
-      ),
+      ...filesBelow(uiRoot, /\.css$/).filter((path) => !path.includes("/catalogue/")),
     ].reduce((total, path) => total + statSync(path).size, 0);
 
     expect(bytes).toBeLessThanOrEqual(64 * 1024);
@@ -147,12 +135,8 @@ describe("primitive source boundaries", () => {
 describe("public token contract", () => {
   it("keeps the typed token API aligned with the documented public namespace", () => {
     const tokenReference = readFileSync(`${stylesRoot}/TOKENS.md`, "utf8");
-    const publicReference = tokenReference.split(
-      "## Private palette construction values",
-    )[0];
-    const documented = [
-      ...new Set(publicReference?.match(/--ipx-[a-z0-9-]+/g) ?? []),
-    ].toSorted();
+    const publicReference = tokenReference.split("## Private palette construction values")[0];
+    const documented = [...new Set(publicReference?.match(/--ipx-[a-z0-9-]+/g) ?? [])].toSorted();
     const typed = [...new Set(publicTokenVariables)].toSorted();
 
     expect(typed).toEqual(documented);
@@ -164,16 +148,10 @@ describe("semantic colour contrast", () => {
   const semantic = readFileSync(`${stylesRoot}/semantic.css`, "utf8");
   const components = readFileSync(`${stylesRoot}/components.css`, "utf8");
   const raw = declarationMap(selectorBlock(primitives, /:root\s*\{([^}]*)\}/));
-  const component = declarationMap(
-    selectorBlock(components, /:root\s*\{([^}]*)\}/),
-  );
+  const component = declarationMap(selectorBlock(components, /:root\s*\{([^}]*)\}/));
   const modes = {
-    dark: declarationMap(
-      selectorBlock(semantic, /:root,\s*\[data-theme="dark"\]\s*\{([^}]*)\}/),
-    ),
-    light: declarationMap(
-      selectorBlock(semantic, /\[data-theme="light"\]\s*\{([^}]*)\}/),
-    ),
+    dark: declarationMap(selectorBlock(semantic, /:root,\s*\[data-theme="dark"\]\s*\{([^}]*)\}/)),
+    light: declarationMap(selectorBlock(semantic, /\[data-theme="light"\]\s*\{([^}]*)\}/)),
   } as const;
 
   const textPairs = [
@@ -194,16 +172,13 @@ describe("semantic colour contrast", () => {
   for (const [mode, modeVariables] of Object.entries(modes)) {
     const variables = new Map([...raw, ...modeVariables, ...component]);
 
-    it.each(textPairs)(
-      `${mode}: %s against %s meets %s:1`,
-      (foreground, background, threshold) => {
-        const ratio = contrastRatio(
-          resolveHex(foreground, variables),
-          resolveHex(background, variables),
-        );
+    it.each(textPairs)(`${mode}: %s against %s meets %s:1`, (foreground, background, threshold) => {
+      const ratio = contrastRatio(
+        resolveHex(foreground, variables),
+        resolveHex(background, variables),
+      );
 
-        expect(ratio).toBeGreaterThanOrEqual(threshold);
-      },
-    );
+      expect(ratio).toBeGreaterThanOrEqual(threshold);
+    });
   }
 });

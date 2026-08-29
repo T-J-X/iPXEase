@@ -10,18 +10,8 @@ export type SectionProps = ComponentPropsWithRef<"section"> & {
   surface?: SectionSurface;
 };
 
-export function Section({
-  className,
-  surface = "plain",
-  ...props
-}: SectionProps) {
-  return (
-    <section
-      className={clsx(styles.section, className)}
-      data-surface={surface}
-      {...props}
-    />
-  );
+export function Section({ className, surface = "plain", ...props }: SectionProps) {
+  return <section className={clsx(styles.section, className)} data-surface={surface} {...props} />;
 }
 
 export function EditorialSection(props: Omit<SectionProps, "surface">) {

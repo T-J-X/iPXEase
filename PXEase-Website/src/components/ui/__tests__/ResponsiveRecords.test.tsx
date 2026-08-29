@@ -3,10 +3,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  ResponsiveRecords,
-  type ResponsiveRecordColumns,
-} from "../ResponsiveRecords";
+import { ResponsiveRecords, type ResponsiveRecordColumns } from "../ResponsiveRecords";
 
 type RecordRow = { scope: string; status: string };
 
@@ -32,9 +29,7 @@ describe("ResponsiveRecords", () => {
 
     expect(within(table).getAllByRole("columnheader")).toHaveLength(2);
     expect(
-      within(table)
-        .getByRole("cell", { name: "macOS arm64" })
-        .getAttribute("data-label"),
+      within(table).getByRole("cell", { name: "macOS arm64" }).getAttribute("data-label"),
     ).toBe("Scope");
   });
 
@@ -49,9 +44,7 @@ describe("ResponsiveRecords", () => {
     );
 
     expect(
-      screen
-        .getByRole("cell", { name: "No records are available." })
-        .getAttribute("colspan"),
+      screen.getByRole("cell", { name: "No records are available." }).getAttribute("colspan"),
     ).toBe("2");
   });
 });

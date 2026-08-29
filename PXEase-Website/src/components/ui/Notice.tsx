@@ -36,22 +36,14 @@ export function Notice({
       aria-live={live === "off" ? undefined : live}
       className={clsx(styles.notice, className)}
       data-tone={tone}
-      role={
-        live === "assertive"
-          ? "alert"
-          : live === "polite"
-            ? "status"
-            : undefined
-      }
+      role={live === "assertive" ? "alert" : live === "polite" ? "status" : undefined}
     >
       <span aria-hidden="true" className={styles.noticeSymbol}>
         {symbols[tone]}
       </span>
       <span className={styles.noticeContent}>
         <strong className={styles.noticeTitle}>{title}</strong>
-        {children ? (
-          <span className={styles.noticeBody}>{children}</span>
-        ) : null}
+        {children ? <span className={styles.noticeBody}>{children}</span> : null}
         {action ? <span className={styles.noticeAction}>{action}</span> : null}
       </span>
     </div>

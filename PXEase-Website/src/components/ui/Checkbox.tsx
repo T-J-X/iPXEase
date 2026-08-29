@@ -3,10 +3,7 @@ import type { ComponentPropsWithRef, ReactNode } from "react";
 import { InlineError } from "./Field";
 import styles from "./forms.module.css";
 
-export type CheckboxProps = Omit<
-  ComponentPropsWithRef<"input">,
-  "id" | "name" | "type"
-> & {
+export type CheckboxProps = Omit<ComponentPropsWithRef<"input">, "id" | "name" | "type"> & {
   error?: ReactNode;
   hint?: ReactNode;
   id: string;

@@ -11,9 +11,7 @@ export type StackProps = ComponentPropsWithRef<"div"> & {
 };
 
 export function Stack({ className, gap = "content", ...props }: StackProps) {
-  return (
-    <div className={clsx(styles.stack, className)} data-gap={gap} {...props} />
-  );
+  return <div className={clsx(styles.stack, className)} data-gap={gap} {...props} />;
 }
 
 export function CompactStack(props: Omit<StackProps, "gap">) {

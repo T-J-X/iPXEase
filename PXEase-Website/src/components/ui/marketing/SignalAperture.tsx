@@ -36,9 +36,7 @@ export function SignalAperture({
         <div className={styles.apertureActions}>{actions}</div>
       </div>
       <div className={styles.apertureSignal}>{signal}</div>
-      {productFrame ? (
-        <div className={styles.apertureProduct}>{productFrame}</div>
-      ) : null}
+      {productFrame ? <div className={styles.apertureProduct}>{productFrame}</div> : null}
     </header>
   );
 }

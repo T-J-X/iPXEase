@@ -49,11 +49,7 @@ export function SensitiveActionDialog({
           >
             {cancelLabel}
           </SecondaryButton>
-          <DangerButton
-            isPending={isPending}
-            onClick={onConfirm}
-            pendingLabel="Applying…"
-          >
+          <DangerButton isPending={isPending} onClick={onConfirm} pendingLabel="Applying…">
             {confirmLabel}
           </DangerButton>
         </>
@@ -66,9 +62,7 @@ export function SensitiveActionDialog({
       returnFocusRef={returnFocusRef}
       title={title}
     >
-      <p className={styles.consequenceIntro}>
-        Review the consequences before you continue:
-      </p>
+      <p className={styles.consequenceIntro}>Review the consequences before you continue:</p>
       <ul className={styles.consequences}>
         {consequences.map((consequence) => (
           <li key={consequence.id}>{consequence.content}</li>

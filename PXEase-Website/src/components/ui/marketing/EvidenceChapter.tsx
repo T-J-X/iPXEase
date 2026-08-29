@@ -33,9 +33,7 @@ function EvidenceChapterBase({
         <p className={styles.eyebrow}>{eyebrow}</p>
         <Heading className={styles.chapterTitle}>{title}</Heading>
         <div className={styles.chapterBody}>{body}</div>
-        {topology ? (
-          <div className={styles.chapterTopology}>{topology}</div>
-        ) : null}
+        {topology ? <div className={styles.chapterTopology}>{topology}</div> : null}
       </div>
       <div className={styles.chapterMedia}>{media}</div>
     </article>

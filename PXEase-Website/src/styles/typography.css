@@ -19,11 +19,8 @@
 @layer ipxease.tokens {
   :root {
     --ipx-font-sans:
-      "Instrument Sans Variable", "Instrument Sans", "IPXEase Sans Fallback",
-      Arial, sans-serif;
-    --ipx-font-mono:
-      "Geist Mono Variable", "Geist Mono", "IPXEase Mono Fallback", Menlo,
-      monospace;
+      "Instrument Sans Variable", "Instrument Sans", "IPXEase Sans Fallback", Arial, sans-serif;
+    --ipx-font-mono: "Geist Mono Variable", "Geist Mono", "IPXEase Mono Fallback", Menlo, monospace;
 
     --ipx-type-display-size: clamp(3rem, 1.9rem + 5.5vw, 7.75rem);
     --ipx-type-display-leading: 0.89;

@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
 
-import {
-  ResponsiveRecords,
-  type ResponsiveRecordColumns,
-} from "./ResponsiveRecords";
+import { ResponsiveRecords, type ResponsiveRecordColumns } from "./ResponsiveRecords";
 import styles from "./commerce.module.css";
 
 export type PlanComparisonPlan = {
@@ -28,9 +25,7 @@ function renderCapability(row: PlanComparisonRow) {
   return (
     <span className={styles.comparisonLabel}>
       <span className={styles.comparisonTitle}>{row.label}</span>
-      {row.detail ? (
-        <span className={styles.comparisonDetail}>{row.detail}</span>
-      ) : null}
+      {row.detail ? <span className={styles.comparisonDetail}>{row.detail}</span> : null}
     </span>
   );
 }
