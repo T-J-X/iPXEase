@@ -8,6 +8,8 @@ You own reusable security, authorisation, fresh-auth, rate-limit, header, and sa
 
 Start immediately from the reviewed `P0` planning baseline and follow [the canonical seam contract](../docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md). Do not wait for another implementation chat before completing safe Phase A work in your exclusive paths. Production code imports the documented producer paths; temporary fixtures or type doubles stay test-only inside your owned subtree. Do not duplicate an upstream source of truth or edit shared files to make an isolated branch green. Record checks that require integration as pending, not passed. When W00 supplies the named Phase B baseline, continue in this same chat, remove or prove all fixtures test-only, run the full required checks, and report the exact integrated commit.
 
+Treat **29 August 2026, Europe/London** as the planning research and version freeze. Before adding or changing a dependency, skill, browser assumption, vendor integration, font, icon, or licence source, recheck current official evidence and use the latest stable mutually compatible option. Never use prereleases, `--force`, or `--legacy-peer-deps` to bypass compatibility.
+
 ### Mission
 
 Implement framework-agnostic security policy helpers and tests that W12–W21 must consume: principals/permissions, object authorisation, fresh-auth/MFA gates, audit context, rate-limit policy, CSRF/origin rules, security headers/CSP rollout, safe problems, log redaction, and sensitive response/cache rules. Do not implement Better Auth itself.

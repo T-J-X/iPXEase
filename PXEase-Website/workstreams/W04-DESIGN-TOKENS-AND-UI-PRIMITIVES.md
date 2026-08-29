@@ -8,13 +8,15 @@ You own the PXEase website’s first-party design tokens and accessible UI primi
 
 Start immediately from the reviewed `P0` planning baseline and follow [the canonical seam contract](../docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md). Do not wait for another implementation chat before completing safe Phase A work in your exclusive paths. Production code imports the documented producer paths; temporary fixtures or type doubles stay test-only inside your owned subtree. Do not duplicate an upstream source of truth or edit shared files to make an isolated branch green. Record checks that require integration as pending, not passed. When W00 supplies the named Phase B baseline, continue in this same chat, remove or prove all fixtures test-only, run the full required checks, and report the exact integrated commit.
 
+Treat **29 August 2026, Europe/London** as the planning research and version freeze. Before adding or changing a dependency, skill, browser assumption, vendor integration, font, icon, or licence source, recheck current official evidence and use the latest stable mutually compatible option. Never use prereleases, `--force`, or `--legacy-peer-deps` to bypass compatibility.
+
 ### Mission
 
 Build the durable visual/interaction substrate that lets downstream page workers create one coherent, unusual, responsive site without copying a component kit. Encode semantic colour/type/spacing/layout/motion and high-quality account/marketing primitives with complete states and accessibility.
 
 ### Unique context
 
-PXEase should read as a calm technical “Boot Signal” editorial/control-room experience: graphite/navy, restrained cyan/indigo at signal edges, evidence labels, asymmetric composition, and no AI-template signs. Account/auth UI is calmer than marketing. Native screenshots will change; components must not hard-wire today’s app geometry.
+PXEase should read as a calm technical “Boot Signal” editorial/control-room experience: graphite/navy, restrained cyan/indigo at signal edges, evidence labels, asymmetric composition, and no AI-template signs. It must surpass the Bolder Apps references with more modern typography, more refined section geometry, less repetitive card use, stronger compact line breaking, and a complete static fallback. Account/auth UI is calmer than marketing. Native screenshots will change; components must not hard-wire today’s app geometry.
 
 ### Required reading
 
@@ -38,12 +40,14 @@ Own `src/styles/**`, `src/components/ui/**`, and the non-production component-ca
 
 - Primitive/semantic/component/mode token files for dark/light/increased contrast/reduced transparency/reduced motion.
 - Layout primitives and responsive container/grid/stack/cluster.
+- Semantic type roles and bounded fluid tokens for display/title/heading/deck/body/label/telemetry/data, with reviewed compact/tablet/desktop line-break hooks, optical weight/leading/tracking, font-failure metrics, and no arbitrary page-level type values.
+- Layout contracts for signal aperture, short-answer slab, operational ledger, evidence chapter, control-boundary matrix, requirements transcript, and release CTA. These are composable structures rather than seven identical styled containers.
 - Explicit button/link/icon-button variants without boolean-prop proliferation.
 - Form primitives: field, password/code, checkbox/radio/select, hint/error/summary, pending state, autofill-friendly behaviour.
 - Notice/status/evidence/progress/skeleton/divider/table-to-record responsive primitives.
 - Accessible dialog/popover/menu/tooltip only where native controls are insufficient.
 - Sensitive presentation primitives: `MaskedSecret`, `FreshAuthGate` shell, and destructive confirmation shell, without business logic.
-- Component catalogue demonstrating every state, long text, 320/768/wide, light/dark/high contrast/reduced motion.
+- Component catalogue demonstrating every state, real long/technical text, typography rags/numerals/punctuation, font failure, 30% expansion, 320/768/wide, light/dark/high contrast/reduced motion.
 - Typed API/docs/tests that discourage one-off page styling.
 
 ### Required checks

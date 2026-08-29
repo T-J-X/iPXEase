@@ -30,7 +30,9 @@ Work unattended through safe local profiling, synthetic fixtures, fault injectio
 
 - route bundles/client boundaries/third parties; GSAP absent outside narrative;
 - LCP asset priority, font loading, image formats/sizes/crops, CLS and hydration;
+- font subsets/preloads/fallback metrics and whether refined typography stays within the 110 KiB budget without CLS;
 - INP/event handlers/layout thrash/scroll-trigger leaks/navigation memory;
+- observer/animation failure, animation-disabled/no-JS full-page completeness, and zero blank trigger-created product fields;
 - server/RSC fetch waterfalls, over-serialization, cache/no-store correctness;
 - DB indexes/query plans/pool/transactions/locks/timeouts;
 - webhook <5s persistence, outbox leases, retries/jitter/idempotency/dead letter/reconciliation;

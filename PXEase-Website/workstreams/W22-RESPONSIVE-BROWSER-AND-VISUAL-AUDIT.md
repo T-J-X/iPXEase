@@ -16,7 +16,7 @@ Find material responsive, cross-browser, touch/hover, visual-regression, screens
 
 Read docs 00, 02–04, 09, 11–13; W02/W04 contracts; candidate handoffs. PXEase is evidence-first native Mac software; Boot Signal is one signature narrative; account/auth are calm; no generic blobs/glass/bento/fake dashboards; screenshots are evidence-labelled and redesignable; custom 404 is required.
 
-The owner’s directional reference is Bolder Apps as reviewed on 29 August 2026. Verify that PXEase captures comparable confidence, editorial scale, asymmetry, and pacing while remaining clearly original and improving first-viewport clarity, mobile composition, accessibility, script restraint, and product specificity. Similar red slabs, logo geometry, copy, type crops, or section sequences are defects, not successful benchmarking.
+The owner’s directional references are the Bolder Apps homepage, Patriot Dreams project page, and React Native technology page as reviewed on 29 August 2026. Verify that PXEase captures comparable confidence, editorial scale, asymmetry, commanding product media, anchored chapters, explanatory depth, and pacing while remaining clearly original and materially improving typography, section refinement, first-viewport clarity, mobile composition, accessibility, static fallback, script restraint, and product specificity. Similar red slabs, phone/terrain scenes, logo/transition geometry, coloured-word headings, generic card grids, copy, type crops, or section sequences are defects, not successful benchmarking.
 
 ### Skills/tools/agents/MCPs/internet
 
@@ -41,7 +41,10 @@ Viewport matrix: 320×568, 360×800, 390×844, 430×932, 844×390, 768×1024, 10
 - Safari/WebKit form, font, sticky, backdrop, viewport and passkey states.
 - Visual hierarchy, typography, icon consistency, spacing/radii/surface restraint.
 - No AI-site rejection-list pattern or unlabelled fake UI/social proof.
-- No accidental display-word clipping, missing mobile navigation, arbitrary empty viewport-height gap, obscuring sales widget, or reference-site imitation; intentional crops preserve the complete statement and action.
+- Typography is visibly refined at every breakpoint: optical weights/spacing, deliberate line breaks, comfortable body measure/contrast, clean paragraph rags, technical-token resilience, and no default-bold-grotesk monotony.
+- Sections use distinct information-led composition rather than repeated same-radius cards, arbitrary accent words, or unrelated icons in circles.
+- No accidental display-word/body-copy clipping, missing mobile navigation, observer/trigger-created empty viewport-height gap, obscuring sales widget, or reference-site imitation; intentional crops preserve the complete statement and action.
+- Stepped-scroll and animation-disabled/no-JS full-page evidence proves every product chapter exists outside its transition state.
 - Images/crops/alt/labels/quality/transfer size and future-redesign manifest.
 - 404/error/loading/empty states are branded, useful and stable.
 - Animation cleanup/jank/reduced motion; no content dependency.

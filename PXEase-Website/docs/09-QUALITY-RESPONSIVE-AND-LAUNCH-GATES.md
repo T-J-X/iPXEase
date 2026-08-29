@@ -40,6 +40,10 @@ Also test browser zoom at 200% and 400% where applicable, text-only zoom, dynami
 
 For the art-directed opening, test the full headline, signal aperture, release status, navigation, and primary action as one acceptance unit. Intentional wide-screen cropping is not evidence for mobile: no breakpoint may show a broken word fragment, hide the action below an arbitrary viewport-height gap, or make the signal field look like a loading failure.
 
+For product evidence chapters, capture stepped-scroll states and an animation-disabled/no-JS full page. Content, media labels, and recovery links remain present if observers/triggers never fire; a long blank field is a blocker. Verify sticky navigation and every support/contact affordance never obscure chapter copy, controls, account actions, or the final viewport.
+
+Typography review covers actual line breaks, optical weight, paragraph rag, muted-copy contrast, long technical tokens, font failure, 30% text expansion, and 200/400% reflow. A layout that merely avoids overflow but loses hierarchy or looks like a shrunk desktop is not accepted.
+
 ## Browser/device matrix
 
 ### Automated each release
@@ -197,6 +201,7 @@ Block launch for:
 - inaccessible primary journey;
 - broken layout at supported viewports/zoom;
 - accidental hero/headline crop, hidden mobile navigation, or obscuring third-party overlay;
+- trigger-dependent blank product sections, generic repeated-card composition, or materially unrefined typography on a primary public route;
 - missing legal/tax/terms approval;
 - unavailable/unverified artifact or rollback;
 - repeated Core Web Vital hard-budget failure without accepted mitigation;

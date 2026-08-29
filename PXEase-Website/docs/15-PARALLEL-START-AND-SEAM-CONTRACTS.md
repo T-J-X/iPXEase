@@ -53,7 +53,7 @@ Use direct imports. Do not create broad barrels that pull server/vendor code int
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
 | W02      | `@/components/brand/PXEaseMark`, `@/components/brand/TopologyTrace`, `@/components/brand/PacketLabel`                                                              | W04, W08–W12, W20–W21    |
 | W03      | `@/content/routes`, `@/content/pricing`, `@/content/claims`, `@/content/media`, `@/content/releases`, `@/content/legal`                                            | W08–W10, W18, W20–W21    |
-| W04      | direct files under `@/components/ui/*` and semantic tokens under `@/styles/*`                                                                                      | W08–W23                  |
+| W04      | direct files under `@/components/ui/*`, marketing layout contracts under `@/components/ui/marketing/*`, and semantic tokens under `@/styles/*`                     | W08–W23                  |
 | W05      | direct files under `@/contracts/auth`, `catalogue`, `account`, `organisations`, `billing`, `licensing`, `releases`, `support`, `email`, `jobs`, `audit`, `problem` | W07, W12–W21             |
 | W05      | `BillingGateway`, `LicensingGateway`, `ArtifactStore`, `EmailGateway`, `Clock`, `IdGenerator`, `AuditSink` interfaces under `@/contracts/gateways/*`               | W13, W16–W21             |
 | W07      | `@/lib/security/authorize`, `fresh-auth`, `rate-limit`, `origin`, `safe-problem`, `cache-policy`, `redact`                                                         | W12–W21                  |

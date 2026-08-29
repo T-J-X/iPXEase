@@ -27,6 +27,30 @@ Do not consume primitive colours directly in page components. Semantic tokens ma
 - Display-scale hero type may crop only through an explicit art-directed wrapper with per-breakpoint acceptance snapshots. The complete phrase and CTA remain available in the same first viewport; 320 px, text expansion, and 200–400% reflow never inherit a desktop crop.
 - The optional signal-aperture field is built from first-party PXEase geometry and semantic tokens. It has a static CSS/SVG form before any GSAP enhancement and cannot duplicate the Bolder Apps red slab treatment.
 
+## Typography implementation
+
+- Publish semantic roles for `display`, `title`, `heading`, `deck`, `body`, `label`, `telemetry`, and `data`; page code never chooses arbitrary font sizes or weights.
+- Use fluid tokens with bounded `clamp()` values and tuned line-height/tracking at each role. Key display compositions also receive reviewed line-break variants for compact, tablet, desktop, and ultrawide layouts.
+- Prefer optical hierarchy over brute weight. The system must demonstrate a refined regular/medium/semibold rhythm before allowing a heavy display cut.
+- Marketing body copy is tested at 17–20 px equivalent, 1.45–1.65 line height, and 58–72 character measure. Muted copy still passes contrast and never resembles disabled text.
+- Mono is reserved for evidence, protocol, version, route, interface, key-mask, and data labels. It does not become the default “technical” decoration.
+- Font loading uses self-hosted licensed/subset WOFF2, metric-compatible fallbacks, `font-display` chosen from measured behaviour, and route-aware preloading. No runtime webfont loader.
+- The component catalogue includes paragraph rags, heading wraps, numerals, punctuation, long URLs/hashes, 30% expansion, 200/400% reflow, and font-failure snapshots.
+
+## Marketing section grammar
+
+Named compositions prevent a refined site from collapsing into repeated cards:
+
+- `SignalAperture`: first-viewport statement, release truth, route geometry, and product frame;
+- `ShortAnswerSlab`: one concise technical answer with an evidence/source hook;
+- `OperationalLedger`: numbered stages with input, authority, evidence, blocked state, and next action;
+- `EvidenceChapter`: anchored copy plus useful-scale verified media/preview and topology field;
+- `ControlBoundaryMatrix`: product/router/user ownership without a generic pricing-table look;
+- `RequirementsTranscript`: support/qualification facts with status and evidence;
+- `ReleaseCTA`: release-state-aware next step, never a generic sales banner.
+
+These are layout contracts, not one pre-styled component forced onto every route. Consecutive sections should differ because the information mode changes. Borders, rhythm, typography, field colour, and evidence geometry establish hierarchy before cards, glows, gradients, or shadows.
+
 ## Core component inventory
 
 ### Foundation
@@ -43,6 +67,7 @@ Do not consume primitive colours directly in page components. Semantic tokens ma
 - `PXEaseMark`, `Wordmark`, `TopologyTrace`, `PacketLabel`, `EvidenceStation`.
 - `ProductFrame`, `ScreenshotFigure`, `ClaimBadge`, `ReleaseProof`.
 - `BootSignalNarrative`, `WorkflowStep`, `RequirementsPanel`.
+- Marketing composition contracts for `SignalAperture`, `ShortAnswerSlab`, `OperationalLedger`, `EvidenceChapter`, `ControlBoundaryMatrix`, `RequirementsTranscript`, and `ReleaseCTA`.
 
 ### Commerce/account
 
@@ -69,6 +94,8 @@ No component accepts a vague set of flags such as `glass`, `glow`, `compact`, `h
 ### CSS
 
 Use CSS for hover, focus, pressed state, short reveals, accordions, tabs, and status transitions. Prefer transform and opacity. Use 120–240 ms as the default duration range and document exceptions.
+
+The `/product` and `/workflow` evidence chapters may use restrained, non-pinned CSS/IntersectionObserver enhancement for media masks, cross-field colour changes, and chapter entry. Each chapter is visible in normal document flow before enhancement; observation adds presentation state but never injects essential content. No second scroll controller, scrubbed timeline, or long hidden pre-animation state is permitted.
 
 ### GSAP 3.15.0 + `@gsap/react` 2.1.2
 
@@ -164,6 +191,7 @@ Image generation may help with moodboards or composition exploration when the to
 - Above-fold image: target ≤ 250 KiB at representative mobile width.
 - No GSAP code in auth/account route bundles.
 - No third-party script is allowed without an owner, purpose, route scope, privacy review, and measurable budget.
+- Animation-disabled and no-JS full-page captures contain every chapter with no observer/trigger-created blank fields.
 
 ## Component review gates
 
@@ -176,3 +204,4 @@ Every component must demonstrate:
 - localisation resilience for at least 30% text expansion even if launch language is English;
 - no dependence on a private vendor object or volatile native screenshot.
 - no accidental text clipping, hidden navigation, or third-party overlay at any accepted breakpoint.
+- refined type hierarchy and section rhythm without repeated generic cards, arbitrary accent words, or decorative utility icons.

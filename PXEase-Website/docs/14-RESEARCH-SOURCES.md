@@ -33,7 +33,11 @@
 
 ### Directional visual benchmark
 
-- [Bolder Apps homepage](https://www.bolderapps.com/): live desktop and mobile opening reviewed on 29 August 2026 as a third-party benchmark for high contrast, editorial scale, asymmetric crop, and scroll pacing. PXEase must not reuse its assets, code, red/black treatment, logo geometry, copy, or composition. The improvement brief is recorded in doc 02.
+- [Bolder Apps homepage](https://www.bolderapps.com/): live desktop and mobile opening reviewed on 29 August 2026 as a third-party benchmark for high contrast, editorial scale, asymmetric crop, and scroll pacing.
+- [Bolder Apps: Patriot Dreams](https://www.bolderapps.com/projects/patriot-dreams): live product case study reviewed at stepped desktop scroll positions, full-page desktop, and compact viewport. Useful reference qualities are commanding product media, anchored chapters, alternating fields, masks/crops, and scene transitions.
+- [Bolder Apps: React Native](https://www.bolderapps.com/technology/react-native): live technology page reviewed at stepped desktop scroll positions, full-page desktop, and compact viewport. Useful reference qualities are the direct-answer → situations → operating model → comparison → requirements → FAQ progression and the mixture of editorial and technical sections.
+
+Observed improvement targets across the references include stronger typography, more original/refined section grammar, clipped compact copy, trigger-dependent blank space, repeated generic cards, persistent overlay interference, runtime font/script weight, truthful evidence, and a complete static fallback. PXEase must not reuse their assets, code, red/black treatment, logo/transition geometry, copy, device frames, terrain, arbitrary red-word emphasis, or compositions. The transformation brief is recorded in docs 02–04.
 
 ## Identity and security
 

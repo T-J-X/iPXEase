@@ -67,6 +67,42 @@ The exact line is published only after claims review. The hero shows one useful 
 - “What happens offline?”: distinguish local app operation, licence grace, and air-gapped business licensing.
 - “Is the app signed?”: show current release signature/notarisation evidence only when available.
 
+## Product and workflow content architecture
+
+The owner’s preferred structural reference is the Bolder Apps React Native technology page, refined substantially for PXEase. Retain its progression from an immediate answer through situations, inner workings, comparisons, and questions. Replace its generic agency cards, decorative metrics, phone mock-up, coloured-word repetition, and sales overlays with a quieter editorial system backed by native evidence.
+
+### `/product`: what it is and where it fits
+
+1. **Product statement:** one complete outcome-led headline, release truth, release-state CTA, and useful-scale verified app window or labelled preview.
+2. **The short answer:** a concise technical explanation of PXEase’s role, ProxyDHCP boundary, and explicit service control.
+3. **Evidence ribbon:** claim-backed facts or current states only. No invented adoption, speed, client, compatibility, or success-rate numbers.
+4. **Situations, not personas:** concrete claim-safe jobs such as preparing media, publishing a bounded boot choice, observing a client request, and diagnosing why a path is blocked. Present them as an editorial index or route map, not a six-card carpet.
+5. **Control-boundary matrix:** “PXEase controls”, “your router controls”, and “PXEase never changes silently”.
+6. **Verified capability index:** grouped by Prepare, Publish, Observe, and Recover; each entry derives from the claims ledger and links to evidence/requirements.
+7. **Requirements and support:** current macOS, network, firmware/client, media, and release qualification only where verified; planned and unknown states stay explicit.
+8. **Limitations and recovery:** prominent fail-closed boundaries and useful next actions.
+9. **Questions:** visible, concise FAQ content sourced from approved claims and support copy.
+
+### `/workflow`: how it works
+
+1. **Workflow statement:** a compact route diagram and one labelled media frame.
+2. **Operational ledger:** numbered stages Discover, Prepare, Publish, Observe, Diagnose/Recover. Every stage exposes input, authority, action, evidence emitted, blocked/degraded state, and next action.
+3. **Evidence chapters:** large verified Mac app windows or labelled previews alternate with anchored explanation and first-party topology fields. The sequence uses no device mock-up and remains complete without animation.
+4. **Desired → active → observed:** show why configured intent, immutable running state, and network evidence are distinct.
+5. **Readiness is plural:** media, publication, service, firmware/client, and observed outcome do not collapse into one green badge.
+6. **Failure route:** trace one representative blocked path without pretending that the unfinished app has proven unsupported cases.
+7. **Requirements/next step:** link to current support evidence and release-state trial/download action.
+
+### Section and typography quality contract
+
+- Use a small set of named compositions: signal aperture, short-answer slab, operational ledger, evidence chapter, control-boundary matrix, requirements transcript, and release CTA.
+- No two consecutive sections use the same card/grid treatment. Alternating fields communicate a change in information mode, not decoration.
+- Large type is optically spaced and deliberately broken per breakpoint. Body copy retains comfortable contrast, leading, and measure; mono labels are functional rather than ornamental.
+- Colour does not highlight arbitrary marketing words. Accent follows the active route/evidence state.
+- Icons come from the PXEase topology grammar or approved utility set; never place unrelated icons in identical grey circles merely to fill cards.
+- Product media is claim-linked, useful at its rendered size, and replaceable through the versioned manifest.
+- Scroll enhancement never owns content visibility. Animation-disabled, no-JS, reduced-motion, and full-page captures show every section without blank trigger fields.
+
 ## Pricing architecture
 
 The following is the owner-approved **launch recommendation**. Prices are shown in GBP as the home-market anchor; Paddle’s price preview supplies local currency, tax, and totals. The structure still requires catalogue, legal, and working-release validation before payment is enabled.

@@ -8,6 +8,8 @@ You own PXEase website brand assets and art direction in Wave 1. Work mostly una
 
 Start immediately from the reviewed `P0` planning baseline and follow [the canonical seam contract](../docs/15-PARALLEL-START-AND-SEAM-CONTRACTS.md). Do not wait for another implementation chat before completing safe Phase A work in your exclusive paths. Production code imports the documented producer paths; temporary fixtures or type doubles stay test-only inside your owned subtree. Do not duplicate an upstream source of truth or edit shared files to make an isolated branch green. Record checks that require integration as pending, not passed. When W00 supplies the named Phase B baseline, continue in this same chat, remove or prove all fixtures test-only, run the full required checks, and report the exact integrated commit.
 
+Treat **29 August 2026, Europe/London** as the planning research and version freeze. Before adding or changing a dependency, skill, browser assumption, vendor integration, font, icon, or licence source, recheck current official evidence and use the latest stable mutually compatible option. Never use prereleases, `--force`, or `--legacy-peer-deps` to bypass compatibility.
+
 ### Mission
 
 Translate the existing PXEase icon and evidence-first native design principles into a distinctive web identity called **Boot Signal**. Produce intentional brand/topology assets and rules that cannot be mistaken for a generic AI-generated SaaS site, while staying modular for the native app’s later redesign.
@@ -16,7 +18,7 @@ Translate the existing PXEase icon and evidence-first native design principles i
 
 PXEase is a native Mac network-boot control room. Its settled product behaviour distinguishes desired, prepared, published, observed, and proven states; router DHCP authority remains explicit; unverified features fail closed. Visual vocabulary should come from interfaces, packets, nodes, boot stages, hashes, evidence, and calm technical surfaces, not clouds, robots, sparkles, rockets, or fake 3D dashboards.
 
-The owner likes the confidence of the live Bolder Apps homepage reviewed on 29 August 2026: high contrast, editorial-scale type, asymmetric crops, compact navigation, and scene-changing scroll rhythm. Treat it only as a benchmark. PXEase must be more original, product-specific, readable, responsive, accessible, and performant; do not copy its red/black palette, slab/logo geometry, type treatment, copy, media, code, or section sequence. Use doc 02’s signal-aperture translation.
+The owner likes the confidence of the live Bolder Apps homepage, Patriot Dreams project page, and React Native technology page reviewed on 29 August 2026: high contrast, editorial-scale type, asymmetric crops, compact navigation, commanding product media, anchored chapters, scene-changing scroll rhythm, and a long-form explanatory sequence. Treat them only as benchmarks. PXEase must have markedly more modern typography and more refined, original, product-specific sections. Do not copy their red/black palette, slab/logo/transition geometry, phone frames, terrain, arbitrary red-word emphasis, generic cards, copy, media, code, or section sequence. Use doc 02’s signal-aperture, operational-ledger, and evidence-chapter translations.
 
 ### Required reading
 
@@ -45,7 +47,9 @@ Own `public/brand/**`, `src/components/brand/**`, and a brand ADR under the path
 - Open Graph/social composition templates without fake product UI.
 - Favicon/web-app icon derivations that remain legible at 16–32 px.
 - Art-direction ADR with palette use, type recommendation/licence gate, icon rules, screenshot/redesign tolerance, misuse examples, and the explicit rejection list.
-- A benchmark-response page showing what PXEase retains, rejects, and transforms from Bolder Apps, including desktop/mobile signal-aperture studies that keep the full statement and CTA legible.
+- At least three full-page typography studies at desktop and compact widths, including the premium ABC Diatype/Berkeley Mono direction and open fallback. Show real PXEase headline, paragraph, pricing, evidence, table, key-mask, and error content; compare optical hierarchy, line breaks, weights, numerals, punctuation, contrast, loading metrics, licence, and transfer cost.
+- A benchmark-response page showing what PXEase retains, rejects, and transforms from all three Bolder Apps references, including desktop/mobile signal-aperture, operational-ledger, and evidence-chapter studies that keep the full statement, CTA, and static reading order legible.
+- A refined section-language sheet covering field transitions, anchored media/copy, numbered ledgers, boundaries, requirements, and release CTA, with explicit examples of generic cards/colour-word headings/icon circles to reject.
 - Alt/accessibility strategy for meaningful diagrams and decorative treatment.
 - Asset manifest with source, licence, dimensions/viewBox, semantic role, and optimisation status.
 

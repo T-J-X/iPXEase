@@ -22,7 +22,7 @@ Use one chat and worktree per prompt, named `codex/website-wNN-short-name`. Star
 - [W00 programme coordinator](W00-PROGRAMME-COORDINATOR.md)
 - [W01 foundation and exact dependency lock](W01-FOUNDATION-AND-DEPENDENCY-LOCK.md)
 
-### Contract wave: run in parallel after W01
+### Contract producers: Phase A starts immediately; Phase B verifies on F1
 
 - [W02 brand and art direction](W02-BRAND-AND-ART-DIRECTION.md)
 - [W03 content, claims, pricing, and SEO contracts](W03-CONTENT-CLAIMS-PRICING-AND-SEO.md)
@@ -31,7 +31,7 @@ Use one chat and worktree per prompt, named `codex/website-wNN-short-name`. Star
 - [W06 testing, CI, and preview infrastructure](W06-TESTING-CI-AND-PREVIEW-INFRASTRUCTURE.md)
 - [W07 security and authorisation foundation](W07-SECURITY-AND-AUTHORISATION-FOUNDATION.md)
 
-### Implementation wave: run in parallel after W02–W07 merge
+### Implementation producers: Phase A starts immediately; Phase B verifies on C1
 
 - [W08 home and marketing shell](W08-HOME-AND-MARKETING-SHELL.md)
 - [W09 product and workflow experience](W09-PRODUCT-AND-WORKFLOW-EXPERIENCE.md)
@@ -48,7 +48,7 @@ Use one chat and worktree per prompt, named `codex/website-wNN-short-name`. Star
 - [W20 observability, resilience, and error states](W20-OBSERVABILITY-RESILIENCE-AND-ERROR-STATES.md)
 - [W21 public trust, support, and legal experience](W21-PUBLIC-TRUST-SUPPORT-AND-LEGAL.md)
 
-### Audit wave: read-only except one unique report each
+### Audit reviewers: methodology starts immediately; evidence runs on I1
 
 - [W22 responsive, browser, and visual audit](W22-RESPONSIVE-BROWSER-AND-VISUAL-AUDIT.md)
 - [W23 accessibility audit](W23-ACCESSIBILITY-AUDIT.md)
@@ -57,7 +57,7 @@ Use one chat and worktree per prompt, named `codex/website-wNN-short-name`. Star
 - [W26 content, claims, pricing, and SEO audit](W26-CONTENT-CLAIMS-PRICING-AND-SEO-AUDIT.md)
 - [W27 contracts, auth, commerce, and licensing audit](W27-CONTRACTS-AUTH-COMMERCE-AND-LICENSING-AUDIT.md)
 
-### Final integration
+### Final remediation: ledger starts immediately; fixes begin after A1
 
 - [W28 remediation and release candidate](W28-REMEDIATION-AND-RELEASE-CANDIDATE.md)
 

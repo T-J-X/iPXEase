@@ -29,12 +29,14 @@ Work unattended through safe read-only checks and the strongest available assist
 ### Review matrix
 
 - 320 px and 400% reflow; portrait/landscape/touch/software keyboard.
+- Marketing typography under font failure, 30% text expansion, user line/word/letter spacing, and deliberate display crops; no lost words, overlap, low-contrast body copy, or visual-order/DOM-order divergence.
 - Keyboard order, skip links, visible/unobscured focus, no traps, logical restoration.
 - Landmarks, headings, names/roles/values, live regions, errors/summaries/status.
 - Labels/instructions/autocomplete/paste/password manager/passkey/TOTP/recovery.
 - Dialog/menu/popover/tooltip disclosure and destructive confirmation.
 - Contrast/non-colour status, high/forced contrast, reduced transparency/motion.
 - Topology/screenshot/price table/text equivalents.
+- Product chapters with animation/observers disabled; all content remains exposed in logical reading order without blank trigger fields.
 - Session timeout and preservation of safe form data.
 - 404/global/degraded/no-entitlement/recalled states.
 
