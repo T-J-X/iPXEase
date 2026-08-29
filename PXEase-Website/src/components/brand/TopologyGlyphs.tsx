@@ -16,7 +16,12 @@ type GlyphProps = Omit<
   | "viewBox"
 >;
 
-function DecorativeGlyph({ className, children, viewBox, ...props }: GlyphProps & {
+function DecorativeGlyph({
+  className,
+  children,
+  viewBox,
+  ...props
+}: GlyphProps & {
   children: ReactNode;
   viewBox: string;
 }) {
@@ -62,7 +67,16 @@ export function InterfaceGlyph(props: GlyphProps) {
         strokeLinecap="round"
         strokeWidth="2"
       />
-      <rect x="18" y="7" width="12" height="10" rx="2" fill="none" stroke="currentColor" strokeWidth="2" />
+      <rect
+        x="18"
+        y="7"
+        width="12"
+        height="10"
+        rx="2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+      />
     </DecorativeGlyph>
   );
 }
@@ -85,7 +99,15 @@ export function GateGlyph(props: GlyphProps) {
 export function ObservedGlyph(props: GlyphProps) {
   return (
     <DecorativeGlyph {...props} viewBox="0 0 32 32">
-      <circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" strokeDasharray="3 3" strokeWidth="2" />
+      <circle
+        cx="16"
+        cy="16"
+        r="11"
+        fill="none"
+        stroke="currentColor"
+        strokeDasharray="3 3"
+        strokeWidth="2"
+      />
       <circle cx="16" cy="16" r="6" fill="none" stroke="currentColor" strokeWidth="2" />
       <rect x="14" y="14" width="4" height="4" fill="currentColor" />
     </DecorativeGlyph>

@@ -10,10 +10,10 @@ The topology grammar, social compositions, study layouts, and section language w
 
 ## Open launch typography
 
-| Package | Exact version | Upstream | Licence | Selected file |
-| --- | --- | --- | --- | --- |
-| `@fontsource-variable/instrument-sans` | 5.3.0 | [Instrument Sans](https://github.com/Instrument/instrument-sans) | [SIL Open Font License 1.1](https://github.com/Instrument/instrument-sans/blob/master/OFL.txt) | Latin normal weight-axis WOFF2, 30,092 bytes |
-| `@fontsource-variable/geist-mono` | 5.3.0 | [Geist](https://github.com/vercel/geist-font) | [SIL Open Font License 1.1](https://github.com/vercel/geist-font/blob/main/LICENSE.txt) | Latin normal weight-axis WOFF2, 23,128 bytes |
+| Package                                | Exact version | Upstream                                                         | Licence                                                                                        | Selected file                                |
+| -------------------------------------- | ------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `@fontsource-variable/instrument-sans` | 5.3.0         | [Instrument Sans](https://github.com/Instrument/instrument-sans) | [SIL Open Font License 1.1](https://github.com/Instrument/instrument-sans/blob/master/OFL.txt) | Latin normal weight-axis WOFF2, 30,092 bytes |
+| `@fontsource-variable/geist-mono`      | 5.3.0         | [Geist](https://github.com/vercel/geist-font)                    | [SIL Open Font License 1.1](https://github.com/vercel/geist-font/blob/main/LICENSE.txt)        | Latin normal weight-axis WOFF2, 23,128 bytes |
 
 The exact npm package metadata also reports OFL-1.1. W01 or the owning integration workstream must retain the relevant licence notices when it adds the locked packages. W02 does not edit package files or bundle the binaries.
 

@@ -1,11 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import {
-  CompactTopologyTrace,
-  DecorativeTopologyTrace,
-  TopologyTrace,
-} from "./TopologyTrace";
+import { CompactTopologyTrace, DecorativeTopologyTrace, TopologyTrace } from "./TopologyTrace";
 
 describe("TopologyTrace", () => {
   it("describes the default current boundary", () => {

@@ -32,21 +32,21 @@ The small-size icon simplifies each rail to a signal point. At 16 px, recognitio
 
 ### Palette
 
-| Token | Value | Role | Rule |
-| --- | --- | --- | --- |
-| Ink 950 | `#07090C` | Primary field | Default page and social background |
-| Ink 900 | `#0C1118` | Secondary field | Chapters and topology canvas |
-| Graphite 850 | `#111720` | Bounded surface | Evidence and decision panels only |
-| Frost | `#F1F8FC` | Primary dark-field text | Main statements and mark body |
-| Steel | `#9EABBA` | Secondary dark-field text | Supporting copy and telemetry |
-| Paper | `#F7F6F2` | Editorial chapter | Pricing, requirements, and decisions |
-| Paper text | `#0C1118` | Primary paper text | Copy on Paper |
-| Signal | `#35C7E6` | Active route | Focus, active path, and primary CTA fill |
-| Packet | `#315CFF` | Packet route | Limited to packet/source distinction |
-| Observed | `#7467E8` | Evidence seen | Must be accompanied by “observed” text |
-| Warning | `#F5AB3D` | Licence or decision gate | Never used as decorative emphasis |
-| Danger | `#F0645D` | Blocked or error | Must name the failure in text |
-| Proven | `#43C982` | Qualified proven result | Use only when evidence supports the claim |
+| Token        | Value     | Role                      | Rule                                      |
+| ------------ | --------- | ------------------------- | ----------------------------------------- |
+| Ink 950      | `#07090C` | Primary field             | Default page and social background        |
+| Ink 900      | `#0C1118` | Secondary field           | Chapters and topology canvas              |
+| Graphite 850 | `#111720` | Bounded surface           | Evidence and decision panels only         |
+| Frost        | `#F1F8FC` | Primary dark-field text   | Main statements and mark body             |
+| Steel        | `#9EABBA` | Secondary dark-field text | Supporting copy and telemetry             |
+| Paper        | `#F7F6F2` | Editorial chapter         | Pricing, requirements, and decisions      |
+| Paper text   | `#0C1118` | Primary paper text        | Copy on Paper                             |
+| Signal       | `#35C7E6` | Active route              | Focus, active path, and primary CTA fill  |
+| Packet       | `#315CFF` | Packet route              | Limited to packet/source distinction      |
+| Observed     | `#7467E8` | Evidence seen             | Must be accompanied by “observed” text    |
+| Warning      | `#F5AB3D` | Licence or decision gate  | Never used as decorative emphasis         |
+| Danger       | `#F0645D` | Blocked or error          | Must name the failure in text             |
+| Proven       | `#43C982` | Qualified proven result   | Use only when evidence supports the claim |
 
 Frost on Ink 950 is approximately 18.6:1. Steel on Ink 900 is approximately 8.1:1. Paper text on Paper is approximately 17.5:1. Signal is not used as body text. Primary CTA text uses `#061014` on Signal, approximately 9.6:1. High-contrast and forced-colour modes replace authored colours with system colours.
 
@@ -97,11 +97,11 @@ Motion may support these forms later, but the static document order must communi
 
 ### Benchmark response
 
-| Benchmark | Retain | Reject | Transform |
-| --- | --- | --- | --- |
-| Bolder Apps homepage | High contrast, compact navigation, editorial scale | Red/black ownership, slab-like branding, coloured-word emphasis | Signal field, first-party aperture, warm evidence chapter |
-| Patriot Dreams project page | Anchored chapters, long-form rhythm, commanding crops | Terrain, cinematic project theatre, copied sequence | Operational ledger with explicit state and boundaries |
-| React Native technology page | Technical confidence, scene changes, media that earns scale | Phone frames, generic code theatre, ecosystem icon clouds | Inspectable topology and qualified evidence chapters |
+| Benchmark                    | Retain                                                      | Reject                                                          | Transform                                                 |
+| ---------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
+| Bolder Apps homepage         | High contrast, compact navigation, editorial scale          | Red/black ownership, slab-like branding, coloured-word emphasis | Signal field, first-party aperture, warm evidence chapter |
+| Patriot Dreams project page  | Anchored chapters, long-form rhythm, commanding crops       | Terrain, cinematic project theatre, copied sequence             | Operational ledger with explicit state and boundaries     |
+| React Native technology page | Technical confidence, scene changes, media that earns scale | Phone frames, generic code theatre, ecosystem icon clouds       | Inspectable topology and qualified evidence chapters      |
 
 The complete response is preserved in `studies/benchmark-response.html` at desktop and compact widths.
 

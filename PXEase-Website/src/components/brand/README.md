@@ -50,7 +50,7 @@ import { SocialCard } from "@/components/brand/SocialCard";
   title="Make network boot make sense."
   summary="Native macOS network-boot control room."
   tone="dark"
-/>
+/>;
 ```
 
 `SocialCard` is a fixed 1200 × 630 composition intended for an Open Graph image renderer. It contains no fake product UI. Pass public, approved content only.

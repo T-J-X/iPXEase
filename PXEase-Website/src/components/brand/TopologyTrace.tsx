@@ -88,7 +88,8 @@ function defaultTraceLabel(stage: BootSignalStage, outcome: EvidenceOutcome) {
 
 function StationGlyph({ id }: { id: BootSignalStage }) {
   if (id === "discover") return <circle className={styles.traceGlyphFill} r="6" />;
-  if (id === "prepare") return <path className={styles.traceGlyphFill} d="m-8 0 8-8 8 8-8 8-8-8Z" />;
+  if (id === "prepare")
+    return <path className={styles.traceGlyphFill} d="m-8 0 8-8 8 8-8 8-8-8Z" />;
   if (id === "publish") {
     return (
       <path
@@ -220,7 +221,11 @@ function TraceSvg({ accessibility, className, layout, outcome, props, stage }: T
       className={classNames(styles.trace, className)}
       viewBox={layout === "compact" ? "0 0 320 680" : "0 0 960 240"}
     >
-      {layout === "compact" ? <CompactTrace outcome={outcome} stage={stage} /> : <HorizontalTrace outcome={outcome} stage={stage} />}
+      {layout === "compact" ? (
+        <CompactTrace outcome={outcome} stage={stage} />
+      ) : (
+        <HorizontalTrace outcome={outcome} stage={stage} />
+      )}
     </svg>
   );
 }

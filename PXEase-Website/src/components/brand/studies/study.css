@@ -16,7 +16,8 @@
   --warning: #f5ab3d;
   --danger: #f0645d;
   --success: #43c982;
-  --sans: "Instrument Sans Variable", "Instrument Sans", "Avenir Next", "Segoe UI", Arial, sans-serif;
+  --sans:
+    "Instrument Sans Variable", "Instrument Sans", "Avenir Next", "Segoe UI", Arial, sans-serif;
   --mono: "Geist Mono Variable", "Geist Mono", "SFMono-Regular", Consolas, monospace;
   font-family: var(--sans);
   font-synthesis: none;
@@ -141,7 +142,9 @@ button:focus-visible {
   max-width: 920px;
   margin: 18px 0 0;
   font-size: clamp(48px, 7.5vw, 116px);
-  font-variation-settings: "wdth" 92, "wght" 650;
+  font-variation-settings:
+    "wdth" 92,
+    "wght" 650;
   font-weight: 650;
   letter-spacing: -0.062em;
   line-height: 0.9;
@@ -266,7 +269,9 @@ button:focus-visible {
   width: 13px;
   height: 2px;
   background: var(--signal);
-  box-shadow: 0 -6px 0 #d7f6fc, 0 6px 0 var(--packet);
+  box-shadow:
+    0 -6px 0 #d7f6fc,
+    0 6px 0 var(--packet);
   content: "";
 }
 
@@ -323,7 +328,9 @@ button:focus-visible {
   max-width: 850px;
   margin: 12px 0 0;
   font-size: clamp(56px, 7vw, 100px);
-  font-variation-settings: "wdth" 90, "wght" 650;
+  font-variation-settings:
+    "wdth" 90,
+    "wght" 650;
   font-weight: 650;
   letter-spacing: -0.064em;
   line-height: 0.88;
@@ -435,7 +442,9 @@ button:focus-visible {
   max-width: 760px;
   margin: 12px 0 0;
   font-size: clamp(34px, 4vw, 64px);
-  font-variation-settings: "wdth" 94, "wght" 620;
+  font-variation-settings:
+    "wdth" 94,
+    "wght" 620;
   font-weight: 620;
   letter-spacing: -0.052em;
   line-height: 0.98;
@@ -812,20 +821,26 @@ button:focus-visible {
 }
 
 .type-premium {
-  --sans: "ABC Diatype Variable", "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif;
+  --sans:
+    "ABC Diatype Variable", "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial,
+    sans-serif;
   --mono: "Berkeley Mono", "Geist Mono Variable", "Geist Mono", "SFMono-Regular", monospace;
 }
 
 .type-premium .screen-title,
 .type-premium .study-title {
-  font-variation-settings: "wdth" 88, "wght" 630;
+  font-variation-settings:
+    "wdth" 88,
+    "wght" 630;
   letter-spacing: -0.052em;
 }
 
 .type-dense .screen-title {
   max-width: 780px;
   font-size: clamp(52px, 6vw, 86px);
-  font-variation-settings: "wdth" 102, "wght" 610;
+  font-variation-settings:
+    "wdth" 102,
+    "wght" 610;
   letter-spacing: -0.05em;
   line-height: 0.94;
 }

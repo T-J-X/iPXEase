@@ -6,7 +6,10 @@ import styles from "./brand.module.css";
 
 export type SocialCardTone = "dark" | "light";
 
-export interface SocialCardProps extends Omit<HTMLAttributes<HTMLDivElement>, "children" | "title"> {
+export interface SocialCardProps extends Omit<
+  HTMLAttributes<HTMLDivElement>,
+  "children" | "title"
+> {
   eyebrow?: string;
   footer?: ReactNode;
   summary?: string;

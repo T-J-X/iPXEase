@@ -17,9 +17,7 @@ describe("PacketLabel", () => {
   });
 
   it("marks the geometry as decorative", () => {
-    const { container } = render(
-      <PacketLabel>DHCPOFFER · 4011</PacketLabel>,
-    );
+    const { container } = render(<PacketLabel>DHCPOFFER · 4011</PacketLabel>);
 
     expect(container.querySelector("[aria-hidden='true']")).toBeInTheDocument();
     expect(screen.getByText("DHCPOFFER · 4011").closest("span[data-kind]")).toHaveAttribute(

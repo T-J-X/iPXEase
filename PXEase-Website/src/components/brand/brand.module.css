@@ -31,9 +31,18 @@
 
 .wordmark {
   color: inherit;
-  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-family: var(
+    --font-display,
+    "Instrument Sans Variable",
+    "Instrument Sans",
+    "Avenir Next",
+    Arial,
+    sans-serif
+  );
   font-size: 1em;
-  font-variation-settings: "wdth" 98, "wght" 650;
+  font-variation-settings:
+    "wdth" 98,
+    "wght" 650;
   font-weight: 650;
   letter-spacing: -0.045em;
   line-height: 0.92;
@@ -252,7 +261,14 @@
 .traceTitle,
 .traceTitleCompact {
   fill: var(--trace-text);
-  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-family: var(
+    --font-display,
+    "Instrument Sans Variable",
+    "Instrument Sans",
+    "Avenir Next",
+    Arial,
+    sans-serif
+  );
   font-size: 17px;
   font-weight: 650;
   letter-spacing: -0.02em;
@@ -344,9 +360,18 @@
   display: inline-flex;
   align-items: center;
   gap: 13px;
-  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-family: var(
+    --font-display,
+    "Instrument Sans Variable",
+    "Instrument Sans",
+    "Avenir Next",
+    Arial,
+    sans-serif
+  );
   font-size: 38px;
-  font-variation-settings: "wdth" 98, "wght" 650;
+  font-variation-settings:
+    "wdth" 98,
+    "wght" 650;
   font-weight: 650;
   letter-spacing: -0.045em;
 }
@@ -374,9 +399,18 @@
 .socialTitle {
   max-width: 736px;
   margin: 18px 0 0;
-  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-family: var(
+    --font-display,
+    "Instrument Sans Variable",
+    "Instrument Sans",
+    "Avenir Next",
+    Arial,
+    sans-serif
+  );
   font-size: 76px;
-  font-variation-settings: "wdth" 94, "wght" 650;
+  font-variation-settings:
+    "wdth" 94,
+    "wght" 650;
   font-weight: 650;
   letter-spacing: -0.055em;
   line-height: 0.98;
@@ -386,7 +420,14 @@
 .socialSummary {
   margin: 22px 0 0;
   color: var(--card-muted);
-  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-family: var(
+    --font-display,
+    "Instrument Sans Variable",
+    "Instrument Sans",
+    "Avenir Next",
+    Arial,
+    sans-serif
+  );
   font-size: 24px;
 }
 
