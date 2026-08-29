@@ -483,6 +483,36 @@ export const pricingComparisonRows = z
         business: "Optional and planned",
       },
     },
+    {
+      key: "activation-transfers",
+      label: "Activation transfers",
+      values: {
+        trial: "Not specified",
+        personal: "Not specified",
+        pro: "Not specified",
+        business: "Audited and rate-limited (planned)",
+      },
+    },
+    {
+      key: "support",
+      label: "Support",
+      values: {
+        trial: "Not specified",
+        personal: "Not specified",
+        pro: "Standard email; no promised response time",
+        business: "Priority handling planned; no promised response time",
+      },
+    },
+    {
+      key: "procurement",
+      label: "Procurement",
+      values: {
+        trial: "Not included",
+        personal: "Not included",
+        pro: "Not included",
+        business: "Invoice and purchase-order path (planned)",
+      },
+    },
   ]);
 
 export const pricingDestinations = z

@@ -9,6 +9,7 @@ import {
 import {
   getPricingOffers,
   paddleCataloguePlaceholders,
+  pricingComparisonRows,
   pricingPlans,
   proAnnualComparison,
 } from "../pricing";
@@ -60,6 +61,29 @@ describe("owner-approved pricing", () => {
     expect(pricingPlans.business.rights.every((right) => right.delivery === "planned")).toBe(
       true,
     );
+  });
+
+  it("owns the full transfer, support and procurement comparison", () => {
+    const rows = new Map(pricingComparisonRows.map((row) => [row.key, row.values]));
+
+    expect(rows.get("activation-transfers")).toEqual({
+      trial: "Not specified",
+      personal: "Not specified",
+      pro: "Not specified",
+      business: "Audited and rate-limited (planned)",
+    });
+    expect(rows.get("support")).toEqual({
+      trial: "Not specified",
+      personal: "Not specified",
+      pro: "Standard email; no promised response time",
+      business: "Priority handling planned; no promised response time",
+    });
+    expect(rows.get("procurement")).toEqual({
+      trial: "Not included",
+      personal: "Not included",
+      pro: "Not included",
+      business: "Invoice and purchase-order path (planned)",
+    });
   });
 
   it("returns Home-safe summaries instead of full pricing-only disclosures", () => {
