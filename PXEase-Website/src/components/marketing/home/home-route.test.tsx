@@ -27,7 +27,11 @@ describe("Home route integration", () => {
     expect(disabledActions).toHaveLength(2);
     expect(container.querySelector('a[href*="download" i]')).not.toBeInTheDocument();
 
-    const bootSignal = screen.getByRole("region", { name: model.bootSignal.title });
+    const bootSignal = container.querySelector<HTMLElement>("[data-boot-signal-root]");
+    if (!bootSignal) {
+      throw new Error("The Home route must render the canonical W11 Boot Signal root.");
+    }
+    expect(bootSignal).toHaveAccessibleName(model.bootSignal.title);
     const evidencePath = within(bootSignal).getByRole("list", { name: "Boot evidence path" });
     expect(
       within(evidencePath)
@@ -39,7 +43,7 @@ describe("Home route integration", () => {
 
     expect(screen.getAllByText("Product preview").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("figure")).toHaveLength(2);
-    expect(screen.getAllByRole("img", { name: "IPXEase" }).length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('svg[aria-label="IPXEase"]').length).toBeGreaterThan(0);
 
     expect(screen.getByRole("link", { name: model.workflow.workflowLabel })).toHaveAttribute(
       "href",
