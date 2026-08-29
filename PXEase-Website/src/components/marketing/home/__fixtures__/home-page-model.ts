@@ -8,16 +8,14 @@ export const prelaunchHomePageModelFixture: HomePageModel = {
     eyebrow: "Synthetic narrative",
     stages: [
       {
-        description:
-          "Read the selected interface and existing router boundary.",
+        description: "Read the selected interface and existing router boundary.",
         evidence: "Interface and authority remain explicit.",
         evidenceLabel: "Input",
         id: "discover",
         label: "Discover",
       },
       {
-        description:
-          "Prepare media without treating preparation as publication.",
+        description: "Prepare media without treating preparation as publication.",
         evidence: "Prepared state is recorded separately.",
         evidenceLabel: "Readiness",
         id: "prepare",
@@ -31,8 +29,7 @@ export const prelaunchHomePageModelFixture: HomePageModel = {
         label: "Publish",
       },
       {
-        description:
-          "Wait for a real client request before claiming an outcome.",
+        description: "Wait for a real client request before claiming an outcome.",
         evidence: "Observed evidence remains distinct from readiness.",
         evidenceLabel: "Proof",
         id: "observe",
@@ -186,12 +183,7 @@ export const prelaunchHomePageModelFixture: HomePageModel = {
     "separate-evidence",
   ],
   workflow: {
-    claimIds: [
-      "router-authority",
-      "explicit-control",
-      "separate-evidence",
-      "bounded-failure",
-    ],
+    claimIds: ["router-authority", "explicit-control", "separate-evidence", "bounded-failure"],
     eyebrow: "Operational ledger",
     heading: "Each stage names its evidence.",
     stages: [

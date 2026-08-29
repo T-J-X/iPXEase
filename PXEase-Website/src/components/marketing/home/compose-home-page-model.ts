@@ -1,7 +1,4 @@
-import {
-  getVerifiedClaimsForRoute,
-  selectClaimDisclosuresForRoute,
-} from "@/content/claims";
+import { getVerifiedClaimsForRoute, selectClaimDisclosuresForRoute } from "@/content/claims";
 import { homePageContent, homeProofSequence } from "@/content/home";
 import { getMediaPresentationForRoute } from "@/content/media";
 import { getPricingOffers } from "@/content/pricing";
@@ -150,8 +147,7 @@ interface WorkflowStageSource {
   readonly claimIds: readonly string[];
   readonly degradedState: string;
   readonly evidence: string;
-  readonly id:
-    "discover" | "prepare" | "publish" | "observe" | "diagnose-recover";
+  readonly id: "discover" | "prepare" | "publish" | "observe" | "diagnose-recover";
   readonly input: string;
   readonly nextAction: string;
   readonly purpose: string;
@@ -189,15 +185,10 @@ function unique(ids: readonly string[]): string[] {
   return [...new Set(ids)];
 }
 
-function requireClaim(
-  claimsById: ReadonlyMap<string, ClaimSource>,
-  claimId: string,
-): ClaimSource {
+function requireClaim(claimsById: ReadonlyMap<string, ClaimSource>, claimId: string): ClaimSource {
   const claim = claimsById.get(claimId);
   if (!claim) {
-    throw new Error(
-      `Home composition references unpublished claim ${claimId}.`,
-    );
+    throw new Error(`Home composition references unpublished claim ${claimId}.`);
   }
   return claim;
 }
@@ -241,10 +232,7 @@ function composeMedia(
     }),
     id: media.id,
     kind: media.kind,
-    label:
-      media.kind === "product-preview"
-        ? "Product preview"
-        : "Verified screenshot",
+    label: media.kind === "product-preview" ? "Product preview" : "Verified screenshot",
     longDescription: media.caption,
     status: "approved",
     summary: media.alt,
@@ -252,9 +240,7 @@ function composeMedia(
   };
 }
 
-function bootSignalStage<
-  Id extends "discover" | "prepare" | "publish" | "observe",
->(
+function bootSignalStage<Id extends "discover" | "prepare" | "publish" | "observe">(
   id: Id,
   stagesById: ReadonlyMap<WorkflowStageSource["id"], WorkflowStageSource>,
 ): HomeBootSignalStage<Id> {
@@ -271,9 +257,7 @@ function bootSignalStage<
   };
 }
 
-function composeBootSignalStages(
-  stages: readonly WorkflowStageSource[],
-): HomeBootSignalStages {
+function composeBootSignalStages(stages: readonly WorkflowStageSource[]): HomeBootSignalStages {
   const stagesById = new Map(stages.map((stage) => [stage.id, stage]));
   return [
     bootSignalStage("discover", stagesById),
@@ -296,10 +280,7 @@ function composePricingOffer(plan: PricingOfferSource): HomePricingOffer {
   };
 }
 
-function composePrimaryAction(
-  release: ReleaseSource,
-  releaseAction: RouteLinkSource,
-): HomeAction {
+function composePrimaryAction(release: ReleaseSource, releaseAction: RouteLinkSource): HomeAction {
   if (!release.ctaEnabled) {
     return {
       disabled: true,
@@ -336,15 +317,12 @@ export function composeHomePageModel({
   }
   const preview = composeMedia(media, claimsById);
   if (offers.length === 0) {
-    throw new Error(
-      "The Home pricing summary requires at least one reviewed offer.",
-    );
+    throw new Error("The Home pricing summary requires at least one reviewed offer.");
   }
 
   const bootStages = composeBootSignalStages(workflow.stages);
   const releasePresentation: HomeReleasePresentation = {
-    artifactVerified:
-      release.downloadAvailable && release.approvedRelease !== null,
+    artifactVerified: release.downloadAvailable && release.approvedRelease !== null,
     claimIds: release.claimIds,
     detail: copy.hero.releaseNotice,
     label: release.statusLabel,
@@ -421,8 +399,7 @@ export function composeHomePageModel({
           detail: preview.longDescription,
           id: "current-product-media",
           label: preview.label,
-          stateLabel:
-            preview.status === "approved" ? "Reviewed" : "Unavailable",
+          stateLabel: preview.status === "approved" ? "Reviewed" : "Unavailable",
         },
       ],
       securityHref: routes.security.href,
@@ -431,9 +408,7 @@ export function composeHomePageModel({
     },
     release: releasePresentation,
     useCases: {
-      claimIds: unique(
-        product.shortAnswer.copy.flatMap((item) => item.claimIds),
-      ),
+      claimIds: unique(product.shortAnswer.copy.flatMap((item) => item.claimIds)),
       eyebrow: product.shortAnswer.eyebrow,
       heading: product.shortAnswer.title,
       items: product.situations.map((item) => ({

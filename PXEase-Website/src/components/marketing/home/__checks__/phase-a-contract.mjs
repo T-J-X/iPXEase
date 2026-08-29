@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+// cspell:ignore describedby
+
 const workspaceRoot = process.cwd();
 const homeRoot = resolve(workspaceRoot, "src/components/marketing/home");
 const routeRoot = resolve(workspaceRoot, "src/app/(marketing)/(home)");
@@ -9,6 +11,7 @@ const sourcePaths = {
   aperture: resolve(homeRoot, "HomeBootSignalAperture.tsx"),
   composer: resolve(homeRoot, "compose-home-page-model.ts"),
   error: resolve(routeRoot, "error.tsx"),
+  errorRecovery: resolve(homeRoot, "HomeErrorRecovery.tsx"),
   hero: resolve(homeRoot, "HomeHero.tsx"),
   loading: resolve(routeRoot, "loading.tsx"),
   model: resolve(homeRoot, "home-page-model.ts"),
@@ -21,10 +24,7 @@ const sourcePaths = {
 };
 
 const sources = Object.fromEntries(
-  Object.entries(sourcePaths).map(([name, path]) => [
-    name,
-    readFileSync(path, "utf8"),
-  ]),
+  Object.entries(sourcePaths).map(([name, path]) => [name, readFileSync(path, "utf8")]),
 );
 
 const failures = [];
@@ -86,6 +86,27 @@ requireMatch(
   /action\.disabled \|\| !action\.href[\s\S]*<LinkButton[\s\S]*disabled[\s\S]*<LinkButton[\s\S]*href=\{action\.href\}/,
   "release actions must render explicit disabled and enabled LinkButton branches",
 );
+
+rejectMatch(
+  "error",
+  sources.error,
+  /from ["']@\/content\//,
+  "the eager client error boundary must not pull the content graph into initial JavaScript",
+);
+requireMatch(
+  "error",
+  sources.error,
+  /import\(["']@\/components\/marketing\/home\/HomeErrorRecovery["']\)/,
+  "the canonical recovery view must load only when the error boundary renders",
+);
+for (const canonicalImport of ["@/content/home", "@/content/routes"]) {
+  requireMatch(
+    "error recovery",
+    sources.errorRecovery,
+    new RegExp(`from ["']${canonicalImport}["']`),
+    `missing canonical recovery import from ${canonicalImport}`,
+  );
+}
 
 requireMatch(
   "page",
@@ -168,13 +189,10 @@ const serverProductionTsx = [
   sources.releaseAction,
   sources.sections,
 ].join("\n");
-const productionTsx = [serverProductionTsx, sources.error].join("\n");
-const allProductionSource = [
-  productionTsx,
-  sources.composer,
-  sources.model,
-  sources.styles,
-].join("\n");
+const productionTsx = [serverProductionTsx, sources.error, sources.errorRecovery].join("\n");
+const allProductionSource = [productionTsx, sources.composer, sources.model, sources.styles].join(
+  "\n",
+);
 
 rejectMatch(
   "server presentation",
@@ -206,12 +224,7 @@ rejectMatch(
   /trusted by|testimonial|five[- ]star|thousands of customers/i,
   "the route must not hard-code unverified social proof",
 );
-rejectMatch(
-  "styles",
-  sources.styles,
-  /transition\s*:\s*all\b/i,
-  "transition: all is prohibited",
-);
+rejectMatch("styles", sources.styles, /transition\s*:\s*all\b/i, "transition: all is prohibited");
 rejectMatch(
   "styles",
   sources.styles,
@@ -238,14 +251,10 @@ for (const requiredStyleContract of [
 }
 
 const usedStyleNames = new Set(
-  [...productionTsx.matchAll(/styles\.([A-Za-z][A-Za-z0-9]*)/g)].map(
-    (match) => match[1],
-  ),
+  [...productionTsx.matchAll(/styles\.([A-Za-z][A-Za-z0-9]*)/g)].map((match) => match[1]),
 );
 const declaredStyleNames = new Set(
-  [...sources.styles.matchAll(/^\s*\.([A-Za-z][A-Za-z0-9]*)/gm)].map(
-    (match) => match[1],
-  ),
+  [...sources.styles.matchAll(/^\s*\.([A-Za-z][A-Za-z0-9]*)/gm)].map((match) => match[1]),
 );
 
 for (const styleName of [...usedStyleNames].toSorted()) {
@@ -255,13 +264,14 @@ for (const styleName of [...usedStyleNames].toSorted()) {
 }
 
 if (failures.length > 0) {
-  console.error(`W08 Phase A contract check failed (${failures.length}):`);
-  for (const failure of failures) {
-    console.error(`- ${failure}`);
-  }
+  process.stderr.write(
+    `W08 Phase A contract check failed (${failures.length}):\n${failures
+      .map((failure) => `- ${failure}`)
+      .join("\n")}\n`,
+  );
   process.exitCode = 1;
 } else {
-  console.log(
-    `W08 Phase A contract check passed (${Object.keys(sourcePaths).length} production files, ${usedStyleNames.size} style hooks).`,
+  process.stdout.write(
+    `W08 Phase A contract check passed (${Object.keys(sourcePaths).length} production files, ${usedStyleNames.size} style hooks).\n`,
   );
 }

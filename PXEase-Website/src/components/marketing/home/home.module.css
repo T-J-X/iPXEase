@@ -1,17 +1,13 @@
+/* cspell:words Avenir colors nums wdth */
+
 .page {
   --home-page: var(--ipx-color-page, Canvas);
   --home-surface: var(--ipx-color-surface, Canvas);
   --home-surface-raised: var(--ipx-color-surface-raised, Canvas);
   --home-text: var(--ipx-color-text, CanvasText);
   --home-text-muted: var(--ipx-color-text-muted, GrayText);
-  --home-border: var(
-    --ipx-color-border,
-    color-mix(in srgb, CanvasText 20%, Canvas)
-  );
-  --home-border-strong: var(
-    --ipx-color-border-strong,
-    color-mix(in srgb, CanvasText 42%, Canvas)
-  );
+  --home-border: var(--ipx-color-border, color-mix(in srgb, CanvasText 20%, Canvas));
+  --home-border-strong: var(--ipx-color-border-strong, color-mix(in srgb, CanvasText 42%, Canvas));
   --home-signal: var(--ipx-color-signal, LinkText);
   --home-focus: var(--ipx-color-focus, Highlight);
   --home-success: var(--ipx-color-success, LinkText);
@@ -72,12 +68,7 @@
 .apertureCoordinate {
   margin: 0;
   color: var(--home-text-muted);
-  font-family: var(
-    --ipx-font-mono,
-    "Geist Mono Variable",
-    ui-monospace,
-    monospace
-  );
+  font-family: var(--ipx-font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
   font-weight: var(--ipx-type-telemetry-weight, 560);
   line-height: 1.35;
@@ -275,12 +266,7 @@
   min-block-size: 3.1rem;
   padding: 0.85rem 1rem;
   border-block-end: 1px solid var(--home-border);
-  font-family: var(
-    --ipx-font-mono,
-    "Geist Mono Variable",
-    ui-monospace,
-    monospace
-  );
+  font-family: var(--ipx-font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
   line-height: 1.3;
 }
@@ -337,12 +323,7 @@
 .workflowStage dt,
 .proofTranscript dt {
   color: var(--home-text-muted);
-  font-family: var(
-    --ipx-font-mono,
-    "Geist Mono Variable",
-    ui-monospace,
-    monospace
-  );
+  font-family: var(--ipx-font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
   line-height: 1.35;
 }
@@ -387,8 +368,7 @@
   padding: 0.8rem 1rem;
   border: 1px solid var(--home-border-strong);
   border-block-start: 0;
-  border-radius: 0 0 var(--ipx-radius-media, 1.125rem)
-    var(--ipx-radius-media, 1.125rem);
+  border-radius: 0 0 var(--ipx-radius-media, 1.125rem) var(--ipx-radius-media, 1.125rem);
   color: var(--home-text-muted);
   background: var(--home-surface-raised);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
@@ -478,12 +458,7 @@
 
 .sequence {
   color: var(--home-signal);
-  font-family: var(
-    --ipx-font-mono,
-    "Geist Mono Variable",
-    ui-monospace,
-    monospace
-  );
+  font-family: var(--ipx-font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
   font-variant-numeric: tabular-nums;
 }
@@ -524,12 +499,7 @@
   gap: 0.5rem;
   align-items: center;
   color: var(--home-text-muted);
-  font-family: var(
-    --ipx-font-mono,
-    "Geist Mono Variable",
-    ui-monospace,
-    monospace
-  );
+  font-family: var(--ipx-font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
   line-height: 1.4;
 }
@@ -593,12 +563,7 @@
 
 .useCaseFit {
   color: var(--home-signal);
-  font-family: var(
-    --ipx-font-mono,
-    "Geist Mono Variable",
-    ui-monospace,
-    monospace
-  );
+  font-family: var(--ipx-font-mono, "Geist Mono Variable", ui-monospace, monospace);
   font-size: var(--ipx-type-telemetry-size, 0.75rem);
   letter-spacing: 0.04em;
 }
@@ -691,10 +656,7 @@
 .routeState {
   --home-text: var(--ipx-color-text, CanvasText);
   --home-text-muted: var(--ipx-color-text-muted, GrayText);
-  --home-border: var(
-    --ipx-color-border,
-    color-mix(in srgb, CanvasText 20%, Canvas)
-  );
+  --home-border: var(--ipx-color-border, color-mix(in srgb, CanvasText 20%, Canvas));
   --home-focus: var(--ipx-color-focus, Highlight);
 
   display: grid;
@@ -714,6 +676,12 @@
   margin-block-start: 1.5rem;
 }
 
+@media (scripting: none) {
+  .loadingAnnouncement {
+    display: none;
+  }
+}
+
 .retryButton {
   padding: 0.65rem 1rem;
   border: 1px solid var(--home-text);
@@ -728,33 +696,6 @@
 .retryButton:hover {
   color: var(--home-text);
   background: var(--ipx-color-page, Canvas);
-}
-
-.loadingTrace {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 0;
-  max-inline-size: 30rem;
-  margin-block-start: 2rem;
-}
-
-.loadingTrace span {
-  position: relative;
-  block-size: 1px;
-  background: var(--home-border);
-}
-
-.loadingTrace span::after {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: 0;
-  inline-size: 0.65rem;
-  block-size: 0.65rem;
-  border: 1px solid var(--home-text-muted);
-  border-radius: 50%;
-  content: "";
-  background: var(--ipx-color-page, Canvas);
-  transform: translate(50%, -50%);
 }
 
 @media (min-width: 48rem) {
@@ -895,6 +836,62 @@
   }
 }
 
+@media (orientation: landscape) and (max-height: 30rem) {
+  .hero {
+    min-block-size: 100svh;
+  }
+
+  .heroContainer {
+    align-items: start;
+    gap: 1rem;
+    padding-block: 0.75rem;
+  }
+
+  .heroCopy {
+    padding-block-start: 0;
+  }
+
+  .heroTitle {
+    max-inline-size: 11ch;
+    margin-block-start: 0.45rem;
+    font-size: clamp(2.5rem, 13vh, 4.25rem);
+    line-height: 0.9;
+    letter-spacing: -0.045em;
+  }
+
+  .heroSummary {
+    max-inline-size: 44rem;
+    margin-block-start: 0.55rem;
+    font-size: clamp(0.95rem, 3.6vh, 1.1rem);
+    line-height: 1.3;
+  }
+
+  .releaseTruth {
+    gap: 0.4rem 0.75rem;
+    margin-block-start: 0.55rem;
+    padding-block-start: 0.45rem;
+  }
+
+  .releaseTruth p {
+    font-size: 0.75rem;
+    line-height: 1.35;
+  }
+
+  .heroActions {
+    margin-block-start: 0.6rem;
+  }
+
+  .heroActions > :first-child,
+  .textLink {
+    min-block-size: 2.5rem;
+  }
+
+  .heroSignalField {
+    inset-block-start: -70%;
+    opacity: 0.35;
+  }
+}
+
 @media (max-width: 30rem) {
   .releaseTruth {
     grid-template-columns: minmax(0, 1fr);
@@ -970,8 +967,7 @@
     border-color: CanvasText;
   }
 
-  .productPreview::before,
-  .loadingTrace span {
+  .productPreview::before {
     background: Highlight;
   }
 

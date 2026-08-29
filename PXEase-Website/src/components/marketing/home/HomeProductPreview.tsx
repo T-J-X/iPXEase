@@ -27,11 +27,7 @@ export function HomeProductPreview({ media }: HomeProductPreviewProps) {
       className={styles.productPreviewFigure}
       data-media-kind={media.kind}
     >
-      <HomeProductPreviewPanel
-        headingLevel="h2"
-        media={media}
-        titleId={titleId}
-      />
+      <HomeProductPreviewPanel headingLevel="h2" media={media} titleId={titleId} />
 
       <figcaption className={styles.previewDescription} id={descriptionId}>
         {media.longDescription}

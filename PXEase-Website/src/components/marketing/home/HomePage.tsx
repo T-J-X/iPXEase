@@ -22,17 +22,8 @@ export function HomePage({ bootSignal, model }: HomePageProps) {
   assertSafeHomePageModel(model);
 
   return (
-    <main
-      className={styles.page}
-      data-marketing-route="home"
-      id="main-content"
-      tabIndex={-1}
-    >
-      <HomeHero
-        hero={model.hero}
-        preview={model.preview}
-        release={model.release}
-      />
+    <main className={styles.page} data-marketing-route="home" id="main-content" tabIndex={-1}>
+      <HomeHero hero={model.hero} preview={model.preview} release={model.release} />
 
       {bootSignal}
 

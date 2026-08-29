@@ -201,10 +201,7 @@ describe("home-page model safety", () => {
       ...prelaunchHomePageModelFixture,
       pricing: {
         ...prelaunchHomePageModelFixture.pricing,
-        offers: [
-          ...prelaunchHomePageModelFixture.pricing.offers,
-          duplicateOffer,
-        ],
+        offers: [...prelaunchHomePageModelFixture.pricing.offers, duplicateOffer],
       },
     };
 

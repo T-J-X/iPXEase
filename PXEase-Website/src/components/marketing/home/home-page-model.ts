@@ -101,9 +101,7 @@ export interface HomeProofItem {
   readonly stateLabel: string;
 }
 
-export interface HomeBootSignalStage<
-  Id extends "discover" | "prepare" | "publish" | "observe",
-> {
+export interface HomeBootSignalStage<Id extends "discover" | "prepare" | "publish" | "observe"> {
   readonly description: string;
   readonly evidence: string;
   readonly evidenceLabel: string;
@@ -188,15 +186,14 @@ export interface HomePageModel {
   };
 }
 
-const expectedIntentByReleaseState: Record<HomeReleaseState, HomeActionIntent> =
-  {
-    available: "download",
-    paused: "release-updates",
-    prelaunch: "trial-list",
-    private_beta: "request-access",
-    public_trial: "start-trial",
-    recalled: "security-notice",
-  };
+const expectedIntentByReleaseState: Record<HomeReleaseState, HomeActionIntent> = {
+  available: "download",
+  paused: "release-updates",
+  prelaunch: "trial-list",
+  private_beta: "request-access",
+  public_trial: "start-trial",
+  recalled: "security-notice",
+};
 
 function collectCapabilityClaimIds(model: HomePageModel): string[] {
   return [
@@ -239,43 +236,29 @@ function duplicateIds(ids: readonly string[]): string[] {
 }
 
 function isLocalRoute(href: string): boolean {
-  return (
-    href.length > 1 &&
-    href.startsWith("/") &&
-    !href.startsWith("//") &&
-    !/\s/.test(href)
-  );
+  return href.length > 1 && href.startsWith("/") && !href.startsWith("//") && !/\s/.test(href);
 }
 
 export function getHomePageModelIssues(model: HomePageModel): string[] {
   const issues: string[] = [];
   const verifiedClaimIds = new Set(model.verifiedClaimIds);
-  const publishableClaimIds = new Set([
-    ...model.verifiedClaimIds,
-    ...model.disclosedClaimIds,
-  ]);
+  const publishableClaimIds = new Set([...model.verifiedClaimIds, ...model.disclosedClaimIds]);
   const capabilityClaimIds = collectCapabilityClaimIds(model);
   const publishedClaimIds = collectPublishedClaimIds(model);
   const expectedIntent = expectedIntentByReleaseState[model.release.state];
   const primaryAction = model.release.primaryAction;
 
   if (primaryAction.intent !== expectedIntent) {
-    issues.push(
-      `Release state ${model.release.state} requires the ${expectedIntent} action.`,
-    );
+    issues.push(`Release state ${model.release.state} requires the ${expectedIntent} action.`);
   }
 
   if (primaryAction.disabled && primaryAction.href !== undefined) {
-    issues.push(
-      "A disabled primary release action must not carry a destination.",
-    );
+    issues.push("A disabled primary release action must not carry a destination.");
   }
 
   if (!primaryAction.disabled) {
     if (!primaryAction.href || !isLocalRoute(primaryAction.href)) {
-      issues.push(
-        "Primary release action must reference a non-empty local route.",
-      );
+      issues.push("Primary release action must reference a non-empty local route.");
     }
   }
 
@@ -290,13 +273,8 @@ export function getHomePageModelIssues(model: HomePageModel): string[] {
     }
   }
 
-  if (
-    model.release.state !== "available" &&
-    primaryAction.intent === "download"
-  ) {
-    issues.push(
-      "A download action cannot render before a verified release is available.",
-    );
+  if (model.release.state !== "available" && primaryAction.intent === "download") {
+    issues.push("A download action cannot render before a verified release is available.");
   }
 
   if (model.release.state === "available") {
@@ -308,13 +286,8 @@ export function getHomePageModelIssues(model: HomePageModel): string[] {
     }
   }
 
-  if (
-    model.preview.kind === "product-preview" &&
-    model.preview.label !== "Product preview"
-  ) {
-    issues.push(
-      "Conceptual media must carry the exact visible label “Product preview”.",
-    );
+  if (model.preview.kind === "product-preview" && model.preview.label !== "Product preview") {
+    issues.push("Conceptual media must carry the exact visible label “Product preview”.");
   }
 
   if (
@@ -324,65 +297,46 @@ export function getHomePageModelIssues(model: HomePageModel): string[] {
       !model.preview.nativeVersion ||
       !model.preview.capturedAt)
   ) {
-    issues.push(
-      "Verified screenshots require a source, native commit, version, and capture date.",
-    );
+    issues.push("Verified screenshots require a source, native commit, version, and capture date.");
   }
 
   if (
-    (model.preview.status === "approved" &&
-      model.preview.kind === "unavailable") ||
-    (model.preview.status === "unavailable" &&
-      model.preview.kind !== "unavailable")
+    (model.preview.status === "approved" && model.preview.kind === "unavailable") ||
+    (model.preview.status === "unavailable" && model.preview.kind !== "unavailable")
   ) {
     issues.push("Home media status and presentation kind must agree.");
   }
 
-  if (
-    model.preview.status === "unavailable" &&
-    model.preview.claimIds.length > 0
-  ) {
+  if (model.preview.status === "unavailable" && model.preview.claimIds.length > 0) {
     issues.push("Unavailable media cannot publish media claim references.");
   }
 
   for (const claimId of capabilityClaimIds) {
     if (!verifiedClaimIds.has(claimId)) {
-      issues.push(
-        `Capability claim ${claimId} is not verified for the home route.`,
-      );
+      issues.push(`Capability claim ${claimId} is not verified for the home route.`);
     }
   }
 
   for (const claimId of publishedClaimIds) {
     if (!publishableClaimIds.has(claimId)) {
-      issues.push(
-        `Claim ${claimId} is not approved for disclosure on the home route.`,
-      );
+      issues.push(`Claim ${claimId} is not approved for disclosure on the home route.`);
     }
   }
 
   const repeatedVerifiedClaims = duplicateIds(model.verifiedClaimIds);
   if (repeatedVerifiedClaims.length > 0) {
-    issues.push(
-      `Verified claim IDs must be unique: ${repeatedVerifiedClaims.join(", ")}.`,
-    );
+    issues.push(`Verified claim IDs must be unique: ${repeatedVerifiedClaims.join(", ")}.`);
   }
 
   const repeatedDisclosures = duplicateIds(model.disclosedClaimIds);
   if (repeatedDisclosures.length > 0) {
-    issues.push(
-      `Disclosed claim IDs must be unique: ${repeatedDisclosures.join(", ")}.`,
-    );
+    issues.push(`Disclosed claim IDs must be unique: ${repeatedDisclosures.join(", ")}.`);
   }
 
   const expectedBootSignalOrder = "discover,prepare,publish,observe";
-  const actualBootSignalOrder = model.bootSignal.stages
-    .map((stage) => stage.id)
-    .join(",");
+  const actualBootSignalOrder = model.bootSignal.stages.map((stage) => stage.id).join(",");
   if (actualBootSignalOrder !== expectedBootSignalOrder) {
-    issues.push(
-      "Boot Signal stages must preserve Discover, Prepare, Publish, Observe order.",
-    );
+    issues.push("Boot Signal stages must preserve Discover, Prepare, Publish, Observe order.");
   }
 
   for (const [collectionName, ids] of [
@@ -393,18 +347,14 @@ export function getHomePageModelIssues(model: HomePageModel): string[] {
   ] as const) {
     const duplicates = duplicateIds(ids);
     if (duplicates.length > 0) {
-      issues.push(
-        `${collectionName} require unique IDs: ${duplicates.join(", ")}.`,
-      );
+      issues.push(`${collectionName} require unique IDs: ${duplicates.join(", ")}.`);
     }
   }
 
   return [...new Set(issues)];
 }
 
-export function assertSafeHomePageModel(
-  model: HomePageModel,
-): asserts model is HomePageModel {
+export function assertSafeHomePageModel(model: HomePageModel): asserts model is HomePageModel {
   const issues = getHomePageModelIssues(model);
 
   if (issues.length > 0) {

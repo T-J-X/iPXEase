@@ -1,3 +1,5 @@
+import type { Metadata } from "next";
+
 import { BootSignalNarrative } from "@/components/motion/BootSignalNarrative";
 import { HomeBootSignalAperture } from "@/components/marketing/home/HomeBootSignalAperture";
 import { HomePage } from "@/components/marketing/home/HomePage";
@@ -5,9 +7,20 @@ import { HomeProductPreviewPanel } from "@/components/marketing/home/HomeProduct
 import { getHomePageModel } from "@/components/marketing/home/compose-home-page-model";
 import { getRouteMetadata } from "@/content/seo";
 
-export const metadata = getRouteMetadata("/");
+const routeMetadata = getRouteMetadata("/");
 
-export default function Page() {
+export const metadata: Metadata = {
+  description: routeMetadata.description,
+  openGraph: {
+    description: routeMetadata.openGraph.description,
+    title: routeMetadata.openGraph.title,
+    type: routeMetadata.openGraph.type,
+  },
+  robots: routeMetadata.robots,
+  title: { absolute: routeMetadata.title },
+};
+
+export function HomeRoute() {
   const model = getHomePageModel();
 
   const bootSignal = (
@@ -30,3 +43,5 @@ export default function Page() {
 
   return <HomePage bootSignal={bootSignal} model={model} />;
 }
+
+export default HomeRoute;

@@ -8,10 +8,7 @@ type ProductTruthsProps = Pick<HomePageModel, "productTruths">;
 
 export function HomeProductTruths({ productTruths }: ProductTruthsProps) {
   return (
-    <section
-      aria-labelledby="product-truths-title"
-      className={styles.truthsSection}
-    >
+    <section aria-labelledby="product-truths-title" className={styles.truthsSection}>
       <Container>
         <div className={styles.sectionHeadingRow}>
           <div>
@@ -27,10 +24,7 @@ export function HomeProductTruths({ productTruths }: ProductTruthsProps) {
 
         <ol className={styles.truthLedger}>
           {productTruths.items.map((item, index) => (
-            <li
-              className={styles.truthItem}
-              key={`${item.claimIds.join(":")}:${item.title}`}
-            >
+            <li className={styles.truthItem} key={`${item.claimIds.join(":")}:${item.title}`}>
               <span className={styles.sequence} aria-hidden="true">
                 {String(index + 1).padStart(2, "0")}
               </span>
@@ -52,10 +46,7 @@ type WorkflowProps = Pick<HomePageModel, "workflow">;
 
 export function HomeWorkflowProof({ workflow }: WorkflowProps) {
   return (
-    <section
-      aria-labelledby="workflow-proof-title"
-      className={styles.workflowSection}
-    >
+    <section aria-labelledby="workflow-proof-title" className={styles.workflowSection}>
       <Container>
         <div className={styles.workflowHeading}>
           <p className={styles.eyebrow}>{workflow.eyebrow}</p>
@@ -150,19 +141,14 @@ type PricingProps = Pick<HomePageModel, "pricing">;
 
 export function HomePricingSummary({ pricing }: PricingProps) {
   return (
-    <section
-      aria-labelledby="pricing-summary-title"
-      className={styles.pricingSection}
-    >
+    <section aria-labelledby="pricing-summary-title" className={styles.pricingSection}>
       <Container className={styles.pricingLayout}>
         <div className={styles.pricingIntro}>
           <p className={styles.eyebrow}>{pricing.eyebrow}</p>
           <h2 className={styles.sectionTitle} id="pricing-summary-title">
             {pricing.heading}
           </h2>
-          {pricing.summary ? (
-            <p className={styles.sectionSummary}>{pricing.summary}</p>
-          ) : null}
+          {pricing.summary ? <p className={styles.sectionSummary}>{pricing.summary}</p> : null}
           <a className={styles.textLink} href={pricing.pricingHref}>
             {pricing.pricingLabel}
           </a>
@@ -193,10 +179,7 @@ type ProofProps = Pick<HomePageModel, "proof">;
 
 export function HomeTrustProof({ proof }: ProofProps) {
   return (
-    <section
-      aria-labelledby="trust-proof-title"
-      className={styles.proofSection}
-    >
+    <section aria-labelledby="trust-proof-title" className={styles.proofSection}>
       <Container className={styles.proofLayout}>
         <div className={styles.proofIntro}>
           <p className={styles.eyebrow}>{proof.eyebrow}</p>
@@ -232,10 +215,7 @@ type ReleaseCtaProps = Pick<HomePageModel, "finalCta" | "release">;
 
 export function HomeReleaseCta({ finalCta, release }: ReleaseCtaProps) {
   return (
-    <section
-      aria-labelledby="release-cta-title"
-      className={styles.releaseCtaSection}
-    >
+    <section aria-labelledby="release-cta-title" className={styles.releaseCtaSection}>
       <Container className={styles.releaseCta}>
         <div>
           <p className={styles.eyebrow}>{release.label}</p>

@@ -38,16 +38,10 @@ export function HomeHero({ hero, preview, release }: HomeHeroProps) {
           </h1>
           <p className={styles.heroSummary}>{hero.summary}</p>
 
-          <div
-            className={styles.releaseTruth}
-            aria-label="Current IPXEase release state"
-          >
-            <StatusLabel
-              label={release.label}
-              state={releaseLabelState[release.state]}
-            />
+          <section className={styles.releaseTruth} aria-label="Current IPXEase release state">
+            <StatusLabel label={release.label} state={releaseLabelState[release.state]} />
             <p>{release.detail}</p>
-          </div>
+          </section>
 
           <div className={styles.heroActions}>
             <HomeReleaseAction action={release.primaryAction} />
