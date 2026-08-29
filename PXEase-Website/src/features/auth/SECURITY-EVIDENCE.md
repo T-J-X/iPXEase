@@ -82,13 +82,14 @@ or parallel browser ceremony.
 The authoritative detached overlay used corrected C1
 `1667ab5e0487c37d177c448f242a78618298e310`, which includes W05
 `1fbb779795cb711f2ca323749014e1d4777abd94`. It overlaid W12
-`5161a6be5d5269122278ce9e60030da2660de4f3`, W19
-`58388c99384c4dcfa0372d5703d460c341f68421`, and W20's public request-ID
-producer. Corrected C1's W04 and W07 owned trees were byte-equivalent to frozen
-heads `8f8602a34e5cd497b76e2bd8bc5092d565c69ac9` and
-`31df33ffc14d06c9b4808cc6715a7ed0eafaa4e5`. The W15 policy producer was
-a disposable external overlay and remains pending an exact frozen producer
-commit; it was not copied into W13.
+`5161a6be5d5269122278ce9e60030da2660de4f3`, W15
+`92ae057813cb005a86f3d7bd14c2d6f855b21f13`, W19
+`58388c99384c4dcfa0372d5703d460c341f68421`, and W20
+`a4d8f7f9f3b8cdb972236d2b55f35eaf6ce57944`. Corrected C1's W04 and W07
+owned trees were byte-equivalent to frozen heads
+`8f8602a34e5cd497b76e2bd8bc5092d565c69ac9` and
+`31df33ffc14d06c9b4808cc6715a7ed0eafaa4e5`. Producer files were used only in
+the disposable overlay and were not copied into W13.
 
 Checks used official Node.js 26.8.1 after verifying the release archive against
 Node's published SHA-256 manifest, npm 12.0.2, TypeScript 7.0.2, Oxlint 1.80.0,
@@ -111,8 +112,9 @@ The superseded `2a6b329fe30aaf936bbaf95a5ad070064c8e7d27` overlay exposed the
 missing shared Vitest alias, W05 limiter, and producer-format issues. It is
 retained only as historical diagnostic evidence and is not an integration
 baseline. Corrected C1 fixed the shared alias and limiter. Full-root format and
-lint remain pending the exact frozen W15 policy and W20 request-ID follow-up;
-W13's owned scope passes both gates.
+type-aware lint passed after composing the exact frozen W15 policy and W20
+request-ID producers; strict TypeScript, stock tests, and the production build
+also passed on that composition.
 
 W07's `https://pxease.com/problems/*` namespace is an accepted controlled
 external-infrastructure host under W00's naming split. It is not product
