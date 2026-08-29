@@ -44,7 +44,7 @@ describe("Home route recovery", () => {
     vi.doMock(recoveryModule, () => Promise.reject(new Error("synthetic import failure")));
     const { default: HomeError } = await import("@/app/(marketing)/(home)/error");
 
-    render(<HomeError error={new Error("bounded test failure")} reset={vi.fn()} />);
+    render(<HomeError error={new Error("bounded test failure")} reset={vi.fn<() => void>()} />);
 
     expect(
       await screen.findByRole("heading", {
