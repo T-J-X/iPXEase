@@ -7,9 +7,7 @@ import { readEmailVerificationState } from "@/features/auth/public/email-passwor
 import styles from "@/components/auth/auth-forms.module.css";
 
 export default async function VerifyEmailPage() {
-  const verification = readEmailVerificationView(
-    await readEmailVerificationState(),
-  );
+  const verification = readEmailVerificationView(await readEmailVerificationState());
 
   return (
     <AuthShell
@@ -26,11 +24,11 @@ export default async function VerifyEmailPage() {
         />
       ) : verification === "pending" ? (
         <div className={styles.formStack}>
-          <div className={styles.notice} role="status">
+          <div className={styles.notice}>
             <h2 className={styles.sectionTitle}>Check your inbox</h2>
             <p>
-              Open the latest IPXEase verification message in the same browser.
-              The link is short-lived and works once.
+              Open the latest IPXEase verification message in the same browser. The link is
+              short-lived and works once.
             </p>
           </div>
           <ResendVerificationForm />

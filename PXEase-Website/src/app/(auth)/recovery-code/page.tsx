@@ -15,15 +15,11 @@ export default async function RecoveryCodePage({
   searchParams: AuthRouteSearchParams;
 }) {
   const returnTo = authReturnPath(await searchParams);
-  const challenge = readSecondFactorChallengeView(
-    await readSecondFactorChallenge(),
-  );
+  const challenge = readSecondFactorChallengeView(await readSecondFactorChallenge());
   const totpHref = authPathWithReturnTo("/two-factor", returnTo);
   const supportsRecovery =
-    challenge.state === "required" &&
-    challenge.methods.includes("recovery_code");
-  const supportsTotp =
-    challenge.state === "required" && challenge.methods.includes("totp");
+    challenge.state === "required" && challenge.methods.includes("recovery_code");
+  const supportsTotp = challenge.state === "required" && challenge.methods.includes("totp");
 
   return (
     <AuthShell
@@ -32,10 +28,7 @@ export default async function RecoveryCodePage({
       title="Recover this sign-in"
     >
       {supportsRecovery ? (
-        <RecoveryCodeChallengeForm
-          alternateHref={totpHref}
-          returnTo={returnTo}
-        />
+        <RecoveryCodeChallengeForm alternateHref={totpHref} returnTo={returnTo} />
       ) : challenge.state === "not-required" ? (
         <AuthRouteState
           actionHref={returnTo}

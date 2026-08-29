@@ -8,25 +8,13 @@ import { QRCodeSVG } from "qrcode.react";
 import { CodeField } from "@/components/ui/CodeField";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { PasswordField } from "@/components/ui/PasswordField";
-import {
-  beginTotpEnrollment,
-  confirmTotpEnrollment,
-} from "@/features/auth/public/two-factor";
+import { beginTotpEnrollment, confirmTotpEnrollment } from "@/features/auth/public/two-factor";
 
 import { AuthActionFeedback } from "./AuthActionFeedback";
 import { AuthPendingButton } from "./AuthPendingButton";
-import {
-  readTotpRecoveryHandoff,
-  RecoveryCodeRevealHandoff,
-} from "./RecoveryCodeReveal";
-import {
-  normaliseAuthActionResult,
-  type AuthActionView,
-} from "./auth-action-view";
-import {
-  readTotpSetupMaterial,
-  type TotpSetupMaterial,
-} from "./auth-enrolment-material";
+import { readTotpRecoveryHandoff, RecoveryCodeRevealHandoff } from "./RecoveryCodeReveal";
+import { normaliseAuthActionResult, type AuthActionView } from "./auth-action-view";
+import { readTotpSetupMaterial, type TotpSetupMaterial } from "./auth-enrolment-material";
 import styles from "./auth-forms.module.css";
 import { useOfflineAwareAuthView } from "./useOfflineAwareAuthView";
 
@@ -41,17 +29,12 @@ const malformedMaterialView: AuthActionView = {
 };
 
 export function TotpEnrollment({ requiresPassword }: TotpEnrollmentProps) {
-  const [result, action, isPending] = useActionState(
-    beginTotpEnrollment,
-    undefined,
-  );
+  const [result, action, isPending] = useActionState(beginTotpEnrollment, undefined);
   const material = readTotpSetupMaterial(result);
   const resultView = normaliseAuthActionResult(result);
   const { onSubmit, view: offlineAwareView } = useOfflineAwareAuthView(result);
   const view =
-    resultView.status === "success" && !material
-      ? malformedMaterialView
-      : offlineAwareView;
+    resultView.status === "success" && !material ? malformedMaterialView : offlineAwareView;
 
   useEffect(() => {
     function refreshRestoredPage(event: PageTransitionEvent) {
@@ -71,12 +54,7 @@ export function TotpEnrollment({ requiresPassword }: TotpEnrollmentProps) {
   }
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <AuthActionFeedback
         pending={isPending}
         successMessage="Authenticator setup started."
@@ -106,17 +84,12 @@ export function TotpEnrollment({ requiresPassword }: TotpEnrollmentProps) {
 }
 
 function TotpVerification({ material }: { material: TotpSetupMaterial }) {
-  const [result, action, isPending] = useActionState(
-    confirmTotpEnrollment,
-    undefined,
-  );
+  const [result, action, isPending] = useActionState(confirmTotpEnrollment, undefined);
   const recoveryHandoff = readTotpRecoveryHandoff(result);
   const resultView = normaliseAuthActionResult(result);
   const { onSubmit, view: offlineAwareView } = useOfflineAwareAuthView(result);
   const view =
-    resultView.status === "success" && !recoveryHandoff
-      ? malformedMaterialView
-      : offlineAwareView;
+    resultView.status === "success" && !recoveryHandoff ? malformedMaterialView : offlineAwareView;
 
   if (recoveryHandoff) {
     return <RecoveryCodeRevealHandoff handoff={recoveryHandoff} />;
@@ -126,8 +99,8 @@ function TotpVerification({ material }: { material: TotpSetupMaterial }) {
     <div className={styles.formStack}>
       <div className={styles.notice}>
         <p>
-          Scan the code with an authenticator app, or enter the text key
-          manually. Then enter the current six-digit code to finish setup.
+          Scan the code with an authenticator app, or enter the text key manually. Then enter the
+          current six-digit code to finish setup.
         </p>
       </div>
       <figure className={styles.qrFigure}>
@@ -142,9 +115,7 @@ function TotpVerification({ material }: { material: TotpSetupMaterial }) {
             value={material.provisioningUri}
           />
         </div>
-        <figcaption>
-          This QR code contains the same one-time setup secret shown below.
-        </figcaption>
+        <figcaption>This QR code contains the same one-time setup secret shown below.</figcaption>
       </figure>
       <section aria-labelledby="manual-key-title" className={styles.formStack}>
         <div>
@@ -152,19 +123,13 @@ function TotpVerification({ material }: { material: TotpSetupMaterial }) {
             Manual setup key
           </h2>
           <p className={styles.helper}>
-            Keep this private. Anyone with it can generate your authentication
-            codes.
+            Keep this private. Anyone with it can generate your authentication codes.
           </p>
         </div>
         <code className={styles.manualKey}>{material.manualKey}</code>
         <CopyButton label="Copy setup key" value={material.manualKey} />
       </section>
-      <form
-        action={action}
-        aria-busy={isPending}
-        className={styles.form}
-        onSubmit={onSubmit}
-      >
+      <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
         <AuthActionFeedback
           pending={isPending}
           successMessage="Authenticator verified."

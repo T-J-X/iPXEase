@@ -1,8 +1,6 @@
 import { sanitizeAuthReturnPath } from "@/lib/security/origin";
 
-export type AuthRouteSearchParams = Promise<
-  Record<string, string | string[] | undefined>
->;
+export type AuthRouteSearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 function firstValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -15,9 +13,7 @@ function firstValue(value: string | string[] | undefined): string | undefined {
  * ASVS V1.2.2 / V3.7.2: dynamic redirects use an allowlisted safe protocol and
  * destination. ASVS V14.2.1: authentication secrets never enter these URLs.
  */
-export function authReturnPath(
-  params: Record<string, string | string[] | undefined>,
-): string {
+export function authReturnPath(params: Record<string, string | string[] | undefined>): string {
   return sanitizeAuthReturnPath(firstValue(params.returnTo));
 }
 

@@ -9,12 +9,7 @@ type AuthRouteStateProps = {
   title: string;
 };
 
-export function AuthRouteState({
-  actionHref,
-  actionLabel,
-  detail,
-  title,
-}: AuthRouteStateProps) {
+export function AuthRouteState({ actionHref, actionLabel, detail, title }: AuthRouteStateProps) {
   return (
     <section className={styles.formStack} aria-labelledby="route-state-title">
       <div className={styles.notice}>

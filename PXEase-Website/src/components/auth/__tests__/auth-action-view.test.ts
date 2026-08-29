@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { w13ActionResults } from "../__fixtures__/w13-action-results";
-import {
-  authProblemCopy,
-  normaliseAuthActionResult,
-} from "../auth-action-view";
+import { authProblemCopy, normaliseAuthActionResult } from "../auth-action-view";
 
 describe("normaliseAuthActionResult", () => {
   it("starts idle for an absent action response", () => {
@@ -35,9 +32,7 @@ describe("normaliseAuthActionResult", () => {
   });
 
   it("discards producer details, vendor messages, tokens, and unknown fields", () => {
-    const view = normaliseAuthActionResult(
-      w13ActionResults.authenticationFailure,
-    );
+    const view = normaliseAuthActionResult(w13ActionResults.authenticationFailure);
     const renderedContract = JSON.stringify(view);
 
     expect(view.problem).toBe("authentication");
@@ -50,9 +45,7 @@ describe("normaliseAuthActionResult", () => {
     const view = normaliseAuthActionResult(w13ActionResults.rateLimited);
 
     expect(view.retryAfterSeconds).toBe(32);
-    expect(authProblemCopy(view)).toBe(
-      "Too many attempts. Try again in 32 seconds.",
-    );
+    expect(authProblemCopy(view)).toBe("Too many attempts. Try again in 32 seconds.");
   });
 
   it("fails closed for malformed or unknown responses", () => {

@@ -20,13 +20,7 @@ const signInPath = [
   ["03", "Recovery", "A separate route when a usual factor is unavailable"],
 ] as const;
 
-export function AuthShell({
-  eyebrow,
-  title,
-  introduction,
-  children,
-  footer,
-}: AuthShellProps) {
+export function AuthShell({ eyebrow, title, introduction, children, footer }: AuthShellProps) {
   return (
     <main id="main-content" className={styles.page} tabIndex={-1}>
       <div className={styles.canvas}>

@@ -26,9 +26,7 @@ export function AuthActionFeedback({
       return;
     }
 
-    const field = firstInvalidField
-      ? document.getElementById(firstInvalidField)
-      : null;
+    const field = firstInvalidField ? document.getElementById(firstInvalidField) : null;
 
     if (field instanceof HTMLElement) {
       field.focus();
@@ -36,11 +34,11 @@ export function AuthActionFeedback({
     }
 
     summaryRef.current?.focus();
-  }, [firstInvalidField, pending, view.problem, view.status]);
+  }, [firstInvalidField, pending, view.status]);
 
   if (view.status === "success") {
     return (
-      <p className={styles.success} role="status" aria-live="polite">
+      <p className={styles.success} aria-live="polite">
         {successMessage}
       </p>
     );

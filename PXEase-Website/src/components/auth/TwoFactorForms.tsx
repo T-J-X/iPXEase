@@ -4,10 +4,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 
 import { CodeField } from "@/components/ui/CodeField";
-import {
-  verifyRecoveryCode,
-  verifyTotp,
-} from "@/features/auth/public/two-factor";
+import { verifyRecoveryCode, verifyTotp } from "@/features/auth/public/two-factor";
 
 import { AuthActionFeedback } from "./AuthActionFeedback";
 import { AuthPendingButton } from "./AuthPendingButton";
@@ -20,21 +17,13 @@ type TwoFactorFormProps = {
   returnTo: string;
 };
 
-export function TotpChallengeForm({
-  alternateHref,
-  returnTo,
-}: TwoFactorFormProps) {
+export function TotpChallengeForm({ alternateHref, returnTo }: TwoFactorFormProps) {
   const [result, action, isPending] = useActionState(verifyTotp, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
   useAuthResultNavigation(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <input name="returnTo" type="hidden" value={returnTo} />
       <AuthActionFeedback
         pending={isPending}
@@ -53,9 +42,7 @@ export function TotpChallengeForm({
         purpose="one-time-code"
         required
       />
-      <AuthPendingButton pendingLabel="Checking code…">
-        Continue
-      </AuthPendingButton>
+      <AuthPendingButton pendingLabel="Checking code…">Continue</AuthPendingButton>
       <p className={styles.helper}>
         Can’t use your authenticator?{" "}
         <Link href={alternateHref} prefetch={false}>
@@ -67,24 +54,13 @@ export function TotpChallengeForm({
   );
 }
 
-export function RecoveryCodeChallengeForm({
-  alternateHref,
-  returnTo,
-}: TwoFactorFormProps) {
-  const [result, action, isPending] = useActionState(
-    verifyRecoveryCode,
-    undefined,
-  );
+export function RecoveryCodeChallengeForm({ alternateHref, returnTo }: TwoFactorFormProps) {
+  const [result, action, isPending] = useActionState(verifyRecoveryCode, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
   useAuthResultNavigation(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <input name="returnTo" type="hidden" value={returnTo} />
       <AuthActionFeedback
         pending={isPending}
@@ -102,12 +78,9 @@ export function RecoveryCodeChallengeForm({
         required
       />
       <p className={styles.helper}>
-        After a code is accepted, replace your remaining recovery codes from
-        account security.
+        After a code is accepted, replace your remaining recovery codes from account security.
       </p>
-      <AuthPendingButton pendingLabel="Checking recovery code…">
-        Continue
-      </AuthPendingButton>
+      <AuthPendingButton pendingLabel="Checking recovery code…">Continue</AuthPendingButton>
       <p className={styles.helper}>
         Have your authenticator?{" "}
         <Link href={alternateHref} prefetch={false}>

@@ -11,11 +11,7 @@ import {
 
 import styles from "@/components/auth/auth-forms.module.css";
 
-export default async function LoginPage({
-  searchParams,
-}: {
-  searchParams: AuthRouteSearchParams;
-}) {
+export default async function LoginPage({ searchParams }: { searchParams: AuthRouteSearchParams }) {
   const returnTo = authReturnPath(await searchParams);
   const forgotPasswordHref = authPathWithReturnTo("/forgot-password", returnTo);
   const registerHref = authPathWithReturnTo("/register", returnTo);
@@ -37,14 +33,10 @@ export default async function LoginPage({
     >
       <PasskeySignIn returnTo={returnTo} />
       <div className={styles.divider}>or use a password</div>
-      <PasswordLoginForm
-        forgotPasswordHref={forgotPasswordHref}
-        returnTo={returnTo}
-      />
+      <PasswordLoginForm forgotPasswordHref={forgotPasswordHref} returnTo={returnTo} />
       <noscript>
         <p className={styles.helper}>
-          Passkeys need browser scripting. Password sign-in above continues to
-          work without it.
+          Passkeys need browser scripting. Password sign-in above continues to work without it.
         </p>
       </noscript>
     </AuthShell>

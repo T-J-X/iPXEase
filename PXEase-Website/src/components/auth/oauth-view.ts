@@ -19,32 +19,33 @@ export type OAuthConsentView =
     }>
   | Readonly<{ state: "authentication-required" | "unavailable" }>;
 
-export type OAuthResultView =
-  "approved" | "cancelled" | "expired" | "unavailable";
+export type OAuthResultView = "approved" | "cancelled" | "expired" | "unavailable";
 
 function readBoundedText(value: unknown, maximumLength: number) {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value.length > maximumLength
-  ) {
+  if (typeof value !== "string" || value.length === 0 || value.length > maximumLength) {
     return undefined;
   }
 
-  const hasControlCharacter = [...value].some((character) => {
+  for (const character of value) {
     const codePoint = character.codePointAt(0);
-    return codePoint !== undefined && (codePoint < 32 || codePoint === 127);
-  });
+    if (codePoint !== undefined && (codePoint < 32 || codePoint === 127)) {
+      return undefined;
+    }
+  }
 
-  return hasControlCharacter ? undefined : value;
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readScope(value: unknown): OAuthScopeView | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return undefined;
   }
 
-  const scope = value as Record<string, unknown>;
+  const scope = value;
   const id =
     typeof scope.id === "string" && /^[a-z][a-z0-9:._-]{0,63}$/u.test(scope.id)
       ? scope.id
@@ -86,29 +87,30 @@ export function readOAuthConsentView(value: unknown): OAuthConsentView {
     return { state: "unavailable" };
   }
 
-  const applicationName = readBoundedText(data.applicationName, 100);
-  const applicationDescription = readBoundedText(
-    data.applicationDescription,
-    240,
-  );
-  const accountLabel = readBoundedText(data.accountLabel, 160);
-  const grantDurationLabel = readBoundedText(data.grantDurationLabel, 80);
-  const scopes = data.scopes.map(readScope);
-
-  if (
-    !applicationName ||
-    !applicationDescription ||
-    !accountLabel ||
-    !grantDurationLabel ||
-    scopes.length === 0 ||
-    scopes.length > 20 ||
-    scopes.some((scope) => scope === undefined)
-  ) {
+  if (data.scopes.length === 0 || data.scopes.length > 20) {
     return { state: "unavailable" };
   }
 
-  const safeScopes = scopes as OAuthScopeView[];
-  if (new Set(safeScopes.map((scope) => scope.id)).size !== safeScopes.length) {
+  const applicationName = readBoundedText(data.applicationName, 100);
+  const applicationDescription = readBoundedText(data.applicationDescription, 240);
+  const accountLabel = readBoundedText(data.accountLabel, 160);
+  const grantDurationLabel = readBoundedText(data.grantDurationLabel, 80);
+  const scopes: OAuthScopeView[] = [];
+
+  for (const candidate of data.scopes) {
+    const scope = readScope(candidate);
+    if (!scope) {
+      return { state: "unavailable" };
+    }
+
+    scopes.push(scope);
+  }
+
+  if (!applicationName || !applicationDescription || !accountLabel || !grantDurationLabel) {
+    return { state: "unavailable" };
+  }
+
+  if (new Set(scopes.map((scope) => scope.id)).size !== scopes.length) {
     return { state: "unavailable" };
   }
 
@@ -118,7 +120,7 @@ export function readOAuthConsentView(value: unknown): OAuthConsentView {
     applicationDescription,
     applicationName,
     grantDurationLabel,
-    scopes: safeScopes,
+    scopes,
   };
 }
 

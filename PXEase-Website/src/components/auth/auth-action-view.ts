@@ -57,8 +57,7 @@ const fieldIssueOverrides: Partial<
   password: {
     too_short: "Use at least 12 characters.",
     too_long: "Use no more than 256 characters.",
-    unsupported:
-      "Choose a password that hasn’t appeared in a known data breach.",
+    unsupported: "Choose a password that hasn’t appeared in a known data breach.",
   },
   confirmPassword: {
     mismatch: "Enter the same new password in both fields.",
@@ -109,42 +108,37 @@ const actionStates: Record<string, AuthActionView["problem"]> = {
   error: "unknown",
 };
 
-const fieldNameSet = new Set<string>(authFieldNames);
+const fieldErrorCodeSet = new Set<string>(Object.keys(genericFieldIssueCopy));
+
+function isSafeFieldErrorCode(value: string): value is SafeFieldErrorCode {
+  return fieldErrorCodeSet.has(value);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normaliseFieldErrors(
-  value: unknown,
-): Partial<Record<AuthFieldName, string>> {
+function normaliseFieldErrors(value: unknown): Partial<Record<AuthFieldName, string>> {
   if (!isRecord(value)) {
     return {};
   }
 
   const fieldErrors: Partial<Record<AuthFieldName, string>> = {};
 
-  for (const [field, issue] of Object.entries(value)) {
-    if (!fieldNameSet.has(field)) {
-      continue;
-    }
-
+  for (const field of authFieldNames) {
+    const issue = value[field];
     const issueCode = Array.isArray(issue) ? issue[0] : issue;
     if (typeof issueCode !== "string") {
       continue;
     }
 
-    if (!(issueCode in genericFieldIssueCopy)) {
+    if (!isSafeFieldErrorCode(issueCode)) {
       continue;
     }
 
-    const safeIssueCode = issueCode as SafeFieldErrorCode;
-    const authField = field as AuthFieldName;
-    const copy =
-      fieldIssueOverrides[authField]?.[safeIssueCode] ??
-      genericFieldIssueCopy[safeIssueCode];
+    const copy = fieldIssueOverrides[field]?.[issueCode] ?? genericFieldIssueCopy[issueCode];
     if (copy) {
-      fieldErrors[authField] = copy;
+      fieldErrors[field] = copy;
     }
   }
 
@@ -180,10 +174,8 @@ export function normaliseAuthActionResult(value: unknown): AuthActionView {
 
   const fieldErrors = normaliseFieldErrors(value.fieldErrors);
   const problemValue = isRecord(value.problem) ? value.problem : undefined;
-  const problemCode =
-    typeof problemValue?.code === "string" ? problemValue.code : undefined;
-  const stateProblem =
-    typeof value.state === "string" ? actionStates[value.state] : undefined;
+  const problemCode = typeof problemValue?.code === "string" ? problemValue.code : undefined;
+  const stateProblem = typeof value.state === "string" ? actionStates[value.state] : undefined;
   const problem =
     problemCode !== undefined
       ? (problemCodes[problemCode] ?? "unknown")
@@ -198,9 +190,7 @@ export function normaliseAuthActionResult(value: unknown): AuthActionView {
 
   return {
     status:
-      value.state === "mfa_required" || problem === "challenge-required"
-        ? "challenge"
-        : "error",
+      value.state === "mfa_required" || problem === "challenge-required" ? "challenge" : "error",
     problem,
     fieldErrors,
     ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
@@ -238,4 +228,6 @@ export function authProblemCopy(view: AuthActionView): string | undefined {
     case "unknown":
       return "We couldn’t complete that action safely. Try again or use the recovery option on this page.";
   }
+
+  return undefined;
 }

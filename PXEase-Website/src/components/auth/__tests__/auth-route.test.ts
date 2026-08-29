@@ -10,9 +10,7 @@ describe("authReturnPath", () => {
   });
 
   it("uses only the first query value", () => {
-    expect(
-      authReturnPath({ returnTo: ["/download", "/account/security"] }),
-    ).toBe("/download");
+    expect(authReturnPath({ returnTo: ["/download", "/account/security"] })).toBe("/download");
   });
 
   it.each([

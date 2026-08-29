@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  readAuthNavigationPath,
-  readAuthSuccessData,
-} from "../auth-result-data";
+import { readAuthNavigationPath, readAuthSuccessData } from "../auth-result-data";
 
 describe("readAuthSuccessData", () => {
   it("returns only record data from the closed success envelope", () => {
@@ -16,9 +13,7 @@ describe("readAuthSuccessData", () => {
     ).toEqual({ state: "ready" });
 
     expect(readAuthSuccessData({ state: "error", data: {} })).toBeUndefined();
-    expect(
-      readAuthSuccessData({ state: "success", data: "unsafe" }),
-    ).toBeUndefined();
+    expect(readAuthSuccessData({ state: "success", data: "unsafe" })).toBeUndefined();
   });
 });
 

@@ -9,7 +9,7 @@ export default function AuthLoading() {
       introduction="The secure account route is being prepared."
       title="One moment"
     >
-      <p className={styles.notice} role="status">
+      <p className={styles.notice} aria-live="polite">
         Loading account access…
       </p>
     </AuthShell>

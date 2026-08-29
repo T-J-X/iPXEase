@@ -27,20 +27,12 @@ type ReturnPathProps = {
 };
 
 export function RegisterForm({ returnTo }: ReturnPathProps) {
-  const [result, action, isPending] = useActionState(
-    registerWithPassword,
-    undefined,
-  );
+  const [result, action, isPending] = useActionState(registerWithPassword, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
   useAuthResultNavigation(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <input name="returnTo" type="hidden" value={returnTo} />
       <AuthActionFeedback
         pending={isPending}
@@ -104,9 +96,7 @@ export function RegisterForm({ returnTo }: ReturnPathProps) {
         required
         value="accepted"
       />
-      <AuthPendingButton pendingLabel="Creating account…">
-        Create account
-      </AuthPendingButton>
+      <AuthPendingButton pendingLabel="Creating account…">Create account</AuthPendingButton>
     </form>
   );
 }
@@ -115,24 +105,13 @@ type PasswordLoginFormProps = ReturnPathProps & {
   forgotPasswordHref: string;
 };
 
-export function PasswordLoginForm({
-  forgotPasswordHref,
-  returnTo,
-}: PasswordLoginFormProps) {
-  const [result, action, isPending] = useActionState(
-    signInWithPassword,
-    undefined,
-  );
+export function PasswordLoginForm({ forgotPasswordHref, returnTo }: PasswordLoginFormProps) {
+  const [result, action, isPending] = useActionState(signInWithPassword, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
   useAuthResultNavigation(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <input name="returnTo" type="hidden" value={returnTo} />
       <AuthActionFeedback
         pending={isPending}
@@ -174,19 +153,11 @@ export function PasswordLoginForm({
 }
 
 export function ForgotPasswordForm({ returnTo }: ReturnPathProps) {
-  const [result, action, isPending] = useActionState(
-    requestPasswordReset,
-    undefined,
-  );
+  const [result, action, isPending] = useActionState(requestPasswordReset, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <input name="returnTo" type="hidden" value={returnTo} />
       <AuthActionFeedback
         pending={isPending}
@@ -214,19 +185,11 @@ export function ForgotPasswordForm({ returnTo }: ReturnPathProps) {
 }
 
 export function ResendVerificationForm() {
-  const [result, action, isPending] = useActionState(
-    resendVerificationEmail,
-    undefined,
-  );
+  const [result, action, isPending] = useActionState(resendVerificationEmail, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <AuthActionFeedback
         pending={isPending}
         successMessage="If that address can receive a verification message, we’ve sent one."
@@ -258,12 +221,7 @@ export function ResetPasswordForm({ returnTo }: ReturnPathProps) {
   useAuthResultNavigation(result);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <input name="returnTo" type="hidden" value={returnTo} />
       <AuthActionFeedback
         pending={isPending}
@@ -291,9 +249,7 @@ export function ResetPasswordForm({ returnTo }: ReturnPathProps) {
         purpose="new"
         required
       />
-      <AuthPendingButton pendingLabel="Changing password…">
-        Change password
-      </AuthPendingButton>
+      <AuthPendingButton pendingLabel="Changing password…">Change password</AuthPendingButton>
     </form>
   );
 }

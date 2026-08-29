@@ -5,30 +5,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isInternalNavigationPath(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= 2_048 &&
-    value.startsWith("/") &&
-    !value.startsWith("//") &&
-    !value.includes("\\") &&
-    !value.includes("#") &&
-    ![...value].some((character) => {
-      const codePoint = character.codePointAt(0);
-      return codePoint !== undefined && (codePoint < 32 || codePoint === 127);
-    })
-  );
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 2_048 ||
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.includes("#")
+  ) {
+    return false;
+  }
+
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    if (codePoint !== undefined && (codePoint < 32 || codePoint === 127)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function readAuthResultState(value: unknown): string | undefined {
-  return isRecord(value) && typeof value.state === "string"
-    ? value.state
-    : undefined;
+  return isRecord(value) && typeof value.state === "string" ? value.state : undefined;
 }
 
-export function readAuthSuccessData(
-  value: unknown,
-): AuthSuccessData | undefined {
+export function readAuthSuccessData(value: unknown): AuthSuccessData | undefined {
   if (!isRecord(value) || value.state !== "success" || !isRecord(value.data)) {
     return undefined;
   }
@@ -47,14 +50,9 @@ export function readAuthNavigationPath(value: unknown): string | undefined {
   }
 
   const container = isRecord(value.data) ? value.data : value;
-  const navigation = isRecord(container.navigation)
-    ? container.navigation
-    : undefined;
+  const navigation = isRecord(container.navigation) ? container.navigation : undefined;
 
-  if (
-    navigation?.kind !== "internal" ||
-    !isInternalNavigationPath(navigation.path)
-  ) {
+  if (navigation?.kind !== "internal" || !isInternalNavigationPath(navigation.path)) {
     return undefined;
   }
 

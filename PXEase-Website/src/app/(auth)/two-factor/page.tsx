@@ -15,15 +15,11 @@ export default async function TwoFactorPage({
   searchParams: AuthRouteSearchParams;
 }) {
   const returnTo = authReturnPath(await searchParams);
-  const challenge = readSecondFactorChallengeView(
-    await readSecondFactorChallenge(),
-  );
+  const challenge = readSecondFactorChallengeView(await readSecondFactorChallenge());
   const recoveryHref = authPathWithReturnTo("/recovery-code", returnTo);
-  const supportsTotp =
-    challenge.state === "required" && challenge.methods.includes("totp");
+  const supportsTotp = challenge.state === "required" && challenge.methods.includes("totp");
   const supportsRecovery =
-    challenge.state === "required" &&
-    challenge.methods.includes("recovery_code");
+    challenge.state === "required" && challenge.methods.includes("recovery_code");
 
   return (
     <AuthShell

@@ -2,10 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import {
-  readRecoveryCodes,
-  readTotpSetupMaterial,
-} from "../auth-enrolment-material";
+import { readRecoveryCodes, readTotpSetupMaterial } from "../auth-enrolment-material";
 
 describe("readTotpSetupMaterial", () => {
   it("accepts only the synthetic TOTP setup result", () => {
@@ -13,8 +10,7 @@ describe("readTotpSetupMaterial", () => {
       state: "success",
       data: {
         manualKey: "JBSW Y3DP EHPK 3PXP",
-        provisioningUri:
-          "otpauth://totp/IPXEase:synthetic?secret=JBSWY3DPEHPK3PXP&issuer=IPXEase",
+        provisioningUri: "otpauth://totp/IPXEase:synthetic?secret=JBSWY3DPEHPK3PXP&issuer=IPXEase",
       },
     });
 

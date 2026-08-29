@@ -1,16 +1,8 @@
 "use client";
 
-import {
-  useEffect,
-  useState,
-  type FormEvent,
-  type FormEventHandler,
-} from "react";
+import { useEffect, useState, type FormEvent, type FormEventHandler } from "react";
 
-import {
-  normaliseAuthActionResult,
-  type AuthActionView,
-} from "./auth-action-view";
+import { normaliseAuthActionResult, type AuthActionView } from "./auth-action-view";
 
 const offlineView: AuthActionView = {
   status: "error",
@@ -22,9 +14,7 @@ export function useOfflineAwareAuthView(result: unknown): {
   onSubmit: FormEventHandler<HTMLFormElement>;
   view: AuthActionView;
 } {
-  const [offlineAttempt, setOfflineAttempt] = useState<
-    Readonly<{ result: unknown }> | undefined
-  >();
+  const [offlineAttempt, setOfflineAttempt] = useState<Readonly<{ result: unknown }> | undefined>();
   const isOfflineForCurrentResult = offlineAttempt?.result === result;
 
   useEffect(() => {
@@ -57,8 +47,6 @@ export function useOfflineAwareAuthView(result: unknown): {
 
   return {
     onSubmit: handleSubmit,
-    view: isOfflineForCurrentResult
-      ? offlineView
-      : normaliseAuthActionResult(result),
+    view: isOfflineForCurrentResult ? offlineView : normaliseAuthActionResult(result),
   };
 }

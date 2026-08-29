@@ -1,16 +1,13 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { PrimaryButton } from "@/components/ui/Button";
 import { TextField } from "@/components/ui/Field";
 import { createPasskey } from "@/features/auth/public/passkeys.client";
 
 import { AuthActionFeedback } from "./AuthActionFeedback";
-import {
-  normaliseAuthActionResult,
-  type AuthActionView,
-} from "./auth-action-view";
+import { normaliseAuthActionResult, type AuthActionView } from "./auth-action-view";
 import styles from "./auth-forms.module.css";
 import { readAuthNavigationPath } from "./auth-result-data";
 
@@ -20,14 +17,26 @@ const idleView: AuthActionView = {
   fieldErrors: {},
 };
 
+function subscribeToPasskeyCapability() {
+  return () => undefined;
+}
+
+function readPasskeyCapability() {
+  return window.isSecureContext && "PublicKeyCredential" in window;
+}
+
+function readServerPasskeyCapability() {
+  return false;
+}
+
 export function PasskeySetup() {
-  const [isAvailable, setIsAvailable] = useState<boolean | undefined>();
+  const isAvailable = useSyncExternalStore(
+    subscribeToPasskeyCapability,
+    readPasskeyCapability,
+    readServerPasskeyCapability,
+  );
   const [isPending, setIsPending] = useState(false);
   const [view, setView] = useState<AuthActionView>(idleView);
-
-  useEffect(() => {
-    setIsAvailable(window.isSecureContext && "PublicKeyCredential" in window);
-  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,7 +84,13 @@ export function PasskeySetup() {
   }
 
   return (
-    <form aria-busy={isPending} className={styles.form} onSubmit={handleSubmit}>
+    <form
+      aria-busy={isPending}
+      className={styles.form}
+      onSubmit={(event) => {
+        void handleSubmit(event);
+      }}
+    >
       <AuthActionFeedback
         pending={isPending}
         successMessage="Passkey added. Returning to account security…"
@@ -92,17 +107,17 @@ export function PasskeySetup() {
         required
       />
       <PrimaryButton
-        disabled={isAvailable !== true}
+        disabled={!isAvailable}
         isPending={isPending}
         pendingLabel="Waiting for passkey…"
         type="submit"
       >
         Add passkey
       </PrimaryButton>
-      {isAvailable === false ? (
-        <p className={styles.helper} role="status">
-          This browser context can’t create a passkey. You can return to account
-          security and keep using your current sign-in method.
+      {!isAvailable ? (
+        <p className={styles.helper} aria-live="polite">
+          This browser context can’t create a passkey. You can return to account security and keep
+          using your current sign-in method.
         </p>
       ) : null}
     </form>

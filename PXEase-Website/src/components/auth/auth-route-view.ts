@@ -2,8 +2,7 @@
 
 import { readAuthResultState, readAuthSuccessData } from "./auth-result-data";
 
-export type EmailVerificationView =
-  "expired" | "pending" | "unavailable" | "verified";
+export type EmailVerificationView = "expired" | "pending" | "unavailable" | "verified";
 
 export type PasswordResetView = "ready" | "unavailable";
 
@@ -20,9 +19,7 @@ export type TotpEnrollmentView =
   | Readonly<{ state: "ready"; requiresPassword: boolean }>
   | Readonly<{ state: "step-up-required" | "unavailable" }>;
 
-export function readEmailVerificationView(
-  value: unknown,
-): EmailVerificationView {
+export function readEmailVerificationView(value: unknown): EmailVerificationView {
   const data = readAuthSuccessData(value);
 
   switch (data?.state) {
@@ -36,14 +33,10 @@ export function readEmailVerificationView(
 }
 
 export function readPasswordResetView(value: unknown): PasswordResetView {
-  return readAuthSuccessData(value)?.state === "ready"
-    ? "ready"
-    : "unavailable";
+  return readAuthSuccessData(value)?.state === "ready" ? "ready" : "unavailable";
 }
 
-export function readSecondFactorChallengeView(
-  value: unknown,
-): SecondFactorChallengeView {
+export function readSecondFactorChallengeView(value: unknown): SecondFactorChallengeView {
   const data = readAuthSuccessData(value);
 
   if (data?.state === "not_required") {
@@ -59,8 +52,7 @@ export function readSecondFactorChallengeView(
   }
 
   const methods = data.methods.filter(
-    (method): method is "recovery_code" | "totp" =>
-      method === "recovery_code" || method === "totp",
+    (method): method is "recovery_code" | "totp" => method === "recovery_code" || method === "totp",
   );
 
   if (
@@ -82,8 +74,7 @@ export function readPasskeySetupView(value: unknown): PasskeySetupView {
   }
 
   const resultState = readAuthResultState(value);
-  return dataState === "step_up_required" ||
-    resultState === "fresh_auth_required"
+  return dataState === "step_up_required" || resultState === "fresh_auth_required"
     ? "step-up-required"
     : "unavailable";
 }
@@ -97,8 +88,7 @@ export function readTotpEnrollmentView(value: unknown): TotpEnrollmentView {
   const resultState = readAuthResultState(value);
   return {
     state:
-      data?.state === "step_up_required" ||
-      resultState === "fresh_auth_required"
+      data?.state === "step_up_required" || resultState === "fresh_auth_required"
         ? "step-up-required"
         : "unavailable",
   };

@@ -8,15 +8,13 @@ export function OAuthResult({ result }: { result: OAuthResultView }) {
 
   return (
     <section className={styles.formStack} aria-labelledby="oauth-result-title">
-      <div className={styles.notice} role="status">
+      <div className={styles.notice}>
         <h2 className={styles.sectionTitle} id="oauth-result-title">
           {copy.title}
         </h2>
         <p>{copy.detail}</p>
       </div>
-      <SecondaryLinkButton href="/account/security">
-        Open account security
-      </SecondaryLinkButton>
+      <SecondaryLinkButton href="/account/security">Open account security</SecondaryLinkButton>
     </section>
   );
 }
@@ -42,8 +40,7 @@ function oauthResultCopy(result: OAuthResultView) {
     case "unavailable":
       return {
         title: "App sign-in is unavailable",
-        detail:
-          "IPXEase app sign-in isn’t enabled in this build. No access was granted.",
+        detail: "IPXEase app sign-in isn’t enabled in this build. No access was granted.",
       };
     default:
       return {

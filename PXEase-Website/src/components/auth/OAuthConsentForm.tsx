@@ -15,27 +15,15 @@ import { useOfflineAwareAuthView } from "./useOfflineAwareAuthView";
 
 type ReadyConsentRequest = Extract<OAuthConsentView, { state: "ready" }>;
 
-export function OAuthConsentForm({
-  request,
-}: {
-  request: ReadyConsentRequest;
-}) {
-  const [result, action, isPending] = useActionState(
-    submitOAuthConsent,
-    undefined,
-  );
+export function OAuthConsentForm({ request }: { request: ReadyConsentRequest }) {
+  const [result, action, isPending] = useActionState(submitOAuthConsent, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
   useAuthResultNavigation(result);
   const requiredScopes = request.scopes.filter((scope) => scope.required);
   const optionalScopes = request.scopes.filter((scope) => !scope.required);
 
   return (
-    <form
-      action={action}
-      aria-busy={isPending}
-      className={styles.form}
-      onSubmit={onSubmit}
-    >
+    <form action={action} aria-busy={isPending} className={styles.form} onSubmit={onSubmit}>
       <AuthActionFeedback
         pending={isPending}
         successMessage="Your choice was saved. Returning to the app…"
@@ -48,9 +36,8 @@ export function OAuthConsentForm({
       </div>
       <div className={styles.notice}>
         <p>
-          You’re signed in as <strong>{request.accountLabel}</strong>. Access
-          lasts {request.grantDurationLabel} unless you revoke it sooner from
-          account security.
+          You’re signed in as <strong>{request.accountLabel}</strong>. Access lasts{" "}
+          {request.grantDurationLabel} unless you revoke it sooner from account security.
         </p>
       </div>
       <fieldset className={styles.scopeFieldset}>
@@ -78,9 +65,8 @@ export function OAuthConsentForm({
         ))}
       </fieldset>
       <p className={styles.helper}>
-        IPXEase will share only the access listed here. Your password, passkeys,
-        authentication codes, recovery codes, and licence key are never shared
-        with the app.
+        IPXEase will share only the access listed here. Your password, passkeys, authentication
+        codes, recovery codes, and licence key are never shared with the app.
       </p>
       <ConsentButtons />
     </form>

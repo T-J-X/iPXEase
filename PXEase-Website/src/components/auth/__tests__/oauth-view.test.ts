@@ -36,20 +36,14 @@ describe("readOAuthConsentView", () => {
 
   it("fails closed for malformed app metadata", () => {
     expect(
-      readOAuthConsentView(
-        success({ ...readyRequest, applicationName: "Unsafe\nname" }),
-      ),
+      readOAuthConsentView(success({ ...readyRequest, applicationName: "Unsafe\nname" })),
     ).toEqual({ state: "unavailable" });
   });
 });
 
 describe("readOAuthResultView", () => {
   it("maps only closed result states", () => {
-    expect(readOAuthResultView(success({ state: "approved" }))).toBe(
-      "approved",
-    );
-    expect(readOAuthResultView(success({ state: "vendor_success" }))).toBe(
-      "unavailable",
-    );
+    expect(readOAuthResultView(success({ state: "approved" }))).toBe("approved");
+    expect(readOAuthResultView(success({ state: "vendor_success" }))).toBe("unavailable");
   });
 });

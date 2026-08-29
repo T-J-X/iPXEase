@@ -10,10 +10,7 @@ import {
 } from "@/features/auth/public/passkeys.client";
 
 import { AuthActionFeedback } from "./AuthActionFeedback";
-import {
-  normaliseAuthActionResult,
-  type AuthActionView,
-} from "./auth-action-view";
+import { normaliseAuthActionResult, type AuthActionView } from "./auth-action-view";
 import styles from "./auth-forms.module.css";
 import { readAuthNavigationPath } from "./auth-result-data";
 
@@ -40,8 +37,7 @@ export function PasskeySignIn({ returnTo }: PasskeySignInProps) {
     let isCurrent = true;
 
     async function offerConditionalSignIn() {
-      const hasPasskeyApi =
-        window.isSecureContext && "PublicKeyCredential" in window;
+      const hasPasskeyApi = window.isSecureContext && "PublicKeyCredential" in window;
       if (!hasPasskeyApi) {
         if (isCurrent) {
           setAvailability("unavailable");
@@ -140,8 +136,8 @@ export function PasskeySignIn({ returnTo }: PasskeySignInProps) {
           Passkey
         </h2>
         <p className={styles.helper}>
-          Use your device unlock, Touch ID, or a security key. IPXEase never
-          sees your biometric information.
+          Use your device unlock, Touch ID, or a security key. IPXEase never sees your biometric
+          information.
         </p>
       </div>
       <AuthActionFeedback
@@ -152,18 +148,17 @@ export function PasskeySignIn({ returnTo }: PasskeySignInProps) {
       <PrimaryButton
         disabled={availability !== "available"}
         isPending={isPending}
-        onClick={handleExplicitSignIn}
+        onClick={() => {
+          void handleExplicitSignIn();
+        }}
         pendingLabel="Waiting for passkey…"
         type="button"
       >
-        {availability === "checking"
-          ? "Checking for passkeys…"
-          : "Continue with a passkey"}
+        {availability === "checking" ? "Checking for passkeys…" : "Continue with a passkey"}
       </PrimaryButton>
       {availability === "unavailable" ? (
-        <p className={styles.helper} role="status">
-          Passkeys aren’t available in this browser context. Password sign-in
-          still works below.
+        <p className={styles.helper} aria-live="polite">
+          Passkeys aren’t available in this browser context. Password sign-in still works below.
         </p>
       ) : null}
     </section>
