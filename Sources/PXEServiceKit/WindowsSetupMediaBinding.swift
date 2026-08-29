@@ -58,7 +58,10 @@ public struct SystemWindowsSetupMediaBindingBuilder: WindowsSetupMediaBindingBui
     }
 
     private static let maximumEntryCount = 4_096
-    private static let maximumSourceFileByteCount: Int64 = 64 * 1_024 * 1_024
+    // The exact retained LTSC media includes the signed NetFx3 on-demand CAB
+    // at 71,321,276 bytes. Keep a bounded per-file ceiling above that known
+    // component while the independent 1 GiB aggregate limit remains in force.
+    private static let maximumSourceFileByteCount: Int64 = 128 * 1_024 * 1_024
     private static let includedDirectories = Set(["boot", "efi", "sources"])
     private static let excludedRelativePaths = Set([
         "sources/boot.wim",

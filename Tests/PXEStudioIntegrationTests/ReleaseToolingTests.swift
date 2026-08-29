@@ -72,6 +72,9 @@ struct ReleaseToolingTests {
             "Scripts/run-pass07-windows-diagnostic-smb-build93.sh",
             "Scripts/run-pass07-windows-attended-smb-build93.sh",
             "Scripts/run-pass07-windows-unattended-smb-build93.sh",
+            "Scripts/run-pass07-windows-diagnostic-smb-build94.sh",
+            "Scripts/run-pass07-windows-attended-smb-build94.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build94.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -249,6 +252,9 @@ struct ReleaseToolingTests {
         let build93Diagnostic = try scriptSource("Scripts/run-pass07-windows-diagnostic-smb-build93.sh")
         let build93Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build93.sh")
         let build93Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build93.sh")
+        let build94Diagnostic = try scriptSource("Scripts/run-pass07-windows-diagnostic-smb-build94.sh")
+        let build94Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build94.sh")
+        let build94Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build94.sh")
         let wholePackageInstaller = try scriptSource("Scripts/install-everything.sh")
         let convenienceRunner = try scriptSource("Scripts/run.sh")
         let unattendedConvenienceRunner = try scriptSource("Scripts/run-unattended.sh")
@@ -463,18 +469,34 @@ struct ReleaseToolingTests {
         #expect(build93Diagnostic.contains("controlled-diagnostic-smb-build93"))
         #expect(build93Attended.contains("C0B6B013-1CB5-4B3F-805D-65DBEB2FB65C"))
         #expect(build93Unattended.contains("B0094EF6-69D2-4752-9A4B-FA7384A942F9"))
-        #expect(wholePackageInstaller.contains("PXEStudio-local-helper-0.1.0-93-20260829T071034Z.pkg"))
-        #expect(wholePackageInstaller.contains("901c23cd2de84c9493e9774f8096d2bde91de4515e14cd329455e1a0faa9c6fa"))
-        #expect(wholePackageInstaller.contains("receipt_version\" == 93 && \"$installed_build\" == 93"))
+        for build94 in [build94Diagnostic, build94Attended, build94Unattended] {
+            #expect(build94.contains("--capture-startup-stabilization 90"))
+            #expect(build94.contains("--server-stabilization 240"))
+            #expect(build94.contains("--memory 20480 --smp 4 --disk 102400"))
+            #expect(build94.contains("expected 94"))
+            #expect(build94.contains("--restart-helper-before-launch"))
+            #expect(build94.contains("--swtpm /opt/homebrew/bin/swtpm"))
+            #expect(build94.contains("47a32d9ebcd5adec2ac3e746b3ba3b112a0bb5fa6cedf17460e0c7c5d720f23e"))
+            #expect(build94.contains("adca48e490abb24976b2aedb2b457199be76ab96408cfa2aa8fe9b7fa19b1852"))
+            #expect(build94.contains("75d94189540eedf6adf37ca4158e77529ff09b392ec65069d73eecf79dca4a06"))
+            #expect(build94.contains("38059516712240ab3d7542f84ad6702c4b0883ad77268f25ff41de49a04ded43"))
+        }
+        #expect(build94Diagnostic.contains("controlled-diagnostic-smb-build94"))
+        #expect(build94Diagnostic.contains("Setup discovers the local media binding"))
+        #expect(build94Attended.contains("C0B6B013-1CB5-4B3F-805D-65DBEB2FB65C"))
+        #expect(build94Unattended.contains("B0094EF6-69D2-4752-9A4B-FA7384A942F9"))
+        #expect(wholePackageInstaller.contains("PXEStudio-local-helper-0.1.0-94-20260829T082851Z.pkg"))
+        #expect(wholePackageInstaller.contains("baa75275df117511c7e2cc65ce090e8f83d36184552b1eb4b9c7153d4ff54b86"))
+        #expect(wholePackageInstaller.contains("receipt_version\" == 94 && \"$installed_build\" == 94"))
         #expect(wholePackageInstaller.contains("538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a"))
         #expect(!convenienceRunner.contains("sleep 90"))
         #expect(!unattendedConvenienceRunner.contains("sleep 90"))
-        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build93.sh\""))
-        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build93.sh\""))
-        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-93-20260829T071034Z.pkg"))
-        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-93-20260829T071034Z.pkg"))
-        #expect(convenienceRunner.contains("901c23cd2de84c9493e9774f8096d2bde91de4515e14cd329455e1a0faa9c6fa"))
-        #expect(unattendedConvenienceRunner.contains("901c23cd2de84c9493e9774f8096d2bde91de4515e14cd329455e1a0faa9c6fa"))
+        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build94.sh\""))
+        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build94.sh\""))
+        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-94-20260829T082851Z.pkg"))
+        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-94-20260829T082851Z.pkg"))
+        #expect(convenienceRunner.contains("baa75275df117511c7e2cc65ce090e8f83d36184552b1eb4b9c7153d4ff54b86"))
+        #expect(unattendedConvenienceRunner.contains("baa75275df117511c7e2cc65ce090e8f83d36184552b1eb4b9c7153d4ff54b86"))
         #expect(!convenienceRunner.contains("pkill"))
         #expect(!unattendedConvenienceRunner.contains("pkill"))
         #expect(!convenienceRunner.contains("sharing -r"))

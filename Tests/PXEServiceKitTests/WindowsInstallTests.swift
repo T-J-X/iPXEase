@@ -707,6 +707,83 @@ struct WindowsInstallTests {
         #expect(!FileManager.default.fileExists(atPath: artifact.containerURL.path))
     }
 
+    @Test("the retained exact LTSC ISO produces the qualified local Setup binding")
+    func retainedExactISOProducesQualifiedLocalBinding() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PXE_STUDIO_WINDOWS_ISO"],
+              !path.isEmpty else { return }
+        let sourceISO = URL(fileURLWithPath: path).standardizedFileURL
+        let qualification = try #require(WindowsMediaQualificationCatalog.builtIn.first)
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceMounter: SystemDiskImageMounter?
+        let mountedSource: MountedDiskImage?
+        let sourceRoot: URL
+        if let mountedPath = ProcessInfo.processInfo.environment["PXE_STUDIO_WINDOWS_MOUNT"],
+           !mountedPath.isEmpty {
+            sourceMounter = nil
+            mountedSource = nil
+            sourceRoot = URL(fileURLWithPath: mountedPath, isDirectory: true).standardizedFileURL
+        } else {
+            let mounter = SystemDiskImageMounter(
+                stagingRoot: root.appendingPathComponent("MountedSource", isDirectory: true)
+            )
+            let mounted = try await mounter.mountReadOnly(imageURL: sourceISO)
+            sourceMounter = mounter
+            mountedSource = mounted
+            sourceRoot = mounted.mountPoint
+        }
+        do {
+            try qualification.validateMountedLayout(at: sourceRoot)
+            let stateRoot = root.appendingPathComponent("State", isDirectory: true)
+            try FileManager.default.createDirectory(at: stateRoot, withIntermediateDirectories: true)
+            let builder = SystemWindowsSetupMediaBindingBuilder(stateRoot: stateRoot)
+            let artifact = try await builder.build(
+                sourceRoot: sourceRoot,
+                qualification: qualification,
+                identity: UUID()
+            )
+            do {
+                #expect(artifact.byteCount > 200 * 1_024 * 1_024)
+                #expect(artifact.byteCount < 400 * 1_024 * 1_024)
+                #expect(artifact.byteCount % 2_048 == 0)
+                let bindingMounter = SystemDiskImageMounter(
+                    stagingRoot: root.appendingPathComponent("MountedBinding", isDirectory: true)
+                )
+                let mountedBinding = try await bindingMounter.mountReadOnly(imageURL: artifact.containerURL)
+                do {
+                    let setupHost = mountedBinding.mountPoint.appendingPathComponent("sources/setuphost.exe")
+                    #expect(try bootPublicationSHA256(of: setupHost) ==
+                        "38ff494411bcf5d43d8d60924a5592e3a703aae9b2785930c058cb1c291e6f11")
+                    #expect(try Data(contentsOf: mountedBinding.mountPoint.appendingPathComponent(
+                        "sources/install.wim"
+                    )) == SystemWindowsSetupMediaBindingBuilder.markerData)
+                    #expect(!FileManager.default.fileExists(atPath: mountedBinding.mountPoint.appendingPathComponent(
+                        "sources/boot.wim"
+                    ).path))
+                    #expect(!FileManager.default.fileExists(atPath: mountedBinding.mountPoint.appendingPathComponent(
+                        "sources/install.esd"
+                    ).path))
+                    try await bindingMounter.unmount(mountedBinding)
+                } catch {
+                    try? await bindingMounter.unmount(mountedBinding)
+                    throw error
+                }
+                try builder.remove(artifact)
+            } catch {
+                try? builder.remove(artifact)
+                throw error
+            }
+            if let sourceMounter, let mountedSource {
+                try await sourceMounter.unmount(mountedSource)
+            }
+        } catch {
+            if let sourceMounter, let mountedSource {
+                try? await sourceMounter.unmount(mountedSource)
+            }
+            throw error
+        }
+    }
+
     @Test("Local Windows setup launcher selects install media with an absolute drive root")
     func localWindowsSetupLauncherUsesAbsoluteMediaRoot() async throws {
         let fixture = try WindowsPublicationFixture()
