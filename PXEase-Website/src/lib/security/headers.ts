@@ -31,12 +31,12 @@ function buildHsts(options: StrictTransportSecurityOptions): string {
   if (options.includeSubDomains && !options.confirmedSubdomainsHttpsOnly) {
     throw new Error("HSTS includeSubDomains requires a confirmed HTTPS-only subdomain audit");
   }
-  if (options.preload) throw new Error("HSTS preload requires a separately approved ADR and domain audit");
+  if (options.preload)
+    throw new Error("HSTS preload requires a separately approved ADR and domain audit");
   const maxAge = 31_536_000;
-  return [
-    `max-age=${maxAge}`,
-    ...(options.includeSubDomains ? ["includeSubDomains"] : []),
-  ].join("; ");
+  return [`max-age=${maxAge}`, ...(options.includeSubDomains ? ["includeSubDomains"] : [])].join(
+    "; ",
+  );
 }
 
 function expectedCspRouteClass(routeClass: HeaderRouteClass): CspRouteClass {
@@ -46,7 +46,9 @@ function expectedCspRouteClass(routeClass: HeaderRouteClass): CspRouteClass {
   return "dynamic_account";
 }
 
-export function buildSecurityHeaders(options: SecurityHeadersOptions): Readonly<Record<string, string>> {
+export function buildSecurityHeaders(
+  options: SecurityHeadersOptions,
+): Readonly<Record<string, string>> {
   if (!HEADER_ROUTE_CLASSES.includes(options.routeClass)) {
     throw new Error("Security-header route class is invalid");
   }
@@ -94,7 +96,8 @@ export function buildSecurityHeaders(options: SecurityHeadersOptions): Readonly<
     if (options.csp.reportingGroup !== "csp-endpoint") {
       throw new Error("CSP reporting endpoint requires the canonical reporting group");
     }
-    output["Reporting-Endpoints"] = `${options.csp.reportingGroup}="${options.csp.reportingEndpoint}"`;
+    output["Reporting-Endpoints"] =
+      `${options.csp.reportingGroup}="${options.csp.reportingEndpoint}"`;
   } else if (options.csp.reportingGroup !== undefined) {
     throw new Error("CSP reporting group requires an endpoint");
   }

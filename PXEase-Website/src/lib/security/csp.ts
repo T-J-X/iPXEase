@@ -1,10 +1,19 @@
 /** CSP construction and static evaluator for Next.js 16.3.3. */
 
-export const CSP_ROUTE_CLASSES = Object.freeze(["static_marketing", "dynamic_auth", "dynamic_account", "checkout"] as const);
+export const CSP_ROUTE_CLASSES = Object.freeze([
+  "static_marketing",
+  "dynamic_auth",
+  "dynamic_account",
+  "checkout",
+] as const);
 export type CspRouteClass = (typeof CSP_ROUTE_CLASSES)[number];
 export const CSP_MODES = Object.freeze(["report-only", "enforce"] as const);
 export type CspMode = (typeof CSP_MODES)[number];
-export const SECURITY_ENVIRONMENTS = Object.freeze(["development", "preview", "production"] as const);
+export const SECURITY_ENVIRONMENTS = Object.freeze([
+  "development",
+  "preview",
+  "production",
+] as const);
 export type SecurityEnvironment = (typeof SECURITY_ENVIRONMENTS)[number];
 export const CSP_REPORTING_GROUP = "csp-endpoint" as const;
 
@@ -81,14 +90,13 @@ function hasUnsafeReportingCharacter(value: string): boolean {
   return false;
 }
 
-export function generateCspNonce(
-  fill?: (bytes: Uint8Array<ArrayBuffer>) => void,
-): string {
+export function generateCspNonce(fill?: (bytes: Uint8Array<ArrayBuffer>) => void): string {
   const bytes = new Uint8Array(new ArrayBuffer(16));
   if (fill === undefined) globalThis.crypto.getRandomValues(bytes);
   else fill(bytes);
   const nonce = base64Url(bytes);
-  if (!isValidCspNonce(nonce)) throw new ContentSecurityPolicyConfigurationError("Nonce generation failed");
+  if (!isValidCspNonce(nonce))
+    throw new ContentSecurityPolicyConfigurationError("Nonce generation failed");
   return nonce;
 }
 
@@ -96,7 +104,9 @@ function normalizeSourceOrigins(origins: readonly string[] | undefined): readonl
   if (origins === undefined) return Object.freeze([]);
   const values = origins.map((origin) => {
     if (origin !== origin.trim() || hasAsciiControlOrSpace(origin)) {
-      throw new ContentSecurityPolicyConfigurationError("CSP origins must be exact and whitespace-free");
+      throw new ContentSecurityPolicyConfigurationError(
+        "CSP origins must be exact and whitespace-free",
+      );
     }
     try {
       const parsed = new URL(origin);
@@ -135,14 +145,19 @@ function normalizeReportingEndpoint(value: string | undefined): string | undefin
     !value.startsWith("/") ||
     value.startsWith("//")
   ) {
-    throw new ContentSecurityPolicyConfigurationError("CSP reporting endpoint must be a safe same-origin path");
+    throw new ContentSecurityPolicyConfigurationError(
+      "CSP reporting endpoint must be a safe same-origin path",
+    );
   }
   try {
     const parsed = new URL(value, "https://reporting.invalid");
-    if (parsed.origin !== "https://reporting.invalid" || parsed.hash !== "") throw new Error("not same-origin");
+    if (parsed.origin !== "https://reporting.invalid" || parsed.hash !== "")
+      throw new Error("not same-origin");
     return `${parsed.pathname}${parsed.search}`;
   } catch {
-    throw new ContentSecurityPolicyConfigurationError("CSP reporting endpoint must be a safe same-origin path");
+    throw new ContentSecurityPolicyConfigurationError(
+      "CSP reporting endpoint must be a safe same-origin path",
+    );
   }
 }
 
@@ -151,7 +166,9 @@ function normalizeReportingEndpoint(value: string | undefined): string | undefin
  * SRI remains experimental in 16.3.3; an approved spike/ADR must change this
  * policy before static enforcement is enabled.
  */
-export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions): BuiltContentSecurityPolicy {
+export function buildContentSecurityPolicy(
+  options: ContentSecurityPolicyOptions,
+): BuiltContentSecurityPolicy {
   if (!CSP_MODES.includes(options.mode)) {
     throw new ContentSecurityPolicyConfigurationError("CSP mode is invalid");
   }
@@ -169,7 +186,9 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
 
   const dynamic = options.routeClass !== "static_marketing";
   if (!dynamic && options.nonce !== undefined) {
-    throw new ContentSecurityPolicyConfigurationError("Static marketing policy cannot use a per-request nonce");
+    throw new ContentSecurityPolicyConfigurationError(
+      "Static marketing policy cannot use a per-request nonce",
+    );
   }
   if (dynamic && !isValidCspNonce(options.nonce)) {
     throw new ContentSecurityPolicyConfigurationError("Dynamic routes require a per-request nonce");
@@ -183,7 +202,9 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
     options.environment !== "development" &&
     reportingEndpoint === undefined
   ) {
-    throw new ContentSecurityPolicyConfigurationError("Preview and production report-only CSP requires a reporting endpoint");
+    throw new ContentSecurityPolicyConfigurationError(
+      "Preview and production report-only CSP requires a reporting endpoint",
+    );
   }
 
   const connectOrigins = normalizeSourceOrigins(options.connectOrigins);
@@ -217,7 +238,10 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
     ...(options.environment === "production" ? ["upgrade-insecure-requests"] : []),
     ...(reportingEndpoint === undefined
       ? []
-      : [directive("report-uri", [reportingEndpoint]), directive("report-to", [CSP_REPORTING_GROUP])]),
+      : [
+          directive("report-uri", [reportingEndpoint]),
+          directive("report-to", [CSP_REPORTING_GROUP]),
+        ]),
   ];
   const value = directives.join("; ");
   if (/['"]unsafe-inline['"]/u.test(value)) {
@@ -225,7 +249,10 @@ export function buildContentSecurityPolicy(options: ContentSecurityPolicyOptions
   }
 
   return Object.freeze({
-    headerName: options.mode === "enforce" ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only",
+    headerName:
+      options.mode === "enforce"
+        ? "Content-Security-Policy"
+        : "Content-Security-Policy-Report-Only",
     value,
     mode: options.mode,
     routeClass: options.routeClass,
@@ -254,8 +281,10 @@ export function evaluateContentSecurityPolicy(
 ): readonly CspEvaluatorFinding[] {
   const findings: CspEvaluatorFinding[] = [];
   if (!/(?:^|;)\s*default-src\s/u.test(value)) findings.push("missing_default_src");
-  if (!/(?:^|;)\s*object-src\s+'none'(?:;|$)/u.test(value)) findings.push("missing_object_src_none");
-  if (!/(?:^|;)\s*frame-ancestors\s+'none'(?:;|$)/u.test(value)) findings.push("missing_frame_ancestors_none");
+  if (!/(?:^|;)\s*object-src\s+'none'(?:;|$)/u.test(value))
+    findings.push("missing_object_src_none");
+  if (!/(?:^|;)\s*frame-ancestors\s+'none'(?:;|$)/u.test(value))
+    findings.push("missing_frame_ancestors_none");
   if (!/(?:^|;)\s*base-uri\s+'none'(?:;|$)/u.test(value)) findings.push("missing_base_uri_none");
   if (/['"]unsafe-inline['"]/u.test(value)) findings.push("unsafe_inline");
   if (environment !== "development" && /['"]unsafe-eval['"]/u.test(value)) {

@@ -118,19 +118,22 @@ const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/u;
 const SAFE_NETWORK_KEY = /^h1_[A-Za-z0-9_-]{20,128}$/u;
 
 function assertSafeId(label: string, value: string | undefined): void {
-  if (value !== undefined && !SAFE_ID.test(value)) throw new Error(`${label} is not a safe opaque identifier`);
+  if (value !== undefined && !SAFE_ID.test(value))
+    throw new Error(`${label} is not a safe opaque identifier`);
 }
 
 export function createAuditContext(input: AuditEventInput): SecurityAuditContext {
   assertSafeId("eventId", input.eventId);
-  if (!SAFE_REQUEST_ID.test(input.requestId)) throw new Error("requestId is not a safe correlation identifier");
+  if (!SAFE_REQUEST_ID.test(input.requestId))
+    throw new Error("requestId is not a safe correlation identifier");
   assertSafeId("actorId", input.actorId);
   assertSafeId("organisationId", input.organisationId);
   assertSafeId("targetId", input.targetId);
   if (input.networkKey !== undefined && !SAFE_NETWORK_KEY.test(input.networkKey)) {
     throw new Error("networkKey must be pseudonymous");
   }
-  if (!SECURITY_AUDIT_EVENTS.includes(input.event)) throw new Error("event is not an allowlisted audit event");
+  if (!SECURITY_AUDIT_EVENTS.includes(input.event))
+    throw new Error("event is not an allowlisted audit event");
   if (!AUDIT_OUTCOMES.includes(input.outcome)) throw new Error("outcome is not allowlisted");
   if (!AUDIT_REASONS.includes(input.reason)) throw new Error("reason is not allowlisted");
   if (input.targetType !== undefined && !AUDIT_TARGET_TYPES.includes(input.targetType)) {
@@ -172,9 +175,13 @@ export function createAuditContext(input: AuditEventInput): SecurityAuditContext
     ...(input.targetType === undefined ? {} : { targetType: input.targetType }),
     ...(input.targetId === undefined ? {} : { targetId: input.targetId }),
     ...(input.networkKey === undefined ? {} : { networkKey: input.networkKey }),
-    ...(input.authenticationMethod === undefined ? {} : { authenticationMethod: input.authenticationMethod }),
+    ...(input.authenticationMethod === undefined
+      ? {}
+      : { authenticationMethod: input.authenticationMethod }),
     ...(input.mfaSatisfied === undefined ? {} : { mfaSatisfied: input.mfaSatisfied }),
-    ...(input.freshAuthAgeSeconds === undefined ? {} : { freshAuthAgeSeconds: Math.floor(input.freshAuthAgeSeconds) }),
+    ...(input.freshAuthAgeSeconds === undefined
+      ? {}
+      : { freshAuthAgeSeconds: Math.floor(input.freshAuthAgeSeconds) }),
     occurredAt,
   });
 }

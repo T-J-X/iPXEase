@@ -72,9 +72,12 @@ export const ORGANISATION_MFA_ENROLMENT_PERMISSIONS = Object.freeze([
 export type OrganisationMfaEnrolmentPermission =
   (typeof ORGANISATION_MFA_ENROLMENT_PERMISSIONS)[number];
 
+const ORGANISATION_MFA_ENROLMENT_PERMISSION_SET: ReadonlySet<SecurityPermission> = new Set(
+  ORGANISATION_MFA_ENROLMENT_PERMISSIONS,
+);
+
 export type MfaEnrolmentDecision =
-  | Readonly<{ allowed: true }>
-  | Readonly<{ allowed: false; requirement: "mfa_enrolment" }>;
+  Readonly<{ allowed: true }> | Readonly<{ allowed: false; requirement: "mfa_enrolment" }>;
 
 /**
  * Organisation administration requires an enrolled factor independently of
@@ -84,12 +87,7 @@ export function evaluateOrganisationMfaEnrolment(
   permission: SecurityPermission,
   mfaEnrolled: boolean,
 ): MfaEnrolmentDecision {
-  if (
-    ORGANISATION_MFA_ENROLMENT_PERMISSIONS.includes(
-      permission as OrganisationMfaEnrolmentPermission,
-    ) &&
-    mfaEnrolled !== true
-  ) {
+  if (ORGANISATION_MFA_ENROLMENT_PERMISSION_SET.has(permission) && !mfaEnrolled) {
     return Object.freeze({ allowed: false, requirement: "mfa_enrolment" });
   }
   return Object.freeze({ allowed: true });
@@ -119,7 +117,8 @@ export type StepUpDecision =
     }>;
 
 function ageInSeconds(now: number, timestamp: number): number {
-  if (!Number.isFinite(now) || !Number.isFinite(timestamp) || timestamp > now) return Number.POSITIVE_INFINITY;
+  if (!Number.isFinite(now) || !Number.isFinite(timestamp) || timestamp > now)
+    return Number.POSITIVE_INFINITY;
   return (now - timestamp) / 1_000;
 }
 
@@ -141,29 +140,39 @@ export function evaluateStepUp(
       maxAgeSeconds: ELEVATED_RISK_FRESH_AUTH_WINDOW_SECONDS,
     });
   }
-  const maxAgeSeconds = assurance.risk === "elevated"
-    ? Math.min(configured.freshWithinSeconds, ELEVATED_RISK_FRESH_AUTH_WINDOW_SECONDS)
-    : configured.freshWithinSeconds;
+  const maxAgeSeconds =
+    assurance.risk === "elevated"
+      ? Math.min(configured.freshWithinSeconds, ELEVATED_RISK_FRESH_AUTH_WINDOW_SECONDS)
+      : configured.freshWithinSeconds;
   const freshAgeSeconds = ageInSeconds(now, assurance.primaryAuthenticatedAt);
 
   if (freshAgeSeconds > maxAgeSeconds) {
-    return Object.freeze({ allowed: false, operation, requirement: "fresh_auth", maxAgeSeconds });
+    return Object.freeze({
+      allowed: false,
+      operation,
+      requirement: "fresh_auth",
+      maxAgeSeconds,
+    });
   }
 
   const mfaRequired =
     configured.mfa === "required" ||
     (configured.mfa === "if_enrolled" && assurance.mfaEnrolled) ||
     (configured.mfa === "risk_based" && assurance.risk === "elevated");
-  const mfaEvidenceValid =
+  const mfaAgeSeconds =
     assurance.mfaEnrolled &&
     assurance.mfaAuthenticatedAt !== undefined &&
-    assurance.mfaAuthenticatedAt >= assurance.primaryAuthenticatedAt;
-  const mfaAgeSeconds = !mfaEvidenceValid
-    ? Number.POSITIVE_INFINITY
-    : ageInSeconds(now, assurance.mfaAuthenticatedAt as number);
+    assurance.mfaAuthenticatedAt >= assurance.primaryAuthenticatedAt
+      ? ageInSeconds(now, assurance.mfaAuthenticatedAt)
+      : Number.POSITIVE_INFINITY;
 
   if (mfaRequired && mfaAgeSeconds > maxAgeSeconds) {
-    return Object.freeze({ allowed: false, operation, requirement: "mfa", maxAgeSeconds });
+    return Object.freeze({
+      allowed: false,
+      operation,
+      requirement: "mfa",
+      maxAgeSeconds,
+    });
   }
 
   return Object.freeze({

@@ -194,7 +194,9 @@ export function isAuthorizationPrincipal(value: unknown): value is Authorization
   return candidate.scopes === undefined;
 }
 
-export function createAuthorizationPrincipal(input: AuthorizationPrincipal): AuthorizationPrincipal {
+export function createAuthorizationPrincipal(
+  input: AuthorizationPrincipal,
+): AuthorizationPrincipal {
   if (!isAuthorizationPrincipal(input)) throw new Error("Authorization principal is malformed");
   return Object.freeze({
     kind: input.kind,
@@ -214,12 +216,17 @@ export function authorizePermission(
   principal: AuthorizationPrincipal | null | undefined,
   permission: SecurityPermission,
 ): AuthorizationDecision {
-  if (principal == null) return Object.freeze({ allowed: false, reason: "authentication_required" });
-  if (!isAuthorizationPrincipal(principal)) return Object.freeze({ allowed: false, reason: "invalid_principal" });
+  if (principal === null || principal === undefined)
+    return Object.freeze({ allowed: false, reason: "authentication_required" });
+  if (!isAuthorizationPrincipal(principal))
+    return Object.freeze({ allowed: false, reason: "invalid_principal" });
 
-  const allowed = principal.role === undefined
-    ? (PERSONAL_ACCOUNT_PERMISSIONS as readonly SecurityPermission[]).includes(permission)
-    : (ROLE_PERMISSION_MATRIX[principal.role] as readonly SecurityPermission[]).includes(permission);
+  const allowed =
+    principal.role === undefined
+      ? (PERSONAL_ACCOUNT_PERMISSIONS as readonly SecurityPermission[]).includes(permission)
+      : (ROLE_PERMISSION_MATRIX[principal.role] as readonly SecurityPermission[]).includes(
+          permission,
+        );
   return allowed
     ? Object.freeze({ allowed: true, principal })
     : Object.freeze({ allowed: false, reason: "permission_denied" });
@@ -229,8 +236,10 @@ export function authorizeNativeScope(
   principal: AuthorizationPrincipal | null | undefined,
   requiredScope: NativeOAuthScope,
 ): AuthorizationDecision {
-  if (principal == null) return Object.freeze({ allowed: false, reason: "authentication_required" });
-  if (!isAuthorizationPrincipal(principal)) return Object.freeze({ allowed: false, reason: "invalid_principal" });
+  if (principal === null || principal === undefined)
+    return Object.freeze({ allowed: false, reason: "authentication_required" });
+  if (!isAuthorizationPrincipal(principal))
+    return Object.freeze({ allowed: false, reason: "invalid_principal" });
   if (principal.kind !== "native_oauth" || !principal.scopes?.includes(requiredScope)) {
     return Object.freeze({ allowed: false, reason: "scope_denied" });
   }
@@ -256,46 +265,72 @@ export function authorizeObject(
       return Object.freeze({ allowed: false, reason: "organisation_mismatch" });
     }
     if (permission === "downloads:read" && object.entitlementAllowsDownload !== true) {
-      return Object.freeze({ allowed: false, reason: "object_relationship_denied" });
+      return Object.freeze({
+        allowed: false,
+        reason: "object_relationship_denied",
+      });
     }
     const actorId = permissionDecision.principal.subjectId;
     const ownsPersonalObject =
       ((permission === "invitation:read" || permission === "invitation:accept") &&
         object.invitedSubjectId === actorId) ||
-      ((permission === "downloads:read" || permission === "licence:read" || permission === "licence:reveal") &&
+      ((permission === "downloads:read" ||
+        permission === "licence:read" ||
+        permission === "licence:reveal") &&
         object.assignedSubjectId === actorId) ||
-      ((permission === "licence:rotate" || permission === "device:read" || permission === "device:deactivate" || permission.startsWith("billing:")) &&
+      ((permission === "licence:rotate" ||
+        permission === "device:read" ||
+        permission === "device:deactivate" ||
+        permission.startsWith("billing:")) &&
         object.ownerSubjectId === actorId);
     return ownsPersonalObject
       ? permissionDecision
       : Object.freeze({ allowed: false, reason: "object_relationship_denied" });
   }
 
-  if (!isNonEmptyOpaqueId(object.organisationId) || permissionDecision.principal.organisationId !== object.organisationId) {
+  if (
+    !isNonEmptyOpaqueId(object.organisationId) ||
+    permissionDecision.principal.organisationId !== object.organisationId
+  ) {
     return Object.freeze({ allowed: false, reason: "organisation_mismatch" });
   }
   if (permission === "downloads:read" && object.entitlementAllowsDownload !== true) {
-    return Object.freeze({ allowed: false, reason: "object_relationship_denied" });
+    return Object.freeze({
+      allowed: false,
+      reason: "object_relationship_denied",
+    });
   }
 
   if (permissionDecision.principal.role !== "member") return permissionDecision;
 
-  if (permission === "downloads:read" && object.assignedSubjectId !== permissionDecision.principal.subjectId) {
-    return Object.freeze({ allowed: false, reason: "object_relationship_denied" });
+  if (
+    permission === "downloads:read" &&
+    object.assignedSubjectId !== permissionDecision.principal.subjectId
+  ) {
+    return Object.freeze({
+      allowed: false,
+      reason: "object_relationship_denied",
+    });
   }
 
   if (
     (permission === "licence:read" || permission === "licence:reveal") &&
     object.assignedSubjectId !== permissionDecision.principal.subjectId
   ) {
-    return Object.freeze({ allowed: false, reason: "object_relationship_denied" });
+    return Object.freeze({
+      allowed: false,
+      reason: "object_relationship_denied",
+    });
   }
 
   if (
     (permission === "device:read" || permission === "device:deactivate") &&
     object.ownerSubjectId !== permissionDecision.principal.subjectId
   ) {
-    return Object.freeze({ allowed: false, reason: "object_relationship_denied" });
+    return Object.freeze({
+      allowed: false,
+      reason: "object_relationship_denied",
+    });
   }
 
   return permissionDecision;
@@ -326,7 +361,10 @@ export function authorizeMemberInvitation(
     return Object.freeze({ allowed: false, reason: "organisation_mismatch" });
   }
   if (!isOrganisationRole(context.invitedRole) || context.invitedRole === "owner") {
-    return Object.freeze({ allowed: false, reason: "member_management_denied" });
+    return Object.freeze({
+      allowed: false,
+      reason: "member_management_denied",
+    });
   }
   return permissionDecision;
 }
@@ -355,7 +393,10 @@ export function authorizeMemberRemoval(
     !isNonEmptyOpaqueId(context.targetSubjectId) ||
     permissionDecision.principal.subjectId === context.targetSubjectId
   ) {
-    return Object.freeze({ allowed: false, reason: "member_management_denied" });
+    return Object.freeze({
+      allowed: false,
+      reason: "member_management_denied",
+    });
   }
   return permissionDecision;
 }
@@ -368,7 +409,10 @@ export function authorizeRoleAssignment(
   if (!permissionDecision.allowed) return permissionDecision;
 
   const actor = permissionDecision.principal;
-  if (!isNonEmptyOpaqueId(context.organisationId) || actor.organisationId !== context.organisationId) {
+  if (
+    !isNonEmptyOpaqueId(context.organisationId) ||
+    actor.organisationId !== context.organisationId
+  ) {
     return Object.freeze({ allowed: false, reason: "organisation_mismatch" });
   }
   if (

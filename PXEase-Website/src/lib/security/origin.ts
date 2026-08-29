@@ -47,6 +47,7 @@ export type OriginDecision =
         | "origin_missing"
         | "origin_malformed"
         | "origin_denied"
+        | "fetch_metadata_missing"
         | "cross_site_fetch"
         | "csrf_unverified";
     }>;
@@ -66,7 +67,8 @@ export interface TrustedOriginOptions {
 }
 
 function isLocalDevelopmentHost(hostname: string): boolean {
-  const normalized = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+  const normalized =
+    hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
   return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
 }
 
@@ -75,7 +77,12 @@ function parseExactHttpOrigin(value: string, options: TrustedOriginOptions = {})
   try {
     const parsed = new URL(value);
     if (
-      (parsed.protocol !== "https:" && !(options.allowHttpLocalhost && parsed.protocol === "http:" && isLocalDevelopmentHost(parsed.hostname))) ||
+      (parsed.protocol !== "https:" &&
+        !(
+          options.allowHttpLocalhost &&
+          parsed.protocol === "http:" &&
+          isLocalDevelopmentHost(parsed.hostname)
+        )) ||
       parsed.username !== "" ||
       parsed.password !== "" ||
       parsed.hostname.includes("*") ||
@@ -97,10 +104,14 @@ export function normalizeTrustedOrigins(
 ): readonly string[] {
   const normalized = origins.map((origin) => {
     const value = parseExactHttpOrigin(origin, options);
-    if (value === null) throw new Error("Trusted origins must be exact HTTPS origins (or explicit local HTTP in development)");
+    if (value === null)
+      throw new Error(
+        "Trusted origins must be exact HTTPS origins (or explicit local HTTP in development)",
+      );
     return value;
   });
-  if (new Set(normalized).size !== normalized.length) throw new Error("Trusted origins must be unique");
+  if (new Set(normalized).size !== normalized.length)
+    throw new Error("Trusted origins must be unique");
   return Object.freeze(normalized);
 }
 
@@ -116,39 +127,40 @@ export function validateTrustedOrigin(
   return allowed.includes(origin) ? origin : null;
 }
 
-function requestOrigin(headers: OriginHeaderReader): { value: string | null; malformed: boolean } {
+function requestOrigin(headers: OriginHeaderReader): {
+  value: string | null;
+  malformed: boolean;
+} {
   const origin = headers.get("origin");
-  if (origin !== null) return { value: origin, malformed: false };
-
-  const referer = headers.get("referer");
-  if (referer === null) return { value: null, malformed: false };
-  if (referer !== referer.trim() || hasControlCharacters(referer)) return { value: referer, malformed: true };
-  try {
-    const parsed = new URL(referer);
-    if (parsed.username !== "" || parsed.password !== "") return { value: referer, malformed: true };
-    return { value: parsed.origin, malformed: false };
-  } catch {
-    return { value: referer, malformed: true };
-  }
+  if (origin === null) return { value: null, malformed: false };
+  return {
+    value: origin,
+    malformed: origin !== origin.trim() || hasControlCharacters(origin),
+  };
 }
 
 /**
  * Browser cookie mutations require both an exact trusted origin and verified
  * CSRF evidence. Native bearer and signed-webhook routes use their own guards.
  */
-export function verifyBrowserMutation(input: Readonly<{
-  method: string;
-  headers: OriginHeaderReader;
-  trustedOrigins: readonly string[];
-  csrf: CsrfEvidence;
-  allowHttpLocalhost?: boolean;
-}>): OriginDecision {
+export function verifyBrowserMutation(
+  input: Readonly<{
+    method: string;
+    headers: OriginHeaderReader;
+    trustedOrigins: readonly string[];
+    csrf: CsrfEvidence;
+    allowHttpLocalhost?: boolean;
+  }>,
+): OriginDecision {
   if (SAFE_METHODS.has(input.method.toUpperCase())) {
     return Object.freeze({ allowed: false, reason: "unsafe_method_required" });
   }
 
-  const fetchSite = input.headers.get("sec-fetch-site")?.toLowerCase();
-  if (fetchSite === "cross-site") return Object.freeze({ allowed: false, reason: "cross_site_fetch" });
+  const fetchSite = input.headers.get("sec-fetch-site");
+  if (fetchSite === null)
+    return Object.freeze({ allowed: false, reason: "fetch_metadata_missing" });
+  if (fetchSite.toLowerCase() !== "same-origin")
+    return Object.freeze({ allowed: false, reason: "cross_site_fetch" });
 
   const candidate = requestOrigin(input.headers);
   if (candidate.malformed) return Object.freeze({ allowed: false, reason: "origin_malformed" });
@@ -163,7 +175,11 @@ export function verifyBrowserMutation(input: Readonly<{
     return Object.freeze({ allowed: false, reason: "csrf_unverified" });
   }
 
-  return Object.freeze({ allowed: true, origin, csrfMechanism: input.csrf.mechanism });
+  return Object.freeze({
+    allowed: true,
+    origin,
+    csrfMechanism: input.csrf.mechanism,
+  });
 }
 
 export interface ReturnPathOptions {
@@ -262,7 +278,8 @@ function safeRelativePath(candidate: string, baseOrigin: string): string | null 
 
   try {
     const parsed = new URL(candidate, baseOrigin);
-    if (parsed.origin !== baseOrigin || parsed.username !== "" || parsed.password !== "") return null;
+    if (parsed.origin !== baseOrigin || parsed.username !== "" || parsed.password !== "")
+      return null;
     if (hasAmbiguousEncodedPath(parsed.pathname)) return null;
     const result = `${parsed.pathname}${parsed.search}${parsed.hash}`;
     if (!result.startsWith("/") || result.startsWith("//") || result.includes("\\")) return null;
@@ -278,9 +295,12 @@ function safeRelativePath(candidate: string, baseOrigin: string): string | null 
  * separator tricks fail closed to fallback.
  */
 export function sanitizeReturnPath(candidate: unknown, options: ReturnPathOptions = {}): string {
-  const expectedOrigin = options.expectedOrigin === undefined
-    ? "https://return-path.invalid"
-    : parseExactHttpOrigin(options.expectedOrigin, { allowHttpLocalhost: true });
+  const expectedOrigin =
+    options.expectedOrigin === undefined
+      ? "https://return-path.invalid"
+      : parseExactHttpOrigin(options.expectedOrigin, {
+          allowHttpLocalhost: true,
+        });
   if (expectedOrigin === null) throw new Error("expectedOrigin must be an exact origin");
 
   const fallbackCandidate = options.fallback ?? "/";
@@ -296,10 +316,12 @@ export function sanitizeReturnPath(candidate: unknown, options: ReturnPathOption
   const prefixes = options.allowedPathPrefixes;
   if (prefixes !== undefined) {
     const parsed = new URL(result, expectedOrigin);
-    const safePrefixes = prefixes.map((prefix) => safeRelativePath(prefix, expectedOrigin))
+    const safePrefixes = prefixes
+      .map((prefix) => safeRelativePath(prefix, expectedOrigin))
       .filter((prefix): prefix is string => prefix !== null)
       .map((prefix) => new URL(prefix, expectedOrigin).pathname);
-    if (safePrefixes.length !== prefixes.length) throw new Error("allowedPathPrefixes contains an unsafe path");
+    if (safePrefixes.length !== prefixes.length)
+      throw new Error("allowedPathPrefixes contains an unsafe path");
     if (!safePrefixes.some((prefix) => pathMatchesPrefix(parsed.pathname, prefix))) return fallback;
   }
 
@@ -325,11 +347,7 @@ export interface ExternalUrlPolicy {
 }
 
 export type ExternalUrlDenialReason =
-  | "invalid_url"
-  | "origin_denied"
-  | "host_denied"
-  | "path_denied"
-  | "url_too_long";
+  "invalid_url" | "origin_denied" | "host_denied" | "path_denied" | "url_too_long";
 
 export type ExternalUrlDecision =
   | Readonly<{ allowed: true; url: string; redirects: "manual" }>
@@ -339,12 +357,16 @@ export type ExternalUrlDecision =
     }>;
 
 function isIpLiteral(hostname: string): boolean {
-  const unbracketed = hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-  return unbracketed.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(unbracketed);
+  const withoutBrackets =
+    hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
+  return withoutBrackets.includes(":") || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(withoutBrackets);
 }
 
 /** Lexical SSRF gate. The connector must also call validateResolvedExternalAddresses. */
-export function validateExternalUrl(candidate: unknown, policy: ExternalUrlPolicy): ExternalUrlDecision {
+export function validateExternalUrl(
+  candidate: unknown,
+  policy: ExternalUrlPolicy,
+): ExternalUrlDecision {
   if (
     typeof candidate !== "string" ||
     candidate !== candidate.trim() ||
@@ -359,7 +381,12 @@ export function validateExternalUrl(candidate: unknown, policy: ExternalUrlPolic
 
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || parsed.hash !== "") {
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.hash !== ""
+    ) {
       return Object.freeze({ allowed: false, reason: "invalid_url" });
     }
     if (hasAmbiguousEncodedPath(parsed.pathname)) {
@@ -377,7 +404,8 @@ export function validateExternalUrl(candidate: unknown, policy: ExternalUrlPolic
     }
 
     const allowedOrigins = normalizeTrustedOrigins(policy.allowedOrigins);
-    if (!allowedOrigins.includes(parsed.origin)) return Object.freeze({ allowed: false, reason: "origin_denied" });
+    if (!allowedOrigins.includes(parsed.origin))
+      return Object.freeze({ allowed: false, reason: "origin_denied" });
 
     if (policy.allowedPathPrefixes !== undefined) {
       const normalizedPrefixes = policy.allowedPathPrefixes.map((prefix) => {
@@ -394,14 +422,21 @@ export function validateExternalUrl(candidate: unknown, policy: ExternalUrlPolic
           throw new Error("External URL path prefixes must be canonical absolute paths");
         }
         const normalized = new URL(prefix, "https://external-path.invalid").pathname;
-        if (normalized !== prefix) throw new Error("External URL path prefixes must be canonical absolute paths");
+        if (normalized !== prefix)
+          throw new Error("External URL path prefixes must be canonical absolute paths");
         return normalized;
       });
-      const allowed = normalizedPrefixes.some((prefix) => pathMatchesPrefix(parsed.pathname, prefix));
+      const allowed = normalizedPrefixes.some((prefix) =>
+        pathMatchesPrefix(parsed.pathname, prefix),
+      );
       if (!allowed) return Object.freeze({ allowed: false, reason: "path_denied" });
     }
 
-    return Object.freeze({ allowed: true, url: parsed.toString(), redirects: "manual" });
+    return Object.freeze({
+      allowed: true,
+      url: parsed.toString(),
+      redirects: "manual",
+    });
   } catch {
     return Object.freeze({ allowed: false, reason: "invalid_url" });
   }
@@ -427,7 +462,10 @@ export const OUTBOUND_REQUEST_REQUIREMENTS = Object.freeze({
   revalidateRedirectTargets: true as const,
 });
 
-export const EXTERNAL_HANDOFF_PURPOSES = Object.freeze(["paddle.checkout", "paddle.portal"] as const);
+export const EXTERNAL_HANDOFF_PURPOSES = Object.freeze([
+  "paddle.checkout",
+  "paddle.portal",
+] as const);
 export type ExternalHandoffPurpose = (typeof EXTERNAL_HANDOFF_PURPOSES)[number];
 
 export interface ExternalHandoffPolicy extends ExternalUrlPolicy {
@@ -455,6 +493,14 @@ export function validateExternalHandoffUrl(
   }
   const decision = validateExternalUrl(candidate, policy);
   return decision.allowed
-    ? Object.freeze({ allowed: true, purpose: policy.purpose, url: decision.url })
-    : Object.freeze({ allowed: false, purpose: policy.purpose, reason: decision.reason });
+    ? Object.freeze({
+        allowed: true,
+        purpose: policy.purpose,
+        url: decision.url,
+      })
+    : Object.freeze({
+        allowed: false,
+        purpose: policy.purpose,
+        reason: decision.reason,
+      });
 }

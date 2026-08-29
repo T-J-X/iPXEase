@@ -1,5 +1,7 @@
 # W07 Phase B integration requests
 
+<!-- cspell:ignore COEP HMAC -->
+
 Phase A does not edit root Proxy, Next config, package/lock files, shared environment validation, Better Auth runtime or routes. The owning workstreams should apply these requests after W00 names the Phase B baseline.
 
 ## 1. W13 Better Auth/session adapter
@@ -9,11 +11,11 @@ Phase A does not edit root Proxy, Next config, package/lock files, shared enviro
 3. Configure trusted proxy/IP headers only for the actual Vercel/proxy path. The deployment origin must not be directly reachable with spoofable forwarding headers.
 4. Implement Better Auth custom rate storage with its current atomic `consume(key, rule)` shape. Also call W07 `consumeRateLimit` around server-side `auth.api` flows because those calls bypass Better Auth's client limiter.
 5. Build `AuthorizationPrincipal` only after backend session verification. For an organisation operation, load and supply the current tenant-scoped membership/role. For a personal-account operation, omit both organisation and role and supply explicit owner/assignment object context. Do this inside each action/route/query, not once in a layout; never synthesize a personal organisation.
-6. On fresh reauthentication and security changes, rotate the backend session/token, record server-side primary/MFA timestamps, and revoke affected sessions according to docs 05/07. Cookie-cache data cannot be the sole source for high-consequence checks.
+6. After the user authenticates again and after security changes, rotate the backend session/token, record server-side primary/MFA timestamps, and revoke affected sessions according to docs 05/07. Cookie-cache data cannot be the sole source for high-consequence checks.
 7. Bind MFA evidence to the current session and latest primary authentication. Required-MFA operations fail until a factor is enrolled and verified.
 8. Use `sanitizeAuthReturnPath`; do not keep a second auth route allowlist.
 
-Ordinary cookie-authenticated JSON routes that are not Better Auth endpoints or Next Server Actions call `verifySameOriginMutationIntent(request.headers)` and pass its result to `verifyBrowserMutation`. The browser sends `Content-Type: application/json` plus `X-IPXEase-Mutation: v1`. This header is not a secret; protection comes from its non-simple CORS preflight requirement together with exact Origin/Fetch Metadata validation. Root/route configuration must not grant cross-origin CORS or accept simple form content types for these endpoints.
+Ordinary cookie-authenticated JSON routes that are not Better Auth endpoints or Next Server Actions call `verifySameOriginMutationIntent(request.headers)` and pass its result to `verifyBrowserMutation`. The browser sends `Content-Type: application/json` plus `X-IPXEase-Mutation: v1`. This header is not a secret; protection comes from its non-simple CORS preflight requirement together with an exact Origin and required `Sec-Fetch-Site: same-origin`. Root/route configuration must not grant cross-origin CORS or accept simple form content types for these endpoints.
 
 ## 2. Root Proxy/header integration request
 
@@ -73,7 +75,7 @@ Paddle checkout and customer-portal browser navigation uses `validateExternalHan
 
 W20 supplies `SecurityAuditSink` with protected append-only retention and access controls. Consumers construct events with `createAuditContext`; raw IP, email, User-Agent, full key, token, webhook payload and arbitrary errors are not accepted fields. Supplemental diagnostics pass through `redactForLogging`. Request IDs are generated server-side unless a trusted proxy boundary explicitly validates and marks an incoming ID as trusted.
 
-The pre-launch decision for audit-sink outage behavior must cover each high-consequence mutation. It cannot silently discard events.
+The pre-launch decision for audit-sink outage behaviour must cover each high-consequence mutation. It cannot silently discard events.
 
 ## 8. CSP rollout and rendering impact
 

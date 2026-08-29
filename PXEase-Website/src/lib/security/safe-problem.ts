@@ -29,17 +29,53 @@ function problemDefinition(status: number, title: string, detail: string): Probl
 
 export const SAFE_PROBLEM_DEFINITIONS = Object.freeze({
   invalid_request: problemDefinition(400, "Invalid request", "The request could not be processed."),
-  validation_failed: problemDefinition(400, "Check your details", "Some submitted details need attention."),
+  validation_failed: problemDefinition(
+    400,
+    "Check your details",
+    "Some submitted details need attention.",
+  ),
   authentication_required: problemDefinition(401, "Sign in required", "Sign in to continue."),
   session_expired: problemDefinition(401, "Session expired", "Sign in again to continue."),
-  fresh_auth_required: problemDefinition(401, "Confirm it is you", "Authenticate again to continue."),
-  mfa_required: problemDefinition(401, "Verification required", "Complete multi-factor verification to continue."),
-  access_denied: problemDefinition(403, "Access denied", "You do not have access to perform this action."),
-  resource_unavailable: problemDefinition(404, "Resource unavailable", "The requested resource is unavailable."),
-  rate_limited: problemDefinition(429, "Try again later", "Too many requests were made. Wait before trying again."),
-  conflict: problemDefinition(409, "Action could not be completed", "The resource changed. Refresh and try again."),
-  temporarily_unavailable: problemDefinition(503, "Temporarily unavailable", "The service is temporarily unavailable. Try again later."),
-  internal_error: problemDefinition(500, "Something went wrong", "The request could not be completed."),
+  fresh_auth_required: problemDefinition(
+    401,
+    "Confirm it is you",
+    "Authenticate again to continue.",
+  ),
+  mfa_required: problemDefinition(
+    401,
+    "Verification required",
+    "Complete multi-factor verification to continue.",
+  ),
+  access_denied: problemDefinition(
+    403,
+    "Access denied",
+    "You do not have access to perform this action.",
+  ),
+  resource_unavailable: problemDefinition(
+    404,
+    "Resource unavailable",
+    "The requested resource is unavailable.",
+  ),
+  rate_limited: problemDefinition(
+    429,
+    "Try again later",
+    "Too many requests were made. Wait before trying again.",
+  ),
+  conflict: problemDefinition(
+    409,
+    "Action could not be completed",
+    "The resource changed. Refresh and try again.",
+  ),
+  temporarily_unavailable: problemDefinition(
+    503,
+    "Temporarily unavailable",
+    "The service is temporarily unavailable. Try again later.",
+  ),
+  internal_error: problemDefinition(
+    500,
+    "Something went wrong",
+    "The request could not be completed.",
+  ),
 } satisfies Readonly<Record<SafeProblemCode, ProblemDefinition>>);
 
 export interface SafeProblem {
@@ -63,6 +99,15 @@ export const SAFE_FIELD_ERROR_CODES = Object.freeze([
 ] as const);
 
 export type SafeFieldErrorCode = (typeof SAFE_FIELD_ERROR_CODES)[number];
+
+const SAFE_FIELD_ERROR_CODE_SET: ReadonlySet<string> = new Set(SAFE_FIELD_ERROR_CODES);
+
+function isSafeFieldErrorCodeArray(value: unknown): value is readonly SafeFieldErrorCode[] {
+  return (
+    Array.isArray(value) &&
+    value.every((entry) => typeof entry === "string" && SAFE_FIELD_ERROR_CODE_SET.has(entry))
+  );
+}
 
 export type SecurityFailure =
   | "invalid_request"
@@ -105,9 +150,11 @@ export function resolveRequestId(
   generate: () => string,
   candidateTrust: "untrusted" | "trusted" = "untrusted",
 ): string {
-  if (candidateTrust === "trusted" && isSafeRequestId(untrustedRequestId)) return untrustedRequestId;
+  if (candidateTrust === "trusted" && isSafeRequestId(untrustedRequestId))
+    return untrustedRequestId;
   const generated = generate();
-  if (!isSafeRequestId(generated)) throw new Error("Request ID generator returned an unsafe identifier");
+  if (!isSafeRequestId(generated))
+    throw new Error("Request ID generator returned an unsafe identifier");
   return generated;
 }
 
@@ -124,7 +171,8 @@ export function createSafeProblem(
   ) {
     throw new Error("retryAfterSeconds must be a finite positive number");
   }
-  const retryAfterSeconds = options.retryAfterSeconds === undefined ? undefined : Math.ceil(options.retryAfterSeconds);
+  const retryAfterSeconds =
+    options.retryAfterSeconds === undefined ? undefined : Math.ceil(options.retryAfterSeconds);
 
   return Object.freeze({
     type: `${SAFE_PROBLEM_TYPE_BASE}/${code}`,
@@ -196,15 +244,25 @@ export function problemToActionState(problem: SafeProblem): ProblemActionState {
   return PROBLEM_TO_ACTION_STATE[problem.code];
 }
 
-export function successActionResult<Data>(data: Data, requestId: string): SecurityActionResult<Data> {
+export function successActionResult<Data>(
+  data: Data,
+  requestId: string,
+): SecurityActionResult<Data> {
   if (!isSafeRequestId(requestId)) throw new Error("A safe request ID is required");
   return Object.freeze({ state: "success", requestId, data });
 }
 
-export function problemActionResult<Data = never>(problem: SafeProblem): SecurityActionResult<Data> {
+export function problemActionResult<Data = never>(
+  problem: SafeProblem,
+): SecurityActionResult<Data> {
   const state = problemToActionState(problem);
   if (state === "validation_error") {
-    return Object.freeze({ state, requestId: problem.requestId, problem, fieldErrors: Object.freeze({}) });
+    return Object.freeze({
+      state,
+      requestId: problem.requestId,
+      problem,
+      fieldErrors: Object.freeze({}),
+    });
   }
   return Object.freeze({ state, requestId: problem.requestId, problem });
 }
@@ -213,13 +271,16 @@ export function validationActionResult<Field extends string>(
   problem: SafeProblem,
   fieldErrors: Readonly<Partial<Record<Field, readonly SafeFieldErrorCode[]>>>,
 ): SecurityActionResult<never, Field> {
-  if (problem.code !== "validation_failed") throw new Error("Validation results require validation_failed");
+  if (problem.code !== "validation_failed")
+    throw new Error("Validation results require validation_failed");
   const safeErrors: Partial<Record<Field, readonly SafeFieldErrorCode[]>> = {};
-  for (const field of Object.keys(fieldErrors) as Field[]) {
-    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u.test(field)) throw new Error("Validation field name is unsafe");
-    const messages = fieldErrors[field];
+  for (const field in fieldErrors) {
+    if (!Object.hasOwn(fieldErrors, field)) continue;
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/u.test(field))
+      throw new Error("Validation field name is unsafe");
+    const messages: unknown = Reflect.get(fieldErrors, field);
     if (messages !== undefined) {
-      if (!messages.every((message) => SAFE_FIELD_ERROR_CODES.includes(message))) {
+      if (!isSafeFieldErrorCodeArray(messages)) {
         throw new Error("Validation errors must use safe field error codes");
       }
       safeErrors[field] = Object.freeze([...messages]);

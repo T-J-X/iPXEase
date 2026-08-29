@@ -35,7 +35,8 @@ export const RATE_LIMIT_OPERATIONS = Object.freeze([
 ] as const);
 
 export type RateLimitOperation = (typeof RATE_LIMIT_OPERATIONS)[number];
-export type RateLimitDimension = "global" | "network" | "account" | "principal" | "organisation" | "resource" | "provider";
+export type RateLimitDimension =
+  "global" | "network" | "account" | "principal" | "organisation" | "resource" | "provider";
 
 export interface RateLimitRule {
   readonly dimension: RateLimitDimension;
@@ -49,7 +50,10 @@ export interface RateLimitPolicy {
 }
 
 function policy(operation: RateLimitOperation, rules: readonly RateLimitRule[]): RateLimitPolicy {
-  return Object.freeze({ operation, rules: Object.freeze(rules.map((rule) => Object.freeze({ ...rule }))) });
+  return Object.freeze({
+    operation,
+    rules: Object.freeze(rules.map((rule) => Object.freeze({ ...rule }))),
+  });
 }
 
 export const RATE_LIMIT_POLICIES = Object.freeze({
@@ -209,16 +213,22 @@ export const RATE_LIMIT_POLICIES = Object.freeze({
 } satisfies Readonly<Record<RateLimitOperation, RateLimitPolicy>>);
 
 declare const opaqueRateLimitSubjectBrand: unique symbol;
-export type OpaqueRateLimitSubject = string & { readonly [opaqueRateLimitSubjectBrand]: true };
+export type OpaqueRateLimitSubject = string & {
+  readonly [opaqueRateLimitSubjectBrand]: true;
+};
 
 const OPAQUE_SUBJECT_PATTERN = /^h1_[A-Za-z0-9_-]{20,128}$/u;
 
+export function isOpaqueRateLimitSubject(value: unknown): value is OpaqueRateLimitSubject {
+  return typeof value === "string" && OPAQUE_SUBJECT_PATTERN.test(value);
+}
+
 /** Accepts only a versioned HMAC/pseudonymous token, never email, IP, key or raw token. */
 export function asOpaqueRateLimitSubject(value: string): OpaqueRateLimitSubject {
-  if (!OPAQUE_SUBJECT_PATTERN.test(value)) {
+  if (!isOpaqueRateLimitSubject(value)) {
     throw new Error("Rate-limit subjects must be versioned pseudonymous values");
   }
-  return value as OpaqueRateLimitSubject;
+  return value;
 }
 
 export interface RateLimitSubjects {
@@ -259,13 +269,17 @@ export function buildRateLimitRequests(
   subjects: RateLimitSubjects,
 ): readonly RateLimitRequest[] {
   const selected = RATE_LIMIT_POLICIES[operation];
-  return Object.freeze(selected.rules.map((rule) => Object.freeze({
-    key: `ipxease:v1:${operation}:${rule.dimension}:${subjectForDimension(rule.dimension, subjects)}`,
-    operation,
-    dimension: rule.dimension,
-    max: rule.max,
-    windowSeconds: rule.windowSeconds,
-  })));
+  return Object.freeze(
+    selected.rules.map((rule) =>
+      Object.freeze({
+        key: `ipxease:v1:${operation}:${rule.dimension}:${subjectForDimension(rule.dimension, subjects)}`,
+        operation,
+        dimension: rule.dimension,
+        max: rule.max,
+        windowSeconds: rule.windowSeconds,
+      }),
+    ),
+  );
 }
 
 export interface RateLimitCounterResult {
@@ -301,13 +315,14 @@ export async function consumeRateLimit(
   const results = await store.consume(requests);
   if (
     results.length !== requests.length ||
-    results.some((result, index) =>
-      result.key !== requests[index]?.key ||
-      typeof result.allowed !== "boolean" ||
-      !Number.isFinite(result.remaining) ||
-      result.remaining < 0 ||
-      (result.retryAfterSeconds !== null &&
-        (!Number.isFinite(result.retryAfterSeconds) || result.retryAfterSeconds < 0)),
+    results.some(
+      (result, index) =>
+        result.key !== requests[index]?.key ||
+        typeof result.allowed !== "boolean" ||
+        !Number.isFinite(result.remaining) ||
+        result.remaining < 0 ||
+        (result.retryAfterSeconds !== null &&
+          (!Number.isFinite(result.retryAfterSeconds) || result.retryAfterSeconds < 0)),
     )
   ) {
     throw new RateLimitStoreError("Rate-limit storage returned an invalid result set");
@@ -322,7 +337,10 @@ export async function consumeRateLimit(
     return Object.freeze({ allowed: false, retryAfterSeconds });
   }
 
-  return Object.freeze({ allowed: true, remaining: Math.max(0, Math.min(...results.map((result) => result.remaining))) });
+  return Object.freeze({
+    allowed: true,
+    remaining: Math.max(0, Math.min(...results.map((result) => result.remaining))),
+  });
 }
 
 /** Better Auth 1.7.2 customStorage shape; consume must be atomic. */

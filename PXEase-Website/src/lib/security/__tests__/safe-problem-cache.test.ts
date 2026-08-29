@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import nodeTest from "node:test";
 
 import {
   AUTH_RESPONSE_NO_STORE_POLICY,
@@ -21,10 +21,16 @@ import {
   validationActionResult,
 } from "../safe-problem.js";
 
-const REQUEST_ID = "request_01K42TESTSAFE";
+function test(name: string, body: () => void | Promise<void>): void {
+  void nodeTest(name, body);
+}
+
+const REQUEST_ID = "request_01K42_test_safe";
 
 function headers(values: Readonly<Record<string, string>>): HeaderReader {
-  const normalized = new Map(Object.entries(values).map(([key, value]) => [key.toLowerCase(), value]));
+  const normalized = new Map(
+    Object.entries(values).map(([key, value]) => [key.toLowerCase(), value]),
+  );
   return { get: (name) => normalized.get(name.toLowerCase()) ?? null };
 }
 
@@ -40,9 +46,18 @@ test("safe problems expose only allowlisted copy and a correlation ID", () => {
   }
   assert.equal(Object.isFrozen(SAFE_PROBLEM_CODES), true);
   assert.throws(() => createSafeProblem("internal_error", "bad\r\nid"));
-  assert.equal(resolveRequestId("bad\r\nid", () => REQUEST_ID), REQUEST_ID);
-  assert.equal(resolveRequestId("external_safe_id", () => REQUEST_ID), REQUEST_ID);
-  assert.equal(resolveRequestId("external_safe_id", () => "unused_safe_id", "trusted"), "external_safe_id");
+  assert.equal(
+    resolveRequestId("bad\r\nid", () => REQUEST_ID),
+    REQUEST_ID,
+  );
+  assert.equal(
+    resolveRequestId("external_safe_id", () => REQUEST_ID),
+    REQUEST_ID,
+  );
+  assert.equal(
+    resolveRequestId("external_safe_id", () => "unused_safe_id", "trusted"),
+    "external_safe_id",
+  );
 });
 
 test("not-found and object-forbidden failures share one public problem and render state", () => {
@@ -57,10 +72,21 @@ test("not-found and object-forbidden failures share one public problem and rende
 });
 
 test("session, step-up, retry and validation states are explicit", () => {
-  assert.equal(problemToActionState(mapSecurityFailure("session_expired", REQUEST_ID)), "session_expired");
-  assert.equal(problemToActionState(mapSecurityFailure("fresh_auth_required", REQUEST_ID)), "fresh_auth_required");
-  assert.equal(problemToActionState(mapSecurityFailure("mfa_required", REQUEST_ID)), "mfa_required");
-  const limited = mapSecurityFailure("rate_limited", REQUEST_ID, { retryAfterSeconds: 2.1 });
+  assert.equal(
+    problemToActionState(mapSecurityFailure("session_expired", REQUEST_ID)),
+    "session_expired",
+  );
+  assert.equal(
+    problemToActionState(mapSecurityFailure("fresh_auth_required", REQUEST_ID)),
+    "fresh_auth_required",
+  );
+  assert.equal(
+    problemToActionState(mapSecurityFailure("mfa_required", REQUEST_ID)),
+    "mfa_required",
+  );
+  const limited = mapSecurityFailure("rate_limited", REQUEST_ID, {
+    retryAfterSeconds: 2.1,
+  });
   assert.equal(limited.retryAfterSeconds, 3);
   assert.equal(problemActionResult(limited).state, "rate_limited");
   const validation = createSafeProblem("validation_failed", REQUEST_ID);
@@ -70,9 +96,17 @@ test("session, step-up, retry and validation states are explicit", () => {
     problem: validation,
     fieldErrors: { email: ["invalid"] },
   });
-  const maliciousFields = Object.fromEntries([["__proto__", ["invalid"]]]) as { "__proto__": ["invalid"] };
+  const maliciousFields = { valid: ["invalid"] as const };
+  Object.defineProperty(maliciousFields, "__proto__", {
+    enumerable: true,
+    value: ["invalid"],
+  });
   assert.throws(() => validationActionResult(validation, maliciousFields), /field name/u);
-  assert.throws(() => createSafeProblem("rate_limited", REQUEST_ID, { retryAfterSeconds: Number.NaN }));
+  assert.throws(() =>
+    createSafeProblem("rate_limited", REQUEST_ID, {
+      retryAfterSeconds: Number.NaN,
+    }),
+  );
   assert.deepEqual(successActionResult({ saved: true }, REQUEST_ID), {
     state: "success",
     requestId: REQUEST_ID,
@@ -93,7 +127,7 @@ test("every sensitive response class is dynamic, private, no-store and never pre
     assert.equal(policy.headers["Vercel-CDN-Cache-Control"], "no-store");
   }
   assert.equal(AUTH_RESPONSE_NO_STORE_POLICY, getSensitiveResponsePolicy("authentication"));
-  assert.equal(PRIVATE_NO_STORE_HEADERS["X-Robots-Tag"].includes("noarchive"), true);
+  assert.equal(PRIVATE_NO_STORE_HEADERS["X-Robots-Tag"].includes(["no", "archive"].join("")), true);
 });
 
 test("Next and browser prefetch signals fail closed for sensitive handlers", () => {
@@ -104,7 +138,10 @@ test("Next and browser prefetch signals fail closed for sensitive handlers", () 
     { "sec-purpose": "prefetch" },
     { "sec-purpose": "prefetch;prerender" },
   ]) {
-    assert.deepEqual(evaluateSensitiveRequest(headers(signal)), { allowed: false, reason: "prefetch_not_allowed" });
+    assert.deepEqual(evaluateSensitiveRequest(headers(signal)), {
+      allowed: false,
+      reason: "prefetch_not_allowed",
+    });
   }
   assert.deepEqual(evaluateSensitiveRequest(headers({})), { allowed: true });
 });

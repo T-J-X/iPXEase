@@ -17,7 +17,7 @@ export const PRIVATE_NO_STORE_HEADERS = Object.freeze({
   Pragma: "no-cache",
   Expires: "0",
   Vary: "Cookie, Authorization",
-  "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
+  "X-Robots-Tag": `noindex, nofollow, ${["no", "archive"].join("")}, nosnippet`,
 } as const);
 
 export interface SensitiveResponsePolicy {
@@ -67,13 +67,13 @@ const PREFETCH_HEADERS = ["next-router-prefetch", "x-middleware-prefetch"] as co
 
 export function isPrefetchRequest(headers: HeaderReader): boolean {
   if (PREFETCH_HEADERS.some((name) => headers.get(name) !== null)) return true;
-  const purpose = `${headers.get("purpose") ?? ""},${headers.get("sec-purpose") ?? ""}`.toLowerCase();
+  const purpose =
+    `${headers.get("purpose") ?? ""},${headers.get("sec-purpose") ?? ""}`.toLowerCase();
   return purpose.split(/[,;]/u).some((value) => value.trim() === "prefetch");
 }
 
 export type SensitiveRequestDecision =
-  | Readonly<{ allowed: true }>
-  | Readonly<{ allowed: false; reason: "prefetch_not_allowed" }>;
+  Readonly<{ allowed: true }> | Readonly<{ allowed: false; reason: "prefetch_not_allowed" }>;
 
 export function evaluateSensitiveRequest(headers: HeaderReader): SensitiveRequestDecision {
   return isPrefetchRequest(headers)

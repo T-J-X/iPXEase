@@ -8,18 +8,18 @@ The Phase A version baseline is the immutable P0 commit `275b000c155a097966ef850
 
 Use direct imports. There is deliberately no broad security barrel.
 
-| Module | Main exports | Purpose |
-| --- | --- | --- |
-| `@/lib/security/authorize` | `AuthorizationPrincipal`, `createAuthorizationPrincipal`, `authorizePermission`, `authorizeObject`, `authorizeNativeScope`, `authorizeMemberInvitation`, `authorizeMemberRemoval`, `authorizeRoleAssignment`, `requireAuthorization`, `ROLE_PERMISSION_MATRIX`, `PERSONAL_ACCOUNT_PERMISSIONS` | Function, tenant, personal/object, member/role and native-scope policy |
-| `@/lib/security/fresh-auth` | `AuthenticationAssurance`, `evaluateStepUp`, `requireStepUp`, `evaluateOrganisationMfaEnrolment`, `STEP_UP_REQUIREMENTS`, `FRESH_AUTH_WINDOW_SECONDS` | Fresh primary-auth, MFA assertion and organisation-admin enrolment policy |
-| `@/lib/security/origin` | `verifyBrowserMutation`, `verifySameOriginMutationIntent`, `sanitizeAuthReturnPath`, `sanitizeReturnPath`, `validateExternalHandoffUrl`, `validateExternalUrl`, `validateResolvedExternalAddresses` | Origin/CSRF evidence, local redirects, purpose-bound handoffs and outbound SSRF gates |
-| `@/lib/security/rate-limit` | `RATE_LIMIT_POLICIES`, `asOpaqueRateLimitSubject`, `AtomicRateLimitStore`, `consumeRateLimit`, `BetterAuthAtomicRateLimitStorage` | Distributed anti-automation policy and atomic storage seam |
-| `@/lib/security/safe-problem` | `SafeProblem`, `SecurityActionResult`, `mapSecurityFailure`, `problemActionResult`, `validationActionResult`, `SafeFieldErrorCode` | Closed public problems and UI render states |
-| `@/lib/security/cache-policy` | `PRIVATE_NO_STORE_HEADERS`, `AUTH_RESPONSE_NO_STORE_POLICY`, `getSensitiveResponsePolicy`, `evaluateSensitiveRequest` | Dynamic/no-store/no-prefetch/no-analytics policy |
-| `@/lib/security/audit` | `createAuditContext`, `SecurityAuditSink`, `SECURITY_AUDIT_EVENTS` | Bounded security-event context and sink seam |
-| `@/lib/security/redact` | `redactText`, `redactForLogging`, `REDACTION_MARKERS` | Bounded log/error redaction |
-| `@/lib/security/csp` | `generateCspNonce`, `buildContentSecurityPolicy`, `evaluateContentSecurityPolicy` | Report-only/enforced CSP and static evaluation |
-| `@/lib/security/headers` | `buildSecurityHeaders` | Security, referrer, permissions, cross-origin, HSTS and reporting headers |
+| Module                        | Main exports                                                                                                                                                                                                                                                                                   | Purpose                                                                               |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `@/lib/security/authorize`    | `AuthorizationPrincipal`, `createAuthorizationPrincipal`, `authorizePermission`, `authorizeObject`, `authorizeNativeScope`, `authorizeMemberInvitation`, `authorizeMemberRemoval`, `authorizeRoleAssignment`, `requireAuthorization`, `ROLE_PERMISSION_MATRIX`, `PERSONAL_ACCOUNT_PERMISSIONS` | Function, tenant, personal/object, member/role and native-scope policy                |
+| `@/lib/security/fresh-auth`   | `AuthenticationAssurance`, `evaluateStepUp`, `requireStepUp`, `evaluateOrganisationMfaEnrolment`, `STEP_UP_REQUIREMENTS`, `FRESH_AUTH_WINDOW_SECONDS`                                                                                                                                          | Fresh primary-auth, MFA assertion and organisation-admin enrolment policy             |
+| `@/lib/security/origin`       | `verifyBrowserMutation`, `verifySameOriginMutationIntent`, `sanitizeAuthReturnPath`, `sanitizeReturnPath`, `validateExternalHandoffUrl`, `validateExternalUrl`, `validateResolvedExternalAddresses`                                                                                            | Origin/CSRF evidence, local redirects, purpose-bound handoffs and outbound SSRF gates |
+| `@/lib/security/rate-limit`   | `RATE_LIMIT_POLICIES`, `asOpaqueRateLimitSubject`, `AtomicRateLimitStore`, `consumeRateLimit`, `BetterAuthAtomicRateLimitStorage`                                                                                                                                                              | Distributed anti-automation policy and atomic storage seam                            |
+| `@/lib/security/safe-problem` | `SafeProblem`, `SecurityActionResult`, `mapSecurityFailure`, `problemActionResult`, `validationActionResult`, `SafeFieldErrorCode`                                                                                                                                                             | Closed public problems and UI render states                                           |
+| `@/lib/security/cache-policy` | `PRIVATE_NO_STORE_HEADERS`, `AUTH_RESPONSE_NO_STORE_POLICY`, `getSensitiveResponsePolicy`, `evaluateSensitiveRequest`                                                                                                                                                                          | Dynamic/no-store/no-prefetch/no-analytics policy                                      |
+| `@/lib/security/audit`        | `createAuditContext`, `SecurityAuditSink`, `SECURITY_AUDIT_EVENTS`                                                                                                                                                                                                                             | Bounded security-event context and sink seam                                          |
+| `@/lib/security/redact`       | `redactText`, `redactForLogging`, `REDACTION_MARKERS`                                                                                                                                                                                                                                          | Bounded log/error redaction                                                           |
+| `@/lib/security/csp`          | `generateCspNonce`, `buildContentSecurityPolicy`, `evaluateContentSecurityPolicy`                                                                                                                                                                                                              | Report-only/enforced CSP and static evaluation                                        |
+| `@/lib/security/headers`      | `buildSecurityHeaders`                                                                                                                                                                                                                                                                         | Security, referrer, permissions, cross-origin, HSTS and reporting headers             |
 
 ## Mandatory operation order
 
@@ -48,19 +48,17 @@ Organisation administration also calls `evaluateOrganisationMfaEnrolment` after 
 
 ### Organisation permission mapping
 
-| Consumer operation | Canonical permission / guard |
-| --- | --- |
-| Create an organisation | Build a personal principal (no organisation/role), then `authorizePermission(principal, "organisation:create")` and consume `organisation.create` |
-| Select/read current organisation | Reload the membership, build an organisation principal, then `authorizeObject(principal, "organisation:read", { organisationId })` |
-| Update organisation | `authorizeObject(..., "organisation:update", { organisationId })` plus `evaluateOrganisationMfaEnrolment` |
-| Private member/invitation-list read | `authorizeObject(..., "members:private:read", { organisationId })`; billing/member roles deny |
-| Owner/admin invitation record read | `authorizeObject(..., "invitation:read", { organisationId })` |
-| Recipient invitation read/accept | Build a personal principal, resolve the verified recipient account server-side, then `authorizeObject(..., "invitation:read" | "invitation:accept", { invitedSubjectId })`; consume `organisation.invitation.accept` for acceptance |
-| Invite/remove/change role | Tenant-scoped target plus `authorizeMemberInvitation`, `authorizeMemberRemoval`, or `authorizeRoleAssignment`, each with the freshly loaded `organisationId`; then `evaluateOrganisationMfaEnrolment` |
-| Billing read/manage | `authorizeObject(..., "billing:read" | "billing:manage", { organisationId })`; plan mutation also uses `billing.change_subscription` step-up |
-| Licence metadata/read | `authorizeObject(..., "licence:read", context)`; members require `assignedSubjectId` |
-| Device read/deactivate | `authorizeObject(..., "device:read" | "device:deactivate", context)`; members require `ownerSubjectId`; deactivation also uses its step-up operation |
-| Transfer/delete organisation | Owner-only `organisation:transfer` or `organisation:delete`, followed by `organisation.transfer_ownership` or `organisation.delete` step-up |
+- Create an organisation: build a personal principal without organisation or role, authorize `organisation:create`, then consume `organisation.create`.
+- Select or read the current organisation: reload membership, build the organisation principal, then authorize `organisation:read` with `organisationId`.
+- Update an organisation: authorize `organisation:update` with `organisationId`, then evaluate organisation MFA enrolment.
+- Read private members or the invitation list: authorize `members:private:read` with `organisationId`; billing and member roles deny.
+- Read an owner/admin invitation record: authorize `invitation:read` with `organisationId`.
+- Read or accept an invitation as its recipient: build a personal principal, resolve the verified recipient server-side, authorize `invitation:read` or `invitation:accept` with `invitedSubjectId`, and consume `organisation.invitation.accept` for acceptance.
+- Invite, remove, or change a member role: pass a tenant-scoped target to the matching member helper with the freshly loaded `organisationId`, then evaluate organisation MFA enrolment.
+- Read or manage billing: authorize `billing:read` or `billing:manage` with `organisationId`; plan mutation also uses the `billing.change_subscription` step-up operation.
+- Read licence metadata: authorize `licence:read` with object context; members require `assignedSubjectId`.
+- Read or deactivate a device: authorize `device:read` or `device:deactivate` with object context; members require `ownerSubjectId`, and deactivation also uses its step-up operation.
+- Transfer or delete an organisation: require the owner-only permission followed by the matching `organisation.transfer_ownership` or `organisation.delete` step-up operation.
 
 Selection is not authority: a client organisation ID only identifies what to reload through a subject-scoped membership query. On missing, tampered or forbidden objects, emit a denied `organisation.*` audit event without protected details, then use `mapSecurityFailure("object_not_found_or_forbidden", requestId)` so public responses do not distinguish existence.
 
@@ -68,7 +66,7 @@ Invitation management consumes `organisation.invitation.manage` with principal, 
 
 ## Fresh-auth and action rendering
 
-The normal fresh-auth window is 900 seconds and elevated risk shortens it to 300 seconds. MFA evidence must be server-verified, enrolled, no older than the latest primary reauthentication, and within the selected window. Better Auth's one-day default is not acceptable; W13 must set `session.freshAge` to 900 and bind reauthentication evidence to the new/rotated backend session.
+The normal fresh-auth window is 900 seconds and elevated risk shortens it to 300 seconds. MFA evidence must be server-verified, enrolled, no older than the latest primary authentication, and within the selected window. Better Auth's one-day default is not acceptable; W13 must set `session.freshAge` to 900 and bind fresh-auth evidence to the new/rotated backend session.
 
 `SecurityActionResult` has only these states:
 
@@ -100,7 +98,7 @@ All request-specific facts are function arguments or return values. This subtree
 ## Mandatory consumer notes
 
 - **W12 Authentication experience:** use `sanitizeAuthReturnPath`, `SecurityActionResult`, `SafeFieldErrorCode` and `AUTH_RESPONSE_NO_STORE_POLICY`. Never recreate auth route prefixes or infer account existence from copy/timing.
-- **W13 Authentication server:** adapt the canonical session/membership into `AuthorizationPrincipal`; explicitly set Better Auth freshness to 900 seconds; retain Better Auth origin/CSRF checks; call the W07 limiter around direct `auth.api` use; rotate/revoke backend sessions after reauthentication and security changes.
+- **W13 Authentication server:** adapt the canonical session/membership into `AuthorizationPrincipal`; explicitly set Better Auth freshness to 900 seconds; retain Better Auth origin/CSRF checks; call the W07 limiter around direct `auth.api` use; rotate/revoke backend sessions after fresh authentication and security changes.
 - **W14 Account/licence experience:** render the closed action states; invoke no sensitive mutation without W13's internal guard; never carry full keys through RSC/prefetch/analytics; use account/licence no-store policy.
 - **W15 Organisations/roles:** call function and tenant/object policy for every read/mutation; use `authorizeMemberInvitation`, `authorizeMemberRemoval` or `authorizeRoleAssignment` for the specific target mutation; apply `evaluateOrganisationMfaEnrolment` to member administration; owner transitions use their dedicated permission and required fresh+MFA gate; admins never target or create owners; organisation deletion uses `organisation.delete` in both fresh-auth and rate-limit policy.
 - **W16 Paddle commerce:** `billing:read` protects views and `billing:manage` protects checkout/portal/change commands; checkout, portal and plan changes require the `billing.change_subscription` fresh/risk-MFA gate; consume their purpose-specific billing rate operation; validate returned browser URLs with `validateExternalHandoffUrl`; webhooks remain raw-body, signature-authorised and idempotent before business effects.
