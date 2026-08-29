@@ -69,7 +69,7 @@ export const changeAccountPasswordAction: AccountFormAction = async (_previousSt
   refreshAccountPaths(["/account/security", "/account"]);
   // W13 rotates the session assurance boundary after a password change. Only
   // its reviewed sign-in destination is accepted; unexpected paths fail safe.
-  redirect(
+  return redirect(
     result.data.navigation.kind === "internal" && result.data.navigation.path === "/login"
       ? result.data.navigation.path
       : "/login",

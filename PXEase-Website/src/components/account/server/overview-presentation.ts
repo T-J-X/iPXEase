@@ -166,7 +166,13 @@ function compactRelease(source: AccountDownloadDTO): CompactReleaseViewModel {
         publishedAt: null,
         version: null,
       };
+    default:
+      return unreachable(source);
   }
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account overview source: ${String(value)}`);
 }
 
 export function toOverviewPageModel(

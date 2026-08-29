@@ -56,7 +56,7 @@ export const issueAccountDownloadAction: AccountFormAction = async (_previousSta
       if (href === fallback) {
         return problemResult("internal");
       }
-      redirect(href);
+      return redirect(href);
     }
     case "paused":
     case "recalled":
@@ -73,6 +73,14 @@ export const issueAccountDownloadAction: AccountFormAction = async (_previousSta
         case "no-entitlement":
         case "revoked":
           return problemResult("object_not_found_or_forbidden");
+        default:
+          return unreachable(result.reason);
       }
+    default:
+      return unreachable(result);
   }
 };
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account download outcome: ${String(value)}`);
+}

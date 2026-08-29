@@ -63,7 +63,13 @@ function accessFailure(
     case "rate_limited":
     case "validation_error":
       return null;
+    default:
+      return unreachable(result);
   }
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account authentication result: ${String(value)}`);
 }
 
 function toProblem(problem: SafeProblem): SafeProblemViewModel {

@@ -108,7 +108,13 @@ export function toDownloadsViewModel(source: AccountDownloadDTO): DownloadsViewM
           "Live entitlement and release state could not be checked, so no download link was issued.",
         releaseState: "degraded",
       };
+    default:
+      return unreachable(source);
   }
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account download state: ${String(value)}`);
 }
 
 export function toDownloadsPageModel(source: AccountDownloadDTO): DownloadsPageResult {

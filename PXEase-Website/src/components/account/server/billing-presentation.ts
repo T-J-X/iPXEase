@@ -53,7 +53,13 @@ export function toBillingInterruptionAccess(
       return { kind: "forbidden", requestId: createRequestId() };
     case "invalid_request":
       return { kind: "error", requestId: createRequestId() };
+    default:
+      return unreachable(interruption.failure);
   }
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported billing interruption: ${String(value)}`);
 }
 
 function safeProblem(
@@ -178,12 +184,18 @@ function planOptions(
       return [];
     }
 
+    const allowed =
+      summary.capabilities.canPreviewPlanChange &&
+      summary.capabilities.allowedPlanChangeOfferCodes.includes(code);
+
     return [
       {
-        description: `${optionDescription(offer, pricing.source)} · Account eligibility is not yet available from the billing authority`,
-        // A public offer is not proof that this account may change to it. W14
-        // keeps every target disabled until W16 supplies an explicit allowlist.
-        disabled: true,
+        description: `${optionDescription(offer, pricing.source)} · ${
+          allowed
+            ? "The server will recheck eligibility before creating the preview"
+            : "This account is not currently eligible to change to this plan"
+        }`,
+        disabled: !allowed,
         id: code.replace(":", "-"),
         label: offer.displayName,
         value: code,

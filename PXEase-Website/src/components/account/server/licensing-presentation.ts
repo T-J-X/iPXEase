@@ -76,7 +76,13 @@ function accessResult(
     case "rate_limited":
     case "validation_error":
       return null;
+    default:
+      return unreachable(result);
   }
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported licensing result: ${String(value)}`);
 }
 
 function planName(plan: AvailableSummary["plan"]): string {

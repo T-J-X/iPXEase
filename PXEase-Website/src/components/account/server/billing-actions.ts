@@ -324,7 +324,7 @@ export const openAccountCustomerPortalAction: AccountFormAction = async () => {
     case "ready":
       // The purpose-specific W16 facade validates the exact configured portal
       // origin/path. W14 must not replace it with a broader hostname policy.
-      redirect(result.url);
+      return redirect(result.url);
     case "not_available":
       return problemResult("conflict");
     case "degraded":
@@ -335,6 +335,8 @@ export const openAccountCustomerPortalAction: AccountFormAction = async () => {
       return problemResult("conflict", {
         supportReference: result.supportReference,
       });
+    default:
+      return unreachable(result);
   }
 };
 
@@ -377,6 +379,8 @@ export const previewAccountPlanChangeAction: AccountFormAction<PlanChangePreview
       return problemResult("conflict", {
         supportReference: result.supportReference,
       });
+    default:
+      return unreachable(result);
   }
 };
 
@@ -447,8 +451,12 @@ export const applyAccountPlanChangeAction: AccountFormAction = async (_previousS
           return problemResult("conflict", {
             supportReference: applied.supportReference,
           });
+        default:
+          return unreachable(applied);
       }
     }
+    default:
+      return unreachable(latestPreview);
   }
 };
 
@@ -483,6 +491,8 @@ export const previewAccountCancellationAction: AccountFormAction<
       return problemResult("conflict", {
         supportReference: result.supportReference,
       });
+    default:
+      return unreachable(result);
   }
 };
 
@@ -554,7 +564,15 @@ export const applyAccountCancellationAction: AccountFormAction = async (
           return problemResult("conflict", {
             supportReference: applied.supportReference,
           });
+        default:
+          return unreachable(applied);
       }
     }
+    default:
+      return unreachable(latestPreview);
   }
 };
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account billing outcome: ${String(value)}`);
+}
