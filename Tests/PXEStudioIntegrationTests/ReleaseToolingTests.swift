@@ -66,6 +66,12 @@ struct ReleaseToolingTests {
             "Scripts/run-pass07-windows-unattended-smb-build90.sh",
             "Scripts/run-pass07-windows-attended-smb-build91.sh",
             "Scripts/run-pass07-windows-unattended-smb-build91.sh",
+            "Scripts/run-pass07-windows-diagnostic-smb-build92.sh",
+            "Scripts/run-pass07-windows-attended-smb-build92.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build92.sh",
+            "Scripts/run-pass07-windows-diagnostic-smb-build93.sh",
+            "Scripts/run-pass07-windows-attended-smb-build93.sh",
+            "Scripts/run-pass07-windows-unattended-smb-build93.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -237,6 +243,12 @@ struct ReleaseToolingTests {
         let build90Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build90.sh")
         let build91Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build91.sh")
         let build91Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build91.sh")
+        let build92Diagnostic = try scriptSource("Scripts/run-pass07-windows-diagnostic-smb-build92.sh")
+        let build92Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build92.sh")
+        let build92Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build92.sh")
+        let build93Diagnostic = try scriptSource("Scripts/run-pass07-windows-diagnostic-smb-build93.sh")
+        let build93Attended = try scriptSource("Scripts/run-pass07-windows-attended-smb-build93.sh")
+        let build93Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build93.sh")
         let wholePackageInstaller = try scriptSource("Scripts/install-everything.sh")
         let convenienceRunner = try scriptSource("Scripts/run.sh")
         let unattendedConvenienceRunner = try scriptSource("Scripts/run-unattended.sh")
@@ -422,18 +434,47 @@ struct ReleaseToolingTests {
         #expect(build91Unattended.contains("cbd332cafcaa187b72779a993ba2314c7feef73e625cac79bf34c404d2af2079"))
         #expect(build91Attended.contains("a419d98625d285889ea33af25839104a00685e7bd41c97721a9925e705433a29"))
         #expect(build91Unattended.contains("a419d98625d285889ea33af25839104a00685e7bd41c97721a9925e705433a29"))
-        #expect(wholePackageInstaller.contains("PXEStudio-local-helper-0.1.0-91-20260829T045836Z.pkg"))
-        #expect(wholePackageInstaller.contains("5ccbfda934f34c41e77d0213eb709a918fd91602b484c2b0e40b5b306f1b4cb8"))
-        #expect(wholePackageInstaller.contains("receipt_version\" == 91 && \"$installed_build\" == 91"))
+        for build92 in [build92Diagnostic, build92Attended, build92Unattended] {
+            #expect(build92.contains("--capture-startup-stabilization 90"))
+            #expect(build92.contains("--server-stabilization 240"))
+            #expect(build92.contains("--memory 20480 --smp 4 --disk 102400"))
+            #expect(build92.contains("expected 92"))
+            #expect(build92.contains("--restart-helper-before-launch"))
+            #expect(build92.contains("--swtpm /opt/homebrew/bin/swtpm"))
+            #expect(build92.contains("5c825941ba747ac0d53805f560e4463ceab43035b06d33cff051a7a910519253"))
+            #expect(build92.contains("235db84e8a176e98dd9a422a5619e66edd9e8b1dcd15dec32643ab84e5ac4289"))
+            #expect(build92.contains("4de91aca73551b1f319aa09a8035e004a9646122eba55c40390812de3590afaf"))
+        }
+        #expect(build92Diagnostic.contains("controlled-diagnostic-smb-build92"))
+        #expect(build92Attended.contains("C0B6B013-1CB5-4B3F-805D-65DBEB2FB65C"))
+        #expect(build92Unattended.contains("B0094EF6-69D2-4752-9A4B-FA7384A942F9"))
+        for build93 in [build93Diagnostic, build93Attended, build93Unattended] {
+            #expect(build93.contains("--capture-startup-stabilization 90"))
+            #expect(build93.contains("--server-stabilization 240"))
+            #expect(build93.contains("--memory 20480 --smp 4 --disk 102400"))
+            #expect(build93.contains("expected 93"))
+            #expect(build93.contains("--restart-helper-before-launch"))
+            #expect(build93.contains("--swtpm /opt/homebrew/bin/swtpm"))
+            #expect(build93.contains("44655ce35e2569becc3e115d159e5dc44b3a22b0f39add61d4663f6b3de30516"))
+            #expect(build93.contains("3264662ebf24b6e4d6e38380d7b304fb0425b5615caf4db66079520a2db8af8b"))
+            #expect(build93.contains("88b6b7a8e2eb9e727a3b8cec886536305ab38101ba92e5f5ec95fe614e96acef"))
+            #expect(build93.contains("5f36416799194a024fc4866e729d1434d1c504c2d957878fba8210b2d7e04caa"))
+        }
+        #expect(build93Diagnostic.contains("controlled-diagnostic-smb-build93"))
+        #expect(build93Attended.contains("C0B6B013-1CB5-4B3F-805D-65DBEB2FB65C"))
+        #expect(build93Unattended.contains("B0094EF6-69D2-4752-9A4B-FA7384A942F9"))
+        #expect(wholePackageInstaller.contains("PXEStudio-local-helper-0.1.0-93-20260829T071034Z.pkg"))
+        #expect(wholePackageInstaller.contains("901c23cd2de84c9493e9774f8096d2bde91de4515e14cd329455e1a0faa9c6fa"))
+        #expect(wholePackageInstaller.contains("receipt_version\" == 93 && \"$installed_build\" == 93"))
         #expect(wholePackageInstaller.contains("538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a"))
         #expect(!convenienceRunner.contains("sleep 90"))
         #expect(!unattendedConvenienceRunner.contains("sleep 90"))
-        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build91.sh\""))
-        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build91.sh\""))
-        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-91-20260829T045836Z.pkg"))
-        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-91-20260829T045836Z.pkg"))
-        #expect(convenienceRunner.contains("5ccbfda934f34c41e77d0213eb709a918fd91602b484c2b0e40b5b306f1b4cb8"))
-        #expect(unattendedConvenienceRunner.contains("5ccbfda934f34c41e77d0213eb709a918fd91602b484c2b0e40b5b306f1b4cb8"))
+        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-attended-smb-build93.sh\""))
+        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass07-windows-unattended-smb-build93.sh\""))
+        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-93-20260829T071034Z.pkg"))
+        #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-93-20260829T071034Z.pkg"))
+        #expect(convenienceRunner.contains("901c23cd2de84c9493e9774f8096d2bde91de4515e14cd329455e1a0faa9c6fa"))
+        #expect(unattendedConvenienceRunner.contains("901c23cd2de84c9493e9774f8096d2bde91de4515e14cd329455e1a0faa9c6fa"))
         #expect(!convenienceRunner.contains("pkill"))
         #expect(!unattendedConvenienceRunner.contains("pkill"))
         #expect(!convenienceRunner.contains("sharing -r"))
@@ -690,10 +731,21 @@ struct ReleaseToolingTests {
             "Sources/PXEServiceKit/WindowsSMBVerificationMountProcess.swift"
         )
         let bootstrap = try scriptSource("Tools/WinPEBootstrap/src/main.rs")
+        let sourceDiagnostic = try scriptSource(
+            "Tools/WinPEBootstrap/src/source_diagnostic.rs"
+        )
         let session = try scriptSource("Sources/PXEServiceKit/WindowsInstallSessionManager.swift")
 
         #expect(runner.contains("authenticated SMB Setup source read permission verified"))
         #expect(runner.contains("client-enforced SMB mount evidence verified"))
+        #expect(runner.contains("protected_smb_app_health_ready"))
+        #expect(runner.contains("$capture_home/Library/Application Support/PXEase/State/service-events.sqlite3"))
+        #expect(runner.contains("-cmd '.timeout 3000'"))
+        #expect(!runner.contains("PRAGMA busy_timeout=3000"))
+        #expect(runner.contains("native SMB daemon lease acquisition"))
+        #expect(runner.contains("PXEase-owned protected share/lease"))
+        #expect(runner.contains("signed/encrypted read-only SMB3 verification complete"))
+        #expect(runner.contains("app-smb-health-contradiction"))
         #expect(!runner.contains("smbutil statshares evidence verified"))
         #expect(!runner.contains("/usr/bin/smbutil"))
         #expect(acl.range(of: "case readExecutableFile") == nil)
@@ -710,7 +762,23 @@ struct ReleaseToolingTests {
         #expect(bootstrap.contains("Windows denied read access to the authenticated install image"))
         #expect(bootstrap.contains("GENERIC_READ | GENERIC_EXECUTE"))
         #expect(bootstrap.contains("CreateFileW("))
+        #expect(bootstrap.contains("deviceless UNC connection"))
+        #expect(bootstrap.contains("detach_mapped_share_windows"))
+        #expect(bootstrap.contains("cancel_connection_windows(drive, false)"))
+        #expect(sourceDiagnostic.contains("MAX_TREE_ENTRIES"))
+        #expect(sourceDiagnostic.contains(#"("Boot", TreeTraversal::Recursive)"#))
+        #expect(sourceDiagnostic.contains(#"("Efi", TreeTraversal::Recursive)"#))
+        #expect(sourceDiagnostic.contains(#"("Sources", TreeTraversal::TopLevel)"#))
+        #expect(sourceDiagnostic.contains("sources=top-level"))
+        #expect(sourceDiagnostic.contains("required-setup-files=explicit"))
+        #expect(sourceDiagnostic.contains("range_offsets(metadata.len(), chunk_size)"))
+        #expect(sourceDiagnostic.contains("mapped-versus-unc both-identities-match"))
+        #expect(sourceDiagnostic.contains(
+            "temporary-drive=detached authenticated-unc=ready-for-setup"
+        ))
         #expect(session.contains("X:\\\\setup.exe /installfrom %PXE_INSTALL_IMAGE%"))
+        #expect(session.contains("if exist Z:\\\\sources\\\\install.wim goto drive_mapping_retained"))
+        #expect(session.contains("deviceless authenticated UNC source"))
         #expect(session.range(of: "X:\\\\sources\\\\setup.exe") == nil)
         #expect(session.contains(#"PXE_SOURCE_ROOT=\\\\\(serverAddress.rawValue)\\\(shareName)"#))
         #expect(session.contains("%PXE_SOURCE_ROOT%\\\\sources\\\\install.wim"))

@@ -302,6 +302,7 @@ mkdir -p "$evidence_root"
 evidence_root="${evidence_root:A}"
 menu_file="$evidence_root/menu.ipxe"
 health_file="$evidence_root/healthz.json"
+protected_smb_app_health_file="$evidence_root/protected-smb-app-health.json"
 serial_log="$evidence_root/serial.log"
 manifest="$evidence_root/manifest.txt"
 cleanup_log="$evidence_root/cleanup.txt"
@@ -489,6 +490,58 @@ authenticated_smb_boundary_ready() {
   [[ "$windows_source_mode" != authenticated-smb ]] && return 0
   /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1 &&
     /usr/bin/nc -G 3 -z "$server_address" "$windows_smb_broker_port" >/dev/null 2>&1
+}
+
+protected_smb_app_health_ready() {
+  [[ "$windows_source_mode" != authenticated-smb ]] && return 0
+  # The visible app card and its XPC-fed service snapshot are journaled in the
+  # console user's PXEase data root. The helper journal is retained separately
+  # at cleanup, but it is not the UI health authority this gate is proving.
+  [[ -n "${capture_home:-}" ]] || return 1
+  local events_db="$capture_home/Library/Application Support/PXEase/State/service-events.sqlite3"
+  local destination="$1" payload
+  [[ -r "$events_db" ]] || return 1
+  payload="$(/usr/bin/sqlite3 -readonly -cmd '.timeout 3000' "$events_db" \
+    "SELECT CAST(payload AS TEXT) FROM service_event WHERE CAST(payload AS TEXT) LIKE '%\"kind\":\"smb\"%' ORDER BY sequence DESC LIMIT 1;" \
+    2>/dev/null || true)"
+  [[ -n "$payload" ]] || return 1
+  /usr/bin/python3 - "$payload" "$windows_smb_broker_port" <<'PYEOF' || return 1
+import json
+import sys
+
+try:
+    payload = json.loads(sys.argv[1])
+    service = payload["serviceChanged"]["_0"]
+except (IndexError, KeyError, TypeError, ValueError):
+    raise SystemExit(1)
+
+if service.get("kind") != "smb" or service.get("lifecycle") != "running":
+    raise SystemExit(1)
+ports = {
+    endpoint.get("port")
+    for endpoint in service.get("bindEndpoints", [])
+    if endpoint.get("transport") == "tcp"
+}
+if not {445, int(sys.argv[2])}.issubset(ports):
+    raise SystemExit(1)
+summaries = "\n".join(
+    item.get("summary", "")
+    for item in service.get("healthEvidence", [])
+)
+required = [
+    "native SMB daemon lease acquisition",
+    "PXEase-owned protected share/lease",
+    "credential broker is available",
+    "signed/encrypted read-only SMB3 verification complete",
+]
+if any(marker not in summaries for marker in required):
+    raise SystemExit(1)
+if "no owned SMB shares" in summaries:
+    raise SystemExit(1)
+PYEOF
+  if [[ -n "$destination" ]]; then
+    print -r -- "$payload" > "$destination"
+  fi
 }
 
 capture_process_pids() {
@@ -1348,6 +1401,8 @@ require_online_boundary() {
     fail "TFTP disappeared during $stage"
   authenticated_smb_boundary_ready || \
     fail "authenticated SMB or its protected credential broker disappeared during $stage"
+  protected_smb_app_health_ready "$protected_smb_app_health_file" || \
+    fail "the app service snapshot contradicted protected SMB readiness during $stage"
 }
 
 ready=0
@@ -1373,7 +1428,8 @@ for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); d
     && menu_contains_required_boot_entry \
     && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 \
     && /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 \
-    && authenticated_smb_boundary_ready; then
+    && authenticated_smb_boundary_ready \
+    && protected_smb_app_health_ready "$protected_smb_app_health_file"; then
     ready=1
     break
   fi
@@ -1502,6 +1558,9 @@ if [[ "$windows_source_mode" == authenticated-smb ]]; then
     /usr/bin/grep -Fq "$required_smb_log_marker" "$smb_helper_pre_qemu_log" || \
       fail "retained SMB helper log is missing: $required_smb_log_marker"
   done
+  protected_smb_app_health_ready "$protected_smb_app_health_file" || \
+    fail "authoritative app SMB health did not survive through the pre-QEMU boundary"
+  transaction_event "protected-smb-app-health-retained file=$protected_smb_app_health_file"
 fi
 transaction_event "smb-helper-pre-qemu-log-retained bytes=$(wc -c < "$smb_helper_pre_qemu_log" | tr -d ' ')"
 
@@ -2574,6 +2633,9 @@ while (( qemu_wait_elapsed < timeout_seconds )) && kill -0 "$qemu_pid" >/dev/nul
     elif ! /usr/bin/nc -G 3 -z "$server_address" "$windows_smb_broker_port" >/dev/null 2>&1; then
       runtime_health_state="FAIL"
       runtime_health_reason="credential-broker-unavailable"
+    elif ! protected_smb_app_health_ready "$protected_smb_app_health_file"; then
+      runtime_health_state="FAIL"
+      runtime_health_reason="app-smb-health-contradiction"
     fi
     print "$(date -u +%Y-%m-%dT%H:%M:%SZ) elapsed=$qemu_wait_elapsed state=$runtime_health_state reason=$runtime_health_reason" \
       >> "$runtime_health_log"

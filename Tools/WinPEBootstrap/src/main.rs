@@ -15,6 +15,7 @@ use std::{
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
+mod source_diagnostic;
 mod wire_contract;
 
 const MAX_RESPONSE_BYTES: usize = 8 * 1024;
@@ -71,14 +72,41 @@ fn run() -> Result<(), String> {
         "PXEase authenticated SMB source mapped to {}",
         arguments.drive
     );
-    verify_smb_install_image_read_access(&arguments)?;
-    println!(
-        "PXEase authenticated SMB install image read access verified on {}",
-        arguments.drive
-    );
-    verify_local_setup_execute_access()?;
-    println!("PXEase local Windows Setup entry point execute access verified at X:\\setup.exe");
-    Ok(())
+    let handoff = (|| {
+        let mapped_remote = query_mapped_remote_windows(&arguments.drive)?;
+        if !mapped_remote
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(credentials.unc.trim_end_matches('\\'))
+        {
+            return Err(
+                "the authenticated drive mapping resolves to a different SMB source".into(),
+            );
+        }
+        source_diagnostic::run_mapped_and_unc_comparison(
+            &arguments.drive,
+            &credentials.unc,
+            &mapped_remote,
+        )?;
+        verify_smb_install_image_read_access(&arguments)?;
+        println!(
+            "PXEase authenticated SMB install image read access verified on {}",
+            arguments.drive
+        );
+        verify_local_setup_execute_access()?;
+        println!("PXEase local Windows Setup entry point execute access verified at X:\\setup.exe");
+
+        detach_mapped_share_windows(&arguments.drive)?;
+        source_diagnostic::verify_deviceless_unc_after_detach(&arguments.drive, &credentials.unc)?;
+        println!(
+            "PXEase controlled SMB diagnostic complete: {} detached; authenticated UNC source remains ready",
+            arguments.drive
+        );
+        Ok(())
+    })();
+    if handoff.is_err() {
+        cleanup_share_windows(&arguments.drive, &credentials.unc);
+    }
+    handoff
 }
 
 fn parse_arguments() -> Result<Arguments, String> {
@@ -347,6 +375,8 @@ unsafe extern "system" {
     ) -> u32;
 
     fn WNetCancelConnection2W(name: *const u16, flags: u32, force: i32) -> u32;
+
+    fn WNetGetConnectionW(local_name: *const u16, remote_name: *mut u16, length: *mut u32) -> u32;
 }
 
 #[cfg(windows)]
@@ -396,9 +426,14 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn add_share_windows(arguments: &Arguments, username: &str, password: &str) -> Result<(), u32> {
-    let mut local_name = wide(&arguments.drive);
-    let mut remote_name = wide(&format!("\\\\{}\\{}", arguments.server, arguments.share));
+fn add_share_windows(
+    remote: &str,
+    local: Option<&str>,
+    username: &str,
+    password: &str,
+) -> Result<(), u32> {
+    let mut local_name = local.map(wide);
+    let mut remote_name = wide(remote);
     let mut username = wide(username);
     let mut password = wide(password);
     let resource = NetResourceW {
@@ -406,7 +441,12 @@ fn add_share_windows(arguments: &Arguments, username: &str, password: &str) -> R
         dw_type: RESOURCETYPE_DISK,
         dw_display_type: 0,
         dw_usage: 0,
-        lp_local_name: local_name.as_mut_ptr(),
+        // Microsoft documents a NULL local name as a deviceless connection.
+        // That connection retains the authenticated UNC identity after the
+        // temporary drive-letter redirection is removed before Setup starts.
+        lp_local_name: local_name
+            .as_mut()
+            .map_or(std::ptr::null_mut(), |value| value.as_mut_ptr()),
         lp_remote_name: remote_name.as_mut_ptr(),
         lp_comment: std::ptr::null_mut(),
         lp_provider: std::ptr::null_mut(),
@@ -422,17 +462,82 @@ fn add_share_windows(arguments: &Arguments, username: &str, password: &str) -> R
     password.fill(0);
     username.fill(0);
     remote_name.fill(0);
-    local_name.fill(0);
+    if let Some(local_name) = &mut local_name {
+        local_name.fill(0);
+    }
     if status == 0 { Ok(()) } else { Err(status) }
 }
 
 #[cfg(windows)]
-fn cancel_share_windows(drive: &str) {
-    let mut local_name = wide(drive);
-    unsafe {
-        let _ = WNetCancelConnection2W(local_name.as_ptr(), 0, 1);
+fn cancel_connection_windows(name: &str, force: bool) -> Result<(), u32> {
+    let mut wide_name = wide(name);
+    let status =
+        unsafe { WNetCancelConnection2W(wide_name.as_ptr(), 0, if force { 1 } else { 0 }) };
+    wide_name.fill(0);
+    if status == 0 { Ok(()) } else { Err(status) }
+}
+
+#[cfg(windows)]
+fn cancel_connection_if_present_windows(name: &str, force: bool) {
+    const ERROR_NOT_CONNECTED: u32 = 2_250;
+    if let Err(status) = cancel_connection_windows(name, force)
+        && status != ERROR_NOT_CONNECTED
+    {
+        eprintln!("PXEase SMB cleanup returned status {status}");
     }
+}
+
+#[cfg(windows)]
+fn query_mapped_remote_windows(drive: &str) -> Result<String, String> {
+    let mut local_name = wide(drive);
+    let mut remote_name = vec![0u16; 512];
+    let mut length = remote_name.len() as u32;
+    let status =
+        unsafe { WNetGetConnectionW(local_name.as_ptr(), remote_name.as_mut_ptr(), &mut length) };
     local_name.fill(0);
+    if status != 0 {
+        remote_name.fill(0);
+        return Err(format!(
+            "Windows could not resolve the authenticated drive mapping (status={status})"
+        ));
+    }
+    let end = remote_name
+        .iter()
+        .position(|value| *value == 0)
+        .unwrap_or(remote_name.len());
+    let result = String::from_utf16(&remote_name[..end])
+        .map_err(|_| "Windows returned a malformed drive mapping".to_owned());
+    remote_name.fill(0);
+    result
+}
+
+#[cfg(windows)]
+fn detach_mapped_share_windows(drive: &str) -> Result<(), String> {
+    cancel_connection_windows(drive, false).map_err(|status| {
+        format!(
+            "Windows could not remove the temporary SMB drive redirection without forcing open handles (status={status})"
+        )
+    })?;
+    const ERROR_NOT_CONNECTED: u32 = 2_250;
+    let mut local_name = wide(drive);
+    let mut remote_name = vec![0u16; 512];
+    let mut length = remote_name.len() as u32;
+    let status =
+        unsafe { WNetGetConnectionW(local_name.as_ptr(), remote_name.as_mut_ptr(), &mut length) };
+    local_name.fill(0);
+    remote_name.fill(0);
+    if status != ERROR_NOT_CONNECTED {
+        return Err(format!(
+            "Windows still reports a source drive redirection after detach (status={status})"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn cleanup_share_windows(drive: &str, remote: &str) {
+    cancel_connection_if_present_windows(drive, true);
+    cancel_connection_if_present_windows(remote, true);
 }
 
 #[cfg(windows)]
@@ -541,27 +646,43 @@ fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Resu
         return Err("the credential payload names a different SMB source".into());
     }
     // WNetAddConnection2W is the native Windows network-provider API behind
-    // `net use`. Passing the decrypted secret directly avoids the interactive
-    // `*` password prompt, which is unreliable when WinPE receives stdin from
-    // a bootstrap process and can turn a correct credential into ERROR_LOGON_FAILURE.
+    // `net use`. Establish the deviceless UNC connection first, then add the
+    // temporary Z: redirection with the same principal. Setup needs the former
+    // after the latter has proved mapping/read access and is removed. Passing
+    // the decrypted secret directly avoids an interactive password prompt.
     // The password remains in process memory only and is zeroized after each
     // API call; it is never placed in a command line, batch file, or log.
     let usernames = mapping_usernames(arguments.server, &credentials.principal);
-    cancel_share_windows(&arguments.drive);
+    cancel_connection_if_present_windows(&arguments.drive, true);
+    cancel_connection_if_present_windows(&credentials.unc, true);
     let deadline = Instant::now() + SMB_MAP_TIMEOUT;
     let mut last_statuses = Vec::new();
     let mut reported_wait = false;
     while Instant::now() < deadline {
         last_statuses.clear();
         for username in &usernames {
-            match add_share_windows(arguments, username, &credentials.password) {
+            cancel_connection_if_present_windows(&arguments.drive, true);
+            cancel_connection_if_present_windows(&credentials.unc, true);
+            if let Err(status) =
+                add_share_windows(&credentials.unc, None, username, &credentials.password)
+            {
+                last_statuses.push(status);
+                continue;
+            }
+            match add_share_windows(
+                &credentials.unc,
+                Some(&arguments.drive),
+                username,
+                &credentials.password,
+            ) {
                 Ok(()) => {
                     credentials.password.zeroize();
                     return Ok(());
                 }
                 Err(status) => {
                     last_statuses.push(status);
-                    cancel_share_windows(&arguments.drive);
+                    cancel_connection_if_present_windows(&arguments.drive, true);
+                    cancel_connection_if_present_windows(&credentials.unc, true);
                 }
             }
         }
@@ -578,6 +699,19 @@ fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Resu
 }
 
 #[cfg(not(windows))]
+fn query_mapped_remote_windows(_drive: &str) -> Result<String, String> {
+    Err("Windows drive mapping inspection is only available in the WinPE target".into())
+}
+
+#[cfg(not(windows))]
+fn detach_mapped_share_windows(_drive: &str) -> Result<(), String> {
+    Err("Windows drive mapping detach is only available in the WinPE target".into())
+}
+
+#[cfg(not(windows))]
+fn cleanup_share_windows(_drive: &str, _remote: &str) {}
+
+#[cfg(not(windows))]
 fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Result<(), String> {
     let expected_unc = wire_contract::unc(&arguments.server.to_string(), &arguments.share);
     if credentials.unc != expected_unc {
@@ -587,6 +721,7 @@ fn map_share(arguments: &Arguments, credentials: &mut CredentialPayload) -> Resu
     Err("Windows SMB mapping is only available in the WinPE target".into())
 }
 
+#[cfg(any(windows, test))]
 fn mapping_usernames(server: Ipv4Addr, principal: &str) -> Vec<String> {
     // macOS local SMB accounts authenticate most reliably without a domain
     // prefix. Keep the server-qualified and local-dot forms as bounded compatibility

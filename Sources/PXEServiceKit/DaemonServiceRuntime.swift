@@ -1736,6 +1736,9 @@ public actor DaemonServiceRuntime {
                 Double($0.durationSeconds) + 60
             } ?? 86_400
         )
+        await coordinator.updateHelperOwnedSMBContexts(
+            Array(windowsPublicationContexts.values)
+        )
         guard stopGeneration == admittedStopGeneration else {
             throw CancellationError()
         }
@@ -2122,8 +2125,8 @@ public actor DaemonServiceRuntime {
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         if let coordinator {
-            let helperShares = await windowsInstallSessions?.activeContexts().map(\.shareName) ?? []
-            await coordinator.updateHelperOwnedSMBShares(helperShares)
+            let helperContexts = await windowsInstallSessions?.activeContexts() ?? []
+            await coordinator.updateHelperOwnedSMBContexts(helperContexts)
         }
         let backend = await coordinator?.snapshot()
         let selectionState = ImageLocationPrimarySelectionState(

@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import PXECore
@@ -130,6 +131,70 @@ func externalMiniTFTPOwnershipEvidence() async throws {
     try await coordinator.shutdown()
 }
 
+@Test("WinPE-ready protected SMB is projected into app health and revoked on stop")
+func protectedWindowsSMBHealthProjection() async throws {
+    let root = try healthTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let smb = try TemporarySMBShareManager(
+        allowedRoot: root,
+        ledgerURL: root.appendingPathComponent("shares.json"),
+        runner: SuccessfulHealthCommandRunner()
+    )
+    let coordinator = PXEServiceCoordinator(dnsmasq: nil, http: nil, smb: smb)
+    let context = try healthWindowsSMBContext()
+    await coordinator.updateHelperOwnedSMBContexts([context])
+    let proxy = ProxyDHCPConfiguration(
+        interfaceName: "en7",
+        subnetNetwork: "192.168.50.0",
+        subnetMask: "255.255.255.0",
+        serverAddress: "192.168.50.2",
+        httpPort: 9_090,
+        tftpRoot: root,
+        runsWithoutPrivileges: true
+    )
+
+    _ = try await coordinator.start(BackendStartConfiguration(
+        proxyDHCP: proxy,
+        httpProcess: ChildProcessConfiguration(
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            arguments: []
+        ),
+        ownerPID: 42
+    ))
+
+    let running = await coordinator.snapshot()
+    #expect(running.activeSMBShares == [context.shareName])
+    let smbRunning = try #require(running.services.first { $0.kind == .smb })
+    #expect(smbRunning.lifecycle == .running)
+    #expect(Set(smbRunning.bindEndpoints.map(\.port)) == Set([445, 9_091]))
+    #expect(smbRunning.bindEndpoints.allSatisfy { $0.transport == .tcp })
+    #expect(smbRunning.healthEvidence.contains {
+        $0.summary.contains("native SMB daemon lease")
+    })
+    #expect(smbRunning.healthEvidence.contains {
+        $0.summary.contains("PXEase-owned protected share/lease")
+    })
+    #expect(smbRunning.healthEvidence.contains {
+        $0.summary.contains("credential broker is available")
+    })
+    #expect(smbRunning.healthEvidence.last?.summary.contains(
+        "signed/encrypted read-only SMB3 verification complete"
+    ) == true)
+    #expect(!smbRunning.healthEvidence.contains {
+        $0.summary.contains("no owned SMB shares")
+    })
+
+    try await coordinator.stop(force: true)
+    let stopped = await coordinator.snapshot()
+    #expect(stopped.activeSMBShares.isEmpty)
+    let smbStopped = try #require(stopped.services.first { $0.kind == .smb })
+    #expect(smbStopped.lifecycle == .stopped)
+    #expect(smbStopped.bindEndpoints.isEmpty)
+    #expect(smbStopped.healthEvidence.last?.summary.contains(
+        "share leases and credential brokers are revoked"
+    ) == true)
+}
+
 @Test("daemon snapshot reports stopped service evidence without inventing session or rate telemetry")
 func daemonHealthTelemetryContract() async throws {
     let root = try healthTemporaryDirectory()
@@ -217,4 +282,44 @@ private func healthTemporaryDirectory() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("pxe-health-tests-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func healthWindowsSMBContext() throws -> WindowsBootPublicationContext {
+    let sessionID = UUID()
+    let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+    let serverAddress = try IPv4Address("192.168.50.2")
+    let createdAt = Date()
+    let expiresAt = createdAt.addingTimeInterval(3_600)
+    let admission = try WindowsSMBSessionAdmission(
+        sessionID: sessionID,
+        shareName: shareName,
+        principal: "pxe-session",
+        clientBinding: "525400600a55",
+        credentialReference: UUID(),
+        expiresAt: expiresAt
+    )
+    let bootstrap = Data(repeating: 0x5A, count: 64 * 1_024)
+    let bootstrapSHA256 = SHA256.hash(data: bootstrap)
+        .map { String(format: "%02x", $0) }
+        .joined()
+    let handoff = try WindowsSMBCredentialHandoff(
+        sessionID: sessionID,
+        brokerAddress: serverAddress,
+        brokerPort: 9_091,
+        oneTimeToken: String(repeating: "a", count: 64),
+        tokenFingerprint: String(repeating: "b", count: 16),
+        bootstrapExecutable: bootstrap,
+        bootstrapSHA256: bootstrapSHA256
+    )
+    return WindowsBootPublicationContext(
+        imageID: UUID(),
+        shareName: shareName,
+        admission: admission,
+        serverAddress: serverAddress,
+        createdAt: createdAt,
+        expiresAt: expiresAt,
+        installScript: Data(),
+        winpeshlConfiguration: Data(),
+        credentialHandoff: handoff
+    )
 }

@@ -22,6 +22,12 @@ public struct BackendStartConfiguration: Sendable {
 
 /// Coordinates explicit service starts. Initializing this type never opens a socket or modifies host networking.
 public actor PXEServiceCoordinator {
+    private struct HelperOwnedWindowsSMBHealthRecord: Sendable {
+        var shareName: String
+        var serverAddress: String
+        var brokerPort: UInt16
+    }
+
     private struct ComponentRecord: Sendable {
         var kind: ServiceComponentKind
         var lifecycle: ServiceComponentLifecycle
@@ -57,7 +63,7 @@ public actor PXEServiceCoordinator {
     private var startedAt: Date?
     private var lastError: String?
     private var activeGeneration: String?
-    private var helperOwnedSMBShares: Set<String> = []
+    private var helperOwnedWindowsSMB: [String: HelperOwnedWindowsSMBHealthRecord] = [:]
     private var dnsmasqHostsTFTP = false
     private var components: [ServiceComponentKind: ComponentRecord]
     private var expiryTask: Task<Void, Never>?
@@ -232,8 +238,11 @@ public actor PXEServiceCoordinator {
 
     public func snapshot() async -> BackendServiceSnapshot {
         await reconcileChildHealth()
+        if let windowsSessions {
+            updateHelperOwnedSMBContexts(await windowsSessions.activeContexts())
+        }
         let localShares = await smb.activeShares().map(\.name)
-        let shares = Array(Set(localShares).union(helperOwnedSMBShares)).sorted()
+        let shares = Array(Set(localShares).union(helperOwnedWindowsSMB.keys)).sorted()
         observeSMB(shares: shares, at: Date())
         return BackendServiceSnapshot(
             state: state,
@@ -250,13 +259,28 @@ public actor PXEServiceCoordinator {
     /// the root helper owns the real macOS share. Project that exact active
     /// session into service health without pretending the user process owns or
     /// may remove the external share.
-    public func updateHelperOwnedSMBShares(_ names: [String]) {
-        helperOwnedSMBShares = Set(names.filter { name in
-            let suffix = name.dropFirst("PXEStudio-".count)
-            return name.hasPrefix("PXEStudio-") &&
-                suffix.count == 32 &&
-                suffix.allSatisfy { $0.isHexDigit && !$0.isUppercase }
-        })
+    public func updateHelperOwnedSMBContexts(_ contexts: [WindowsBootPublicationContext]) {
+        var records: [String: HelperOwnedWindowsSMBHealthRecord] = [:]
+        for context in contexts {
+            guard (try? context.admission.validate()) != nil,
+                  (try? context.credentialHandoff.validate()) != nil,
+                  context.shareName == context.admission.shareName,
+                  context.serverAddress == context.credentialHandoff.brokerAddress,
+                  context.admission.sessionID == context.credentialHandoff.sessionID,
+                  context.expiresAt > Date() else {
+                continue
+            }
+            records[context.shareName] = HelperOwnedWindowsSMBHealthRecord(
+                shareName: context.shareName,
+                serverAddress: context.serverAddress.rawValue,
+                brokerPort: context.credentialHandoff.brokerPort
+            )
+        }
+        helperOwnedWindowsSMB = records
+        let interfaceName = components[.proxyDHCP]?.bindEndpoints.first?.interfaceName
+        components[.smb]?.bindEndpoints = helperOwnedSMBBindEndpoints(
+            interfaceName: interfaceName
+        )
     }
 
     /// Updates the immutable generation currently served by the running
@@ -351,8 +375,14 @@ public actor PXEServiceCoordinator {
             return
         }
         if state == .idle {
-            if let windowsSessions { try await windowsSessions.stopAll() }
+            if let windowsSessions {
+                try await windowsSessions.stopAll()
+                helperOwnedWindowsSMB.removeAll()
+                components[.smb]?.bindEndpoints = []
+            }
             try await smb.removeAllShares()
+            helperOwnedWindowsSMB.removeAll()
+            components[.smb]?.bindEndpoints = []
             return
         }
         state = .stopping
@@ -397,6 +427,8 @@ public actor PXEServiceCoordinator {
         if let windowsSessions {
             do {
                 try await windowsSessions.stopAll()
+                helperOwnedWindowsSMB.removeAll()
+                components[.smb]?.bindEndpoints = []
             } catch {
                 failures.append("Windows sessions: \(error.localizedDescription)")
                 markStopFailure([.smb], error: error, at: Date())
@@ -410,6 +442,8 @@ public actor PXEServiceCoordinator {
         }
         if failures.isEmpty {
             let stoppedAt = Date()
+            helperOwnedWindowsSMB.removeAll()
+            components[.smb]?.bindEndpoints = []
             await leases.clear()
             for kind in ServiceComponentKind.allCases {
                 components[kind]?.activeGeneration = nil
@@ -426,9 +460,11 @@ public actor PXEServiceCoordinator {
                     error: nil,
                     evidence: ServiceHealthEvidence(
                         kind: .notObserved,
-                        summary: aggregateFailure == nil
-                            ? "The supervised resource is stopped."
-                            : "Stopped as containment after another service failed.",
+                        summary: kind == .smb && aggregateFailure == nil
+                            ? "Protected SMB is stopped; PXEase share leases and credential brokers are revoked."
+                            : (aggregateFailure == nil
+                                ? "The supervised resource is stopped."
+                                : "Stopped as containment after another service failed."),
                         observedAt: stoppedAt
                     )
                 )
@@ -521,21 +557,28 @@ public actor PXEServiceCoordinator {
             ],
             .tftp: [ServiceBindEndpoint(address: address, port: 69, transport: .udp, interfaceName: interface)],
             .http: [ServiceBindEndpoint(address: address, port: configuration.proxyDHCP.httpPort, transport: .tcp, interfaceName: interface)],
-            .smb: [],
+            .smb: helperOwnedSMBBindEndpoints(interfaceName: interface),
         ]
+        let protectedSMBPrepared = !helperOwnedWindowsSMB.isEmpty
         for kind in ServiceComponentKind.allCases {
             components[kind]?.bindEndpoints = endpoints[kind] ?? []
             components[kind]?.activeGeneration = configuration.activeGeneration
             transitionComponent(
                 kind,
-                to: kind == .smb ? .stopped : .starting,
+                to: kind == .smb
+                    ? (protectedSMBPrepared ? .starting : .stopped)
+                    : .starting,
                 processIdentifier: nil,
                 at: date,
                 error: nil,
                 evidence: ServiceHealthEvidence(
-                    kind: kind == .smb ? .notObserved : .configuredEndpoint,
+                    kind: kind == .smb && !protectedSMBPrepared
+                        ? .notObserved
+                        : .configuredEndpoint,
                     summary: kind == .smb
-                        ? "No daemon-owned SMB share is active."
+                        ? (protectedSMBPrepared
+                            ? "The root helper completed protected SMB preparation; awaiting the running snapshot."
+                            : "No PXEase-owned protected SMB share is active.")
                         : "Endpoint configured; process health has not yet been observed.",
                     observedAt: date
                 )
@@ -562,6 +605,17 @@ public actor PXEServiceCoordinator {
     private func observeSMB(shares: [String], at date: Date) {
         guard state == .running || state == .failed else { return }
         let running = !shares.isEmpty
+        let protectedRecords = helperOwnedWindowsSMB.values
+            .filter { shares.contains($0.shareName) }
+            .sorted { lhs, rhs in
+                if lhs.serverAddress != rhs.serverAddress {
+                    return lhs.serverAddress < rhs.serverAddress
+                }
+                if lhs.brokerPort != rhs.brokerPort {
+                    return lhs.brokerPort < rhs.brokerPort
+                }
+                return lhs.shareName < rhs.shareName
+            }
         transitionComponent(
             .smb,
             to: running ? .running : .stopped,
@@ -571,11 +625,61 @@ public actor PXEServiceCoordinator {
             evidence: ServiceHealthEvidence(
                 kind: running ? .ownedShare : .notObserved,
                 summary: running
-                    ? "The daemon ledger reports \(shares.count) owned SMB share\(shares.count == 1 ? "" : "s")."
-                    : "The daemon ledger reports no owned SMB shares.",
+                    ? "PXEase reports \(shares.count) owned SMB share\(shares.count == 1 ? "" : "s")."
+                    : "PXEase reports no owned SMB shares.",
                 observedAt: date
             )
         )
+        guard !protectedRecords.isEmpty else { return }
+        let addresses = Array(Set(protectedRecords.map(\.serverAddress))).sorted()
+        let brokerPorts = Array(Set(protectedRecords.map { Int($0.brokerPort) })).sorted()
+        components[.smb]?.healthEvidence = [
+            ServiceHealthEvidence(
+                kind: .configuredEndpoint,
+                summary: "The root helper completed native SMB daemon lease acquisition on TCP 445 at \(addresses.joined(separator: ", ")).",
+                observedAt: date
+            ),
+            ServiceHealthEvidence(
+                kind: .ownedShare,
+                summary: "The Windows session manager reports \(protectedRecords.count) PXEase-owned protected share/lease\(protectedRecords.count == 1 ? "" : "s").",
+                observedAt: date
+            ),
+            ServiceHealthEvidence(
+                kind: .configuredEndpoint,
+                summary: "The one-time credential broker is available on TCP \(brokerPorts.map(String.init).joined(separator: ", ")).",
+                observedAt: date
+            ),
+            ServiceHealthEvidence(
+                kind: .ownedShare,
+                summary: "Protected Windows SMB ready: native TCP 445, \(protectedRecords.count) PXEase-owned share/lease\(protectedRecords.count == 1 ? "" : "s"), credential broker, and signed/encrypted read-only SMB3 verification complete.",
+                observedAt: date
+            ),
+        ]
+    }
+
+    private func helperOwnedSMBBindEndpoints(
+        interfaceName: String?
+    ) -> [ServiceBindEndpoint] {
+        var endpoints = Set<ServiceBindEndpoint>()
+        for record in helperOwnedWindowsSMB.values {
+            endpoints.insert(ServiceBindEndpoint(
+                address: record.serverAddress,
+                port: 445,
+                transport: .tcp,
+                interfaceName: interfaceName
+            ))
+            endpoints.insert(ServiceBindEndpoint(
+                address: record.serverAddress,
+                port: Int(record.brokerPort),
+                transport: .tcp,
+                interfaceName: interfaceName
+            ))
+        }
+        return endpoints.sorted { lhs, rhs in
+            if lhs.address != rhs.address { return lhs.address < rhs.address }
+            if lhs.port != rhs.port { return lhs.port < rhs.port }
+            return lhs.transport.rawValue < rhs.transport.rawValue
+        }
     }
 
     private func markUnexpectedExit(
