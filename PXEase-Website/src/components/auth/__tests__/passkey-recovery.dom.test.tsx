@@ -49,8 +49,13 @@ const handoff: RecoveryCodesRevealHandoffDto = {
   state: "ready",
   endpoint: "/api/auth/recovery-codes/reveal",
   method: "POST",
+  statusEndpoint: "/api/auth/recovery-codes/reveal/status",
+  statusMethod: "POST",
   purposeHeaderName: "x-ipxease-recovery-purpose",
+  operationHeaderName: "x-ipxease-recovery-operation",
   purpose: "totp_enrolment",
+  operationReference: "operation-reference-auth-recovery-00000001",
+  expiresAt: "2026-08-29T12:15:00.000Z",
 };
 const firstRecoveryCode = "IPX-A1B2-C3D4";
 const recoveryCodes: readonly string[] = [
