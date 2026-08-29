@@ -12,6 +12,21 @@ export const metadata: Metadata = {
       }
     : {}),
   description: "IPXEase is a native macOS network-boot control room.",
+  icons: {
+    apple: [
+      {
+        sizes: "180x180",
+        type: "image/png",
+        url: "/brand/icons/apple-touch-icon-180.png",
+      },
+    ],
+    icon: [
+      { type: "image/svg+xml", url: "/brand/icons/favicon.svg" },
+      { sizes: "16x16", type: "image/png", url: "/brand/icons/favicon-16.png" },
+      { sizes: "32x32", type: "image/png", url: "/brand/icons/favicon-32.png" },
+      { sizes: "48x48", type: "image/png", url: "/brand/icons/favicon-48.png" },
+    ],
+  },
   title: {
     default: "IPXEase",
     template: "%s — IPXEase",

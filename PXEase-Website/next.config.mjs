@@ -58,10 +58,6 @@ const securityHeaders = [
       "browsing-topics=(), camera=(), geolocation=(), microphone=(), payment=(self), publickey-credentials-get=(self), usb=()",
   },
   {
-    key: "Referrer-Policy",
-    value: "strict-origin-when-cross-origin",
-  },
-  {
     key: "X-Content-Type-Options",
     value: "nosniff",
   },
@@ -83,6 +79,34 @@ const securityHeaders = [
     : []),
 ];
 
+const publicReferrerPolicyHeader = {
+  key: "Referrer-Policy",
+  value: "strict-origin-when-cross-origin",
+};
+
+const sensitiveReferrerPolicyHeader = {
+  key: "Referrer-Policy",
+  value: "no-referrer",
+};
+
+// API responses and user-specific browser surfaces must not have a stricter
+// route-local policy replaced by the ordinary public-page default.
+const sensitiveReferrerRouteSources = Object.freeze([
+  "/api/:path*",
+  "/account/:path*",
+  "/checkout/:path*",
+  "/forgot-password/:path*",
+  "/login/:path*",
+  "/oauth/:path*",
+  "/passkey/:path*",
+  "/recovery-code/:path*",
+  "/register/:path*",
+  "/reset-password/:path*",
+  "/support/contact/:path*",
+  "/two-factor/:path*",
+  "/verify-email/:path*",
+]);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: {
@@ -101,8 +125,12 @@ const nextConfig = {
     return [
       {
         source: "/:path*",
-        headers: securityHeaders,
+        headers: [...securityHeaders, publicReferrerPolicyHeader],
       },
+      ...sensitiveReferrerRouteSources.map((source) => ({
+        source,
+        headers: [sensitiveReferrerPolicyHeader],
+      })),
     ];
   },
 };
