@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { PrimaryButton, SecondaryButton } from "../Button";
 import { LinkButton } from "../LinkButton";
@@ -31,10 +31,8 @@ describe("control states", () => {
   });
 
   it("removes disabled links from navigation and tab order", () => {
-    const onClick = vi.fn<() => void>();
-
     render(
-      <LinkButton disabled href="/protected" onClick={onClick}>
+      <LinkButton disabled href="/protected">
         Protected route
       </LinkButton>,
     );
@@ -44,9 +42,6 @@ describe("control states", () => {
     expect(link.hasAttribute("href")).toBe(false);
     expect(link.getAttribute("aria-disabled")).toBe("true");
     expect(link.getAttribute("tabindex")).toBe("-1");
-
-    fireEvent.click(link);
-    expect(onClick).not.toHaveBeenCalled();
   });
 
   it("merges tooltip descriptions onto a named trigger", () => {

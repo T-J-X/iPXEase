@@ -6,12 +6,18 @@ import styles from "./controls.module.css";
 
 export type LinkButtonAppearance = "primary" | "secondary" | "quiet";
 
-type LinkButtonBaseProps = Omit<ComponentPropsWithRef<"a">, "children" | "href"> & {
+type LinkButtonBaseProps = Omit<ComponentPropsWithRef<"a">, "children" | "href" | "onClick"> & {
   appearance?: LinkButtonAppearance;
   children: ReactNode;
 };
 
-type LinkButtonState = { disabled: true; href?: string } | { disabled?: false; href: string };
+type LinkButtonState =
+  | { disabled: true; href?: string; onClick?: never }
+  | {
+      disabled?: false;
+      href: string;
+      onClick?: ComponentPropsWithRef<"a">["onClick"];
+    };
 
 export type LinkButtonProps = LinkButtonBaseProps & LinkButtonState;
 
@@ -34,13 +40,7 @@ export function LinkButton({
       className={clsx(styles.linkButton, className)}
       data-appearance={appearance}
       href={disabled ? undefined : href}
-      onClick={
-        disabled
-          ? (event) => {
-              event.preventDefault();
-            }
-          : onClick
-      }
+      onClick={onClick}
       tabIndex={disabled ? -1 : tabIndex}
     >
       {children}
