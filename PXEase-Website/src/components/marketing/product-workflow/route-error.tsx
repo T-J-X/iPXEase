@@ -16,7 +16,7 @@ type RouteErrorProps = Readonly<{
 
 export function RouteError(props: RouteErrorProps) {
   return (
-    <section className={styles.routeError} role="alert">
+    <main id="main-content" className={styles.routeError} role="alert">
       <p className={styles.eyebrow}>The evidence route failed safely</p>
       <h1>{props.routeLabel} is temporarily unavailable</h1>
       <p>
@@ -29,6 +29,6 @@ export function RouteError(props: RouteErrorProps) {
         </PrimaryButton>
         <Link href={props.recoveryHref}>{props.recoveryLabel}</Link>
       </div>
-    </section>
+    </main>
   );
 }

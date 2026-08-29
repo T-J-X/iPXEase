@@ -118,7 +118,6 @@
 .ledgerSection,
 .chaptersSection,
 .releaseAction,
-.routeLoading,
 .routeError {
   width: min(100%, var(--w09-canvas));
   margin-inline: auto;
@@ -304,6 +303,7 @@
 .evidenceRecord {
   display: inline-flex;
   min-height: 1.75rem;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.45rem;
   color: var(--w09-muted);
@@ -438,11 +438,11 @@
   max-width: 62ch;
 }
 
-.capabilityIndex ol {
+.capabilityIndex > section > ol {
   border-block-start: var(--w09-rule);
 }
 
-.capabilityIndex li {
+.capabilityIndex > section > ol > li {
   display: grid;
   min-width: 0;
   grid-template-columns: 2.5rem minmax(0, 1fr);
@@ -451,17 +451,17 @@
   border-block-end: var(--w09-rule);
 }
 
-.capabilityIndex li > div {
+.capabilityIndex > section > ol > li > div {
   display: grid;
   min-width: 0;
   gap: 0.55rem;
 }
 
-.capabilityIndex li h4 {
+.capabilityIndex > section > ol > li :is(h2, h3) {
   font-size: clamp(1.05rem, 2vw, 1.4rem);
 }
 
-.capabilityIndex li > .evidenceCompact {
+.capabilityIndex > section > ol > li > .evidenceCompact {
   grid-column: 2;
 }
 
@@ -777,7 +777,6 @@
   gap: 0.5rem;
 }
 
-.routeLoading,
 .routeError {
   display: grid;
   min-height: min(38rem, calc(100svh - var(--header-height, 0px)));
@@ -786,7 +785,6 @@
   padding-block: 4rem;
 }
 
-.routeLoading h1,
 .routeError h1 {
   max-width: 15ch;
   font-size: var(--ipx-type-title-size, clamp(2rem, 5vw, 4.5rem));
@@ -794,27 +792,20 @@
   line-height: 0.98;
 }
 
-.routeLoading > p,
 .routeError > p {
   max-width: 56ch;
 }
 
-.loadingTrace {
-  display: grid;
-  width: min(100%, 36rem);
-  grid-template-columns: repeat(4, 1fr);
-  gap: 1px;
-  margin-block-start: 1rem;
-  background: var(--w09-border);
-}
-
-.loadingTrace span {
-  height: 0.35rem;
-  background: var(--w09-surface-raised);
-}
-
-.loadingTrace span:first-child {
-  background: var(--w09-signal);
+.routeLoadingStatus {
+  padding: 0.75rem var(--ipx-gutter, clamp(1rem, 3vw, 2.5rem));
+  border-block-end: 1px solid var(--ipx-color-border, color-mix(in srgb, CanvasText 20%, Canvas));
+  color: var(--ipx-color-text-muted, color-mix(in srgb, CanvasText 72%, Canvas));
+  background: var(--ipx-color-surface, color-mix(in srgb, CanvasText 4%, Canvas));
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
+  font-size: var(--ipx-type-label-size, 0.78rem);
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  text-transform: uppercase;
 }
 
 .errorActions {
@@ -956,6 +947,12 @@
   }
 }
 
+@media (scripting: none) {
+  .routeLoadingStatus {
+    display: none;
+  }
+}
+
 @media (forced-colors: active) {
   .experience {
     --w09-page: Canvas;
@@ -975,8 +972,7 @@
     background: ButtonFace;
   }
 
-  .previewTrafficLights,
-  .loadingTrace span:first-child {
+  .previewTrafficLights {
     background: Highlight;
   }
 }

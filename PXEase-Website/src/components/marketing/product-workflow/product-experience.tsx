@@ -40,7 +40,7 @@ export function ProductExperience({ content }: ProductExperienceProps) {
   const leadAnswer = content.shortAnswer.items[0]!;
 
   return (
-    <article className={styles.experience} data-route={content.route}>
+    <main id="main-content" className={styles.experience} data-route={content.route}>
       <ExperienceHeroBlock content={content.hero} />
 
       <section className={styles.shortAnswer} aria-labelledby={content.shortAnswer.id}>
@@ -96,7 +96,7 @@ export function ProductExperience({ content }: ProductExperienceProps) {
                 <li key={situation.id} id={situation.id}>
                   <span className={styles.indexNumber}>{situation.index}</span>
                   <div>
-                    <h3>{situation.title}</h3>
+                    <h2>{situation.title}</h2>
                     <p>{situation.situation}</p>
                     <p>{situation.productResponse}</p>
                   </div>
@@ -189,6 +189,6 @@ export function ProductExperience({ content }: ProductExperienceProps) {
       </section>
 
       <ReleaseAction content={content.releaseAction} />
-    </article>
+    </main>
   );
 }

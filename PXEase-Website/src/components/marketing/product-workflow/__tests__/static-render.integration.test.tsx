@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { productRouteDocument, workflowRouteDocument } from "../content-seams";
 import { ProductExperience } from "../product-experience";
+import { RouteLoading } from "../route-loading";
 import { WorkflowExperience } from "../workflow-experience";
 
 describe("W09 production static route rendering", () => {
@@ -12,6 +13,7 @@ describe("W09 production static route rendering", () => {
     );
 
     expect(markup).toContain('data-route="/product"');
+    expect(markup).toContain('<main id="main-content"');
     expect(markup).toContain('id="product-short-answer"');
     expect(markup).toContain('id="product-control-boundaries"');
     expect(markup).toContain('id="product-capability-index"');
@@ -33,6 +35,7 @@ describe("W09 production static route rendering", () => {
     );
 
     expect(markup).toContain('data-route="/workflow"');
+    expect(markup).toContain('<main id="main-content"');
     expect(stagePositions.every((position) => position >= 0)).toBe(true);
     expect(stagePositions).toEqual(stagePositions.toSorted((a, b) => a - b));
     for (const chapter of workflowRouteDocument.content.chapters) {
@@ -44,5 +47,25 @@ describe("W09 production static route rendering", () => {
     expect(markup).not.toContain("fixture-");
     expect(markup).not.toMatch(/\shidden(?:=|\s|>)/u);
     expect(markup).not.toMatch(/<(?:dd|p)>\s*<\/(?:dd|p)>/u);
+  });
+
+  it("keeps complete source-backed content in each streaming fallback", () => {
+    const productMarkup = renderToStaticMarkup(
+      <RouteLoading routeLabel="product">
+        <ProductExperience content={productRouteDocument.content} />
+      </RouteLoading>,
+    );
+    const workflowMarkup = renderToStaticMarkup(
+      <RouteLoading routeLabel="workflow">
+        <WorkflowExperience content={workflowRouteDocument.content} />
+      </RouteLoading>,
+    );
+
+    expect(productMarkup).toContain("<output");
+    expect(productMarkup).toContain('data-route="/product"');
+    expect(productMarkup).toContain('id="product-control-boundaries"');
+    expect(workflowMarkup).toContain("<output");
+    expect(workflowMarkup).toContain('data-route="/workflow"');
+    expect(workflowMarkup).toContain('id="diagnose-recover"');
   });
 });

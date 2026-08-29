@@ -40,7 +40,7 @@ function topologyStateFor(stageId: string): Readonly<{
 
 export function WorkflowExperience({ content }: WorkflowExperienceProps) {
   return (
-    <article className={styles.experience} data-route={content.route}>
+    <main id="main-content" className={styles.experience} data-route={content.route}>
       <ExperienceHeroBlock content={content.hero} />
 
       <div className={styles.ledgerSection}>
@@ -162,6 +162,6 @@ export function WorkflowExperience({ content }: WorkflowExperienceProps) {
       </section>
 
       <ReleaseAction content={content.releaseAction} />
-    </article>
+    </main>
   );
 }
