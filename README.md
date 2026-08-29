@@ -199,6 +199,7 @@ For the exact current records, see:
 - [Canonical completion architecture and goal plan](Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md)
 - [Current R0 execution scope](Docs/validation/R0_EXECUTION_SCOPE_2026-08-29-v5.md)
 - [Current R0 gate audit](Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-29.md)
+- [Current Swift/Xcode test inventory](Docs/validation/TEST_INVENTORY_CURRENT_2026-08-29.md)
 
 ## Supported host / development environment
 
