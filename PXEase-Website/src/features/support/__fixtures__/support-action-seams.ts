@@ -1,8 +1,9 @@
 import { z } from "zod";
 
 import type { EmailIntent, EmailIntentId } from "@/contracts/email";
+import type { PersistSupportRequestResult, SupportRepository } from "@/contracts/gateways/support";
 import type { IsoDateTime, LocaleCode, Sha256Digest } from "@/contracts/shared";
-import type { SubmitSupportRequestResult } from "@/contracts/support";
+import type { PersistedSupportRequest, SupportRequestId } from "@/contracts/support";
 import { createFakeEmailOutbox } from "@/features/email/__fixtures__/fake-email-outbox";
 import type { EnqueueEmailIntent } from "@/features/email/public";
 import type { SafeErrorReport, SafeErrorReportInput } from "@/lib/observability/report-safe-error";
@@ -35,6 +36,20 @@ const syntheticEmailIntentId = z
 const syntheticDedupeDigest = z
   .custom<Sha256Digest>((value) => typeof value === "string")
   .parse("b5c9e6f10f726bbc62f932e8b21b78bd39354b048d5fc3f505246f8337475af4");
+const syntheticSupportRequestId = z
+  .custom<SupportRequestId>((value) => typeof value === "string")
+  .parse("00000000-0000-4000-8000-000000000021");
+const syntheticRetentionExpiresAt = z
+  .custom<IsoDateTime>((value) => typeof value === "string")
+  .parse("2026-09-28T12:00:00+01:00");
+
+export const syntheticPersistedSupportRequest: PersistedSupportRequest = Object.freeze({
+  id: syntheticSupportRequestId,
+  reference: "SUP-SYNTHETIC-0001",
+  state: "received",
+  createdAt: syntheticNow,
+  retentionExpiresAt: syntheticRetentionExpiresAt,
+});
 
 export function validSupportFormData(): FormData {
   const formData = new FormData();
@@ -55,7 +70,7 @@ export interface SupportActionFixture {
   readonly dependencies: SupportActionDependencies;
   readonly appliedPolicies: SensitiveResponsePolicy[];
   readonly auditEvents: SecurityAuditContext[];
-  readonly commands: Parameters<SupportActionDependencies["submitSupportRequest"]>[0][];
+  readonly commands: Parameters<SupportRepository["create"]>[0][];
   readonly dedupeKeys: Parameters<SupportActionDependencies["digestEmailIntentDedupeKey"]>[0][];
   readonly enqueuedIntents: readonly EmailIntent[];
   readonly rateLimitIdentityInputs: SupportRateLimitIdentityInput[];
@@ -68,7 +83,7 @@ export function createSupportActionFixture(
 ): SupportActionFixture {
   const appliedPolicies: SensitiveResponsePolicy[] = [];
   const auditEvents: SecurityAuditContext[] = [];
-  const commands: Parameters<SupportActionDependencies["submitSupportRequest"]>[0][] = [];
+  const commands: Parameters<SupportRepository["create"]>[0][] = [];
   const dedupeKeys: Parameters<SupportActionDependencies["digestEmailIntentDedupeKey"]>[0][] = [];
   const emailOutbox = createFakeEmailOutbox();
   const rateLimitIdentityInputs: SupportRateLimitIdentityInput[] = [];
@@ -87,14 +102,9 @@ export function createSupportActionFixture(
     },
   };
 
-  const submitResult: SubmitSupportRequestResult = {
-    status: "succeeded",
-    data: {
-      reference: "SUP-SYNTHETIC-0001",
-      disposition: "created",
-      state: "received",
-      submittedAt: syntheticNow,
-    },
+  const persistResult: PersistSupportRequestResult = {
+    disposition: "created",
+    request: syntheticPersistedSupportRequest,
   };
 
   // integration-seam: W19 @/features/email/public.
@@ -153,9 +163,12 @@ export function createSupportActionFixture(
         auditEvents.push(event);
       },
     },
-    async submitSupportRequest(command) {
-      commands.push(command);
-      return submitResult;
+    supportRepository: {
+      async create(command) {
+        commands.push(command);
+        return persistResult;
+      },
+      async markDeletionPending() {},
     },
     enqueueEmailIntent,
     reportSafeError,

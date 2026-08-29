@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { SubmitSupportRequestResult } from "@/contracts/support";
+import type { PersistSupportRequestResult, SupportRepository } from "@/contracts/gateways/support";
 
 import {
   createSupportActionFixture,
   syntheticLocale,
-  syntheticNow,
+  syntheticPersistedSupportRequest,
   validSupportFormData,
 } from "../__fixtures__/support-action-seams";
 import { executeSupportSubmission } from "../submit-support-request";
@@ -261,19 +261,22 @@ describe("executeSupportSubmission", () => {
     });
   });
 
-  it("retries a stable duplicate receipt through acknowledgement dedupe", async () => {
+  it("replays a stable duplicate reference without another acknowledgement", async () => {
+    let createCalls = 0;
     let enqueueCalls = 0;
-    const duplicate: SubmitSupportRequestResult = {
-      status: "succeeded",
-      data: {
-        reference: "SUP-SYNTHETIC-0001",
-        disposition: "duplicate",
-        state: "received",
-        submittedAt: syntheticNow,
+    const duplicate: PersistSupportRequestResult = {
+      disposition: "duplicate",
+      request: syntheticPersistedSupportRequest,
+    };
+    const supportRepository: SupportRepository = {
+      async create() {
+        createCalls += 1;
+        return duplicate;
       },
+      async markDeletionPending() {},
     };
     const fixture = createSupportActionFixture({
-      submitSupportRequest: async () => duplicate,
+      supportRepository,
       enqueueEmailIntent: async () => {
         enqueueCalls += 1;
         return {
@@ -293,11 +296,12 @@ describe("executeSupportSubmission", () => {
       state: "success",
       data: {
         supportReference: "SUP-SYNTHETIC-0001",
-        confirmation: "queued",
+        confirmation: "already-recorded",
       },
     });
-    expect(fixture.dedupeKeys).toEqual(["synthetic_submission_0001"]);
-    expect(enqueueCalls).toBe(1);
+    expect(createCalls).toBe(1);
+    expect(fixture.dedupeKeys).toEqual([]);
+    expect(enqueueCalls).toBe(0);
   });
 
   it("keeps an accepted request accepted when acknowledgement enqueue fails", async () => {
@@ -350,10 +354,14 @@ describe("executeSupportSubmission", () => {
   });
 
   it("returns one generic state when persistence fails", async () => {
-    const fixture = createSupportActionFixture({
-      submitSupportRequest: async () => {
+    const supportRepository: SupportRepository = {
+      async create() {
         throw new Error("synthetic database detail");
       },
+      async markDeletionPending() {},
+    };
+    const fixture = createSupportActionFixture({
+      supportRepository,
     });
 
     const result = await executeSupportSubmission(

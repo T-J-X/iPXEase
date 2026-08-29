@@ -15,6 +15,7 @@ import {
   SUPPORT_CONSENT_VERSION,
   SUPPORT_FORM_FIELDS,
   type SupportActionState,
+  type SupportActionSuccess,
   type SupportFormField,
   type SupportTopic,
 } from "@/features/support/public";
@@ -45,6 +46,17 @@ function summaryItems(state: SupportActionState): ErrorSummaryItem[] {
       message: fieldErrorCopy(field, code),
     })),
   );
+}
+
+const ACKNOWLEDGEMENT_COPY = Object.freeze({
+  queued: "An acknowledgement has been queued.",
+  "already-recorded":
+    "This request was already recorded; no additional acknowledgement was queued.",
+  delayed: "An email acknowledgement may be delayed; do not resubmit the same request.",
+} satisfies Readonly<Record<SupportActionSuccess["confirmation"], string>>);
+
+function acknowledgementCopy(confirmation: SupportActionSuccess["confirmation"]): string {
+  return ACKNOWLEDGEMENT_COPY[confirmation];
 }
 
 const DEFAULT_ERROR_COPY: Readonly<Record<SafeFieldErrorCode, string>> = {
@@ -154,9 +166,7 @@ function EnabledSupportContactForm({
         <SuccessNotice live="polite" title="Your request was received">
           <span>
             {state.data.supportReference ? `Keep reference ${state.data.supportReference}. ` : ""}
-            {state.data.confirmation === "queued"
-              ? "An acknowledgement has been queued."
-              : "An email acknowledgement may be delayed; do not resubmit the same request."}
+            {acknowledgementCopy(state.data.confirmation)}
           </span>
         </SuccessNotice>
       ) : null}

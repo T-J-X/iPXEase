@@ -30,7 +30,7 @@ export type SupportFieldErrors = Readonly<
 export interface SupportActionSuccess {
   readonly outcome: "accepted";
   readonly supportReference?: string;
-  readonly confirmation: "queued" | "delayed";
+  readonly confirmation: "queued" | "delayed" | "already-recorded";
 }
 
 export type SupportActionState =

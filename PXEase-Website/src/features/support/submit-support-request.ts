@@ -1,6 +1,7 @@
 import type { CurrentPrincipal } from "@/contracts/auth";
 import type { EmailIntent, EmailIntentId } from "@/contracts/email";
 import type { Clock } from "@/contracts/gateways/clock";
+import type { PersistSupportRequestResult, SupportRepository } from "@/contracts/gateways/support";
 import type {
   IsoDateTime,
   LocaleCode,
@@ -9,10 +10,9 @@ import type {
   Sha256Digest,
 } from "@/contracts/shared";
 import type {
+  PersistedSupportRequest,
   SubmitSupportRequestCommand,
-  SubmitSupportRequestResult,
   SupportCategory,
-  SupportRequestReceiptDto,
 } from "@/contracts/support";
 import type { EnqueueEmailIntent } from "@/features/email/public";
 import type { SafeErrorReport, SafeErrorReportInput } from "@/lib/observability/report-safe-error";
@@ -55,10 +55,6 @@ import {
 } from "./types";
 import { validateSupportFormData } from "./validation";
 
-export type SubmitSupportRequestCommandHandler = (
-  command: SubmitSupportRequestCommand,
-) => Promise<SubmitSupportRequestResult>;
-
 export interface SupportRequestContext {
   readonly principal: CurrentPrincipal;
   readonly locale: LocaleCode;
@@ -94,7 +90,7 @@ export interface SupportActionDependencies {
     principal: CurrentPrincipal,
   ) => Promise<SupportRateLimitSubjects>;
   readonly auditSink: SecurityAuditSink;
-  readonly submitSupportRequest: SubmitSupportRequestCommandHandler;
+  readonly supportRepository: SupportRepository;
   readonly enqueueEmailIntent: EnqueueEmailIntent;
   readonly reportSafeError: (error: unknown, input: SafeErrorReportInput) => SafeErrorReport;
 }
@@ -222,12 +218,9 @@ async function enqueueAcknowledgement(
   dependencies: SupportActionDependencies,
   input: SupportSubmissionInput,
   command: SubmitSupportRequestCommand,
-  receipt: SupportRequestReceiptDto,
+  request: PersistedSupportRequest,
 ): Promise<"queued" | "delayed"> {
   try {
-    // A duplicate persistence receipt intentionally reuses the digest-backed
-    // intent key. The outbox can deduplicate a prior enqueue or heal one that
-    // failed after the support request committed.
     const intent = Object.freeze({
       id: dependencies.createEmailIntentId(),
       kind: "support_acknowledgement",
@@ -236,10 +229,10 @@ async function enqueueAcknowledgement(
         ...(command.displayName ? { displayName: command.displayName } : {}),
       }),
       locale: command.locale,
-      occurredAt: receipt.submittedAt,
+      occurredAt: request.createdAt,
       dedupeKeyDigest: dependencies.digestEmailIntentDedupeKey(input.idempotencyKey),
       presentation: Object.freeze({
-        supportReference: receipt.reference,
+        supportReference: request.reference,
         categoryLabel: SUPPORT_CATEGORY_LABEL_BY_TOPIC[input.topic],
       }),
     } satisfies EmailIntent);
@@ -360,9 +353,9 @@ export async function executeSupportSubmission(
   }
 
   const command = commandFor(validation.data, context, requestId);
-  let result: SubmitSupportRequestResult;
+  let persistence: PersistSupportRequestResult;
   try {
-    result = await dependencies.submitSupportRequest(command);
+    persistence = await dependencies.supportRepository.create(command);
   } catch (error) {
     await emitAuditSafely(dependencies, {
       requestId,
@@ -375,75 +368,24 @@ export async function executeSupportSubmission(
     return failureResult(dependencies, "dependency_unavailable", requestId, error);
   }
 
-  if (result.status === "failed") {
-    const rateLimited = result.problem.code === "rate_limited";
-    await emitAuditSafely(dependencies, {
-      requestId,
-      occurredAt: now,
-      networkKey: subjects.network,
-      outcome: rateLimited ? "denied" : "failed",
-      reason: rateLimited ? "rate_limited" : "dependency_failure",
-      targetId: validation.data.idempotencyKey,
-    });
-    if (result.problem.code === "invalid_request") {
-      reportFailure(dependencies, result.problem.code, requestId, "warning");
-      return validationActionResult(mapSecurityFailure("validation_failed", requestId), {
-        form: ["invalid"],
-      });
-    }
-    if (result.problem.retryAfterSeconds === undefined) {
-      return failureResult(
-        dependencies,
-        rateLimited ? "rate_limited" : "dependency_unavailable",
-        requestId,
-        result.problem.code,
-        { severity: rateLimited ? "warning" : "error" },
-      );
-    }
-    return failureResult(
-      dependencies,
-      rateLimited ? "rate_limited" : "dependency_unavailable",
-      requestId,
-      result.problem.code,
-      {
-        retryAfterSeconds: result.problem.retryAfterSeconds,
-        severity: rateLimited ? "warning" : "error",
-      },
-    );
-  }
-
-  if (result.status !== "succeeded") {
-    await emitAuditSafely(dependencies, {
-      requestId,
-      occurredAt: now,
-      networkKey: subjects.network,
-      outcome: "failed",
-      reason: "dependency_failure",
-      targetId: validation.data.idempotencyKey,
-    });
-    return failureResult(dependencies, "dependency_unavailable", requestId, result.status);
-  }
-
   await emitAuditSafely(dependencies, {
     requestId,
     occurredAt: now,
     networkKey: subjects.network,
     outcome: "succeeded",
     reason: "allowed",
-    targetId: result.data.reference,
+    targetId: persistence.request.reference,
   });
 
-  const confirmation = await enqueueAcknowledgement(
-    dependencies,
-    validation.data,
-    command,
-    result.data,
-  );
+  const confirmation =
+    persistence.disposition === "duplicate"
+      ? "already-recorded"
+      : await enqueueAcknowledgement(dependencies, validation.data, command, persistence.request);
 
   return successActionResult<SupportActionSuccess>(
     {
       outcome: "accepted",
-      supportReference: result.data.reference,
+      supportReference: persistence.request.reference,
       confirmation,
     },
     requestId,
