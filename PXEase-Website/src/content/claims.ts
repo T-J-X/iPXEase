@@ -419,6 +419,44 @@ export const claimRecords = z.array(productClaimSchema).parse([
     ],
   },
   {
+    id: "claim-paused-release-unavailable",
+    short: "Paused releases are unavailable for new downloads",
+    detail:
+      "A paused release remains unavailable for new downloads until its release review and publication gates pass again.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "download",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+      "account-downloads",
+    ],
+  },
+  {
+    id: "claim-recalled-release-unavailable",
+    short: "Recalled releases are unavailable for new downloads",
+    detail:
+      "A recalled release remains unavailable for new downloads, and new customer download links are invalidated.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: ["evidence-website-routes-pricing-claims", "evidence-website-commerce-contract"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "download",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+      "account-downloads",
+    ],
+  },
+  {
     id: "claim-trial-launch-terms",
     short: "14-day no-card launch trial",
     detail:

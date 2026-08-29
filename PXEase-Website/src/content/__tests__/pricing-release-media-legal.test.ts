@@ -21,14 +21,17 @@ import {
   currentReleaseState,
   getCurrentReleasePresentation,
   getReviewedReleaseLimitation,
+  getReviewedReleaseStateNotice,
   listReleaseNotes,
   releaseCtas,
   releaseNoteEntries,
   releaseNoteEntrySchema,
   reviewedReleaseLimitations,
+  reviewedReleaseStateNotices,
   resolveReleaseCta,
   verifyReleasePublicationContent,
   verifyReleasePublicationContentAgainstLedger,
+  verifyReleaseStateNotice,
 } from "../releases";
 
 const FREEZE_TIME = new Date("2026-08-29T12:00:00+01:00");
@@ -133,7 +136,7 @@ describe("release and media fail-closed state", () => {
       notarisationEvidence: "synthetic-notarisation-evidence",
       releaseNotesSlug: "synthetic-approved-note",
       knownLimitationIds: ["release-public-artifact-unapproved"],
-      minimumEntitlement: "synthetic-entitlement",
+      minimumEntitlement: "synthetic-product-key",
       approvedBy: "synthetic-reviewer",
       approvalDate: "2026-08-29",
       rollbackPredecessor: null,
@@ -146,7 +149,9 @@ describe("release and media fail-closed state", () => {
       },
     };
 
-    expect(approvedReleaseManifestSchema.parse(approval)).toMatchObject(approval);
+    const parsedApproval = approvedReleaseManifestSchema.parse(approval);
+    expect(parsedApproval).toMatchObject(approval);
+    expect(parsedApproval.minimumEntitlement).toBe("synthetic-product-key");
     expect(() =>
       approvedReleaseManifestSchema.parse({
         ...approval,
@@ -175,6 +180,94 @@ describe("release and media fail-closed state", () => {
       requiresAccount: true,
       requiresApprovedRelease: true,
     });
+  });
+
+  it("resolves only exact reviewed pause and recall notices", () => {
+    const reference = {
+      noticeId: "notice-release-paused-verification-review",
+      releaseId: "release-1.0.0",
+      state: "paused",
+      reasonCode: "verification_review",
+      effectiveAt: "2026-08-29T12:00:00+01:00",
+    } as const;
+
+    const verified = verifyReleaseStateNotice(reference, FREEZE_TIME);
+    expect(verified.reference).toEqual(reference);
+    expect(verified.notice).toMatchObject({
+      state: "paused",
+      reasonCode: "verification_review",
+      reviewStatus: "reviewed",
+      seo: { index: false },
+    });
+    expect(verified.claims.map((claim) => claim.id)).toEqual(["claim-paused-release-unavailable"]);
+    expect(verified.evidence.map((record) => record.id)).toEqual([
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ]);
+    expect(getReviewedReleaseStateNotice(reference.noticeId, FREEZE_TIME)?.copy).toEqual(
+      verified.notice.copy,
+    );
+    expect(getReviewedReleaseStateNotice("notice-release-unknown", FREEZE_TIME)).toBeNull();
+  });
+
+  it("covers both rollback dispositions and rejects mismatched or stale notice use", () => {
+    const rollbackCases = [
+      ["notice-release-paused-rollback-required", "paused"],
+      ["notice-release-recalled-rollback-required", "recalled"],
+    ] as const;
+
+    for (const [noticeId, state] of rollbackCases) {
+      expect(
+        verifyReleaseStateNotice(
+          {
+            noticeId,
+            releaseId: "release-1.0.0",
+            state,
+            reasonCode: "rollback_required",
+            effectiveAt: "2026-08-29T12:00:00+01:00",
+          },
+          FREEZE_TIME,
+        ).notice.state,
+      ).toBe(state);
+    }
+    expect(reviewedReleaseStateNotices).toHaveLength(4);
+    expect(reviewedReleaseStateNotices.every((notice) => !notice.seo.index)).toBe(true);
+    expect(() =>
+      verifyReleaseStateNotice(
+        {
+          noticeId: "notice-release-paused-verification-review",
+          releaseId: "release-1.0.0",
+          state: "recalled",
+          reasonCode: "verification_review",
+          effectiveAt: "2026-08-29T12:00:00+01:00",
+        },
+        FREEZE_TIME,
+      ),
+    ).toThrow(/does not match/);
+    expect(() =>
+      verifyReleaseStateNotice(
+        {
+          noticeId: "notice-release-unknown",
+          releaseId: "release-1.0.0",
+          state: "paused",
+          reasonCode: "verification_review",
+          effectiveAt: "2026-08-29T12:00:00+01:00",
+        },
+        FREEZE_TIME,
+      ),
+    ).toThrow(/was not found/);
+    expect(() =>
+      verifyReleaseStateNotice(
+        {
+          noticeId: "notice-release-paused-verification-review",
+          releaseId: "release-1.0.0",
+          state: "paused",
+          reasonCode: "verification_review",
+          effectiveAt: "2026-08-29T12:00:00+01:00",
+        },
+        new Date("2026-09-30T00:00:00+01:00"),
+      ),
+    ).toThrow(/review is not current/);
   });
 
   it("binds stable release-note limitation IDs to reviewed current copy", () => {

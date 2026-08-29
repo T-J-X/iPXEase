@@ -7,6 +7,7 @@ import {
   assertClaimsAllowedForRoute,
   evidenceRecords,
   selectVerifiedClaim,
+  type EvidenceRecord,
   type PublicProductClaim,
 } from "./claims";
 import { routeIdSchema } from "./route-ids";
@@ -191,6 +192,7 @@ export const approvedReleaseManifestSchema = z
     notarisationEvidence: nonEmptyStringSchema,
     releaseNotesSlug: nonEmptyStringSchema,
     knownLimitationIds: z.array(releaseLimitationIdSchema).min(1),
+    // This is the sole W05 eligibility.productKeys member, not a second entitlement key.
     minimumEntitlement: nonEmptyStringSchema,
     approvedBy: nonEmptyStringSchema,
     approvalDate: isoDateSchema,
@@ -322,6 +324,262 @@ export function getReviewedReleaseLimitation(
   if (!limitation || isExpired(limitation.expiresAt, at)) return null;
   return limitation;
 }
+
+export const releaseStateNoticeIdSchema = z.enum([
+  "notice-release-paused-verification-review",
+  "notice-release-recalled-security-review",
+  "notice-release-paused-rollback-required",
+  "notice-release-recalled-rollback-required",
+]);
+export type ReleaseStateNoticeId = z.infer<typeof releaseStateNoticeIdSchema>;
+
+export const releaseStateNoticeReasonCodeSchema = z.enum([
+  "verification_review",
+  "security_review",
+  "rollback_required",
+]);
+export type ReleaseStateNoticeReasonCode = z.infer<typeof releaseStateNoticeReasonCodeSchema>;
+
+const RELEASE_STATE_NOTICE_IDENTITY = {
+  "notice-release-paused-verification-review": {
+    state: "paused",
+    reasonCode: "verification_review",
+  },
+  "notice-release-recalled-security-review": {
+    state: "recalled",
+    reasonCode: "security_review",
+  },
+  "notice-release-paused-rollback-required": {
+    state: "paused",
+    reasonCode: "rollback_required",
+  },
+  "notice-release-recalled-rollback-required": {
+    state: "recalled",
+    reasonCode: "rollback_required",
+  },
+} as const satisfies Readonly<
+  Record<
+    ReleaseStateNoticeId,
+    Readonly<{
+      state: "paused" | "recalled";
+      reasonCode: ReleaseStateNoticeReasonCode;
+    }>
+  >
+>;
+
+const releaseStateNoticeCopySchema = z
+  .object({
+    eyebrow: nonEmptyStringSchema,
+    heading: nonEmptyStringSchema,
+    summary: nonEmptyStringSchema,
+    detail: nonEmptyStringSchema,
+    nextAction: nonEmptyStringSchema,
+  })
+  .strict();
+
+export const reviewedReleaseStateNoticeSchema = z
+  .object({
+    noticeId: releaseStateNoticeIdSchema,
+    state: z.enum(["paused", "recalled"]),
+    reasonCode: releaseStateNoticeReasonCodeSchema,
+    copy: releaseStateNoticeCopySchema,
+    seo: z
+      .object({
+        title: nonEmptyStringSchema,
+        description: nonEmptyStringSchema,
+        index: z.literal(false),
+      })
+      .strict(),
+    claimIds: z.array(claimIdSchema).min(1),
+    evidenceIds: z.array(evidenceIdSchema).min(1),
+    reviewStatus: z.literal("reviewed"),
+    reviewer: z
+      .object({
+        name: nonEmptyStringSchema,
+        role: nonEmptyStringSchema,
+      })
+      .strict(),
+    reviewedAt: isoDateTimeSchema,
+    expiresAt: isoDateTimeSchema,
+  })
+  .strict()
+  .superRefine((notice, context) => {
+    const identity = RELEASE_STATE_NOTICE_IDENTITY[notice.noticeId];
+    if (notice.state !== identity.state || notice.reasonCode !== identity.reasonCode) {
+      context.addIssue({
+        code: "custom",
+        message: "Release-state notice ID, state and reason must match",
+      });
+    }
+    if (Date.parse(notice.reviewedAt) >= Date.parse(notice.expiresAt)) {
+      context.addIssue({
+        code: "custom",
+        message: "Release-state notice review must precede its expiry",
+        path: ["expiresAt"],
+      });
+    }
+    if (new Set(notice.claimIds).size !== notice.claimIds.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Release-state notice claim IDs must be unique",
+        path: ["claimIds"],
+      });
+    }
+    if (new Set(notice.evidenceIds).size !== notice.evidenceIds.length) {
+      context.addIssue({
+        code: "custom",
+        message: "Release-state notice evidence IDs must be unique",
+        path: ["evidenceIds"],
+      });
+    }
+  });
+
+export type ReviewedReleaseStateNotice = z.infer<typeof reviewedReleaseStateNoticeSchema>;
+
+const RELEASE_NOTICE_REVIEW = {
+  reviewStatus: "reviewed",
+  reviewer: {
+    name: "Terry",
+    role: "IPXEase product owner",
+  },
+  reviewedAt: "2026-08-29T12:00:00+01:00",
+  expiresAt: "2026-09-29T23:59:59+01:00",
+} as const;
+
+const RELEASE_NOTICE_EVIDENCE = [
+  "evidence-website-routes-pricing-claims",
+  "evidence-website-commerce-contract",
+] as const;
+
+export const reviewedReleaseStateNotices = z.array(reviewedReleaseStateNoticeSchema).parse([
+  {
+    noticeId: "notice-release-paused-verification-review",
+    state: "paused",
+    reasonCode: "verification_review",
+    copy: {
+      eyebrow: "Release paused",
+      heading: "This IPXEase release is temporarily paused",
+      summary: "New downloads are unavailable while its release evidence is reviewed.",
+      detail:
+        "A pause does not by itself establish a defect or security incident. This release will not be presented as available until its review and publication gates pass again.",
+      nextAction:
+        "Check the release page again later. Use another release only when your account presents it as approved and compatible.",
+    },
+    seo: {
+      title: "IPXEase release temporarily paused",
+      description: "This IPXEase release is unavailable while its evidence is reviewed.",
+      index: false,
+    },
+    claimIds: ["claim-paused-release-unavailable"],
+    evidenceIds: RELEASE_NOTICE_EVIDENCE,
+    ...RELEASE_NOTICE_REVIEW,
+  },
+  {
+    noticeId: "notice-release-recalled-security-review",
+    state: "recalled",
+    reasonCode: "security_review",
+    copy: {
+      eyebrow: "Release recalled",
+      heading: "This IPXEase release has been recalled",
+      summary:
+        "New downloads are blocked while a potential security or integrity issue is reviewed.",
+      detail:
+        "The review has not yet established cause, affected systems or remediation. Follow only release-specific guidance that has been separately approved, and do not rely on a cached download link.",
+      nextAction:
+        "Check the Security and release pages for approved guidance. Contact support if you cannot determine a safe next step.",
+    },
+    seo: {
+      title: "IPXEase release recalled",
+      description:
+        "This IPXEase release is unavailable while a security or integrity review continues.",
+      index: false,
+    },
+    claimIds: ["claim-recalled-release-unavailable"],
+    evidenceIds: RELEASE_NOTICE_EVIDENCE,
+    ...RELEASE_NOTICE_REVIEW,
+  },
+  {
+    noticeId: "notice-release-paused-rollback-required",
+    state: "paused",
+    reasonCode: "rollback_required",
+    copy: {
+      eyebrow: "Release paused for rollback",
+      heading: "This IPXEase release is paused during rollback",
+      summary:
+        "New downloads are unavailable while an earlier approved release is considered for restoration.",
+      detail:
+        "An earlier release is restored only if its retained evidence, compatibility and reviewed content still pass. A recalled release is never revived.",
+      nextAction:
+        "Use only the release currently presented by your account as approved and compatible.",
+    },
+    seo: {
+      title: "IPXEase release paused during rollback",
+      description: "This IPXEase release is unavailable during a controlled rollback.",
+      index: false,
+    },
+    claimIds: ["claim-paused-release-unavailable"],
+    evidenceIds: RELEASE_NOTICE_EVIDENCE,
+    ...RELEASE_NOTICE_REVIEW,
+  },
+  {
+    noticeId: "notice-release-recalled-rollback-required",
+    state: "recalled",
+    reasonCode: "rollback_required",
+    copy: {
+      eyebrow: "Release recalled for rollback",
+      heading: "This IPXEase release was recalled during rollback",
+      summary:
+        "New downloads for this release are blocked while an earlier approved release is restored.",
+      detail:
+        "The earlier release is restored only if its retained evidence, compatibility and reviewed content still pass. This recalled release cannot return to available state.",
+      nextAction:
+        "Use only the release currently presented by your account as approved and compatible.",
+    },
+    seo: {
+      title: "IPXEase release recalled during rollback",
+      description: "This IPXEase release is unavailable after a controlled rollback recall.",
+      index: false,
+    },
+    claimIds: ["claim-recalled-release-unavailable"],
+    evidenceIds: RELEASE_NOTICE_EVIDENCE,
+    ...RELEASE_NOTICE_REVIEW,
+  },
+]);
+
+const reviewedReleaseStateNoticeById = new Map(
+  reviewedReleaseStateNotices.map((notice) => [notice.noticeId, notice]),
+);
+
+export function getReviewedReleaseStateNotice(
+  noticeId: string,
+  at: Date = new Date(),
+): ReviewedReleaseStateNotice | null {
+  const parsedId = releaseStateNoticeIdSchema.safeParse(noticeId);
+  if (!parsedId.success || !Number.isFinite(at.getTime())) return null;
+  const notice = reviewedReleaseStateNoticeById.get(parsedId.data);
+  if (!notice || Date.parse(notice.reviewedAt) > at.getTime() || isExpired(notice.expiresAt, at)) {
+    return null;
+  }
+  return notice;
+}
+
+export const releaseStateNoticeReferenceSchema = z
+  .object({
+    noticeId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+    releaseId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+    state: z.enum(["paused", "recalled"]),
+    reasonCode: z.string().regex(/^[a-z][a-z0-9_.-]{0,95}$/),
+    effectiveAt: isoDateTimeSchema,
+  })
+  .strict();
+
+export type ReleaseStateNoticeReference = Readonly<{
+  noticeId: string;
+  releaseId: string;
+  state: "paused" | "recalled";
+  reasonCode: string;
+  effectiveAt: string;
+}>;
 
 export const releaseNoteEntrySchema = z
   .object({
@@ -570,7 +828,12 @@ export type ReleaseContentPublicationErrorCode =
   | "limitation-not-found"
   | "limitation-not-reviewed"
   | "limitation-review-expired"
-  | "limitation-not-in-release-note";
+  | "limitation-not-in-release-note"
+  | "release-notice-not-found"
+  | "release-notice-mismatch"
+  | "release-notice-not-current"
+  | "release-notice-claim-unpublishable"
+  | "release-notice-evidence-unpublishable";
 
 export class ReleaseContentPublicationError extends Error {
   readonly code: ReleaseContentPublicationErrorCode;
@@ -582,6 +845,105 @@ export class ReleaseContentPublicationError extends Error {
     this.code = code;
     this.referenceId = referenceId;
   }
+}
+
+export type VerifiedReleaseStateNotice = Readonly<{
+  reference: ReleaseStateNoticeReference;
+  notice: ReviewedReleaseStateNotice;
+  claims: readonly PublicProductClaim[];
+  evidence: readonly EvidenceRecord[];
+}>;
+
+const releaseEvidenceRecordById = new Map(evidenceRecords.map((record) => [record.id, record]));
+
+export function verifyReleaseStateNotice(
+  reference: ReleaseStateNoticeReference,
+  at: Date = new Date(),
+): VerifiedReleaseStateNotice {
+  const parsedReference = releaseStateNoticeReferenceSchema.safeParse({
+    noticeId: reference.noticeId,
+    releaseId: reference.releaseId,
+    state: reference.state,
+    reasonCode: reference.reasonCode,
+    effectiveAt: reference.effectiveAt,
+  });
+  if (!parsedReference.success || !Number.isFinite(at.getTime())) {
+    throw new ReleaseContentPublicationError(
+      "invalid-reference",
+      reference.noticeId,
+      "Release-state notice reference is invalid",
+    );
+  }
+
+  const parsedNoticeId = releaseStateNoticeIdSchema.safeParse(parsedReference.data.noticeId);
+  const notice = parsedNoticeId.success
+    ? reviewedReleaseStateNoticeById.get(parsedNoticeId.data)
+    : undefined;
+  if (!notice) {
+    throw new ReleaseContentPublicationError(
+      "release-notice-not-found",
+      parsedReference.data.noticeId,
+      `Release-state notice ${parsedReference.data.noticeId} was not found`,
+    );
+  }
+  if (
+    notice.state !== parsedReference.data.state ||
+    notice.reasonCode !== parsedReference.data.reasonCode
+  ) {
+    throw new ReleaseContentPublicationError(
+      "release-notice-mismatch",
+      notice.noticeId,
+      `Release-state notice ${notice.noticeId} does not match the requested state and reason`,
+    );
+  }
+
+  const effectiveAt = Date.parse(parsedReference.data.effectiveAt);
+  const reviewedAt = Date.parse(notice.reviewedAt);
+  const expiresAt = Date.parse(notice.expiresAt);
+  if (effectiveAt < reviewedAt || effectiveAt > at.getTime()) {
+    throw new ReleaseContentPublicationError(
+      "release-notice-mismatch",
+      notice.noticeId,
+      `Release-state notice ${notice.noticeId} is not effective for the supplied transition time`,
+    );
+  }
+  if (effectiveAt >= expiresAt || isExpired(notice.expiresAt, at)) {
+    throw new ReleaseContentPublicationError(
+      "release-notice-not-current",
+      notice.noticeId,
+      `Release-state notice ${notice.noticeId} review is not current`,
+    );
+  }
+
+  let claims: PublicProductClaim[];
+  try {
+    claims = notice.claimIds.map((claimId) => selectVerifiedClaim(claimId, "download", at));
+  } catch {
+    throw new ReleaseContentPublicationError(
+      "release-notice-claim-unpublishable",
+      notice.noticeId,
+      `Release-state notice ${notice.noticeId} has an unpublishable claim reference`,
+    );
+  }
+
+  const evidence = notice.evidenceIds.map((evidenceId) => {
+    const record = releaseEvidenceRecordById.get(evidenceId);
+    if (!record || isExpired(record.expiresAt, at)) {
+      throw new ReleaseContentPublicationError(
+        "release-notice-evidence-unpublishable",
+        notice.noticeId,
+        `Release-state notice ${notice.noticeId} has an unpublishable evidence reference`,
+      );
+    }
+    return record;
+  });
+
+  return Object.freeze({
+    reference: Object.freeze({ ...parsedReference.data }),
+    notice,
+    claims: Object.freeze(claims),
+    evidence: Object.freeze(evidence),
+  });
 }
 
 export function verifyReleasePublicationContentAgainstLedger(
@@ -735,6 +1097,22 @@ for (const limitation of reviewedReleaseLimitations) {
   assertClaimReferencesExist([limitation.claimId]);
   assertClaimsAllowedForRoute([limitation.claimId], "release-note");
 }
+if (reviewedReleaseStateNoticeById.size !== reviewedReleaseStateNotices.length) {
+  throw new Error("Release-state notice IDs must be unique");
+}
+for (const notice of reviewedReleaseStateNotices) {
+  assertClaimReferencesExist(notice.claimIds);
+  for (const routeId of [
+    "download",
+    "release-notes",
+    "release-note",
+    "security",
+    "support",
+    "account-downloads",
+  ] as const) {
+    assertClaimsAllowedForRoute(notice.claimIds, routeId);
+  }
+}
 
 const knownEvidenceIds = new Set(evidenceRecords.map((record) => record.id));
 for (const label of releaseEvidenceLabels) {
@@ -754,6 +1132,15 @@ for (const limitation of reviewedReleaseLimitations) {
     if (!knownEvidenceIds.has(evidenceId)) {
       throw new Error(
         `Release limitation ${limitation.id} references unknown evidence ${evidenceId}`,
+      );
+    }
+  }
+}
+for (const notice of reviewedReleaseStateNotices) {
+  for (const evidenceId of notice.evidenceIds) {
+    if (!knownEvidenceIds.has(evidenceId)) {
+      throw new Error(
+        `Release-state notice ${notice.noticeId} references unknown evidence ${evidenceId}`,
       );
     }
   }
