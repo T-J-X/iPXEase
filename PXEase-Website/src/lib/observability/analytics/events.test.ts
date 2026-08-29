@@ -13,13 +13,41 @@ describe("public custom analytics", () => {
     mocks.track.mockReset();
   });
 
-  it("emits an allowlisted event on a public route", () => {
-    window.history.replaceState({}, "", "/pricing?email=person@example.com");
+  it("does not emit when activation is omitted", () => {
+    window.history.replaceState({}, "", "/pricing");
     expect(
       trackPublicEvent({
         name: "pricing_cta_selected",
         properties: { placement: "pricing" },
       }),
+    ).toBe(false);
+    expect(mocks.track).not.toHaveBeenCalled();
+  });
+
+  it("does not emit when activation is false", () => {
+    window.history.replaceState({}, "", "/pricing");
+    expect(
+      trackPublicEvent(
+        {
+          name: "pricing_cta_selected",
+          properties: { placement: "pricing" },
+        },
+        { enabled: false },
+      ),
+    ).toBe(false);
+    expect(mocks.track).not.toHaveBeenCalled();
+  });
+
+  it("emits an allowlisted event only when explicitly enabled", () => {
+    window.history.replaceState({}, "", "/pricing?email=person@example.com");
+    expect(
+      trackPublicEvent(
+        {
+          name: "pricing_cta_selected",
+          properties: { placement: "pricing" },
+        },
+        { enabled: true },
+      ),
     ).toBe(true);
     expect(mocks.track).toHaveBeenCalledWith("pricing_cta_selected", {
       placement: "pricing",
@@ -30,10 +58,13 @@ describe("public custom analytics", () => {
   it("cannot be made to emit on a sensitive route", () => {
     window.history.replaceState({}, "", "/support/contact");
     expect(
-      trackPublicEvent({
-        name: "support_article_opened",
-        properties: { topic: "licensing" },
-      }),
+      trackPublicEvent(
+        {
+          name: "support_article_opened",
+          properties: { topic: "licensing" },
+        },
+        { enabled: true },
+      ),
     ).toBe(false);
     expect(mocks.track).not.toHaveBeenCalled();
   });

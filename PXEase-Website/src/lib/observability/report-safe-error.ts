@@ -33,6 +33,17 @@ function createTelemetryError(code: SafeErrorCode): Error {
   return error;
 }
 
+function createReportReference(requestId: RequestId | undefined): string {
+  const requestReference = toPublicErrorReference(requestId);
+  if (requestReference) return requestReference;
+
+  try {
+    return createRequestId();
+  } catch {
+    return "report_unavailable";
+  }
+}
+
 /**
  * Reports only caller-selected classifications. The raw error is deliberately
  * never forwarded to logs, Sentry contexts, or tags.
@@ -44,14 +55,7 @@ export function reportSafeError(
   void error;
 
   const requestId = isRequestId(input.requestId) ? input.requestId : undefined;
-  let reference = toPublicErrorReference(requestId);
-  if (!reference) {
-    try {
-      reference = createRequestId();
-    } catch {
-      reference = "report_unavailable";
-    }
-  }
+  const reference = createReportReference(requestId);
 
   try {
     captureException(createTelemetryError(input.code), {

@@ -24,7 +24,16 @@ export type PublicAnalyticsEvent =
       };
     };
 
-export function trackPublicEvent(event: PublicAnalyticsEvent): boolean {
+export interface TrackPublicEventOptions {
+  /** Requires an owner-approved analytics activation at the call site. */
+  readonly enabled?: boolean;
+}
+
+export function trackPublicEvent(
+  event: PublicAnalyticsEvent,
+  { enabled = false }: TrackPublicEventOptions = {},
+): boolean {
+  if (!enabled) return false;
   if (typeof window === "undefined") return false;
 
   const decision = classifyPublicTelemetryPath(window.location.pathname);

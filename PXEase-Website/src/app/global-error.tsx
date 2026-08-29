@@ -9,10 +9,10 @@ import { toPublicErrorReference } from "@/lib/observability/request-id";
 
 export default function GlobalError({
   error,
-  retry,
+  reset,
 }: {
   readonly error: Error & { readonly digest?: string };
-  readonly retry: () => void;
+  readonly reset: () => void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const reportedError = useRef<Error | null>(null);
@@ -50,7 +50,7 @@ export default function GlobalError({
                 <button
                   className={styles.primaryAction}
                   type="button"
-                  onClick={retry}
+                  onClick={reset}
                 >
                   Try again
                 </button>
