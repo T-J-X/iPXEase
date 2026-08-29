@@ -151,4 +151,72 @@ describe("validateSupportFormData", () => {
     );
     expect(validateSupportFormData(extraEmail).success).toBe(false);
   });
+
+  it("reports canonical required errors for a completely empty request", () => {
+    const result = validateSupportFormData(new FormData());
+
+    expect(result.success).toBe(false);
+    if (result.success) throw new Error("Expected empty support form data to fail");
+    expect(result.fieldErrors).toMatchObject({
+      email: ["required", "invalid"],
+      topic: ["required"],
+      message: ["too_short"],
+      consent: ["required"],
+      form: ["invalid"],
+    });
+  });
+
+  it("maps bounded schema failures to reviewed field codes", () => {
+    const formData = validFormData();
+    formData.set("name", "n".repeat(81));
+    formData.set("email", `${"e".repeat(250)}@example.test`);
+    formData.set("topic", "not-a-support-topic");
+    formData.set("message", "Too short");
+    formData.set("consent", "obsolete-consent");
+    formData.set("idempotencyKey", "short");
+
+    const result = validateSupportFormData(formData);
+
+    expect(result.success).toBe(false);
+    if (result.success) throw new Error("Expected bounded schema failures");
+    expect(result.fieldErrors).toMatchObject({
+      name: ["too_long"],
+      email: ["too_long"],
+      topic: ["required"],
+      message: ["too_short"],
+      consent: ["required"],
+      form: ["invalid"],
+    });
+  });
+
+  it("rejects duplicate honeypot and idempotency controls as form pollution", () => {
+    const duplicateHoneypot = validFormData();
+    duplicateHoneypot.append("company", "second-value");
+    expect(validateSupportFormData(duplicateHoneypot)).toEqual({
+      success: false,
+      fieldErrors: { form: ["invalid"] },
+    });
+
+    const duplicateKey = validFormData();
+    duplicateKey.append("idempotencyKey", "synthetic_submission_0002");
+    expect(validateSupportFormData(duplicateKey)).toEqual({
+      success: false,
+      fieldErrors: { form: ["invalid"] },
+    });
+  });
+
+  it("normalises safe plain text while omitting an empty display name", () => {
+    const formData = validFormData();
+    formData.set("name", "   ");
+    formData.set("message", "  Activation failed after restart.\r\nI can reproduce it safely.  ");
+
+    const result = validateSupportFormData(formData);
+
+    expect(result.success).toBe(true);
+    if (!result.success) throw new Error("Expected normalised support form data");
+    expect(result.data).not.toHaveProperty("name");
+    expect(result.data.message).toBe(
+      "Activation failed after restart.\nI can reproduce it safely.",
+    );
+  });
 });

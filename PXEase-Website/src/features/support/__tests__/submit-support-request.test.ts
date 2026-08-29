@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PersistSupportRequestResult, SupportRepository } from "@/contracts/gateways/support";
+import { createRequestId } from "@/lib/observability/request-id";
 
 import {
   createSupportActionFixture,
@@ -8,7 +9,9 @@ import {
   syntheticPersistedSupportRequest,
   validSupportFormData,
 } from "../__fixtures__/support-action-seams";
+import { submitSupportRequest } from "../action";
 import { executeSupportSubmission } from "../submit-support-request";
+import { INITIAL_SUPPORT_ACTION_STATE } from "../types";
 
 // cspell:ignore noarchive
 
@@ -377,4 +380,139 @@ describe("executeSupportSubmission", () => {
     expect(JSON.stringify(result)).not.toContain("synthetic database detail");
     expect(fixture.enqueuedIntents).toHaveLength(0);
   });
+
+  it("keeps the production composition wrapper fail-closed", async () => {
+    const result = await submitSupportRequest(INITIAL_SUPPORT_ACTION_STATE, new FormData());
+
+    expect(result).toMatchObject({
+      state: "error",
+      problem: { code: "temporarily_unavailable" },
+    });
+    expect(result).not.toHaveProperty("data");
+  });
+
+  it("fails safely when request context setup is unavailable", async () => {
+    const fixture = createSupportActionFixture({
+      applySensitiveResponsePolicy() {
+        throw new Error("synthetic policy adapter outage");
+      },
+    });
+
+    const result = await executeSupportSubmission(
+      fixture.dependencies,
+      undefined,
+      validSupportFormData(),
+    );
+
+    expect(result).toMatchObject({
+      state: "error",
+      problem: { code: "temporarily_unavailable" },
+    });
+    expect(fixture.commands).toHaveLength(0);
+    expect(JSON.stringify(result)).not.toContain("synthetic policy adapter outage");
+  });
+
+  it("rejects a principal carrying a different canonical request identity", async () => {
+    const mismatchedRequestId = createRequestId(() => "00000000-0000-4000-8000-000000000099");
+    const fixture = createSupportActionFixture({
+      async resolveRequestContext() {
+        return {
+          principal: { kind: "anonymous", requestId: mismatchedRequestId },
+          locale: syntheticLocale,
+          method: "POST",
+          headers: new Headers({
+            origin: "https://ipxease.test",
+            "sec-fetch-site": "same-origin",
+          }),
+          trustedOrigins: ["https://ipxease.test"],
+          csrf: { mechanism: "next_server_action", verified: true },
+        };
+      },
+    });
+
+    const result = await executeSupportSubmission(
+      fixture.dependencies,
+      undefined,
+      validSupportFormData(),
+    );
+
+    expect(result).toMatchObject({
+      state: "error",
+      problem: { code: "internal_error" },
+    });
+    expect(fixture.commands).toHaveLength(0);
+  });
+
+  it("fails safely when the privacy decision cannot be read", async () => {
+    const fixture = createSupportActionFixture({
+      privacyCollectionApproved: async () => {
+        throw new Error("synthetic legal registry outage");
+      },
+    });
+
+    const result = await executeSupportSubmission(
+      fixture.dependencies,
+      undefined,
+      validSupportFormData(),
+    );
+
+    expect(result).toMatchObject({
+      state: "error",
+      problem: { code: "temporarily_unavailable" },
+    });
+    expect(fixture.commands).toHaveLength(0);
+  });
+
+  it("fails before persistence when pseudonymous rate-limit subjects are unavailable", async () => {
+    const fixture = createSupportActionFixture({
+      resolveRateLimitSubjects: async () => {
+        throw new Error("synthetic HMAC adapter outage");
+      },
+    });
+
+    const result = await executeSupportSubmission(
+      fixture.dependencies,
+      undefined,
+      validSupportFormData(),
+    );
+
+    expect(result).toMatchObject({
+      state: "error",
+      problem: { code: "temporarily_unavailable" },
+    });
+    expect(fixture.commands).toHaveLength(0);
+    expect(fixture.enqueuedIntents).toHaveLength(0);
+  });
+
+  it.each([
+    ["account-access", "account", "Account access support", "Account access"],
+    [
+      "licensing-activation",
+      "licensing",
+      "Licensing and activation support",
+      "Licensing or activation",
+    ],
+    ["billing-purchase", "billing", "Billing and purchase support", "Billing or purchase"],
+    ["release-download", "download", "Release and download support", "Release or download"],
+    ["other", "other", "Support request", "Other support"],
+  ] as const)(
+    "maps %s through the canonical support and acknowledgement contracts",
+    async (topic, category, subject, categoryLabel) => {
+      const fixture = createSupportActionFixture();
+      const formData = validSupportFormData();
+      formData.set("topic", topic);
+      formData.delete("name");
+
+      const result = await executeSupportSubmission(fixture.dependencies, undefined, formData);
+
+      expect(result).toMatchObject({ state: "success" });
+      expect(fixture.commands[0]).toMatchObject({ category, subject });
+      expect(fixture.commands[0]).not.toHaveProperty("displayName");
+      expect(fixture.enqueuedIntents[0]).toMatchObject({
+        recipient: { address: "amina@example.test" },
+        presentation: { categoryLabel },
+      });
+      expect(fixture.enqueuedIntents[0]?.recipient).not.toHaveProperty("displayName");
+    },
+  );
 });
