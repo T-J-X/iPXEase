@@ -33,9 +33,7 @@ export type PreviewPlanChangeResult =
   | { state: "degraded"; retryable: boolean; supportReference: string }
   | { state: "manual_review"; supportReference: string };
 
-export type PreviewPlanChange = (
-  input: PreviewPlanChangeInput,
-) => Promise<PreviewPlanChangeResult>;
+export type PreviewPlanChange = (input: PreviewPlanChangeInput) => Promise<PreviewPlanChangeResult>;
 
 export const previewPlanChange: PreviewPlanChange = async (input) =>
   requireBillingApplication().previewPlanChange(input);

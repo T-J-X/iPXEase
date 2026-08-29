@@ -1,4 +1,4 @@
-import { Environment, Paddle } from "@paddle/paddle-node-sdk";
+import { Environment, Paddle, type CountryCode } from "@paddle/paddle-node-sdk";
 
 import { BillingError } from "../domain/errors";
 import { formatMinorUnits } from "../domain/money";
@@ -11,16 +11,23 @@ import type {
   PaddleTransactionSnapshot,
 } from "../application/ports";
 import { normalizePaddleEvent } from "./normalize-paddle-event";
-import {
-  assertPaddleSignatureFresh,
-  parsePaddleSignature,
-} from "./paddle-signature";
+import { assertPaddleSignatureFresh, parsePaddleSignature } from "./paddle-signature";
 
 export interface PaddleGatewayConfig {
   apiKey: string;
   webhookSecret: string;
   environment: BillingEnvironment;
   now?: () => Date;
+}
+
+function unknownRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value))
+    : null;
+}
+
+function isPaddleCountryCode(value: string): value is CountryCode {
+  return /^[A-Z]{2}$/.test(value);
 }
 
 function readFailure(error: unknown, operation: string): BillingError {
@@ -33,12 +40,9 @@ function readFailure(error: unknown, operation: string): BillingError {
 
 function mutationFailure(error: unknown, operation: string): BillingError {
   if (error instanceof BillingError) return error;
-  const candidate = error as {
-    name?: unknown;
-    code?: unknown;
-    cause?: { code?: unknown };
-  };
-  const code = candidate.code ?? candidate.cause?.code;
+  const candidate = unknownRecord(error) ?? {};
+  const cause = unknownRecord(candidate.cause);
+  const code = candidate.code ?? cause?.code;
   const ambiguous =
     candidate.name === "AbortError" ||
     code === "ETIMEDOUT" ||
@@ -72,18 +76,10 @@ function mapTransactionSnapshot(transaction: {
   };
 }
 
-function transactionCheckoutCorrelation(transaction: {
-  customData: unknown;
-}): string | null {
-  if (
-    typeof transaction.customData !== "object" ||
-    transaction.customData === null ||
-    Array.isArray(transaction.customData)
-  ) {
-    return null;
-  }
-  const value = (transaction.customData as Record<string, unknown>)
-    .ipxease_checkout_correlation_id;
+function transactionCheckoutCorrelation(transaction: { customData: unknown }): string | null {
+  const customData = unknownRecord(transaction.customData);
+  if (customData === null) return null;
+  const value = customData.ipxease_checkout_correlation_id;
   return typeof value === "string" ? value : null;
 }
 
@@ -108,8 +104,7 @@ function mapSubscription(
       ? null
       : {
           amount: subscription.recurringTransactionDetails.totals.total,
-          currencyCode:
-            subscription.recurringTransactionDetails.totals.currencyCode,
+          currencyCode: subscription.recurringTransactionDetails.totals.currencyCode,
         };
   return {
     vendorCustomerId: subscription.customerId,
@@ -146,14 +141,11 @@ function transactionState(transaction: {
   details: { totals: { total: string } | null } | null;
 }): PaddleTransactionHistoryItem["status"] {
   const approved =
-    transaction.adjustments?.filter(
-      (adjustment) => adjustment.status === "approved",
-    ) ?? [];
+    transaction.adjustments?.filter((adjustment) => adjustment.status === "approved") ?? [];
   if (
     approved.some(
       (adjustment) =>
-        adjustment.action === "chargeback" ||
-        adjustment.action === "chargeback_warning",
+        adjustment.action === "chargeback" || adjustment.action === "chargeback_warning",
     )
   ) {
     return "disputed";
@@ -161,11 +153,7 @@ function transactionState(transaction: {
   if (approved.some((adjustment) => adjustment.action === "refund")) {
     const refunded = transaction.adjustmentsTotals?.breakdown?.refund;
     const original = transaction.details?.totals?.total;
-    if (
-      refunded !== undefined &&
-      original !== undefined &&
-      BigInt(refunded) >= BigInt(original)
-    ) {
+    if (refunded !== undefined && original !== undefined && BigInt(refunded) >= BigInt(original)) {
       return "refunded";
     }
     return "partially_refunded";
@@ -189,10 +177,7 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
     this.#webhookSecret = config.webhookSecret;
     this.#now = config.now ?? (() => new Date());
     this.#paddle = new Paddle(config.apiKey, {
-      environment:
-        config.environment === "sandbox"
-          ? Environment.sandbox
-          : Environment.production,
+      environment: config.environment === "sandbox" ? Environment.sandbox : Environment.production,
     });
   }
 
@@ -241,8 +226,9 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
           ? {}
           : { customerIpAddress: input.customerIpAddress }),
         ...(input.customerIpAddress === undefined &&
-        input.countryCode !== undefined
-          ? { address: { countryCode: input.countryCode as never } }
+        input.countryCode !== undefined &&
+        isPaddleCountryCode(input.countryCode)
+          ? { address: { countryCode: input.countryCode } }
           : {}),
       });
       return {
@@ -324,27 +310,25 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
         orderBy: "billed_at[DESC]",
       });
       const transactions = await collection.next();
-      const items = transactions.flatMap(
-        (transaction): PaddleTransactionHistoryItem[] => {
-          const totals = transaction.details?.totals;
-          if (totals === null || totals === undefined) return [];
-          const total: MoneyAmount = {
-            amount: totals.total,
-            currencyCode: totals.currencyCode,
-          };
-          return [
-            {
-              vendorTransactionId: transaction.id,
-              occurredAt: transaction.billedAt ?? transaction.createdAt,
-              status: transactionState(transaction),
-              total,
-              formattedTotal: formatMinorUnits(total, input.locale),
-              invoiceAvailable: transaction.invoiceId !== null,
-              description: "IPXEase purchase",
-            },
-          ];
-        },
-      );
+      const items = transactions.flatMap((transaction): PaddleTransactionHistoryItem[] => {
+        const totals = transaction.details?.totals;
+        if (totals === null || totals === undefined) return [];
+        const total: MoneyAmount = {
+          amount: totals.total,
+          currencyCode: totals.currencyCode,
+        };
+        return [
+          {
+            vendorTransactionId: transaction.id,
+            occurredAt: transaction.billedAt ?? transaction.createdAt,
+            status: transactionState(transaction),
+            total,
+            formattedTotal: formatMinorUnits(total, input.locale),
+            invoiceAvailable: transaction.invoiceId !== null,
+            description: "IPXEase purchase",
+          },
+        ];
+      });
       return {
         items,
         nextCursor:
@@ -359,9 +343,7 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
 
   async getInvoice(input: { vendorTransactionId: string }) {
     try {
-      const invoice = await this.#paddle.transactions.getInvoicePDF(
-        input.vendorTransactionId,
-      );
+      const invoice = await this.#paddle.transactions.getInvoicePDF(input.vendorTransactionId);
       return { url: invoice.url, expiresAt: invoiceExpiry(this.#now()) };
     } catch (error) {
       throw readFailure(error, "invoice retrieval");
@@ -375,52 +357,37 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
   }): Promise<PaddleTransactionSnapshot | null> {
     try {
       if (input.vendorTransactionId !== null) {
-        const transaction = await this.#paddle.transactions.get(
-          input.vendorTransactionId,
-        );
+        const transaction = await this.#paddle.transactions.get(input.vendorTransactionId);
         const ownerMatches =
           input.vendorCustomerId === null
             ? input.checkoutCorrelationId !== null &&
-              transactionCheckoutCorrelation(transaction) ===
-                input.checkoutCorrelationId
+              transactionCheckoutCorrelation(transaction) === input.checkoutCorrelationId
             : transaction.customerId === input.vendorCustomerId;
         return ownerMatches ? mapTransactionSnapshot(transaction) : null;
       }
       if (input.checkoutCorrelationId === null) return null;
       const collection = this.#paddle.transactions.list({
-        ...(input.vendorCustomerId === null
-          ? {}
-          : { customerId: [input.vendorCustomerId] }),
+        ...(input.vendorCustomerId === null ? {} : { customerId: [input.vendorCustomerId] }),
         perPage: 30,
         orderBy: "created_at[DESC]",
       });
       const transactions = await collection.next();
       const transaction = transactions.find(
-        (candidate) =>
-          transactionCheckoutCorrelation(candidate) ===
-          input.checkoutCorrelationId,
+        (candidate) => transactionCheckoutCorrelation(candidate) === input.checkoutCorrelationId,
       );
-      return transaction === undefined
-        ? null
-        : mapTransactionSnapshot(transaction);
+      return transaction === undefined ? null : mapTransactionSnapshot(transaction);
     } catch (error) {
       throw readFailure(error, "transaction reconciliation");
     }
   }
 
-  async previewSubscriptionChange(input: {
-    vendorSubscriptionId: string;
-    vendorPriceId: string;
-  }) {
+  async previewSubscriptionChange(input: { vendorSubscriptionId: string; vendorPriceId: string }) {
     try {
-      const preview = await this.#paddle.subscriptions.previewUpdate(
-        input.vendorSubscriptionId,
-        {
-          items: [{ priceId: input.vendorPriceId, quantity: 1 }],
-          prorationBillingMode: "prorated_immediately",
-          onPaymentFailure: "prevent_change",
-        },
-      );
+      const preview = await this.#paddle.subscriptions.previewUpdate(input.vendorSubscriptionId, {
+        items: [{ priceId: input.vendorPriceId, quantity: 1 }],
+        prorationBillingMode: "prorated_immediately",
+        onPaymentFailure: "prevent_change",
+      });
       const immediate = preview.immediateTransaction?.details.totals ?? null;
       const next = preview.nextTransaction?.details.totals ?? null;
       const immediateMoney: MoneyAmount | null =
@@ -428,9 +395,7 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
           ? null
           : { amount: immediate.total, currencyCode: immediate.currencyCode };
       const nextMoney: MoneyAmount | null =
-        next === null
-          ? null
-          : { amount: next.total, currencyCode: next.currencyCode };
+        next === null ? null : { amount: next.total, currencyCode: next.currencyCode };
       return {
         status: preview.status,
         subscriptionVersion: preview.updatedAt,
@@ -458,19 +423,13 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
     }
   }
 
-  async applySubscriptionChange(input: {
-    vendorSubscriptionId: string;
-    vendorPriceId: string;
-  }) {
+  async applySubscriptionChange(input: { vendorSubscriptionId: string; vendorPriceId: string }) {
     try {
-      const subscription = await this.#paddle.subscriptions.update(
-        input.vendorSubscriptionId,
-        {
-          items: [{ priceId: input.vendorPriceId, quantity: 1 }],
-          prorationBillingMode: "prorated_immediately",
-          onPaymentFailure: "prevent_change",
-        },
-      );
+      const subscription = await this.#paddle.subscriptions.update(input.vendorSubscriptionId, {
+        items: [{ priceId: input.vendorPriceId, quantity: 1 }],
+        prorationBillingMode: "prorated_immediately",
+        onPaymentFailure: "prevent_change",
+      });
       return mapSubscription(subscription);
     } catch (error) {
       throw mutationFailure(error, "subscription change");
@@ -479,22 +438,16 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
 
   async cancelAtPeriodEnd(input: { vendorSubscriptionId: string }) {
     try {
-      const subscription = await this.#paddle.subscriptions.cancel(
-        input.vendorSubscriptionId,
-        {
-          effectiveFrom: "next_billing_period",
-        },
-      );
+      const subscription = await this.#paddle.subscriptions.cancel(input.vendorSubscriptionId, {
+        effectiveFrom: "next_billing_period",
+      });
       return mapSubscription(subscription);
     } catch (error) {
       throw mutationFailure(error, "subscription cancellation");
     }
   }
 
-  async getSubscription(input: {
-    vendorSubscriptionId: string;
-    locale?: string;
-  }) {
+  async getSubscription(input: { vendorSubscriptionId: string; locale?: string }) {
     try {
       return mapSubscription(
         await this.#paddle.subscriptions.get(input.vendorSubscriptionId),
@@ -505,11 +458,7 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
     }
   }
 
-  async verifyWebhook(input: {
-    rawBody: string;
-    signature: string;
-    receivedAt: Date;
-  }) {
+  async verifyWebhook(input: { rawBody: string; signature: string; receivedAt: Date }) {
     try {
       const envelope = parsePaddleSignature(input.signature);
       assertPaddleSignatureFresh(envelope, input.receivedAt);
@@ -527,14 +476,10 @@ export class PaddleNodeGateway implements PaddleCommerceGateway {
       };
     } catch (error) {
       if (error instanceof BillingError) throw error;
-      throw new BillingError(
-        "webhook_invalid",
-        "Paddle webhook verification failed",
-        {
-          httpStatus: 400,
-          cause: error,
-        },
-      );
+      throw new BillingError("webhook_invalid", "Paddle webhook verification failed", {
+        httpStatus: 400,
+        cause: error,
+      });
     }
   }
 }

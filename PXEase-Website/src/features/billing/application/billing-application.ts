@@ -14,14 +14,9 @@ import type {
   GetInvoiceHandoffInput,
   GetInvoiceHandoffResult,
 } from "../public/get-invoice-handoff";
-import type {
-  GetPublicPricingInput,
-  GetPublicPricingResult,
-} from "../public/get-public-pricing";
-import type {
-  InitiateCheckoutInput,
-  InitiateCheckoutResult,
-} from "../public/initiate-checkout";
+import type { GetPublicPricingInput, GetPublicPricingResult } from "../public/get-public-pricing";
+import type { GetOrganisationBillingProjectionResult } from "../public/get-organisation-billing-projection";
+import type { InitiateCheckoutInput, InitiateCheckoutResult } from "../public/initiate-checkout";
 import type { PreviewCancellationResult } from "../public/preview-cancellation";
 import type {
   PreviewPlanChangeInput,
@@ -29,27 +24,18 @@ import type {
 } from "../public/preview-plan-change";
 
 export interface BillingApplication {
-  getPublicPricing(
-    input: GetPublicPricingInput,
-  ): Promise<GetPublicPricingResult>;
-  initiateCheckout(
-    input: InitiateCheckoutInput,
-  ): Promise<InitiateCheckoutResult>;
+  getPublicPricing(input: GetPublicPricingInput): Promise<GetPublicPricingResult>;
+  initiateCheckout(input: InitiateCheckoutInput): Promise<InitiateCheckoutResult>;
   getAccountEntitlementOverview(): Promise<GetAccountEntitlementOverviewResult>;
   getBillingSummary(): Promise<GetBillingSummaryResult>;
-  getBillingHistory(
+  getBillingHistory(input: GetBillingHistoryInput): Promise<GetBillingHistoryResult>;
+  getOrganisationBillingProjection(
     input: GetBillingHistoryInput,
-  ): Promise<GetBillingHistoryResult>;
-  getInvoiceHandoff(
-    input: GetInvoiceHandoffInput,
-  ): Promise<GetInvoiceHandoffResult>;
+  ): Promise<GetOrganisationBillingProjectionResult>;
+  getInvoiceHandoff(input: GetInvoiceHandoffInput): Promise<GetInvoiceHandoffResult>;
   createCustomerPortalHandoff(): Promise<CreateCustomerPortalHandoffResult>;
-  previewPlanChange(
-    input: PreviewPlanChangeInput,
-  ): Promise<PreviewPlanChangeResult>;
+  previewPlanChange(input: PreviewPlanChangeInput): Promise<PreviewPlanChangeResult>;
   changePlan(input: ChangePlanInput): Promise<ChangePlanResult>;
   previewCancellation(): Promise<PreviewCancellationResult>;
-  cancelSubscription(
-    input: CancelSubscriptionInput,
-  ): Promise<CancelSubscriptionResult>;
+  cancelSubscription(input: CancelSubscriptionInput): Promise<CancelSubscriptionResult>;
 }

@@ -8,8 +8,7 @@ export interface ChangePlanInput {
   previewToken: string;
 }
 
-export type ChangePlanResult =
-  BillingActionOutcome | { state: "preview_expired" };
+export type ChangePlanResult = BillingActionOutcome | { state: "preview_expired" };
 
 export type ChangePlan = (input: ChangePlanInput) => Promise<ChangePlanResult>;
 

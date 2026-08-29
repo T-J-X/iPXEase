@@ -10,7 +10,7 @@ import {
   parseBillingEntitlementEventV1,
 } from "../public/billing-entitlement-event";
 
-test("shuffled deliveries cannot let an older event overwrite newer state", async () => {
+void test("shuffled deliveries cannot let an older event overwrite newer state", async () => {
   const harness = createFakeBillingHarness();
   const newer = signedPaddleFixture({
     eventId: "evt_newer_fixture",
@@ -33,15 +33,12 @@ test("shuffled deliveries cannot let an older event overwrite newer state", asyn
   });
   assert.equal(result.applied, 1);
   assert.equal(result.staleOrDuplicate, 1);
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "expired",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "expired");
   assert.equal(harness.store.outbox.length, 1);
   assert.equal(harness.store.outbox[0]?.entitlement.status, "expired");
 });
 
-test("full refunds and chargebacks emit durable licensing transitions", async () => {
+void test("full refunds and chargebacks emit durable licensing transitions", async () => {
   const harness = createFakeBillingHarness();
   const refund = signedPaddleFixture({
     eventId: "evt_refund_fixture",
@@ -56,10 +53,7 @@ test("full refunds and chargebacks emit durable licensing transitions", async ()
   await processPaddleEvents(harness.dependencies, {
     workerId: "worker_refund",
   });
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "refunded",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "refunded");
   assert.equal(harness.store.outbox.at(-1)?.transition.reason, "refund");
 
   const chargeback = signedPaddleFixture({
@@ -75,14 +69,11 @@ test("full refunds and chargebacks emit durable licensing transitions", async ()
   await processPaddleEvents(harness.dependencies, {
     workerId: "worker_chargeback",
   });
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "chargeback_hold",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "chargeback_hold");
   assert.equal(harness.store.outbox.at(-1)?.transition.reason, "chargeback");
 });
 
-test("a pending chargeback warning immediately holds entitlement", async () => {
+void test("a pending chargeback warning immediately holds entitlement", async () => {
   const harness = createFakeBillingHarness();
   await ingestPaddleWebhook(
     harness.dependencies,
@@ -97,13 +88,10 @@ test("a pending chargeback warning immediately holds entitlement", async () => {
   await processPaddleEvents(harness.dependencies, {
     workerId: "worker_chargeback_warning",
   });
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "chargeback_hold",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "chargeback_hold");
 });
 
-test("conflicting cross-account vendor identifiers go to manual review", async () => {
+void test("conflicting cross-account vendor identifiers go to manual review", async () => {
   const harness = createFakeBillingHarness();
   harness.store.contexts.set("acct_fixture_attacker", {
     accountId: "acct_fixture_attacker",
@@ -127,13 +115,10 @@ test("conflicting cross-account vendor identifiers go to manual review", async (
   });
   assert.equal(result.manualReview, 1);
   assert.equal(harness.store.outbox.length, 0);
-  assert.equal(
-    [...harness.store.webhookEvents.values()][0]?.processingState,
-    "manual_review",
-  );
+  assert.equal([...harness.store.webhookEvents.values()][0]?.processingState, "manual_review");
 });
 
-test("outbox identity and ordering data are stable and licensing-complete", async () => {
+void test("outbox identity and ordering data are stable and licensing-complete", async () => {
   const harness = createFakeBillingHarness();
   const paid = signedPaddleFixture({
     eventId: "evt_paid_fixture",
@@ -156,33 +141,30 @@ test("outbox identity and ordering data are stable and licensing-complete", asyn
   assert.equal(event.entitlement.maxDevices, 2);
   assert.equal(event.ordering.sourceEventId, "evt_paid_fixture");
   assert.match(event.reconciliation.cursor, /evt_paid_fixture/);
-  assert.deepEqual(
-    parseBillingEntitlementEventV1(JSON.stringify(event)),
-    event,
-  );
+  assert.deepEqual(parseBillingEntitlementEventV1(JSON.stringify(event)), event);
   assert.equal(isBillingEntitlementEventV1(event), true);
 
-  const enlargedRights = structuredClone(event) as unknown as {
-    entitlement: { offlineEntitlement: string; maxDevices: number };
+  const enlargedRights = {
+    ...event,
+    entitlement: {
+      ...event.entitlement,
+      offlineEntitlement: "allowed",
+      maxDevices: 25,
+    },
   };
-  enlargedRights.entitlement.offlineEntitlement = "allowed";
-  enlargedRights.entitlement.maxDevices = 25;
-  assert.throws(
-    () => parseBillingEntitlementEventV1(enlargedRights),
-    TypeError,
-  );
+  assert.throws(() => parseBillingEntitlementEventV1(enlargedRights), TypeError);
 
-  const unorderedVersion = structuredClone(event) as unknown as {
-    ordering: { projectionVersion: string };
+  const unorderedVersion = {
+    ...event,
+    ordering: {
+      ...event.ordering,
+      projectionVersion: "latest",
+    },
   };
-  unorderedVersion.ordering.projectionVersion = "latest";
-  assert.throws(
-    () => parseBillingEntitlementEventV1(unorderedVersion),
-    TypeError,
-  );
+  assert.throws(() => parseBillingEntitlementEventV1(unorderedVersion), TypeError);
 });
 
-test("Business projection is organisation-owned and capped at the launch policy", async () => {
+void test("Business projection is organisation-owned and capped at the launch policy", async () => {
   const harness = createFakeBillingHarness();
   harness.store.contexts.set(harness.context.accountId, {
     ...harness.context,
@@ -214,7 +196,7 @@ test("Business projection is organisation-owned and capped at the launch policy"
   assert.equal(event.entitlement.maxDevices, 10);
 });
 
-test("later transitions preserve the original entitlement validity start", async () => {
+void test("later transitions preserve the original entitlement validity start", async () => {
   const harness = createFakeBillingHarness();
   await ingestPaddleWebhook(
     harness.dependencies,
@@ -244,7 +226,7 @@ test("later transitions preserve the original entitlement validity start", async
   );
 });
 
-test("Business payment without an organisation fails closed for manual review", async () => {
+void test("Business payment without an organisation fails closed for manual review", async () => {
   const harness = createFakeBillingHarness();
   await ingestPaddleWebhook(
     harness.dependencies,
@@ -262,7 +244,7 @@ test("Business payment without an organisation fails closed for manual review", 
   assert.equal(harness.store.outbox.length, 0);
 });
 
-test("a later transaction event cannot regress an active subscription", async () => {
+void test("a later transaction event cannot regress an active subscription", async () => {
   const harness = createFakeBillingHarness();
   await ingestPaddleWebhook(
     harness.dependencies,
@@ -287,13 +269,10 @@ test("a later transaction event cannot regress an active subscription", async ()
   });
   assert.equal(result.applied, 1);
   assert.equal(result.staleOrDuplicate, 1);
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "active",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "active");
 });
 
-test("payment for an unknown vendor price cannot use the account's current offer", async () => {
+void test("payment for an unknown vendor price cannot use the account's current offer", async () => {
   const harness = createFakeBillingHarness();
   await ingestPaddleWebhook(
     harness.dependencies,
@@ -311,7 +290,7 @@ test("payment for an unknown vendor price cannot use the account's current offer
   assert.equal(harness.store.outbox.length, 0);
 });
 
-test("failed initial payment cannot create grace or regress active access", async () => {
+void test("failed initial payment cannot create grace or regress active access", async () => {
   const initial = createFakeBillingHarness();
   await ingestPaddleWebhook(
     initial.dependencies,
@@ -327,10 +306,7 @@ test("failed initial payment cannot create grace or regress active access", asyn
   await processPaddleEvents(initial.dependencies, {
     workerId: "worker_initial_payment_failed",
   });
-  assert.equal(
-    initial.store.projections.get(initial.context.accountId)?.state,
-    "pending_payment",
-  );
+  assert.equal(initial.store.projections.get(initial.context.accountId)?.state, "pending_payment");
 
   const mature = createFakeBillingHarness();
   await ingestPaddleWebhook(
@@ -360,13 +336,10 @@ test("failed initial payment cannot create grace or regress active access", asyn
   });
   assert.equal(result.applied, 1);
   assert.equal(result.staleOrDuplicate, 1);
-  assert.equal(
-    mature.store.projections.get(mature.context.accountId)?.state,
-    "active",
-  );
+  assert.equal(mature.store.projections.get(mature.context.accountId)?.state, "active");
 });
 
-test("unsupported subscription status cannot project active access", async () => {
+void test("unsupported subscription status cannot project active access", async () => {
   const harness = createFakeBillingHarness();
   await ingestPaddleWebhook(
     harness.dependencies,
@@ -379,9 +352,6 @@ test("unsupported subscription status cannot project active access", async () =>
   await processPaddleEvents(harness.dependencies, {
     workerId: "worker_paused_subscription",
   });
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "manual_review",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "manual_review");
   assert.equal(harness.store.outbox[0]?.entitlement.status, "manual_review");
 });

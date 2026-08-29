@@ -38,12 +38,9 @@ export function paddleEventBody(options: PaddleFixtureOptions = {}): string {
         : options.subscriptionId === undefined
           ? "sub_sandbox_fixture_owner"
           : options.subscriptionId,
-      transaction_id: eventType.startsWith("adjustment.")
-        ? "txn_sandbox_fixture_0001"
-        : undefined,
+      transaction_id: eventType.startsWith("adjustment.") ? "txn_sandbox_fixture_0001" : undefined,
       currency_code: "GBP",
-      updated_at:
-        options.updatedAt ?? options.occurredAt ?? "2026-08-29T12:00:00.000Z",
+      updated_at: options.updatedAt ?? options.occurredAt ?? "2026-08-29T12:00:00.000Z",
       next_billed_at: "2026-09-29T12:00:00.000Z",
       current_billing_period: {
         starts_at: "2026-08-29T12:00:00.000Z",

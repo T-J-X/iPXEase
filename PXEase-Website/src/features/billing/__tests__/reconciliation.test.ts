@@ -4,50 +4,44 @@ import test from "node:test";
 import { reconcilePaddle } from "../jobs/reconcile-paddle";
 import { createFakeBillingHarness } from "../__fixtures__/fake-runtime";
 
-test("reconciliation converges drift once and then becomes a no-op", async () => {
+void test("reconciliation converges drift once and then becomes a no-op", async () => {
   const harness = createFakeBillingHarness();
   harness.store.reconciliationCandidates.push({
     accountId: harness.context.accountId,
     organisationId: null,
     vendorCustomerId: harness.context.vendorCustomerId!,
-    vendorSubscriptionId: harness.context.vendorSubscriptionId,
-    vendorTransactionId: null,
-    checkoutCorrelationId: null,
-    projection: null,
+    vendorSubscriptionId: harness.context.vendorSubscriptionId!,
+    currentProjection: null,
     reason: "webhook_gap",
   });
-  const vendor = harness.paddle.subscriptions.get(
-    harness.context.vendorSubscriptionId!,
-  )!;
+  const vendor = harness.paddle.subscriptions.get(harness.context.vendorSubscriptionId!)!;
   harness.paddle.subscriptions.set(harness.context.vendorSubscriptionId!, {
     ...vendor,
     status: "past_due",
   });
   const first = await reconcilePaddle(harness.dependencies, {});
   assert.equal(first.converged, 1);
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "past_due_grace");
+  assert.equal(harness.store.outbox.at(-1)?.transition.reason, "reconciliation");
+  assert.equal(harness.store.webhookEvents.size, 0);
   assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "past_due_grace",
+    harness.store.lastReconciliationSource?.reconciliationRunId,
+    harness.store.outbox.at(-1)?.reconciliation.cursor,
   );
-  assert.equal(
-    harness.store.outbox.at(-1)?.transition.reason,
-    "reconciliation",
-  );
+  assert.match(harness.store.lastReconciliationSource?.snapshotDigest ?? "", /^[a-f0-9]{64}$/);
   const second = await reconcilePaddle(harness.dependencies, {});
   assert.equal(second.unchanged, 1);
   assert.equal(harness.store.outbox.length, 1);
 });
 
-test("ambiguous one-time checkout reconciles to provisioning, never active access", async () => {
+void test("ambiguous one-time checkout reconciles to provisioning, never active access", async () => {
   const harness = createFakeBillingHarness();
   harness.store.reconciliationCandidates.push({
     accountId: harness.context.accountId,
     organisationId: null,
     vendorCustomerId: harness.context.vendorCustomerId!,
-    vendorSubscriptionId: null,
-    vendorTransactionId: null,
     checkoutCorrelationId: "checkout_ambiguous_fixture",
-    projection: null,
+    currentProjection: null,
     reason: "ambiguous_operation",
   });
   harness.paddle.transactions.set("txn_sandbox_ambiguous_fixture", {
@@ -65,27 +59,20 @@ test("ambiguous one-time checkout reconciles to provisioning, never active acces
     harness.store.projections.get(harness.context.accountId)?.state,
     "paid_provisioning",
   );
-  assert.notEqual(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "active",
-  );
+  assert.notEqual(harness.store.projections.get(harness.context.accountId)?.state, "active");
 });
 
-test("paused or unmapped vendor state reconciles to manual review", async () => {
+void test("paused or unmapped vendor state reconciles to manual review", async () => {
   const harness = createFakeBillingHarness();
   harness.store.reconciliationCandidates.push({
     accountId: harness.context.accountId,
     organisationId: null,
-    vendorCustomerId: harness.context.vendorCustomerId,
-    vendorSubscriptionId: harness.context.vendorSubscriptionId,
-    vendorTransactionId: null,
-    checkoutCorrelationId: null,
-    projection: null,
+    vendorCustomerId: harness.context.vendorCustomerId!,
+    vendorSubscriptionId: harness.context.vendorSubscriptionId!,
+    currentProjection: null,
     reason: "scheduled",
   });
-  const subscription = harness.paddle.subscriptions.get(
-    harness.context.vendorSubscriptionId!,
-  )!;
+  const subscription = harness.paddle.subscriptions.get(harness.context.vendorSubscriptionId!)!;
   harness.paddle.subscriptions.set(harness.context.vendorSubscriptionId!, {
     ...subscription,
     status: "paused",
@@ -93,8 +80,5 @@ test("paused or unmapped vendor state reconciles to manual review", async () => 
   });
   const result = await reconcilePaddle(harness.dependencies, {});
   assert.equal(result.converged, 1);
-  assert.equal(
-    harness.store.projections.get(harness.context.accountId)?.state,
-    "manual_review",
-  );
+  assert.equal(harness.store.projections.get(harness.context.accountId)?.state, "manual_review");
 });

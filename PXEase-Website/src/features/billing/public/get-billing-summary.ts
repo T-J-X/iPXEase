@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { BillingTerm, PublicOfferKey } from "./offer-selection";
+import type { BillingTerm, LaunchOfferCode, PublicOfferKey } from "./offer-selection";
 import { requireBillingApplication } from "../server/runtime";
 
 export interface BillingSummary {
@@ -10,13 +10,7 @@ export interface BillingSummary {
     displayName: string;
   } | null;
   subscriptionStatus:
-    | "none"
-    | "trialing"
-    | "active"
-    | "past_due"
-    | "paused"
-    | "canceled"
-    | "manual_review";
+    "none" | "trialing" | "active" | "past_due" | "paused" | "canceled" | "manual_review";
   recurringTotal: {
     formattedTotal: string;
     cadence: "month" | "year";
@@ -29,6 +23,7 @@ export interface BillingSummary {
   capabilities: {
     canOpenCustomerPortal: boolean;
     canPreviewPlanChange: boolean;
+    allowedPlanChangeOfferCodes: readonly LaunchOfferCode[];
     canPreviewCancellation: boolean;
   };
 }

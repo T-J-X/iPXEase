@@ -17,10 +17,7 @@ export async function POST(request: Request): Promise<Response> {
       mutation: false,
     });
     const signature = request.headers.get("paddle-signature") ?? "";
-    const rawBody = await readBoundedRequestText(
-      request,
-      MAX_PADDLE_WEBHOOK_BYTES,
-    );
+    const rawBody = await readBoundedRequestText(request, MAX_PADDLE_WEBHOOK_BYTES);
     await ingestPaddleWebhook(requireBillingDependencies(), {
       rawBody,
       signature,

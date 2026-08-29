@@ -1,9 +1,5 @@
 import { getPublicPricing } from "@/features/billing/public/get-public-pricing";
-import {
-  billingJson,
-  billingProblem,
-  protectBillingRoute,
-} from "@/features/billing/server/http";
+import { billingJson, billingProblem, protectBillingRoute } from "@/features/billing/server/http";
 
 export async function GET(request: Request): Promise<Response> {
   try {

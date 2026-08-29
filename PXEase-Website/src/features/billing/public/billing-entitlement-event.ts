@@ -1,4 +1,10 @@
 import {
+  BILLING_ENTITLEMENT_CHANGED_V1,
+  type BillingEntitlementEventV1,
+  type BillingEntitlementTransitionReason,
+} from "@/contracts/billing";
+
+import {
   BILLING_TERMS,
   PUBLIC_OFFER_KEYS,
   type BillingEnvironment,
@@ -7,64 +13,8 @@ import {
   type PublicOfferKey,
 } from "../domain/types";
 
-export const BILLING_ENTITLEMENT_CHANGED_V1 =
-  "billing.entitlement.changed.v1" as const;
-
-export type BillingEntitlementTransitionReason =
-  | "payment_completed"
-  | "subscription_changed"
-  | "subscription_past_due"
-  | "subscription_canceled"
-  | "refund"
-  | "chargeback"
-  | "reconciliation"
-  | "manual_review";
-
-/** Canonical W16 -> W17 durable outbox payload. */
-export interface BillingEntitlementEventV1 {
-  schemaVersion: 1;
-  topic: typeof BILLING_ENTITLEMENT_CHANGED_V1;
-  /** Stable event identity; consumers use this as their idempotency key. */
-  eventId: string;
-  idempotencyKey: string;
-  occurredAt: string;
-  owner: {
-    kind: "account" | "organisation";
-    id: string;
-  };
-  entitlement: {
-    id: string;
-    status: EntitlementState;
-    plan: PublicOfferKey | null;
-    billingTerm: BillingTerm | null;
-    validFrom: string;
-    accessExpiresAt: string | null;
-    /** Purchased perpetual-major boundary; null for time-bound subscriptions. */
-    currentMajorVersion: number | null;
-    offlineEntitlement: "allowed" | "not_allowed";
-    maxDevices: number;
-  };
-  transition: {
-    reason: BillingEntitlementTransitionReason;
-    previousStatus: EntitlementState | null;
-  };
-  ordering: {
-    /** Monotonic application projection revision, assigned transactionally. */
-    projectionVersion: string;
-    sourceOccurredAt: string;
-    sourceResourceUpdatedAt: string | null;
-    sourceEventId: string;
-  };
-  source: {
-    provider: "paddle";
-    environment: BillingEnvironment;
-  };
-  reconciliation: {
-    /** Opaque durable cursor for convergence/resume; not a browser token. */
-    cursor: string;
-    reconciledAt: string | null;
-  };
-}
+export { BILLING_ENTITLEMENT_CHANGED_V1 };
+export type { BillingEntitlementEventV1, BillingEntitlementTransitionReason };
 
 export interface BillingEntitlementEventIdentity {
   environment: BillingEnvironment;
@@ -81,9 +31,7 @@ function safeIdentityPart(value: string): string {
   return value;
 }
 
-export function makeBillingEntitlementEventId(
-  identity: BillingEntitlementEventIdentity,
-): string {
+export function makeBillingEntitlementEventId(identity: BillingEntitlementEventIdentity): string {
   return [
     "billing-entitlement-v1",
     identity.environment,
@@ -138,17 +86,16 @@ function fail(path: string): never {
   throw new TypeError(`Invalid billing entitlement event at ${path}`);
 }
 
-function recordAt(value: unknown, path: string): UnknownRecord {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    fail(path);
-  return value as UnknownRecord;
+function isUnknownRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function exactKeys(
-  record: UnknownRecord,
-  expected: readonly string[],
-  path: string,
-): void {
+function recordAt(value: unknown, path: string): UnknownRecord {
+  if (!isUnknownRecord(value)) fail(path);
+  return value;
+}
+
+function exactKeys(record: UnknownRecord, expected: readonly string[], path: string): void {
   const actual = Object.keys(record);
   if (
     actual.length !== expected.length ||
@@ -158,17 +105,13 @@ function exactKeys(
   }
 }
 
-function memberOf<T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-  path: string,
-): T {
-  if (
-    typeof value !== "string" ||
-    !allowed.some((candidate) => candidate === value)
-  )
-    fail(path);
-  return value as T;
+function isMemberOf<T extends string>(value: string, allowed: readonly T[]): value is T {
+  return allowed.some((candidate) => candidate === value);
+}
+
+function memberOf<T extends string>(value: unknown, allowed: readonly T[], path: string): T {
+  if (typeof value !== "string" || !isMemberOf(value, allowed)) fail(path);
+  return value;
 }
 
 function identifier(value: unknown, path: string, maximumLength = 640): string {
@@ -192,9 +135,7 @@ function projectionVersion(value: unknown, path: string): string {
 function timestamp(value: unknown, path: string): string {
   if (
     typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
-      value,
-    ) ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
     !Number.isFinite(Date.parse(value))
   ) {
     fail(path);
@@ -204,6 +145,21 @@ function timestamp(value: unknown, path: string): string {
 
 function nullableTimestamp(value: unknown, path: string): string | null {
   return value === null ? null : timestamp(value, path);
+}
+
+function nullablePositiveInteger(value: unknown, path: string): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    fail(path);
+  }
+  return value;
+}
+
+function nonNegativeInteger(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    fail(path);
+  }
+  return value;
 }
 
 function nullableMemberOf<T extends string>(
@@ -284,13 +240,8 @@ function assertLaunchRights(input: {
  * Parses durable outbox JSON at the W16/W17 boundary. This is the sole runtime
  * schema and launch-rights validator; consumers must not duplicate it.
  */
-export function parseBillingEntitlementEventV1(
-  input: unknown,
-): BillingEntitlementEventV1 {
-  const root = recordAt(
-    typeof input === "string" ? parseJson(input) : input,
-    "$",
-  );
+export function parseBillingEntitlementEventV1(input: unknown): BillingEntitlementEventV1 {
+  const root = recordAt(typeof input === "string" ? parseJson(input) : input, "$");
   exactKeys(root, EVENT_KEYS, "$");
   if (root.schemaVersion !== 1) fail("$.schemaVersion");
   if (root.topic !== BILLING_ENTITLEMENT_CHANGED_V1) fail("$.topic");
@@ -302,11 +253,7 @@ export function parseBillingEntitlementEventV1(
 
   const owner = recordAt(root.owner, "$.owner");
   exactKeys(owner, ["kind", "id"], "$.owner");
-  const ownerKind = memberOf(
-    owner.kind,
-    ["account", "organisation"] as const,
-    "$.owner.kind",
-  );
+  const ownerKind = memberOf(owner.kind, ["account", "organisation"] as const, "$.owner.kind");
   const ownerId = identifier(owner.id, "$.owner.id", 160);
 
   const entitlement = recordAt(root.entitlement, "$.entitlement");
@@ -326,56 +273,47 @@ export function parseBillingEntitlementEventV1(
     "$.entitlement",
   );
   const entitlementId = identifier(entitlement.id, "$.entitlement.id");
-  if (entitlementId !== `entitlement:${ownerKind}:${ownerId}`)
-    fail("$.entitlement.id");
-  memberOf(entitlement.status, ENTITLEMENT_STATES, "$.entitlement.status");
-  const plan = nullableMemberOf(
-    entitlement.plan,
-    PUBLIC_OFFER_KEYS,
-    "$.entitlement.plan",
+  if (entitlementId !== `entitlement:${ownerKind}:${ownerId}`) fail("$.entitlement.id");
+  const entitlementStatus = memberOf(
+    entitlement.status,
+    ENTITLEMENT_STATES,
+    "$.entitlement.status",
   );
+  const plan = nullableMemberOf(entitlement.plan, PUBLIC_OFFER_KEYS, "$.entitlement.plan");
   const billingTerm = nullableMemberOf(
     entitlement.billingTerm,
     BILLING_TERMS,
     "$.entitlement.billingTerm",
   );
-  timestamp(entitlement.validFrom, "$.entitlement.validFrom");
+  const validFrom = timestamp(entitlement.validFrom, "$.entitlement.validFrom");
   const accessExpiresAt = nullableTimestamp(
     entitlement.accessExpiresAt,
     "$.entitlement.accessExpiresAt",
   );
-  if (
-    entitlement.currentMajorVersion !== null &&
-    (!Number.isSafeInteger(entitlement.currentMajorVersion) ||
-      (entitlement.currentMajorVersion as number) < 1)
-  ) {
-    fail("$.entitlement.currentMajorVersion");
-  }
+  const currentMajorVersion = nullablePositiveInteger(
+    entitlement.currentMajorVersion,
+    "$.entitlement.currentMajorVersion",
+  );
   const offlineEntitlement = memberOf(
     entitlement.offlineEntitlement,
     ["allowed", "not_allowed"] as const,
     "$.entitlement.offlineEntitlement",
   );
-  if (
-    !Number.isSafeInteger(entitlement.maxDevices) ||
-    (entitlement.maxDevices as number) < 0
-  ) {
-    fail("$.entitlement.maxDevices");
-  }
+  const maxDevices = nonNegativeInteger(entitlement.maxDevices, "$.entitlement.maxDevices");
   assertLaunchRights({
     ownerKind,
     plan,
     billingTerm,
     accessExpiresAt,
-    currentMajorVersion: entitlement.currentMajorVersion as number | null,
+    currentMajorVersion,
     offlineEntitlement,
-    maxDevices: entitlement.maxDevices as number,
+    maxDevices,
   });
 
   const transition = recordAt(root.transition, "$.transition");
   exactKeys(transition, ["reason", "previousStatus"], "$.transition");
-  memberOf(transition.reason, TRANSITION_REASONS, "$.transition.reason");
-  nullableMemberOf(
+  const transitionReason = memberOf(transition.reason, TRANSITION_REASONS, "$.transition.reason");
+  const previousStatus = nullableMemberOf(
     transition.previousStatus,
     ENTITLEMENT_STATES,
     "$.transition.previousStatus",
@@ -384,33 +322,22 @@ export function parseBillingEntitlementEventV1(
   const ordering = recordAt(root.ordering, "$.ordering");
   exactKeys(
     ordering,
-    [
-      "projectionVersion",
-      "sourceOccurredAt",
-      "sourceResourceUpdatedAt",
-      "sourceEventId",
-    ],
+    ["projectionVersion", "sourceOccurredAt", "sourceResourceUpdatedAt", "sourceEventId"],
     "$.ordering",
   );
   const projectionRevision = projectionVersion(
     ordering.projectionVersion,
     "$.ordering.projectionVersion",
   );
-  if (
-    timestamp(ordering.sourceOccurredAt, "$.ordering.sourceOccurredAt") !==
-    occurredAt
-  ) {
+  const sourceOccurredAt = timestamp(ordering.sourceOccurredAt, "$.ordering.sourceOccurredAt");
+  if (sourceOccurredAt !== occurredAt) {
     fail("$.ordering.sourceOccurredAt");
   }
-  nullableTimestamp(
+  const sourceResourceUpdatedAt = nullableTimestamp(
     ordering.sourceResourceUpdatedAt,
     "$.ordering.sourceResourceUpdatedAt",
   );
-  const sourceEventId = identifier(
-    ordering.sourceEventId,
-    "$.ordering.sourceEventId",
-    160,
-  );
+  const sourceEventId = identifier(ordering.sourceEventId, "$.ordering.sourceEventId", 160);
 
   const source = recordAt(root.source, "$.source");
   exactKeys(source, ["provider", "environment"], "$.source");
@@ -435,18 +362,49 @@ export function parseBillingEntitlementEventV1(
 
   const reconciliation = recordAt(root.reconciliation, "$.reconciliation");
   exactKeys(reconciliation, ["cursor", "reconciledAt"], "$.reconciliation");
-  identifier(reconciliation.cursor, "$.reconciliation.cursor");
-  nullableTimestamp(
+  const reconciliationCursor = identifier(reconciliation.cursor, "$.reconciliation.cursor");
+  const reconciledAt = nullableTimestamp(
     reconciliation.reconciledAt,
     "$.reconciliation.reconciledAt",
   );
 
-  return root as unknown as BillingEntitlementEventV1;
+  return {
+    schemaVersion: 1,
+    topic: BILLING_ENTITLEMENT_CHANGED_V1,
+    eventId,
+    idempotencyKey: eventId,
+    occurredAt,
+    owner: { kind: ownerKind, id: ownerId },
+    entitlement: {
+      id: entitlementId,
+      status: entitlementStatus,
+      plan,
+      billingTerm,
+      validFrom,
+      accessExpiresAt,
+      currentMajorVersion,
+      offlineEntitlement,
+      maxDevices,
+    },
+    transition: {
+      reason: transitionReason,
+      previousStatus,
+    },
+    ordering: {
+      projectionVersion: projectionRevision,
+      sourceOccurredAt,
+      sourceResourceUpdatedAt,
+      sourceEventId,
+    },
+    source: { provider: "paddle", environment },
+    reconciliation: {
+      cursor: reconciliationCursor,
+      reconciledAt,
+    },
+  };
 }
 
-export function isBillingEntitlementEventV1(
-  input: unknown,
-): input is BillingEntitlementEventV1 {
+export function isBillingEntitlementEventV1(input: unknown): input is BillingEntitlementEventV1 {
   try {
     parseBillingEntitlementEventV1(input);
     return true;

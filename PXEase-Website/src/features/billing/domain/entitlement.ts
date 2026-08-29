@@ -1,8 +1,4 @@
-import type {
-  BillingSubscriptionStatus,
-  EntitlementState,
-  NormalizedPaddleEvent,
-} from "./types";
+import type { BillingSubscriptionStatus, EntitlementState, NormalizedPaddleEvent } from "./types";
 
 export interface EntitlementTransition {
   entitlementState: EntitlementState;
@@ -33,8 +29,7 @@ export function transitionForPaddleEvent(
     case "transaction.paid":
       return {
         entitlementState: "paid_provisioning",
-        subscriptionStatus:
-          event.resource.subscriptionId === null ? "none" : "active",
+        subscriptionStatus: event.resource.subscriptionId === null ? "none" : "active",
         reason: "payment_completed",
       };
     case "subscription.activated":
@@ -121,8 +116,7 @@ export function transitionForPaddleEvent(
       ) {
         return {
           entitlementState: "refunded",
-          subscriptionStatus:
-            event.resource.subscriptionId === null ? "none" : "manual_review",
+          subscriptionStatus: event.resource.subscriptionId === null ? "none" : "manual_review",
           reason: "refund",
         };
       }
@@ -171,8 +165,7 @@ export function entitlementTransitionMayApply(input: {
     input.reason !== "reconciliation" &&
     input.reason !== "manual_review"
   ) {
-    if (input.current === "refunded" && input.next === "chargeback_hold")
-      return true;
+    if (input.current === "refunded" && input.next === "chargeback_hold") return true;
     return false;
   }
   if (

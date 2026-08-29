@@ -12,13 +12,9 @@ export interface PaddleSignatureEnvelope {
 /** ASVS V3.5/V13.2: bounded, strict parsing before cryptographic work. */
 export function parsePaddleSignature(value: string): PaddleSignatureEnvelope {
   if (value.length === 0 || value.length > MAX_SIGNATURE_HEADER_LENGTH) {
-    throw new BillingError(
-      "webhook_invalid",
-      "Invalid Paddle signature header",
-      {
-        httpStatus: 400,
-      },
-    );
+    throw new BillingError("webhook_invalid", "Invalid Paddle signature header", {
+      httpStatus: 400,
+    });
   }
 
   let timestamp: number | null = null;
@@ -28,24 +24,14 @@ export function parsePaddleSignature(value: string): PaddleSignatureEnvelope {
     if (separator <= 0) continue;
     const key = component.slice(0, separator).trim();
     const candidate = component.slice(separator + 1).trim();
-    if (key === "ts" && /^\d{1,12}$/.test(candidate))
-      timestamp = Number(candidate);
-    if (key === "h1" && /^[a-f0-9]{64}$/i.test(candidate))
-      signatures.push(candidate.toLowerCase());
+    if (key === "ts" && /^\d{1,12}$/.test(candidate)) timestamp = Number(candidate);
+    if (key === "h1" && /^[a-f0-9]{64}$/i.test(candidate)) signatures.push(candidate.toLowerCase());
   }
 
-  if (
-    timestamp === null ||
-    !Number.isSafeInteger(timestamp) ||
-    signatures.length === 0
-  ) {
-    throw new BillingError(
-      "webhook_invalid",
-      "Malformed Paddle signature header",
-      {
-        httpStatus: 400,
-      },
-    );
+  if (timestamp === null || !Number.isSafeInteger(timestamp) || signatures.length === 0) {
+    throw new BillingError("webhook_invalid", "Malformed Paddle signature header", {
+      httpStatus: 400,
+    });
   }
   return { timestampSeconds: timestamp, signatures };
 }
@@ -79,28 +65,17 @@ export function verifyPaddleSignatureHmac(input: {
   toleranceSeconds?: number;
 }): void {
   const envelope = parsePaddleSignature(input.signatureHeader);
-  assertPaddleSignatureFresh(
-    envelope,
-    input.receivedAt,
-    input.toleranceSeconds,
-  );
+  assertPaddleSignatureFresh(envelope, input.receivedAt, input.toleranceSeconds);
   const expected = createHmac("sha256", input.secret)
     .update(`${envelope.timestampSeconds}:${input.rawBody}`, "utf8")
     .digest();
   const matched = envelope.signatures.some((signature) => {
     const candidate = Buffer.from(signature, "hex");
-    return (
-      candidate.length === expected.length &&
-      timingSafeEqual(candidate, expected)
-    );
+    return candidate.length === expected.length && timingSafeEqual(candidate, expected);
   });
   if (!matched) {
-    throw new BillingError(
-      "webhook_invalid",
-      "Paddle webhook signature mismatch",
-      {
-        httpStatus: 400,
-      },
-    );
+    throw new BillingError("webhook_invalid", "Paddle webhook signature mismatch", {
+      httpStatus: 400,
+    });
   }
 }

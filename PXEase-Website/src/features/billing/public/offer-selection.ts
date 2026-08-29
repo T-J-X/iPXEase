@@ -2,6 +2,7 @@ export {
   BILLING_TERMS,
   PUBLIC_OFFER_KEYS,
   type BillingTerm,
+  type LaunchOfferCode,
   type PublicOfferKey,
 } from "../domain/types";
 export {

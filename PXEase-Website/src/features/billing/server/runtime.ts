@@ -5,10 +5,7 @@ const securityKey = Symbol.for("ipxease.billing.http-security.v1");
 
 export interface BillingHttpSecurity {
   /** W07 composition: auth context, same-origin/CSRF, and route-scoped rate limits. */
-  protect(
-    request: Request,
-    options: { scope: string; mutation: boolean },
-  ): Promise<void>;
+  protect(request: Request, options: { scope: string; mutation: boolean }): Promise<void>;
 }
 
 type BillingRuntimeGlobal = typeof globalThis & {
@@ -20,9 +17,7 @@ type BillingRuntimeGlobal = typeof globalThis & {
  * Installed once by the W00/W01 server composition root. Tests install only an
  * in-memory application from the test-owned subtree.
  */
-export function installBillingApplication(
-  application: BillingApplication,
-): void {
+export function installBillingApplication(application: BillingApplication): void {
   const target = globalThis as BillingRuntimeGlobal;
   if (target[runtimeKey] !== undefined && target[runtimeKey] !== application) {
     throw new Error("Billing application is already installed");
@@ -33,16 +28,12 @@ export function installBillingApplication(
 export function requireBillingApplication(): BillingApplication {
   const application = (globalThis as BillingRuntimeGlobal)[runtimeKey];
   if (application === undefined) {
-    throw new Error(
-      "Billing application has not been installed by the server composition root",
-    );
+    throw new Error("Billing application has not been installed by the server composition root");
   }
   return application;
 }
 
-export function installBillingHttpSecurity(
-  security: BillingHttpSecurity,
-): void {
+export function installBillingHttpSecurity(security: BillingHttpSecurity): void {
   const target = globalThis as BillingRuntimeGlobal;
   if (target[securityKey] !== undefined && target[securityKey] !== security) {
     throw new Error("Billing HTTP security is already installed");
@@ -53,9 +44,7 @@ export function installBillingHttpSecurity(
 export function requireBillingHttpSecurity(): BillingHttpSecurity {
   const security = (globalThis as BillingRuntimeGlobal)[securityKey];
   if (security === undefined) {
-    throw new Error(
-      "Billing HTTP security has not been installed by the server composition root",
-    );
+    throw new Error("Billing HTTP security has not been installed by the server composition root");
   }
   return security;
 }

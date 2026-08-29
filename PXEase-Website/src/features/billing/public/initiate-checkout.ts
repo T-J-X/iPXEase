@@ -23,9 +23,7 @@ export type InitiateCheckoutResult =
   | { state: "prelaunch_disabled" }
   | { state: "unavailable"; retryable: boolean; supportReference: string };
 
-export type InitiateCheckout = (
-  input: InitiateCheckoutInput,
-) => Promise<InitiateCheckoutResult>;
+export type InitiateCheckout = (input: InitiateCheckoutInput) => Promise<InitiateCheckoutResult>;
 
 export const initiateCheckout: InitiateCheckout = async (input) =>
   requireBillingApplication().initiateCheckout(input);

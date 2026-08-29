@@ -15,10 +15,7 @@ export const LAUNCH_OFFER_CODES = [
 ] as const satisfies readonly LaunchOfferCode[];
 
 export function isLaunchOfferCode(value: unknown): value is LaunchOfferCode {
-  return (
-    typeof value === "string" &&
-    LAUNCH_OFFER_CODES.includes(value as LaunchOfferCode)
-  );
+  return typeof value === "string" && LAUNCH_OFFER_CODES.some((candidate) => candidate === value);
 }
 
 export function toLaunchOfferCode(
@@ -33,24 +30,26 @@ export function parseLaunchOfferCode(
   value: unknown,
 ): { offerKey: PublicOfferKey; billingTerm: BillingTerm } | null {
   if (!isLaunchOfferCode(value)) return null;
-  const [offerKey, billingTerm] = value.split(":");
-  return {
-    offerKey: offerKey as PublicOfferKey,
-    billingTerm: billingTerm as BillingTerm,
-  };
+  switch (value) {
+    case "personal:one_time":
+      return { offerKey: "personal", billingTerm: "one_time" };
+    case "pro:monthly":
+      return { offerKey: "pro", billingTerm: "monthly" };
+    case "pro:annual":
+      return { offerKey: "pro", billingTerm: "annual" };
+    case "business:annual":
+      return { offerKey: "business", billingTerm: "annual" };
+    default:
+      return null;
+  }
 }
 
 export function isPublicOfferKey(value: unknown): value is PublicOfferKey {
-  return (
-    typeof value === "string" &&
-    PUBLIC_OFFER_KEYS.includes(value as PublicOfferKey)
-  );
+  return typeof value === "string" && PUBLIC_OFFER_KEYS.some((candidate) => candidate === value);
 }
 
 export function isBillingTerm(value: unknown): value is BillingTerm {
-  return (
-    typeof value === "string" && BILLING_TERMS.includes(value as BillingTerm)
-  );
+  return typeof value === "string" && BILLING_TERMS.some((candidate) => candidate === value);
 }
 
 export type CatalogueValidationIssue =
@@ -90,6 +89,8 @@ function entitlementPolicyMatches(offer: LaunchOffer): boolean {
       );
     case "business":
       return policy.maxDevices === 10 && policy.currentMajorVersion === null;
+    default:
+      return false;
   }
 }
 
@@ -105,9 +106,7 @@ function expectedPriceIsValid(offer: LaunchOffer): boolean {
  * Validates shape and uniqueness only. Price/tax values remain in the W03
  * catalogue and Paddle; this feature does not duplicate either source of truth.
  */
-export function validateLaunchCatalogue(
-  offers: readonly LaunchOffer[],
-): CatalogueValidationResult {
+export function validateLaunchCatalogue(offers: readonly LaunchOffer[]): CatalogueValidationResult {
   const issues: CatalogueValidationIssue[] = [];
   const counts = new Map<string, number>();
   const priceOwners = new Map<string, LaunchOfferCode>();

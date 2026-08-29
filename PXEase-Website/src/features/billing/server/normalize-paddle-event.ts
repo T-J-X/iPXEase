@@ -11,18 +11,16 @@ import type {
 
 type UnknownRecord = Record<string, unknown>;
 
+function isUnknownRecord(value: unknown): value is UnknownRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function record(value: unknown): UnknownRecord {
-  return typeof value === "object" && value !== null
-    ? (value as UnknownRecord)
-    : {};
+  return isUnknownRecord(value) ? value : {};
 }
 
 function text(value: unknown, maxLength = 200): string | null {
-  return typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= maxLength
-    ? value
-    : null;
+  return typeof value === "string" && value.length > 0 && value.length <= maxLength ? value : null;
 }
 
 function requiredText(value: unknown, field: string, maxLength = 200): string {
@@ -59,8 +57,7 @@ function priceIds(data: UnknownRecord): readonly string[] {
 function correlationId(data: UnknownRecord): string | null {
   const customData = record(data.customData);
   return text(
-    customData.ipxease_checkout_correlation_id ??
-      customData.ipxeaseCheckoutCorrelationId,
+    customData.ipxease_checkout_correlation_id ?? customData.ipxeaseCheckoutCorrelationId,
     200,
   );
 }
@@ -71,15 +68,10 @@ function money(data: UnknownRecord): MoneyAmount | null {
   const adjustmentTotals = record(data.totals);
   const amount = text(totals.total ?? adjustmentTotals.total, 40);
   const currencyCode = text(data.currencyCode, 3);
-  return amount === null || currencyCode === null
-    ? null
-    : { amount, currencyCode };
+  return amount === null || currencyCode === null ? null : { amount, currencyCode };
 }
 
-function normalizedResource(
-  eventType: string,
-  data: UnknownRecord,
-): NormalizedPaddleResource {
+function normalizedResource(eventType: string, data: UnknownRecord): NormalizedPaddleResource {
   const kind = resourceKind(eventType);
   const currentPeriod = record(data.currentBillingPeriod);
   const scheduledChange = record(data.scheduledChange);
@@ -91,10 +83,8 @@ function normalizedResource(
     updatedAt: text(data.updatedAt),
     status: text(data.status, 80),
     customerId: text(data.customerId),
-    subscriptionId:
-      kind === "subscription" ? resourceId : text(data.subscriptionId),
-    transactionId:
-      kind === "transaction" ? resourceId : text(data.transactionId),
+    subscriptionId: kind === "subscription" ? resourceId : text(data.subscriptionId),
+    transactionId: kind === "transaction" ? resourceId : text(data.transactionId),
     priceIds: priceIds(data),
     nextBilledAt: text(data.nextBilledAt),
     currentPeriodEndsAt: text(currentPeriod.endsAt),
@@ -121,13 +111,9 @@ export function normalizePaddleEvent(input: {
   const eventType = requiredText(candidate.eventType, "event_type", 120);
   const occurredAt = requiredText(candidate.occurredAt, "occurred_at");
   if (!Number.isFinite(Date.parse(occurredAt))) {
-    throw new BillingError(
-      "webhook_invalid",
-      "Paddle event has an invalid occurrence time",
-      {
-        httpStatus: 400,
-      },
-    );
+    throw new BillingError("webhook_invalid", "Paddle event has an invalid occurrence time", {
+      httpStatus: 400,
+    });
   }
 
   return {
@@ -137,9 +123,7 @@ export function normalizePaddleEvent(input: {
     eventType,
     occurredAt,
     notificationId: text(candidate.notificationId),
-    bodyDigest: createHash("sha256")
-      .update(input.rawBody, "utf8")
-      .digest("hex"),
+    bodyDigest: createHash("sha256").update(input.rawBody, "utf8").digest("hex"),
     resource: normalizedResource(eventType, record(candidate.data)),
   };
 }

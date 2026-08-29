@@ -49,9 +49,7 @@ export type GetPublicPricingResult =
     }
   | { state: "error"; retryable: boolean; supportReference: string };
 
-export type GetPublicPricing = (
-  input: GetPublicPricingInput,
-) => Promise<GetPublicPricingResult>;
+export type GetPublicPricing = (input: GetPublicPricingInput) => Promise<GetPublicPricingResult>;
 
 export const getPublicPricing: GetPublicPricing = async (input) =>
   requireBillingApplication().getPublicPricing(input);

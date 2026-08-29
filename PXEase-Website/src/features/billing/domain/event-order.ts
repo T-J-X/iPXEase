@@ -18,14 +18,9 @@ export function cursorForEvent(event: NormalizedPaddleEvent): ProjectionCursor {
  * Paddle delivery order is not authoritative. Resource updated_at wins when
  * present, then event occurred_at, then the stable event id breaks exact ties.
  */
-export function compareProjectionCursors(
-  a: ProjectionCursor,
-  b: ProjectionCursor,
-): number {
-  const aResource =
-    a.resourceUpdatedAt === null ? null : instant(a.resourceUpdatedAt);
-  const bResource =
-    b.resourceUpdatedAt === null ? null : instant(b.resourceUpdatedAt);
+export function compareProjectionCursors(a: ProjectionCursor, b: ProjectionCursor): number {
+  const aResource = a.resourceUpdatedAt === null ? null : instant(a.resourceUpdatedAt);
+  const bResource = b.resourceUpdatedAt === null ? null : instant(b.resourceUpdatedAt);
 
   if (aResource !== null || bResource !== null) {
     const aComparable = aResource ?? instant(a.occurredAt);
@@ -43,8 +38,5 @@ export function eventCanAdvanceProjection(
   current: ProjectionCursor | null,
   incoming: NormalizedPaddleEvent,
 ): boolean {
-  return (
-    current === null ||
-    compareProjectionCursors(current, cursorForEvent(incoming)) < 0
-  );
+  return current === null || compareProjectionCursors(current, cursorForEvent(incoming)) < 0;
 }

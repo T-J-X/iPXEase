@@ -1,9 +1,5 @@
 import { getInvoiceHandoff } from "@/features/billing/public/get-invoice-handoff";
-import {
-  billingJson,
-  billingProblem,
-  protectBillingRoute,
-} from "@/features/billing/server/http";
+import { billingJson, billingProblem, protectBillingRoute } from "@/features/billing/server/http";
 
 export async function GET(
   request: Request,

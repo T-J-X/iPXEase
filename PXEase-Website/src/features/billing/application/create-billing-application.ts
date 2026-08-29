@@ -1,14 +1,6 @@
-import {
-  findLaunchOffer,
-  toLaunchOfferCode,
-  validateLaunchCatalogue,
-} from "../domain/catalogue";
+import { findLaunchOffer, toLaunchOfferCode, validateLaunchCatalogue } from "../domain/catalogue";
 import { BillingError, isBillingError } from "../domain/errors";
-import {
-  annualComparison,
-  formatMinorUnits,
-  parseMinorUnits,
-} from "../domain/money";
+import { annualComparison, formatMinorUnits, parseMinorUnits } from "../domain/money";
 import type {
   AccountBillingContext,
   AccountBillingSnapshot,
@@ -16,11 +8,15 @@ import type {
   LaunchOffer,
   LaunchOfferCode,
 } from "../domain/types";
+import type { BillingActionOutcome, ProvisioningOutcome } from "../public/outcomes";
 import type {
-  BillingActionOutcome,
-  ProvisioningOutcome,
-} from "../public/outcomes";
+  GetBillingHistoryInput,
+  GetBillingHistoryResult,
+} from "../public/get-billing-history";
 import type { PublicPricingOffer } from "../public/get-public-pricing";
+import type { BillingSummary, GetBillingSummaryResult } from "../public/get-billing-summary";
+import { customerPortalHandoffUrlFromDecision } from "../server/customer-portal-handoff-url";
+import { digestTrustedBillingIdempotencyKey } from "../server/w05-billing-adapter";
 import type { BillingApplication } from "./billing-application";
 import type { BillingDependencies, PaddlePricePreviewLine } from "./ports";
 
@@ -37,11 +33,18 @@ function splitOfferCode(code: LaunchOfferCode): {
   offerKey: LaunchOffer["offerKey"];
   billingTerm: LaunchOffer["billingTerm"];
 } {
-  const [offerKey, billingTerm] = code.split(":");
-  return {
-    offerKey: offerKey as LaunchOffer["offerKey"],
-    billingTerm: billingTerm as LaunchOffer["billingTerm"],
-  };
+  switch (code) {
+    case "personal:one_time":
+      return { offerKey: "personal", billingTerm: "one_time" };
+    case "pro:monthly":
+      return { offerKey: "pro", billingTerm: "monthly" };
+    case "pro:annual":
+      return { offerKey: "pro", billingTerm: "annual" };
+    case "business:annual":
+      return { offerKey: "business", billingTerm: "annual" };
+    default:
+      throw new TypeError("Unsupported launch offer code");
+  }
 }
 
 function canonicalLocale(locale: string): string | null {
@@ -64,12 +67,9 @@ function validHistoryReference(value: string): boolean {
 function isExpectedControlError(error: unknown): boolean {
   return (
     isBillingError(error) &&
-    [
-      "authentication_required",
-      "access_denied",
-      "fresh_auth_required",
-      "invalid_input",
-    ].includes(error.code)
+    ["authentication_required", "access_denied", "fresh_auth_required", "invalid_input"].includes(
+      error.code,
+    )
   );
 }
 
@@ -77,10 +77,7 @@ function supportReference(dependencies: BillingDependencies): string {
   return dependencies.requests.requestId();
 }
 
-function offerMatchesOwner(
-  offer: LaunchOffer,
-  context: AccountBillingContext,
-): boolean {
+function offerMatchesOwner(offer: LaunchOffer, context: AccountBillingContext): boolean {
   return (offer.offerKey === "business") === (context.organisationId !== null);
 }
 
@@ -95,38 +92,25 @@ function canMutateSubscription(
     context.vendorSubscriptionId !== null &&
     context.subscriptionVersion !== null &&
     snapshot.cancelEffectiveAt === null &&
-    (snapshot.entitlementState === "active" ||
-      snapshot.entitlementState === "past_due_grace")
+    (snapshot.entitlementState === "active" || snapshot.entitlementState === "past_due_grace")
   );
 }
 
 async function principalContext(
   dependencies: BillingDependencies,
-  permission: Parameters<
-    BillingDependencies["authorizer"]["requirePermission"]
-  >[1],
-  options?: Parameters<
-    BillingDependencies["authorizer"]["requirePermission"]
-  >[2],
+  permission: Parameters<BillingDependencies["authorizer"]["requirePermission"]>[1],
+  options?: Parameters<BillingDependencies["authorizer"]["requirePermission"]>[2],
 ): Promise<{ principal: BillingPrincipal; context: AccountBillingContext }> {
   const principal = await dependencies.principals.requirePrincipal();
-  await dependencies.authorizer.requirePermission(
-    principal,
-    permission,
-    options,
-  );
+  await dependencies.authorizer.requirePermission(principal, permission, options);
   const context = await dependencies.store.getAccountContext(principal);
   if (
     context.accountId !== principal.accountId ||
     context.organisationId !== principal.organisationId
   ) {
-    throw new BillingError(
-      "access_denied",
-      "Principal/account mapping mismatch",
-      {
-        httpStatus: 403,
-      },
-    );
+    throw new BillingError("access_denied", "Principal/account mapping mismatch", {
+      httpStatus: 403,
+    });
   }
   return { principal, context };
 }
@@ -138,15 +122,173 @@ async function offersForDefaultLocale(
   const offers = await dependencies.catalogue.launchOffers(locale);
   const validation = validateLaunchCatalogue(offers);
   if (!validation.valid) {
-    throw new BillingError(
-      "catalogue_invalid",
-      "Launch catalogue mapping is invalid",
-      {
-        httpStatus: 503,
-      },
-    );
+    throw new BillingError("catalogue_invalid", "Launch catalogue mapping is invalid", {
+      httpStatus: 503,
+    });
   }
   return offers;
+}
+
+async function billingSummaryForContext(
+  dependencies: BillingDependencies,
+  context: AccountBillingContext,
+): Promise<GetBillingSummaryResult> {
+  try {
+    const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
+    const offers = await offersForDefaultLocale(dependencies);
+    const offer =
+      snapshot.offerCode === null
+        ? null
+        : (offers.find((candidate) => candidate.code === snapshot.offerCode) ?? null);
+    const mayMutate = canMutateSubscription(context, snapshot);
+    const allowedPlanChangeOfferCodes = mayMutate
+      ? offers
+          .filter(
+            (candidate) =>
+              candidate.code !== context.activeOfferCode &&
+              candidate.billingTerm !== "one_time" &&
+              candidate.availability === "available" &&
+              offerMatchesOwner(candidate, context),
+          )
+          .map((candidate) => candidate.code)
+      : [];
+    let recurringTotal: BillingSummary["recurringTotal"] = null;
+    if (
+      snapshot.subscriptionStatus !== "manual_review" &&
+      offer !== null &&
+      offer.billingTerm !== "one_time" &&
+      context.vendorSubscriptionId !== null
+    ) {
+      try {
+        const vendor = await dependencies.paddle.getSubscription({
+          vendorSubscriptionId: context.vendorSubscriptionId,
+          locale: context.locale,
+        });
+        if (vendor.recurringTotal !== null) {
+          recurringTotal = {
+            ...vendor.recurringTotal,
+            cadence: offer.billingTerm === "monthly" ? "month" : "year",
+          };
+        }
+      } catch {
+        dependencies.telemetry.error("billing.summary_total_failed", {});
+      }
+    }
+    const summary: BillingSummary = {
+      plan:
+        offer === null
+          ? null
+          : {
+              offerKey: offer.offerKey,
+              billingTerm: offer.billingTerm,
+              displayName: offer.displayName,
+            },
+      subscriptionStatus: snapshot.subscriptionStatus,
+      recurringTotal,
+      nextBilledAt: snapshot.nextBilledAt,
+      currentPeriodEndsAt: snapshot.currentPeriodEndsAt,
+      cancellationEffectiveAt: snapshot.cancelEffectiveAt,
+      lastReconciledAt: snapshot.lastReconciledAt,
+      capabilities: {
+        canOpenCustomerPortal:
+          context.vendorCustomerId !== null &&
+          snapshot.entitlementState !== "manual_review" &&
+          snapshot.entitlementState !== "chargeback_hold",
+        canPreviewPlanChange: allowedPlanChangeOfferCodes.length > 0,
+        allowedPlanChangeOfferCodes,
+        canPreviewCancellation: mayMutate,
+      },
+    };
+    return snapshot.subscriptionStatus === "manual_review"
+      ? {
+          state: "manual_review",
+          summary,
+          supportReference: supportReference(dependencies),
+        }
+      : { state: "ready", summary };
+  } catch {
+    dependencies.telemetry.error("billing.summary_failed", {});
+    return {
+      state: "degraded",
+      retryable: true,
+      supportReference: supportReference(dependencies),
+    };
+  }
+}
+
+async function billingHistoryForContext(
+  dependencies: BillingDependencies,
+  context: AccountBillingContext,
+  input: GetBillingHistoryInput,
+): Promise<GetBillingHistoryResult> {
+  try {
+    if (context.vendorCustomerId === null) {
+      return {
+        state: "ready",
+        source: "projection",
+        items: [],
+        nextCursor: null,
+      };
+    }
+    const page = await dependencies.paddle.listTransactions({
+      vendorCustomerId: context.vendorCustomerId,
+      cursor: input.cursor ?? null,
+      perPage: HISTORY_PAGE_SIZE,
+      locale: context.locale,
+    });
+    const stored = await dependencies.store.cacheBillingHistory({
+      accountId: context.accountId,
+      vendorCustomerId: context.vendorCustomerId,
+      page,
+    });
+    return {
+      state: "ready",
+      source: "paddle",
+      items: stored.records.map((record) => ({
+        reference: record.reference,
+        occurredAt: record.occurredAt,
+        description: record.description,
+        status: record.status,
+        formattedTotal: record.formattedTotal,
+        invoiceAvailable: record.invoiceAvailable,
+      })),
+      nextCursor: stored.nextCursor,
+    };
+  } catch {
+    dependencies.telemetry.error("billing.history_failed", {});
+    if (context.vendorCustomerId !== null) {
+      try {
+        const cached = await dependencies.store.readBillingHistory({
+          accountId: context.accountId,
+          vendorCustomerId: context.vendorCustomerId,
+          cursor: input.cursor ?? null,
+          perPage: HISTORY_PAGE_SIZE,
+        });
+        if (cached !== null) {
+          return {
+            state: "ready",
+            source: "projection",
+            items: cached.records.map((record) => ({
+              reference: record.reference,
+              occurredAt: record.occurredAt,
+              description: record.description,
+              status: record.status,
+              formattedTotal: record.formattedTotal,
+              invoiceAvailable: record.invoiceAvailable,
+            })),
+            nextCursor: cached.nextCursor,
+          };
+        }
+      } catch {
+        dependencies.telemetry.error("billing.history_projection_failed", {});
+      }
+    }
+    return {
+      state: "degraded",
+      retryable: true,
+      supportReference: supportReference(dependencies),
+    };
+  }
 }
 
 function provisioningOutcome(
@@ -175,6 +317,8 @@ function provisioningOutcome(
         state: "manual_review",
         supportReference: manualReviewReference,
       };
+    default:
+      throw new TypeError("Unsupported entitlement projection state");
   }
 }
 
@@ -182,18 +326,12 @@ function previewLineFor(
   offer: LaunchOffer,
   lines: readonly PaddlePricePreviewLine[],
 ): PaddlePricePreviewLine {
-  const line = lines.find(
-    (candidate) => candidate.vendorPriceId === offer.vendorPriceId,
-  );
+  const line = lines.find((candidate) => candidate.vendorPriceId === offer.vendorPriceId);
   if (line === undefined) {
-    throw new BillingError(
-      "vendor_unavailable",
-      "Paddle omitted a requested launch price",
-      {
-        retryable: true,
-        httpStatus: 503,
-      },
-    );
+    throw new BillingError("vendor_unavailable", "Paddle omitted a requested launch price", {
+      retryable: true,
+      httpStatus: 503,
+    });
   }
   return line;
 }
@@ -202,10 +340,7 @@ function paddleOffer(
   offer: LaunchOffer,
   line: PaddlePricePreviewLine,
   locale: string,
-  comparisons: ReadonlyMap<
-    LaunchOfferCode,
-    PublicPricingOffer["annualComparison"]
-  >,
+  comparisons: ReadonlyMap<LaunchOfferCode, PublicPricingOffer["annualComparison"]>,
 ): PublicPricingOffer {
   const hasTax = parseMinorUnits(line.tax) > 0n;
   return {
@@ -217,9 +352,7 @@ function paddleOffer(
     currencyCode: line.total.currencyCode,
     cadence: cadenceFor(offer),
     taxDisclosure: {
-      label: hasTax
-        ? `Includes ${line.formattedTax} tax`
-        : offer.fallback.taxDisclosure,
+      label: hasTax ? `Includes ${line.formattedTax} tax` : offer.fallback.taxDisclosure,
       inclusive: hasTax ? true : null,
     },
     annualComparison: comparisons.get(offer.code) ?? null,
@@ -255,10 +388,7 @@ function comparisonsFor(
   lines: readonly PaddlePricePreviewLine[],
   locale: string,
 ): ReadonlyMap<LaunchOfferCode, PublicPricingOffer["annualComparison"]> {
-  const result = new Map<
-    LaunchOfferCode,
-    PublicPricingOffer["annualComparison"]
-  >();
+  const result = new Map<LaunchOfferCode, PublicPricingOffer["annualComparison"]>();
   const monthly = offers.find((offer) => offer.code === "pro:monthly");
   const annual = offers.find((offer) => offer.code === "pro:annual");
   if (monthly === undefined || annual === undefined) return result;
@@ -267,10 +397,7 @@ function comparisonsFor(
   const comparison = annualComparison(monthlyLine.total, annualLine.total);
   if (comparison === null) return result;
   result.set("pro:annual", {
-    formattedAnnualisedMonthly: formatMinorUnits(
-      comparison.annualisedMonthly,
-      locale,
-    ),
+    formattedAnnualisedMonthly: formatMinorUnits(comparison.annualisedMonthly, locale),
     formattedSavings: formatMinorUnits(comparison.savings, locale),
   });
   return result;
@@ -298,9 +425,7 @@ function mutationFailure(
   };
 }
 
-export function createBillingApplication(
-  dependencies: BillingDependencies,
-): BillingApplication {
+export function createBillingApplication(dependencies: BillingDependencies): BillingApplication {
   return {
     async getPublicPricing(input) {
       const locale = canonicalLocale(input.locale);
@@ -309,8 +434,7 @@ export function createBillingApplication(
         locale === null
           ? undefined
           : supportedLocales.find(
-              (candidate) =>
-                candidate.toLocaleLowerCase() === locale.toLocaleLowerCase(),
+              (candidate) => candidate.toLocaleLowerCase() === locale.toLocaleLowerCase(),
             );
       if (matchingLocale === undefined) {
         return {
@@ -349,22 +473,13 @@ export function createBillingApplication(
           vendorPriceIds: offers.map((offer) => offer.vendorPriceId),
           ...location,
         });
-        const comparisons = comparisonsFor(
-          offers,
-          preview.lines,
-          matchingLocale,
-        );
+        const comparisons = comparisonsFor(offers, preview.lines, matchingLocale);
         return {
           state: "success",
           source: "paddle",
           locale: matchingLocale,
           offers: offers.map((offer) =>
-            paddleOffer(
-              offer,
-              previewLineFor(offer, preview.lines),
-              matchingLocale,
-              comparisons,
-            ),
+            paddleOffer(offer, previewLineFor(offer, preview.lines), matchingLocale, comparisons),
           ),
           generatedAt: preview.generatedAt,
         };
@@ -385,22 +500,14 @@ export function createBillingApplication(
     async initiateCheckout(input) {
       const offerCode = toLaunchOfferCode(input.offerKey, input.billingTerm);
       if (offerCode === null) {
-        throw new BillingError(
-          "invalid_input",
-          "Unsupported launch offer selection",
-          {
-            httpStatus: 400,
-          },
-        );
+        throw new BillingError("invalid_input", "Unsupported launch offer selection", {
+          httpStatus: 400,
+        });
       }
-      const { context } = await principalContext(
-        dependencies,
-        "billing:manage",
-        {
-          freshAuthentication: true,
-          stepUpOperation: "billing.change_subscription",
-        },
-      );
+      const { context } = await principalContext(dependencies, "billing:manage", {
+        freshAuthentication: true,
+        stepUpOperation: "billing.change_subscription",
+      });
       const offers = await offersForDefaultLocale(dependencies);
       const offer = findLaunchOffer(offers, input.offerKey, input.billingTerm);
       if (offer === null) {
@@ -415,8 +522,7 @@ export function createBillingApplication(
           supportReference: supportReference(dependencies),
         };
       }
-      if (offer.availability === "prelaunch_disabled")
-        return { state: "prelaunch_disabled" };
+      if (offer.availability === "prelaunch_disabled") return { state: "prelaunch_disabled" };
       if (offer.availability !== "available") {
         return {
           state: "unavailable",
@@ -425,14 +531,14 @@ export function createBillingApplication(
         };
       }
 
-      const idempotencyKey = dependencies.requests.idempotencyKey(
-        `checkout:${offerCode}`,
+      const idempotencyKeyDigest = digestTrustedBillingIdempotencyKey(
+        dependencies.requests.idempotencyKey(`checkout:${offerCode}`),
       );
       const correlationId = dependencies.ids.next("checkout");
       const reservationResult = await dependencies.store.reserveCheckout({
         accountId: context.accountId,
         offerCode,
-        idempotencyKey,
+        idempotencyKeyDigest,
         correlationId,
         createdAt: dependencies.clock.now().toISOString(),
       });
@@ -466,22 +572,20 @@ export function createBillingApplication(
           vendorPriceId: offer.vendorPriceId,
           correlationId: reservation.correlationId,
         });
-        if (
-          !dependencies.handoffUrls.isTrusted(checkout.checkoutUrl, "checkout")
-        ) {
-          throw new BillingError(
-            "vendor_unavailable",
-            "Paddle returned an invalid checkout URL",
-            {
-              retryable: true,
-              httpStatus: 503,
-            },
-          );
+        const checkoutHandoff = dependencies.handoffUrls.validateBrowserHandoff(
+          checkout.checkoutUrl,
+          "paddle.checkout",
+        );
+        if (!checkoutHandoff.allowed) {
+          throw new BillingError("vendor_unavailable", "Paddle returned an invalid checkout URL", {
+            retryable: true,
+            httpStatus: 503,
+          });
         }
         const ready = await dependencies.store.markCheckoutReady({
           correlationId: reservation.correlationId,
           vendorTransactionId: checkout.vendorTransactionId,
-          checkoutUrl: checkout.checkoutUrl,
+          checkoutUrl: checkoutHandoff.url,
         });
         return {
           state: "ready",
@@ -491,9 +595,7 @@ export function createBillingApplication(
         };
       } catch (error) {
         if (isExpectedControlError(error)) throw error;
-        await dependencies.store.markCheckoutAmbiguous(
-          reservation.correlationId,
-        );
+        await dependencies.store.markCheckoutAmbiguous(reservation.correlationId);
         if (isBillingError(error) && error.code === "ambiguous_vendor_result") {
           dependencies.telemetry.count("billing.checkout_ambiguous", {
             environment: dependencies.paddle.environment,
@@ -513,20 +615,13 @@ export function createBillingApplication(
 
     async getAccountEntitlementOverview() {
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:read",
-        );
-        const snapshot = await dependencies.store.getAccountSnapshot(
-          context.accountId,
-        );
+        const { context } = await principalContext(dependencies, "billing:read");
+        const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
         const offers = await offersForDefaultLocale(dependencies);
         const offer =
           snapshot.offerCode === null
             ? null
-            : (offers.find(
-                (candidate) => candidate.code === snapshot.offerCode,
-              ) ?? null);
+            : (offers.find((candidate) => candidate.code === snapshot.offerCode) ?? null);
         const reviewReference = supportReference(dependencies);
         const overview = {
           plan:
@@ -564,86 +659,8 @@ export function createBillingApplication(
 
     async getBillingSummary() {
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:read",
-        );
-        const snapshot = await dependencies.store.getAccountSnapshot(
-          context.accountId,
-        );
-        const offers = await offersForDefaultLocale(dependencies);
-        const offer =
-          snapshot.offerCode === null
-            ? null
-            : (offers.find(
-                (candidate) => candidate.code === snapshot.offerCode,
-              ) ?? null);
-        const mayMutate = canMutateSubscription(context, snapshot);
-        let recurringTotal: {
-          formattedTotal: string;
-          cadence: "month" | "year";
-          taxDisclosure: string;
-        } | null = null;
-        if (
-          snapshot.subscriptionStatus !== "manual_review" &&
-          offer !== null &&
-          offer.billingTerm !== "one_time" &&
-          context.vendorSubscriptionId !== null
-        ) {
-          try {
-            const vendor = await dependencies.paddle.getSubscription({
-              vendorSubscriptionId: context.vendorSubscriptionId,
-              locale: context.locale,
-            });
-            if (vendor.recurringTotal !== null) {
-              recurringTotal = {
-                ...vendor.recurringTotal,
-                cadence: offer.billingTerm === "monthly" ? "month" : "year",
-              };
-            }
-          } catch {
-            dependencies.telemetry.error("billing.summary_total_failed", {});
-          }
-        }
-        const summary = {
-          plan:
-            offer === null
-              ? null
-              : {
-                  offerKey: offer.offerKey,
-                  billingTerm: offer.billingTerm,
-                  displayName: offer.displayName,
-                },
-          subscriptionStatus: snapshot.subscriptionStatus,
-          recurringTotal,
-          nextBilledAt: snapshot.nextBilledAt,
-          currentPeriodEndsAt: snapshot.currentPeriodEndsAt,
-          cancellationEffectiveAt: snapshot.cancelEffectiveAt,
-          lastReconciledAt: snapshot.lastReconciledAt,
-          capabilities: {
-            canOpenCustomerPortal:
-              context.vendorCustomerId !== null &&
-              snapshot.entitlementState !== "manual_review" &&
-              snapshot.entitlementState !== "chargeback_hold",
-            canPreviewPlanChange:
-              mayMutate &&
-              offers.some(
-                (candidate) =>
-                  candidate.code !== context.activeOfferCode &&
-                  candidate.billingTerm !== "one_time" &&
-                  candidate.availability === "available" &&
-                  offerMatchesOwner(candidate, context),
-              ),
-            canPreviewCancellation: mayMutate,
-          },
-        };
-        return snapshot.subscriptionStatus === "manual_review"
-          ? {
-              state: "manual_review",
-              summary,
-              supportReference: supportReference(dependencies),
-            }
-          : { state: "ready", summary };
+        const { context } = await principalContext(dependencies, "billing:read");
+        return await billingSummaryForContext(dependencies, context);
       } catch (error) {
         if (isExpectedControlError(error)) throw error;
         dependencies.telemetry.error("billing.summary_failed", {});
@@ -657,87 +674,59 @@ export function createBillingApplication(
 
     async getBillingHistory(input) {
       if (input.cursor !== undefined && !validOpaqueToken(input.cursor)) {
-        throw new BillingError(
-          "invalid_input",
-          "Invalid billing history cursor",
-          { httpStatus: 400 },
-        );
+        throw new BillingError("invalid_input", "Invalid billing history cursor", {
+          httpStatus: 400,
+        });
       }
-      let accountContext: AccountBillingContext | null = null;
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:read",
-        );
-        accountContext = context;
-        if (context.vendorCustomerId === null) {
-          return {
-            state: "ready",
-            source: "projection",
-            items: [],
-            nextCursor: null,
-          };
-        }
-        const page = await dependencies.paddle.listTransactions({
-          vendorCustomerId: context.vendorCustomerId,
-          cursor: input.cursor ?? null,
-          perPage: HISTORY_PAGE_SIZE,
-          locale: context.locale,
-        });
-        const stored = await dependencies.store.cacheBillingHistory({
-          accountId: context.accountId,
-          vendorCustomerId: context.vendorCustomerId,
-          page,
-        });
-        return {
-          state: "ready",
-          source: "paddle",
-          items: stored.records.map((record) => ({
-            reference: record.reference,
-            occurredAt: record.occurredAt,
-            description: record.description,
-            status: record.status,
-            formattedTotal: record.formattedTotal,
-            invoiceAvailable: record.invoiceAvailable,
-          })),
-          nextCursor: stored.nextCursor,
-        };
+        const { context } = await principalContext(dependencies, "billing:read");
+        return await billingHistoryForContext(dependencies, context, input);
       } catch (error) {
         if (isExpectedControlError(error)) throw error;
         dependencies.telemetry.error("billing.history_failed", {});
-        if (
-          accountContext !== null &&
-          accountContext.vendorCustomerId !== null
-        ) {
-          try {
-            const cached = await dependencies.store.readBillingHistory({
-              accountId: accountContext.accountId,
-              vendorCustomerId: accountContext.vendorCustomerId,
-              cursor: input.cursor ?? null,
-              perPage: HISTORY_PAGE_SIZE,
-            });
-            if (cached !== null) {
-              return {
-                state: "ready",
-                source: "projection",
-                items: cached.records.map((record) => ({
-                  reference: record.reference,
-                  occurredAt: record.occurredAt,
-                  description: record.description,
-                  status: record.status,
-                  formattedTotal: record.formattedTotal,
-                  invoiceAvailable: record.invoiceAvailable,
-                })),
-                nextCursor: cached.nextCursor,
-              };
-            }
-          } catch {
-            dependencies.telemetry.error(
-              "billing.history_projection_failed",
-              {},
-            );
-          }
+        return {
+          state: "degraded",
+          retryable: true,
+          supportReference: supportReference(dependencies),
+        };
+      }
+    },
+
+    async getOrganisationBillingProjection(input) {
+      if (input.cursor !== undefined && !validOpaqueToken(input.cursor)) {
+        throw new BillingError("invalid_input", "Invalid billing history cursor", {
+          httpStatus: 400,
+        });
+      }
+      try {
+        const { context } = await principalContext(dependencies, "billing:read");
+        if (context.organisationId === null) {
+          throw new BillingError("access_denied", "Organisation billing context required", {
+            httpStatus: 403,
+          });
         }
+        const [summary, history] = await Promise.all([
+          billingSummaryForContext(dependencies, context),
+          billingHistoryForContext(dependencies, context, input),
+        ]);
+        if (summary.state === "degraded") return summary;
+        return summary.state === "manual_review"
+          ? {
+              state: "manual_review",
+              organisationId: context.organisationId,
+              summary: summary.summary,
+              history,
+              supportReference: summary.supportReference,
+            }
+          : {
+              state: "ready",
+              organisationId: context.organisationId,
+              summary: summary.summary,
+              history,
+            };
+      } catch (error) {
+        if (isExpectedControlError(error)) throw error;
+        dependencies.telemetry.error("billing.organisation_projection_failed", {});
         return {
           state: "degraded",
           retryable: true,
@@ -753,20 +742,16 @@ export function createBillingApplication(
         });
       }
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:read",
-          {
-            freshAuthentication: true,
-          },
-        );
+        const { context } = await principalContext(dependencies, "billing:read", {
+          freshAuthentication: true,
+        });
         const transaction = await dependencies.store.resolveInvoiceReference({
           accountId: context.accountId,
           reference: input.reference,
         });
         if (transaction === null) return { state: "not_found" };
         const handoff = await dependencies.paddle.getInvoice(transaction);
-        if (!dependencies.handoffUrls.isTrusted(handoff.url, "invoice")) {
+        if (!dependencies.handoffUrls.isTrustedInvoice(handoff.url)) {
           throw new Error("Invalid invoice URL");
         }
         return { state: "ready", ...handoff };
@@ -783,19 +768,12 @@ export function createBillingApplication(
 
     async createCustomerPortalHandoff() {
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:manage",
-          {
-            freshAuthentication: true,
-            stepUpOperation: "billing.change_subscription",
-          },
-        );
-        if (context.vendorCustomerId === null)
-          return { state: "not_available" };
-        const snapshot = await dependencies.store.getAccountSnapshot(
-          context.accountId,
-        );
+        const { context } = await principalContext(dependencies, "billing:manage", {
+          freshAuthentication: true,
+          stepUpOperation: "billing.change_subscription",
+        });
+        if (context.vendorCustomerId === null) return { state: "not_available" };
+        const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
         if (
           snapshot.entitlementState === "manual_review" ||
           snapshot.entitlementState === "chargeback_hold"
@@ -809,10 +787,13 @@ export function createBillingApplication(
           vendorCustomerId: context.vendorCustomerId,
           vendorSubscriptionId: context.vendorSubscriptionId,
         });
-        if (!dependencies.handoffUrls.isTrusted(handoff.url, "portal")) {
+        const portalUrl = customerPortalHandoffUrlFromDecision(
+          dependencies.handoffUrls.validateBrowserHandoff(handoff.url, "paddle.portal"),
+        );
+        if (portalUrl === null) {
           throw new Error("Invalid customer portal URL");
         }
-        return { state: "ready", ...handoff };
+        return { state: "ready", ...handoff, url: portalUrl };
       } catch (error) {
         if (isExpectedControlError(error)) throw error;
         dependencies.telemetry.error("billing.portal_handoff_failed", {});
@@ -832,13 +813,8 @@ export function createBillingApplication(
         });
       }
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:manage",
-        );
-        const snapshot = await dependencies.store.getAccountSnapshot(
-          context.accountId,
-        );
+        const { context } = await principalContext(dependencies, "billing:manage");
+        const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
         if (
           snapshot.cancelEffectiveAt !== null ||
           snapshot.entitlementState === "cancel_scheduled"
@@ -852,11 +828,7 @@ export function createBillingApplication(
           return { state: "not_available", reason: "same_plan" };
         }
         const offers = await offersForDefaultLocale(dependencies);
-        const offer = findLaunchOffer(
-          offers,
-          input.offerKey,
-          input.billingTerm,
-        );
+        const offer = findLaunchOffer(offers, input.offerKey, input.billingTerm);
         if (
           offer === null ||
           offer.billingTerm === "one_time" ||
@@ -930,25 +902,15 @@ export function createBillingApplication(
 
     async changePlan(input) {
       if (!validOpaqueToken(input.previewToken)) {
-        throw new BillingError(
-          "invalid_input",
-          "Invalid plan-change preview token",
-          {
-            httpStatus: 400,
-          },
-        );
+        throw new BillingError("invalid_input", "Invalid plan-change preview token", {
+          httpStatus: 400,
+        });
       }
-      const { context } = await principalContext(
-        dependencies,
-        "billing:manage",
-        {
-          freshAuthentication: true,
-          stepUpOperation: "billing.change_subscription",
-        },
-      );
-      const snapshot = await dependencies.store.getAccountSnapshot(
-        context.accountId,
-      );
+      const { context } = await principalContext(dependencies, "billing:manage", {
+        freshAuthentication: true,
+        stepUpOperation: "billing.change_subscription",
+      });
+      const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
       if (!canMutateSubscription(context, snapshot)) {
         return {
           state: "manual_review",
@@ -962,16 +924,11 @@ export function createBillingApplication(
         now: dependencies.clock.now().toISOString(),
         expectedSubscriptionVersion: context.subscriptionVersion,
       });
-      if (preview === null || preview.targetOfferCode === null)
-        return { state: "preview_expired" };
+      if (preview === null || preview.targetOfferCode === null) return { state: "preview_expired" };
       try {
         const selection = splitOfferCode(preview.targetOfferCode);
         const offers = await offersForDefaultLocale(dependencies);
-        const offer = findLaunchOffer(
-          offers,
-          selection.offerKey,
-          selection.billingTerm,
-        );
+        const offer = findLaunchOffer(offers, selection.offerKey, selection.billingTerm);
         if (
           offer === null ||
           offer.availability !== "available" ||
@@ -994,13 +951,8 @@ export function createBillingApplication(
 
     async previewCancellation() {
       try {
-        const { context } = await principalContext(
-          dependencies,
-          "billing:manage",
-        );
-        const snapshot = await dependencies.store.getAccountSnapshot(
-          context.accountId,
-        );
+        const { context } = await principalContext(dependencies, "billing:manage");
+        const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
         if (
           snapshot.cancelEffectiveAt !== null ||
           snapshot.entitlementState === "cancel_scheduled"
@@ -1016,10 +968,7 @@ export function createBillingApplication(
         if (vendor.cancellationEffectiveAt !== null) {
           return { state: "not_available", reason: "already_scheduled" };
         }
-        if (
-          vendor.currentPeriodEndsAt === null ||
-          vendor.version !== context.subscriptionVersion
-        ) {
+        if (vendor.currentPeriodEndsAt === null || vendor.version !== context.subscriptionVersion) {
           return {
             state: "degraded",
             retryable: true,
@@ -1062,25 +1011,15 @@ export function createBillingApplication(
 
     async cancelSubscription(input) {
       if (!validOpaqueToken(input.previewToken)) {
-        throw new BillingError(
-          "invalid_input",
-          "Invalid cancellation preview token",
-          {
-            httpStatus: 400,
-          },
-        );
+        throw new BillingError("invalid_input", "Invalid cancellation preview token", {
+          httpStatus: 400,
+        });
       }
-      const { context } = await principalContext(
-        dependencies,
-        "billing:manage",
-        {
-          freshAuthentication: true,
-          stepUpOperation: "billing.change_subscription",
-        },
-      );
-      const snapshot = await dependencies.store.getAccountSnapshot(
-        context.accountId,
-      );
+      const { context } = await principalContext(dependencies, "billing:manage", {
+        freshAuthentication: true,
+        stepUpOperation: "billing.change_subscription",
+      });
+      const snapshot = await dependencies.store.getAccountSnapshot(context.accountId);
       if (!canMutateSubscription(context, snapshot)) {
         return {
           state: "manual_review",

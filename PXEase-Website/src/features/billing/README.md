@@ -18,7 +18,9 @@ The required adapters are defined by `BillingDependencies` in
 - W03 supplies `LaunchCatalogue`; descriptions, fallback labels, base prices, and entitlement
   policy are projected from its canonical catalogue rather than duplicated here.
 - W05 supplies `BillingStore`; receipt uniqueness, per-resource event cursor checks, projection
-  revision, and outbox insertion must be one durable transaction.
+  revision, and outbox insertion must be one durable transaction. W16 maps W05's nullable
+  `BillingCurrentEntitlementProjection` and distinct `BillingReconciliationEvidence` exactly;
+  reconciliation never fabricates a Paddle webhook.
 - W07 supplies `PrincipalProvider`, `BillingAuthorizer`, and `BillingHttpSecurity`; account and
   organization ownership always derive from the authenticated principal.
 - W01 installs exact Paddle Node SDK 3.10.0. Paddle JS 1.6.5 is used only by an approved UI
@@ -39,7 +41,7 @@ W10 pricing and checkout:
   - `initiateCheckout`
   - `InitiateCheckout`, `InitiateCheckoutInput`, `InitiateCheckoutResult`
 - `@/features/billing/public/offer-selection`
-  - `PublicOfferKey`, `BillingTerm`
+  - `PublicOfferKey`, `BillingTerm`, `LaunchOfferCode`
   - `PUBLIC_OFFER_KEYS`, `BILLING_TERMS`, `LAUNCH_OFFER_CODES`
   - `isPublicOfferKey`, `isBillingTerm`, `isLaunchOfferCode`, `parseLaunchOfferCode`
 
@@ -68,6 +70,7 @@ W14 account and billing:
 - `@/features/billing/public/create-customer-portal-handoff`
   - `createCustomerPortalHandoff`
   - `CreateCustomerPortalHandoff`, `CreateCustomerPortalHandoffResult`
+  - `CustomerPortalHandoffUrl`
 - `@/features/billing/public/preview-plan-change`
   - `previewPlanChange`
   - `PreviewPlanChange`, `PreviewPlanChangeInput`, `PreviewPlanChangeResult`
@@ -97,10 +100,13 @@ history, invoice, change, and cancellation functions accept no owner/customer/or
 amount/Paddle identifiers. Change and cancellation actions accept only a short-lived,
 single-use, account-bound preview token and require fresh authentication.
 `BillingSummary.capabilities` explicitly supplies `canOpenCustomerPortal`,
-`canPreviewPlanChange`, and `canPreviewCancellation`; a consumer does not infer them from status.
-Preview availability is still revalidated server-side, and races return typed `not_available`
-outcomes. Preview calls require normal billing permission; portal and apply calls require fresh
-authentication.
+`canPreviewPlanChange`, `allowedPlanChangeOfferCodes`, and `canPreviewCancellation`; a consumer
+does not infer them from status or public pricing. The target list is empty whenever plan-change
+preview is unavailable and contains only canonical launch offer codes selected for the current
+authenticated context. Preview availability is still revalidated server-side, and races return
+typed `not_available` outcomes. Preview calls require normal billing permission; portal and apply
+calls require fresh authentication. `CustomerPortalHandoffUrl` is nominal and can be minted only
+inside W16 after W07 returns an allowed decision for the exact `paddle.portal` purpose.
 
 W14 server actions wrap calls with `captureBillingInterruption(() => publicFunction(...))`, then
 pass `interruption.failure` directly to W07's `mapSecurityFailure` and pass that problem to
@@ -111,8 +117,11 @@ for the server boundary to handle generically. Validated form fields use W07's
 
 W15's Business organisation screen uses the same canonical server-only modules:
 
-- plan and renewal projection: `getBillingSummary` (`billing:read`)
-- browser-safe invoice rows: `getBillingHistory` (`billing:read`)
+- coherent plan, renewal, and invoice-row batch:
+  `@/features/billing/public/get-organisation-billing-projection` exports
+  `getOrganisationBillingProjection`, `GetOrganisationBillingProjection`, and
+  `GetOrganisationBillingProjectionResult` plus `OrganisationBillingProjection`
+  (`billing:read`)
 - invoice URL handoff: `getInvoiceHandoff` (`billing:read` plus fresh authentication)
 - portal URL handoff: `createCustomerPortalHandoff` (`billing:manage` plus the W07
   `billing.change_subscription` step-up policy)
@@ -120,12 +129,15 @@ W15's Business organisation screen uses the same canonical server-only modules:
 The W05 context adapter must resolve both account and organisation from the principal; W16 also
 rejects any context whose account or organisation differs from that principal. History exposes
 only application-owned `reference` values, and the two URL handoffs accept no vendor identifier.
+The organisation batch resolves and authorises one principal/context for both reads and returns
+that application `organisationId`, allowing W15 to compare it with its W13 snapshot before
+rendering. Separate no-argument summary/history reads make no cross-call stability guarantee.
 
 W17 licensing input:
 
 - `@/features/billing/public/billing-entitlement-event`
-  - `BILLING_ENTITLEMENT_CHANGED_V1`
-  - `BillingEntitlementEventV1`, `BillingEntitlementTransitionReason`
+  - W05-authoritative `BILLING_ENTITLEMENT_CHANGED_V1`
+  - W05-authoritative `BillingEntitlementEventV1`, `BillingEntitlementTransitionReason`
   - `BillingEntitlementEventIdentity`, `makeBillingEntitlementEventId`
   - `parseBillingEntitlementEventV1`, `isBillingEntitlementEventV1`
 
@@ -142,6 +154,10 @@ perpetual-current-major account entitlement for 2 devices with no offline entitl
 timed account entitlement for 5 devices with no offline entitlement; Business is a timed
 organization entitlement for 10 devices and may carry optional offline entitlement when the
 canonical policy enables it.
+
+Checkout request correlation and idempotency are separate. W16 hashes only the trusted
+server-side `RequestMetadataProvider.idempotencyKey(...)` into W05's `idempotencyKeyDigest`;
+`requestId` remains correlation and is never substituted as idempotency authority.
 
 W20 durable jobs:
 

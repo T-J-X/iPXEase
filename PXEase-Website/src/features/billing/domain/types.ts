@@ -1,3 +1,7 @@
+import type { EntitlementId } from "@/contracts/billing";
+import type { BillingCurrentEntitlementProjection } from "@/contracts/gateways/billing-repository";
+import type { Sha256Digest } from "@/contracts/shared";
+
 export const PUBLIC_OFFER_KEYS = ["personal", "pro", "business"] as const;
 
 export type PublicOfferKey = (typeof PUBLIC_OFFER_KEYS)[number];
@@ -78,13 +82,7 @@ export type EntitlementState =
   | "manual_review";
 
 export type BillingSubscriptionStatus =
-  | "none"
-  | "trialing"
-  | "active"
-  | "past_due"
-  | "paused"
-  | "canceled"
-  | "manual_review";
+  "none" | "trialing" | "active" | "past_due" | "paused" | "canceled" | "manual_review";
 
 export interface AccountBillingSnapshot {
   accountId: string;
@@ -119,7 +117,7 @@ export interface CheckoutReservation {
   correlationId: string;
   accountId: string;
   offerCode: LaunchOfferCode;
-  idempotencyKey: string;
+  idempotencyKeyDigest: Sha256Digest;
   status: "reserved" | "ready" | "pending_reconciliation" | "completed";
   checkoutUrl: string | null;
   vendorTransactionId: string | null;
@@ -137,8 +135,7 @@ export interface StoredMutationPreview {
   consumedAt: string | null;
 }
 
-export type PaddleResourceKind =
-  "transaction" | "subscription" | "adjustment" | "unknown";
+export type PaddleResourceKind = "transaction" | "subscription" | "adjustment" | "unknown";
 
 export interface NormalizedPaddleResource {
   kind: PaddleResourceKind;
@@ -183,9 +180,12 @@ export interface ProjectionCursor {
 }
 
 export interface EntitlementProjection {
+  entitlementId: EntitlementId;
   accountId: string;
   /** Original start of this entitlement lineage, preserved across later billing events. */
   validFrom: string;
+  projectionVersion: bigint;
+  currentMajorVersion: number | null;
   state: EntitlementState;
   subscriptionStatus: BillingSubscriptionStatus;
   offerCode: LaunchOfferCode | null;
@@ -201,10 +201,10 @@ export interface EntitlementProjection {
 export interface ReconciliationCandidate {
   accountId: string;
   organisationId: string | null;
-  vendorCustomerId: string | null;
-  vendorSubscriptionId: string | null;
-  vendorTransactionId: string | null;
-  checkoutCorrelationId: string | null;
-  projection: EntitlementProjection | null;
-  reason: "scheduled" | "ambiguous_operation" | "webhook_gap" | "manual";
+  vendorCustomerId?: string;
+  vendorSubscriptionId?: string;
+  vendorTransactionId?: string;
+  checkoutCorrelationId?: string;
+  currentProjection: BillingCurrentEntitlementProjection | null;
+  reason: "scheduled" | "ambiguous_operation" | "webhook_gap" | "provider_drift" | "manual";
 }

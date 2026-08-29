@@ -5,12 +5,9 @@ import { createBillingApplication } from "../application/create-billing-applicat
 import { BillingError } from "../domain/errors";
 import { reconcilePaddle } from "../jobs/reconcile-paddle";
 import { readStrictJson } from "../server/http";
-import {
-  createFakeBillingHarness,
-  fakeOffers,
-} from "../__fixtures__/fake-runtime";
+import { createFakeBillingHarness, fakeOffers } from "../__fixtures__/fake-runtime";
 
-test("public pricing returns localized Paddle totals without raw vendor identifiers", async () => {
+void test("public pricing returns localized Paddle totals without raw vendor identifiers", async () => {
   const harness = createFakeBillingHarness();
   const result = await harness.application.getPublicPricing({
     locale: "en-GB",
@@ -24,8 +21,7 @@ test("public pricing returns localized Paddle totals without raw vendor identifi
   assert.equal(annual?.annualComparison?.formattedAnnualisedMonthly, "£180.00");
   assert.equal(annual?.annualComparison?.formattedSavings, "£30.00");
   assert.equal(
-    result.offers.find((offer) => offer.offerKey === "business")
-      ?.priceQualifier,
+    result.offers.find((offer) => offer.offerKey === "business")?.priceQualifier,
     "from",
   );
   const serialized = JSON.stringify(result);
@@ -33,16 +29,13 @@ test("public pricing returns localized Paddle totals without raw vendor identifi
   assert.equal(serialized.includes("ctm_sandbox"), false);
 });
 
-test("unsupported locale is discriminated and Paddle failure uses canonical fallback", async () => {
+void test("unsupported locale is discriminated and Paddle failure uses canonical fallback", async () => {
   const harness = createFakeBillingHarness();
-  assert.deepEqual(
-    await harness.application.getPublicPricing({ locale: "fr-FR" }),
-    {
-      state: "unsupported_locale",
-      requestedLocale: "fr-FR",
-      supportedLocales: ["en-GB", "en-US"],
-    },
-  );
+  assert.deepEqual(await harness.application.getPublicPricing({ locale: "fr-FR" }), {
+    state: "unsupported_locale",
+    requestedLocale: "fr-FR",
+    supportedLocales: ["en-GB", "en-US"],
+  });
   harness.paddle.pricePreviewFailure = new Error("synthetic outage");
   const fallback = await harness.application.getPublicPricing({
     locale: "en-GB",
@@ -54,11 +47,9 @@ test("unsupported locale is discriminated and Paddle failure uses canonical fall
   }
 });
 
-test("checkout derives customer and amount authority on the server", async () => {
+void test("checkout derives customer and amount authority on the server", async () => {
   const harness = createFakeBillingHarness();
-  const before = await harness.store.getAccountSnapshot(
-    harness.context.accountId,
-  );
+  const before = await harness.store.getAccountSnapshot(harness.context.accountId);
   const result = await harness.application.initiateCheckout({
     offerKey: "pro",
     billingTerm: "annual",
@@ -73,10 +64,7 @@ test("checkout derives customer and amount authority on the server", async () =>
     fakeOffers.find((offer) => offer.code === "pro:annual")?.vendorPriceId,
   );
   assert.equal(JSON.stringify(result).includes("vendorTransactionId"), false);
-  assert.deepEqual(
-    await harness.store.getAccountSnapshot(harness.context.accountId),
-    before,
-  );
+  assert.deepEqual(await harness.store.getAccountSnapshot(harness.context.accountId), before);
   assert(
     harness.authorizations.some(
       (authorization) =>
@@ -92,31 +80,29 @@ test("checkout derives customer and amount authority on the server", async () =>
   });
   assert.deepEqual(replay, result);
   assert.equal(harness.store.reservationsByIdempotency.size, 1);
+  const reservation = [...harness.store.reservationsByIdempotency.values()][0]!;
+  assert.match(reservation.idempotencyKeyDigest, /^[a-f0-9]{64}$/);
+  assert.notEqual(reservation.idempotencyKeyDigest, "request_fixture_000001");
 });
 
-test("ambiguous checkout timeout becomes pending reconciliation, never entitlement", async () => {
+void test("ambiguous checkout timeout becomes pending reconciliation, never entitlement", async () => {
   const harness = createFakeBillingHarness();
   harness.paddle.checkoutFailure = new BillingError(
     "ambiguous_vendor_result",
     "Synthetic timeout after send",
     { retryable: true, httpStatus: 503 },
   );
-  const before = await harness.store.getAccountSnapshot(
-    harness.context.accountId,
-  );
+  const before = await harness.store.getAccountSnapshot(harness.context.accountId);
   const result = await harness.application.initiateCheckout({
     offerKey: "personal",
     billingTerm: "one_time",
   });
   assert.equal(result.state, "pending_reconciliation");
   assert.equal(harness.store.reconciliationCandidates.length, 1);
-  assert.deepEqual(
-    await harness.store.getAccountSnapshot(harness.context.accountId),
-    before,
-  );
+  assert.deepEqual(await harness.store.getAccountSnapshot(harness.context.accountId), before);
 });
 
-test("new-customer ambiguous checkout is recoverable by server correlation", async () => {
+void test("new-customer ambiguous checkout is recoverable by server correlation", async () => {
   const harness = createFakeBillingHarness();
   harness.store.contexts.set(harness.context.accountId, {
     ...harness.context,
@@ -150,7 +136,7 @@ test("new-customer ambiguous checkout is recoverable by server correlation", asy
   );
 });
 
-test("concurrent checkout retry cannot create two Paddle transactions", async () => {
+void test("concurrent checkout retry cannot create two Paddle transactions", async () => {
   const harness = createFakeBillingHarness();
   let releaseCheckout!: () => void;
   let signalEntered!: () => void;
@@ -184,7 +170,7 @@ test("concurrent checkout retry cannot create two Paddle transactions", async ()
   assert.equal(harness.store.reservationsByIdempotency.size, 1);
 });
 
-test("untrusted checkout handoff is withheld and reconciled", async () => {
+void test("untrusted checkout handoff is withheld and reconciled", async () => {
   const harness = createFakeBillingHarness();
   harness.paddle.createCheckout = async () => ({
     vendorTransactionId: "txn_sandbox_fixture_host_check",
@@ -198,7 +184,7 @@ test("untrusted checkout handoff is withheld and reconciled", async () => {
   assert.equal(harness.store.reconciliationCandidates.length, 1);
 });
 
-test("account checkout cannot select an organisation-owned Business offer", async () => {
+void test("account checkout cannot select an organisation-owned Business offer", async () => {
   const harness = createFakeBillingHarness();
   const result = await harness.application.initiateCheckout({
     offerKey: "business",
@@ -208,7 +194,7 @@ test("account checkout cannot select an organisation-owned Business offer", asyn
   assert.equal(harness.paddle.lastCheckoutInput, null);
 });
 
-test("prelaunch catalogue state blocks checkout before Paddle is called", async () => {
+void test("prelaunch catalogue state blocks checkout before Paddle is called", async () => {
   const harness = createFakeBillingHarness();
   harness.dependencies.catalogue.launchOffers = async () =>
     fakeOffers.map((offer) =>
@@ -227,7 +213,7 @@ test("prelaunch catalogue state blocks checkout before Paddle is called", async 
   assert.equal(harness.paddle.lastCheckoutInput, null);
 });
 
-test("HTTP input validation rejects browser owner, customer, amount, and Paddle ids", async () => {
+void test("HTTP input validation rejects browser owner, customer, amount, and Paddle ids", async () => {
   const request = new Request("https://ipxease.test/api/billing/checkout", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -242,7 +228,6 @@ test("HTTP input validation rejects browser owner, customer, amount, and Paddle 
   });
   await assert.rejects(
     () => readStrictJson(request, ["offerKey", "billingTerm"]),
-    (error: unknown) =>
-      error instanceof BillingError && error.code === "invalid_input",
+    (error: unknown) => error instanceof BillingError && error.code === "invalid_input",
   );
 });

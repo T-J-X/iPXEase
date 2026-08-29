@@ -16,9 +16,7 @@ export async function POST(request: Request): Promise<Response> {
     if (typeof body.previewToken !== "string") {
       return billingJson({ title: "Invalid preview token", status: 400 }, 400);
     }
-    return billingJson(
-      await cancelSubscription({ previewToken: body.previewToken }),
-    );
+    return billingJson(await cancelSubscription({ previewToken: body.previewToken }));
   } catch (error) {
     return billingProblem(error);
   }

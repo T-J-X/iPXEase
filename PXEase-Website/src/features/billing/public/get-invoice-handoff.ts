@@ -12,9 +12,7 @@ export type GetInvoiceHandoffResult =
   | { state: "not_found" }
   | { state: "degraded"; retryable: boolean; supportReference: string };
 
-export type GetInvoiceHandoff = (
-  input: GetInvoiceHandoffInput,
-) => Promise<GetInvoiceHandoffResult>;
+export type GetInvoiceHandoff = (input: GetInvoiceHandoffInput) => Promise<GetInvoiceHandoffResult>;
 
 export const getInvoiceHandoff: GetInvoiceHandoff = async (input) =>
   requireBillingApplication().getInvoiceHandoff(input);

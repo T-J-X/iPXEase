@@ -1,13 +1,15 @@
+/* oxlint-disable eslint/no-await-in-loop -- stream chunks must be consumed and bounded in order */
 import { BillingError, isBillingError } from "../domain/errors";
 import { toBillingInterruption } from "../public/billing-interruption";
 import { requireBillingHttpSecurity } from "./runtime";
 
 const MAX_BILLING_ACTION_BODY_BYTES = 4_096;
 
-export async function readBoundedRequestText(
-  request: Request,
-  maxBytes: number,
-): Promise<string> {
+function isUnknownRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export async function readBoundedRequestText(request: Request, maxBytes: number): Promise<string> {
   const declaredLength = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     throw new BillingError("payload_too_large", "Request body is too large", {
@@ -94,10 +96,7 @@ export function billingProblem(error: unknown): Response {
     return billingJson(
       {
         type: `https://ipxease.app/problems/${error.code}`,
-        title:
-          error.httpStatus >= 500
-            ? "Billing service unavailable"
-            : "Billing request rejected",
+        title: error.httpStatus >= 500 ? "Billing service unavailable" : "Billing request rejected",
         status: error.httpStatus,
         retryable: error.retryable,
       },
@@ -120,24 +119,13 @@ export async function readStrictJson(
   request: Request,
   allowedKeys: readonly string[],
 ): Promise<Record<string, unknown>> {
-  const contentType = request.headers
-    .get("content-type")
-    ?.split(";", 1)[0]
-    ?.trim()
-    .toLowerCase();
+  const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (contentType !== "application/json") {
-    throw new BillingError(
-      "invalid_input",
-      "Content-Type must be application/json",
-      {
-        httpStatus: 415,
-      },
-    );
+    throw new BillingError("invalid_input", "Content-Type must be application/json", {
+      httpStatus: 415,
+    });
   }
-  const body = await readBoundedRequestText(
-    request,
-    MAX_BILLING_ACTION_BODY_BYTES,
-  );
+  const body = await readBoundedRequestText(request, MAX_BILLING_ACTION_BODY_BYTES);
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -146,12 +134,12 @@ export async function readStrictJson(
       httpStatus: 400,
     });
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  if (!isUnknownRecord(parsed)) {
     throw new BillingError("invalid_input", "JSON body must be an object", {
       httpStatus: 400,
     });
   }
-  const result = parsed as Record<string, unknown>;
+  const result = parsed;
   if (Object.keys(result).some((key) => !allowedKeys.includes(key))) {
     throw new BillingError("invalid_input", "Unexpected billing action field", {
       httpStatus: 400,

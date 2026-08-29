@@ -30,8 +30,7 @@ export type GetAccountEntitlementOverviewResult =
       supportReference: string;
     };
 
-export type GetAccountEntitlementOverview =
-  () => Promise<GetAccountEntitlementOverviewResult>;
+export type GetAccountEntitlementOverview = () => Promise<GetAccountEntitlementOverviewResult>;
 
-export const getAccountEntitlementOverview: GetAccountEntitlementOverview =
-  async () => requireBillingApplication().getAccountEntitlementOverview();
+export const getAccountEntitlementOverview: GetAccountEntitlementOverview = async () =>
+  requireBillingApplication().getAccountEntitlementOverview();

@@ -1,8 +1,5 @@
 import { BillingError } from "../domain/errors";
-import {
-  cursorForEvent,
-  eventCanAdvanceProjection,
-} from "../domain/event-order";
+import { cursorForEvent, eventCanAdvanceProjection } from "../domain/event-order";
 import { entitlementTransitionMayApply } from "../domain/entitlement";
 import type {
   AccountBillingContext,
@@ -40,8 +37,12 @@ import type {
 } from "../application/ports";
 import { normalizePaddleEvent } from "../server/normalize-paddle-event";
 import { verifyPaddleSignatureHmac } from "../server/paddle-signature";
+import { toBillingCurrentEntitlementProjection } from "../server/w05-billing-adapter";
 
 export const FAKE_WEBHOOK_SECRET = "pdl_test_webhook_secret_123456789";
+const FAKE_ENTITLEMENT_ID =
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- fixed valid UUID fixture branding
+  "018f0000-0000-7000-8000-000000000016" as EntitlementProjection["entitlementId"];
 
 export const fakeOffers: readonly LaunchOffer[] = [
   {
@@ -146,20 +147,17 @@ function eventKey(event: NormalizedPaddleEvent): string {
   return `${event.provider}:${event.environment}:${event.eventId}`;
 }
 
-function cloneSnapshot(
-  snapshot: AccountBillingSnapshot,
-): AccountBillingSnapshot {
+function cloneSnapshot(snapshot: AccountBillingSnapshot): AccountBillingSnapshot {
   return { ...snapshot };
 }
 
 function outboxFor(
   command: ProjectionCommand,
-  previous: EntitlementProjection | null,
+  previousState: EntitlementProjection["state"] | null,
   projection: EntitlementProjection,
   projectionVersion: string,
 ): BillingEntitlementEventV1 {
-  const ownerKind =
-    command.organisationId === null ? "account" : "organisation";
+  const ownerKind = command.organisationId === null ? "account" : "organisation";
   const ownerId = command.organisationId ?? command.accountId;
   const eventId = makeBillingEntitlementEventId({
     environment: command.event.environment,
@@ -182,18 +180,14 @@ function outboxFor(
       billingTerm: command.offer?.billingTerm ?? null,
       validFrom: projection.validFrom,
       accessExpiresAt:
-        command.offer?.billingTerm === "one_time"
-          ? null
-          : projection.currentPeriodEndsAt,
-      currentMajorVersion:
-        command.offer?.entitlementPolicy.currentMajorVersion ?? null,
-      offlineEntitlement:
-        command.offer?.entitlementPolicy.offlineEntitlement ?? "not_allowed",
+        command.offer?.billingTerm === "one_time" ? null : projection.currentPeriodEndsAt,
+      currentMajorVersion: command.offer?.entitlementPolicy.currentMajorVersion ?? null,
+      offlineEntitlement: command.offer?.entitlementPolicy.offlineEntitlement ?? "not_allowed",
       maxDevices: command.offer?.entitlementPolicy.maxDevices ?? 0,
     },
     transition: {
       reason: command.transitionReason,
-      previousStatus: previous?.state ?? null,
+      previousStatus: previousState,
     },
     ordering: {
       projectionVersion,
@@ -204,10 +198,63 @@ function outboxFor(
     source: { provider: "paddle", environment: command.event.environment },
     reconciliation: {
       cursor: `${command.event.environment}:${command.event.eventId}`,
-      reconciledAt:
-        command.transitionReason === "reconciliation"
-          ? command.event.occurredAt
-          : null,
+      reconciledAt: command.transitionReason === "reconciliation" ? command.event.occurredAt : null,
+    },
+  };
+}
+
+function outboxForReconciliation(
+  command: ReconciliationApplyCommand,
+  previousState: EntitlementProjection["state"] | null,
+  projection: EntitlementProjection,
+): BillingEntitlementEventV1 {
+  const ownerKind = command.candidate.organisationId === null ? "account" : "organisation";
+  const ownerId = command.candidate.organisationId ?? command.candidate.accountId;
+  const sourceEventId = `reconciliation:${command.source.reconciliationRunId}`;
+  const projectionVersion = projection.projectionVersion.toString();
+  const eventId = makeBillingEntitlementEventId({
+    environment: command.source.environment,
+    sourceEventId,
+    ownerKind,
+    ownerId,
+    projectionVersion,
+  });
+  return {
+    schemaVersion: 1,
+    topic: BILLING_ENTITLEMENT_CHANGED_V1,
+    eventId,
+    idempotencyKey: eventId,
+    occurredAt: command.source.observedAt,
+    owner: { kind: ownerKind, id: ownerId },
+    entitlement: {
+      id: `entitlement:${ownerKind}:${ownerId}`,
+      status: projection.state,
+      plan: command.offer?.offerKey ?? null,
+      billingTerm: command.offer?.billingTerm ?? null,
+      validFrom: projection.validFrom,
+      accessExpiresAt:
+        command.offer?.billingTerm === "one_time" ? null : projection.currentPeriodEndsAt,
+      currentMajorVersion: projection.currentMajorVersion,
+      offlineEntitlement: command.offer?.entitlementPolicy.offlineEntitlement ?? "not_allowed",
+      maxDevices: command.offer?.entitlementPolicy.maxDevices ?? 0,
+    },
+    transition: {
+      reason: "reconciliation",
+      previousStatus: previousState,
+    },
+    ordering: {
+      projectionVersion,
+      sourceOccurredAt: command.source.observedAt,
+      sourceResourceUpdatedAt: command.source.resourceUpdatedAt ?? null,
+      sourceEventId,
+    },
+    source: {
+      provider: "paddle",
+      environment: command.source.environment,
+    },
+    reconciliation: {
+      cursor: command.reconciliationCursor,
+      reconciledAt: command.checkedAt,
     },
   };
 }
@@ -220,10 +267,7 @@ export class InMemoryBillingStore implements BillingStore {
   readonly mutationPreviews = new Map<string, StoredMutationPreview>();
   readonly webhookEvents = new Map<string, StoredPaddleEvent>();
   readonly projections = new Map<string, EntitlementProjection>();
-  readonly resourceCursors = new Map<
-    string,
-    EntitlementProjection["sourceCursor"]
-  >();
+  readonly resourceCursors = new Map<string, EntitlementProjection["sourceCursor"]>();
   readonly outbox: BillingEntitlementEventV1[] = [];
   readonly historyByAccount = new Map<string, BillingHistoryPage>();
   readonly invoiceReferences = new Map<
@@ -232,11 +276,9 @@ export class InMemoryBillingStore implements BillingStore {
   >();
   readonly reconciliationCandidates: ReconciliationCandidate[] = [];
   readonly retryAtByEvent = new Map<string, string>();
+  lastReconciliationSource: ReconciliationApplyCommand["source"] | null = null;
 
-  constructor(
-    context: AccountBillingContext,
-    snapshot: AccountBillingSnapshot = initialSnapshot,
-  ) {
+  constructor(context: AccountBillingContext, snapshot: AccountBillingSnapshot = initialSnapshot) {
     this.contexts.set(context.accountId, { ...context });
     this.snapshots.set(
       context.accountId,
@@ -244,9 +286,7 @@ export class InMemoryBillingStore implements BillingStore {
     );
   }
 
-  async getAccountContext(
-    principal: BillingPrincipal,
-  ): Promise<AccountBillingContext> {
+  async getAccountContext(principal: BillingPrincipal): Promise<AccountBillingContext> {
     const context = this.contexts.get(principal.accountId);
     if (context === undefined) {
       throw new BillingError("access_denied", "No owned billing account", {
@@ -265,14 +305,13 @@ export class InMemoryBillingStore implements BillingStore {
   async reserveCheckout(input: {
     accountId: string;
     offerCode: LaunchOfferCode;
-    idempotencyKey: string;
+    idempotencyKeyDigest: CheckoutReservation["idempotencyKeyDigest"];
     correlationId: string;
     createdAt: string;
   }): Promise<{ reservation: CheckoutReservation; created: boolean }> {
-    const key = `${input.accountId}:${input.idempotencyKey}`;
+    const key = `${input.accountId}:${input.idempotencyKeyDigest}`;
     const existing = this.reservationsByIdempotency.get(key);
-    if (existing !== undefined)
-      return { reservation: { ...existing }, created: false };
+    if (existing !== undefined) return { reservation: { ...existing }, created: false };
     const reservation: CheckoutReservation = {
       ...input,
       status: "reserved",
@@ -290,27 +329,28 @@ export class InMemoryBillingStore implements BillingStore {
     checkoutUrl: string;
   }): Promise<CheckoutReservation> {
     const reservation = this.reservationsByCorrelation.get(input.correlationId);
-    if (reservation === undefined)
-      throw new Error("Unknown checkout correlation");
+    if (reservation === undefined) throw new Error("Unknown checkout correlation");
     Object.assign(reservation, input, { status: "ready" as const });
     return { ...reservation };
   }
 
   async markCheckoutAmbiguous(correlationId: string): Promise<void> {
     const reservation = this.reservationsByCorrelation.get(correlationId);
-    if (reservation === undefined)
-      throw new Error("Unknown checkout correlation");
+    if (reservation === undefined) throw new Error("Unknown checkout correlation");
     reservation.status = "pending_reconciliation";
     const context = this.contexts.get(reservation.accountId);
     if (context === undefined) throw new Error("Missing checkout account");
     this.reconciliationCandidates.push({
       accountId: reservation.accountId,
       organisationId: context.organisationId,
-      vendorCustomerId: context.vendorCustomerId,
-      vendorSubscriptionId: null,
-      vendorTransactionId: reservation.vendorTransactionId,
+      ...(context.vendorCustomerId === null ? {} : { vendorCustomerId: context.vendorCustomerId }),
+      ...(reservation.vendorTransactionId === null
+        ? {}
+        : { vendorTransactionId: reservation.vendorTransactionId }),
       checkoutCorrelationId: reservation.correlationId,
-      projection: this.projections.get(reservation.accountId) ?? null,
+      currentProjection: toBillingCurrentEntitlementProjection(
+        this.projections.get(reservation.accountId) ?? null,
+      ),
       reason: "ambiguous_operation",
     });
   }
@@ -351,18 +391,15 @@ export class InMemoryBillingStore implements BillingStore {
       organisationId: context.organisationId,
       vendorCustomerId: context.vendorCustomerId,
       vendorSubscriptionId: context.vendorSubscriptionId,
-      vendorTransactionId: null,
-      checkoutCorrelationId: null,
-      projection: this.projections.get(input.accountId) ?? null,
+      currentProjection: toBillingCurrentEntitlementProjection(
+        this.projections.get(input.accountId) ?? null,
+      ),
       reason: "ambiguous_operation",
     });
     return { ...preview };
   }
 
-  async recordWebhookReceipt(input: {
-    event: NormalizedPaddleEvent;
-    receivedAt: string;
-  }): Promise<{
+  async recordWebhookReceipt(input: { event: NormalizedPaddleEvent; receivedAt: string }): Promise<{
     state: "inserted" | "duplicate" | "conflict";
     receiptId: string;
   }> {
@@ -436,10 +473,7 @@ export class InMemoryBillingStore implements BillingStore {
     }
     if (candidates.size !== 1) {
       return {
-        state:
-          candidates.size === 0
-            ? ("not_found" as const)
-            : ("conflict" as const),
+        state: candidates.size === 0 ? ("not_found" as const) : ("conflict" as const),
         supportReference: `owner-${event.eventId}`,
       };
     }
@@ -458,8 +492,7 @@ export class InMemoryBillingStore implements BillingStore {
     const currentOffer =
       context.activeOfferCode === null
         ? null
-        : (fakeOffers.find((offer) => offer.code === context.activeOfferCode) ??
-          null);
+        : (fakeOffers.find((offer) => offer.code === context.activeOfferCode) ?? null);
     return {
       state: "resolved" as const,
       accountId,
@@ -471,23 +504,31 @@ export class InMemoryBillingStore implements BillingStore {
           : currentOffer !== null
             ? ("current_projection" as const)
             : null,
-      currentProjection: this.projections.get(accountId) ?? null,
+      currentProjection: toBillingCurrentEntitlementProjection(
+        this.projections.get(accountId) ?? null,
+      ),
     };
   }
 
-  async applyProjectionAndEnqueue(
-    command: ProjectionCommand,
-  ): Promise<ProjectionApplyResult> {
+  async applyProjectionAndEnqueue(command: ProjectionCommand): Promise<ProjectionApplyResult> {
     const previous = this.projections.get(command.accountId) ?? null;
     const resourceKey = `${command.accountId}:${command.event.resource.kind}:${command.event.resource.id}`;
-    const resourceCursor = this.resourceCursors.get(resourceKey) ?? null;
+    const resourceCursor =
+      this.resourceCursors.get(resourceKey) ??
+      (command.currentProjection === null
+        ? null
+        : {
+            occurredAt: command.currentProjection.cursor.sourceOccurredAt,
+            resourceUpdatedAt: command.currentProjection.cursor.sourceResourceUpdatedAt ?? null,
+            eventId: command.currentProjection.cursor.sourceEventId,
+          });
     if (!eventCanAdvanceProjection(resourceCursor, command.event)) {
       return { state: "stale", projection: previous!, outboxEvent: null };
     }
     this.resourceCursors.set(resourceKey, cursorForEvent(command.event));
     if (
       !entitlementTransitionMayApply({
-        current: previous?.state ?? null,
+        current: previous?.state ?? command.currentProjection?.state ?? null,
         next: command.entitlementState,
         eventType: command.event.eventType,
         reason: command.transitionReason,
@@ -495,24 +536,29 @@ export class InMemoryBillingStore implements BillingStore {
     ) {
       return { state: "stale", projection: previous!, outboxEvent: null };
     }
+    const projectionVersion =
+      (command.currentProjection?.projectionVersion ?? previous?.projectionVersion ?? 0n) + 1n;
     const projection: EntitlementProjection = {
+      entitlementId:
+        previous?.entitlementId ?? command.currentProjection?.entitlementId ?? FAKE_ENTITLEMENT_ID,
       accountId: command.accountId,
-      validFrom: previous?.validFrom ?? command.event.occurredAt,
+      validFrom:
+        previous?.validFrom ?? command.currentProjection?.validFrom ?? command.event.occurredAt,
+      projectionVersion,
+      currentMajorVersion:
+        command.offer?.entitlementPolicy.currentMajorVersion ??
+        previous?.currentMajorVersion ??
+        command.currentProjection?.currentMajorVersion ??
+        null,
       state: command.entitlementState,
       subscriptionStatus: command.subscriptionStatus,
       offerCode: command.offer?.code ?? previous?.offerCode ?? null,
-      vendorCustomerId:
-        command.event.resource.customerId ?? previous?.vendorCustomerId ?? null,
+      vendorCustomerId: command.event.resource.customerId ?? previous?.vendorCustomerId ?? null,
       vendorSubscriptionId:
-        command.event.resource.subscriptionId ??
-        previous?.vendorSubscriptionId ??
-        null,
-      nextBilledAt:
-        command.event.resource.nextBilledAt ?? previous?.nextBilledAt ?? null,
+        command.event.resource.subscriptionId ?? previous?.vendorSubscriptionId ?? null,
+      nextBilledAt: command.event.resource.nextBilledAt ?? previous?.nextBilledAt ?? null,
       currentPeriodEndsAt:
-        command.event.resource.currentPeriodEndsAt ??
-        previous?.currentPeriodEndsAt ??
-        null,
+        command.event.resource.currentPeriodEndsAt ?? previous?.currentPeriodEndsAt ?? null,
       cancelEffectiveAt:
         command.event.resource.scheduledChangeAction === "cancel"
           ? command.event.resource.scheduledChangeEffectiveAt
@@ -522,8 +568,13 @@ export class InMemoryBillingStore implements BillingStore {
       graceEndsAt: command.graceEndsAt,
       sourceCursor: cursorForEvent(command.event),
     };
-    const version = (this.outbox.length + 1).toString();
-    const outbox = outboxFor(command, previous, projection, version);
+    const version = projectionVersion.toString();
+    const outbox = outboxFor(
+      command,
+      previous?.state ?? command.currentProjection?.state ?? null,
+      projection,
+      version,
+    );
     this.projections.set(command.accountId, projection);
     this.outbox.push(outbox);
     const snapshot = this.snapshots.get(command.accountId);
@@ -585,33 +636,28 @@ export class InMemoryBillingStore implements BillingStore {
     vendorCustomerId: string;
     page: PaddleTransactionHistoryPage;
   }): Promise<BillingHistoryPage> {
-    const records = input.page.items.map(
-      (item, index): BillingHistoryRecord => {
-        const reference = `billing_ref_${input.accountId}_${index}`;
-        this.invoiceReferences.set(reference, {
-          accountId: input.accountId,
-          vendorTransactionId: item.vendorTransactionId,
-        });
-        return {
-          reference,
-          occurredAt: item.occurredAt,
-          description: item.description,
-          status: item.status,
-          total: item.total,
-          formattedTotal: item.formattedTotal,
-          invoiceAvailable: item.invoiceAvailable,
-        };
-      },
-    );
+    const records = input.page.items.map((item, index): BillingHistoryRecord => {
+      const reference = `billing_ref_${input.accountId}_${index}`;
+      this.invoiceReferences.set(reference, {
+        accountId: input.accountId,
+        vendorTransactionId: item.vendorTransactionId,
+      });
+      return {
+        reference,
+        occurredAt: item.occurredAt,
+        description: item.description,
+        status: item.status,
+        total: item.total,
+        formattedTotal: item.formattedTotal,
+        invoiceAvailable: item.invoiceAvailable,
+      };
+    });
     const result = { records, nextCursor: input.page.nextCursor };
     this.historyByAccount.set(input.accountId, result);
     return result;
   }
 
-  async resolveInvoiceReference(input: {
-    accountId: string;
-    reference: string;
-  }) {
+  async resolveInvoiceReference(input: { accountId: string; reference: string }) {
     const mapping = this.invoiceReferences.get(input.reference);
     return mapping?.accountId === input.accountId
       ? { vendorTransactionId: mapping.vendorTransactionId }
@@ -624,99 +670,93 @@ export class InMemoryBillingStore implements BillingStore {
     return this.reconciliationCandidates.slice(0, input.limit);
   }
 
-  async applyReconciliation(
-    command: ReconciliationApplyCommand,
-  ): Promise<ProjectionApplyResult> {
+  async applyReconciliation(command: ReconciliationApplyCommand): Promise<ProjectionApplyResult> {
+    this.lastReconciliationSource = command.source;
     const existing = this.projections.get(command.candidate.accountId) ?? null;
     if (
       existing !== null &&
       existing.state === command.entitlementState &&
-      existing.nextBilledAt ===
-        (command.vendorSubscription?.nextBilledAt ?? null)
+      existing.nextBilledAt === (command.vendorSubscription?.nextBilledAt ?? null)
     ) {
       return { state: "duplicate", projection: existing, outboxEvent: null };
     }
-    const synthetic: StoredPaddleEvent = {
-      provider: "paddle",
-      environment: "sandbox",
-      eventId: command.reconciliationCursor,
-      eventType: "reconciliation.snapshot",
-      occurredAt: command.checkedAt,
-      notificationId: null,
-      bodyDigest: "reconciliation",
-      resource: {
-        kind:
-          command.vendorSubscription === null ? "transaction" : "subscription",
-        id:
-          command.vendorSubscription?.vendorSubscriptionId ??
-          command.vendorTransaction?.vendorTransactionId ??
-          "none",
-        updatedAt:
-          command.vendorSubscription?.version ??
-          command.vendorTransaction?.version ??
-          command.checkedAt,
-        status:
-          command.vendorSubscription?.status ??
-          command.vendorTransaction?.status ??
-          "unknown",
-        customerId:
-          command.vendorSubscription?.vendorCustomerId ??
-          command.vendorTransaction?.vendorCustomerId ??
-          command.candidate.vendorCustomerId,
-        subscriptionId:
-          command.vendorSubscription?.vendorSubscriptionId ??
-          command.vendorTransaction?.vendorSubscriptionId ??
-          null,
-        transactionId: command.vendorTransaction?.vendorTransactionId ?? null,
-        priceIds:
-          command.vendorSubscription?.vendorPriceIds ??
-          command.vendorTransaction?.vendorPriceIds ??
-          [],
-        nextBilledAt: command.vendorSubscription?.nextBilledAt ?? null,
-        currentPeriodEndsAt:
-          command.vendorSubscription?.currentPeriodEndsAt ?? null,
-        scheduledChangeAction:
-          command.vendorSubscription?.cancellationEffectiveAt == null
-            ? null
-            : "cancel",
-        scheduledChangeEffectiveAt:
-          command.vendorSubscription?.cancellationEffectiveAt ?? null,
-        adjustmentAction: null,
-        adjustmentType: null,
-        amount: null,
-        correlationId: null,
-      },
-      receivedAt: command.checkedAt,
-      processingState: "processing",
-      attemptCount: 1,
-    };
-    return this.applyProjectionAndEnqueue({
-      event: synthetic,
+    const projectionVersion =
+      (command.candidate.currentProjection?.projectionVersion ??
+        existing?.projectionVersion ??
+        0n) + 1n;
+    const projection: EntitlementProjection = {
+      entitlementId:
+        existing?.entitlementId ??
+        command.candidate.currentProjection?.entitlementId ??
+        FAKE_ENTITLEMENT_ID,
       accountId: command.candidate.accountId,
-      organisationId: command.candidate.organisationId,
-      offer: command.offer,
-      entitlementState: command.entitlementState,
+      validFrom:
+        existing?.validFrom ?? command.candidate.currentProjection?.validFrom ?? command.checkedAt,
+      projectionVersion,
+      currentMajorVersion:
+        command.offer?.entitlementPolicy.currentMajorVersion ??
+        existing?.currentMajorVersion ??
+        command.candidate.currentProjection?.currentMajorVersion ??
+        null,
+      state: command.entitlementState,
       subscriptionStatus: command.subscriptionStatus,
-      transitionReason: "reconciliation",
+      offerCode: command.offer?.code ?? existing?.offerCode ?? null,
+      vendorCustomerId:
+        command.vendorSubscription?.vendorCustomerId ??
+        command.vendorTransaction?.vendorCustomerId ??
+        command.candidate.vendorCustomerId ??
+        existing?.vendorCustomerId ??
+        null,
+      vendorSubscriptionId:
+        command.vendorSubscription?.vendorSubscriptionId ??
+        command.vendorTransaction?.vendorSubscriptionId ??
+        command.candidate.vendorSubscriptionId ??
+        existing?.vendorSubscriptionId ??
+        null,
+      nextBilledAt: command.vendorSubscription?.nextBilledAt ?? null,
+      currentPeriodEndsAt: command.vendorSubscription?.currentPeriodEndsAt ?? null,
+      cancelEffectiveAt: command.vendorSubscription?.cancellationEffectiveAt ?? null,
       graceEndsAt: command.graceEndsAt,
-    });
+      sourceCursor: {
+        occurredAt: command.source.observedAt,
+        resourceUpdatedAt: command.source.resourceUpdatedAt ?? null,
+        eventId: `reconciliation:${command.source.reconciliationRunId}`,
+      },
+    };
+    const outbox = outboxForReconciliation(
+      command,
+      existing?.state ?? command.candidate.currentProjection?.state ?? null,
+      projection,
+    );
+    this.projections.set(command.candidate.accountId, projection);
+    this.outbox.push(outbox);
+    const snapshot = this.snapshots.get(command.candidate.accountId);
+    if (snapshot !== undefined) {
+      Object.assign(snapshot, {
+        offerCode: projection.offerCode,
+        entitlementState: projection.state,
+        subscriptionStatus: projection.subscriptionStatus,
+        currentPeriodEndsAt: projection.currentPeriodEndsAt,
+        nextBilledAt: projection.nextBilledAt,
+        cancelEffectiveAt: projection.cancelEffectiveAt,
+        graceEndsAt: projection.graceEndsAt,
+        lastReconciledAt: command.checkedAt,
+        projectionUpdatedAt: command.checkedAt,
+      });
+    }
+    return { state: "applied", projection, outboxEvent: outbox };
   }
 }
 
 function camelKey(value: string): string {
-  return value.replace(/_([a-z])/g, (_match, character: string) =>
-    character.toUpperCase(),
-  );
+  return value.replace(/_([a-z])/g, (_match, character: string) => character.toUpperCase());
 }
 
 function camelize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(camelize);
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(
-    Object.entries(value).map(([key, nested]) => [
-      camelKey(key),
-      camelize(nested),
-    ]),
+    Object.entries(value).map(([key, nested]) => [camelKey(key), camelize(nested)]),
   );
 }
 
@@ -734,13 +774,10 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     items: [],
     nextCursor: null,
   };
-  lastCheckoutInput:
-    Parameters<PaddleCommerceGateway["createCheckout"]>[0] | null = null;
-  lastPortalInput:
-    Parameters<PaddleCommerceGateway["createCustomerPortalSession"]>[0] | null =
+  lastCheckoutInput: Parameters<PaddleCommerceGateway["createCheckout"]>[0] | null = null;
+  lastPortalInput: Parameters<PaddleCommerceGateway["createCustomerPortalSession"]>[0] | null =
     null;
-  lastHistoryInput:
-    Parameters<PaddleCommerceGateway["listTransactions"]>[0] | null = null;
+  lastHistoryInput: Parameters<PaddleCommerceGateway["listTransactions"]>[0] | null = null;
 
   async readCataloguePrices(
     vendorPriceIds: readonly string[],
@@ -762,9 +799,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
       }));
   }
 
-  async previewPrices(
-    input: Parameters<PaddleCommerceGateway["previewPrices"]>[0],
-  ) {
+  async previewPrices(input: Parameters<PaddleCommerceGateway["previewPrices"]>[0]) {
     if (this.pricePreviewFailure !== null) throw this.pricePreviewFailure;
     return {
       currencyCode: "GBP",
@@ -782,9 +817,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     };
   }
 
-  async createCheckout(
-    input: Parameters<PaddleCommerceGateway["createCheckout"]>[0],
-  ) {
+  async createCheckout(input: Parameters<PaddleCommerceGateway["createCheckout"]>[0]) {
     this.lastCheckoutInput = input;
     if (this.checkoutFailure !== null) throw this.checkoutFailure;
     return {
@@ -803,9 +836,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     };
   }
 
-  async listTransactions(
-    input: Parameters<PaddleCommerceGateway["listTransactions"]>[0],
-  ) {
+  async listTransactions(input: Parameters<PaddleCommerceGateway["listTransactions"]>[0]) {
     this.lastHistoryInput = input;
     return this.transactionPage;
   }
@@ -825,8 +856,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     const transaction =
       input.vendorTransactionId === null
         ? [...this.transactions.values()].find(
-            (candidate) =>
-              candidate.correlationId === input.checkoutCorrelationId,
+            (candidate) => candidate.correlationId === input.checkoutCorrelationId,
           )
         : this.transactions.get(input.vendorTransactionId);
     if (
@@ -842,10 +872,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     return snapshot;
   }
 
-  async previewSubscriptionChange(input: {
-    vendorSubscriptionId: string;
-    vendorPriceId: string;
-  }) {
+  async previewSubscriptionChange(input: { vendorSubscriptionId: string; vendorPriceId: string }) {
     const subscription = this.subscriptions.get(input.vendorSubscriptionId);
     if (subscription === undefined) throw new Error("Unknown subscription");
     return {
@@ -866,10 +893,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     };
   }
 
-  async applySubscriptionChange(input: {
-    vendorSubscriptionId: string;
-    vendorPriceId: string;
-  }) {
+  async applySubscriptionChange(input: { vendorSubscriptionId: string; vendorPriceId: string }) {
     if (this.mutationFailure !== null) throw this.mutationFailure;
     const subscription = this.subscriptions.get(input.vendorSubscriptionId);
     if (subscription === undefined) throw new Error("Unknown subscription");
@@ -896,11 +920,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
     return { ...subscription };
   }
 
-  async verifyWebhook(input: {
-    rawBody: string;
-    signature: string;
-    receivedAt: Date;
-  }) {
+  async verifyWebhook(input: { rawBody: string; signature: string; receivedAt: Date }) {
     verifyPaddleSignatureHmac({
       rawBody: input.rawBody,
       secret: FAKE_WEBHOOK_SECRET,
@@ -918,8 +938,7 @@ export class FakePaddleGateway implements PaddleCommerceGateway {
 }
 
 export class FakeTelemetry implements SafeBillingTelemetry {
-  readonly events: Array<{ type: "count" | "timing" | "error"; name: string }> =
-    [];
+  readonly events: Array<{ type: "count" | "timing" | "error"; name: string }> = [];
   count(name: string): void {
     this.events.push({ type: "count", name });
   }
@@ -1013,29 +1032,33 @@ export function createFakeBillingHarness(): FakeBillingHarness {
       pricingLocation: async () => ({ countryCode: "GB" }),
     },
     handoffUrls: {
-      isTrusted(value, purpose) {
+      validateBrowserHandoff(value, purpose) {
         try {
           const url = new URL(value);
-          if (url.protocol !== "https:") return false;
-          if (purpose === "checkout") {
-            return (
-              url.hostname === "ipxease.test" ||
-              url.hostname === "paddle.com" ||
-              url.hostname.endsWith(".paddle.com")
-            );
-          }
-          if (purpose === "portal") {
-            return (
-              url.hostname === "paddle.com" ||
-              url.hostname.endsWith(".paddle.com")
-            );
-          }
+          const trusted =
+            url.protocol === "https:" &&
+            (purpose === "paddle.checkout"
+              ? url.hostname === "ipxease.test" ||
+                url.hostname === "paddle.com" ||
+                url.hostname.endsWith(".paddle.com")
+              : url.hostname === "paddle.com" || url.hostname.endsWith(".paddle.com"));
+          return trusted
+            ? { allowed: true, purpose, url: url.toString() }
+            : { allowed: false, purpose, reason: "origin_denied" };
+        } catch {
+          return { allowed: false, purpose, reason: "invalid_url" };
+        }
+      },
+      isTrustedInvoice(value) {
+        try {
+          const url = new URL(value);
           return (
-            url.hostname === "paddle.com" ||
-            url.hostname.endsWith(".paddle.com") ||
-            /^paddle-(?:sandbox|production)-invoice-service-pdfs\.s3\.amazonaws\.com$/.test(
-              url.hostname,
-            )
+            url.protocol === "https:" &&
+            (url.hostname === "paddle.com" ||
+              url.hostname.endsWith(".paddle.com") ||
+              /^paddle-(?:sandbox|production)-invoice-service-pdfs\.s3\.amazonaws\.com$/.test(
+                url.hostname,
+              ))
           );
         } catch {
           return false;

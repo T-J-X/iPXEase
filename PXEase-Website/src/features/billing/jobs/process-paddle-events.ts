@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/no-await-in-loop -- bounded sequential processing preserves per-owner event ordering */
 import { transitionForPaddleEvent } from "../domain/entitlement";
 import type { BillingDependencies } from "../application/ports";
 
@@ -62,10 +63,8 @@ export async function processPaddleEvents(
       }
       if (
         owner.offer !== null &&
-        ((owner.offer.offerKey === "business" &&
-          owner.organisationId === null) ||
-          (owner.offer.offerKey !== "business" &&
-            owner.organisationId !== null))
+        ((owner.offer.offerKey === "business" && owner.organisationId === null) ||
+          (owner.offer.offerKey !== "business" && owner.organisationId !== null))
       ) {
         await dependencies.store.markPaddleEventForManualReview({
           eventId: event.eventId,
@@ -77,8 +76,7 @@ export async function processPaddleEvents(
       const graceEndsAt =
         transition.entitlementState === "past_due_grace"
           ? new Date(
-              Date.parse(event.occurredAt) +
-                dependencies.pastDueGraceSeconds * 1_000,
+              Date.parse(event.occurredAt) + dependencies.pastDueGraceSeconds * 1_000,
             ).toISOString()
           : null;
       const applied = await dependencies.store.applyProjectionAndEnqueue({
@@ -86,6 +84,7 @@ export async function processPaddleEvents(
         accountId: owner.accountId,
         organisationId: owner.organisationId,
         offer: owner.offer,
+        currentProjection: owner.currentProjection,
         entitlementState: transition.entitlementState,
         subscriptionStatus: transition.subscriptionStatus,
         transitionReason: transition.reason,
@@ -107,15 +106,10 @@ export async function processPaddleEvents(
         result.manualReview += 1;
         continue;
       }
-      const retrySeconds = Math.min(
-        2 ** Math.min(event.attemptCount, 8) * 5,
-        1_800,
-      );
+      const retrySeconds = Math.min(2 ** Math.min(event.attemptCount, 8) * 5, 1_800);
       await dependencies.store.markPaddleEventRetryableFailure({
         eventId: event.eventId,
-        retryAt: new Date(
-          dependencies.clock.now().getTime() + retrySeconds * 1_000,
-        ).toISOString(),
+        retryAt: new Date(dependencies.clock.now().getTime() + retrySeconds * 1_000).toISOString(),
         supportReference: dependencies.requests.requestId(),
       });
       dependencies.telemetry.error("billing.webhook_projection_failed", {

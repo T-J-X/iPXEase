@@ -1,12 +1,11 @@
+/* oxlint-disable eslint/no-await-in-loop -- bounded sequential reads prevent vendor and database fan-out */
 import type {
   BillingDependencies,
   PaddleSubscriptionSnapshot,
   PaddleTransactionSnapshot,
 } from "../application/ports";
-import type {
-  BillingSubscriptionStatus,
-  EntitlementState,
-} from "../domain/types";
+import type { BillingSubscriptionStatus, EntitlementState } from "../domain/types";
+import { createBillingReconciliationEvidence } from "../server/w05-billing-adapter";
 
 export interface ReconcilePaddleResult {
   inspected: number;
@@ -87,19 +86,18 @@ export async function reconcilePaddle(
   for (const candidate of candidates) {
     try {
       const vendorSubscription =
-        candidate.vendorSubscriptionId === null
+        candidate.vendorSubscriptionId === undefined
           ? null
           : await dependencies.paddle.getSubscription({
               vendorSubscriptionId: candidate.vendorSubscriptionId,
             });
       const vendorTransaction =
-        candidate.vendorTransactionId === null &&
-        candidate.checkoutCorrelationId === null
+        candidate.vendorTransactionId === undefined && candidate.checkoutCorrelationId === undefined
           ? null
           : await dependencies.paddle.findTransaction({
-              vendorCustomerId: candidate.vendorCustomerId,
-              vendorTransactionId: candidate.vendorTransactionId,
-              checkoutCorrelationId: candidate.checkoutCorrelationId,
+              vendorCustomerId: candidate.vendorCustomerId ?? null,
+              vendorTransactionId: candidate.vendorTransactionId ?? null,
+              checkoutCorrelationId: candidate.checkoutCorrelationId ?? null,
             });
       if (vendorSubscription === null && vendorTransaction === null) {
         result.unchanged += 1;
@@ -110,11 +108,9 @@ export async function reconcilePaddle(
       );
       const offer =
         offers.find((candidateOffer) =>
-          (
-            vendorSubscription?.vendorPriceIds ??
-            vendorTransaction?.vendorPriceIds ??
-            []
-          ).includes(candidateOffer.vendorPriceId),
+          (vendorSubscription?.vendorPriceIds ?? vendorTransaction?.vendorPriceIds ?? []).includes(
+            candidateOffer.vendorPriceId,
+          ),
         ) ?? null;
       const checkedAt = dependencies.clock.now().toISOString();
       const target = reconciliationTarget({
@@ -124,11 +120,9 @@ export async function reconcilePaddle(
       });
       const graceEndsAt =
         target.entitlementState === "past_due_grace"
-          ? (candidate.projection?.graceEndsAt ??
-            new Date(
-              Date.parse(checkedAt) + dependencies.pastDueGraceSeconds * 1_000,
-            ).toISOString())
+          ? new Date(Date.parse(checkedAt) + dependencies.pastDueGraceSeconds * 1_000).toISOString()
           : null;
+      const reconciliationCursor = dependencies.ids.next("reconcile");
       const applied = await dependencies.store.applyReconciliation({
         candidate,
         vendorSubscription,
@@ -137,7 +131,14 @@ export async function reconcilePaddle(
         ...target,
         graceEndsAt,
         checkedAt,
-        reconciliationCursor: dependencies.ids.next("reconcile"),
+        reconciliationCursor,
+        source: createBillingReconciliationEvidence({
+          environment: dependencies.paddle.environment,
+          reconciliationRunId: reconciliationCursor,
+          observedAt: checkedAt,
+          subscription: vendorSubscription,
+          transaction: vendorTransaction,
+        }),
       });
       if (applied.state === "applied") result.converged += 1;
       else result.unchanged += 1;

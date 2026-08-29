@@ -8,8 +8,7 @@ export interface CancelSubscriptionInput {
   previewToken: string;
 }
 
-export type CancelSubscriptionResult =
-  BillingActionOutcome | { state: "preview_expired" };
+export type CancelSubscriptionResult = BillingActionOutcome | { state: "preview_expired" };
 
 export type CancelSubscription = (
   input: CancelSubscriptionInput,

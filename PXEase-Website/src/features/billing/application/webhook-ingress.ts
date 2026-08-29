@@ -18,13 +18,9 @@ export async function ingestPaddleWebhook(
 ): Promise<PaddleWebhookIngressResult> {
   const byteLength = Buffer.byteLength(input.rawBody, "utf8");
   if (byteLength === 0 || byteLength > MAX_PADDLE_WEBHOOK_BYTES) {
-    throw new BillingError(
-      "payload_too_large",
-      "Invalid Paddle webhook body size",
-      {
-        httpStatus: 413,
-      },
-    );
+    throw new BillingError("payload_too_large", "Invalid Paddle webhook body size", {
+      httpStatus: 413,
+    });
   }
   const receivedAt = input.receivedAt ?? dependencies.clock.now();
   const started = performance.now();

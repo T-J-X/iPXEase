@@ -22,24 +22,17 @@ export type BillingResultWithInterruption<T> = T | BillingInterruption;
 
 function errorCode(error: unknown): string | null {
   if (isBillingError(error)) return error.code;
-  if (typeof error !== "object" || error === null || !("code" in error))
-    return null;
+  if (typeof error !== "object" || error === null || !("code" in error)) return null;
   return typeof error.code === "string" ? error.code : null;
 }
 
 function policyReason(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;
-  if ("reason" in error && typeof error.reason === "string")
-    return error.reason;
-  if (
-    !("decision" in error) ||
-    typeof error.decision !== "object" ||
-    error.decision === null
-  ) {
+  if ("reason" in error && typeof error.reason === "string") return error.reason;
+  if (!("decision" in error) || typeof error.decision !== "object" || error.decision === null) {
     return null;
   }
-  return "requirement" in error.decision &&
-    typeof error.decision.requirement === "string"
+  return "requirement" in error.decision && typeof error.decision.requirement === "string"
     ? error.decision.requirement
     : null;
 }
@@ -48,9 +41,7 @@ function policyReason(error: unknown): string | null {
  * Allowlisted W07/W16 control mapping for server-action consumers. Error text,
  * causes, and unrecognised codes never cross this public boundary.
  */
-export function toBillingInterruption(
-  error: unknown,
-): BillingInterruption | null {
+export function toBillingInterruption(error: unknown): BillingInterruption | null {
   switch (errorCode(error)) {
     case "authentication_required":
       return { state: "interrupted", failure: "unauthenticated" };

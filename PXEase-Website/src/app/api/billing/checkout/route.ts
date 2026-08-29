@@ -1,8 +1,5 @@
 import { initiateCheckout } from "@/features/billing/public/initiate-checkout";
-import {
-  isBillingTerm,
-  isPublicOfferKey,
-} from "@/features/billing/domain/catalogue";
+import { isBillingTerm, isPublicOfferKey } from "@/features/billing/domain/catalogue";
 import {
   billingJson,
   billingProblem,
@@ -18,10 +15,7 @@ export async function POST(request: Request): Promise<Response> {
     });
     const body = await readStrictJson(request, ["offerKey", "billingTerm"]);
     if (!isPublicOfferKey(body.offerKey) || !isBillingTerm(body.billingTerm)) {
-      return billingJson(
-        { title: "Invalid offer selection", status: 400 },
-        400,
-      );
+      return billingJson({ title: "Invalid offer selection", status: 400 }, 400);
     }
     return billingJson(
       await initiateCheckout({

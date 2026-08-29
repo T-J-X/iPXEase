@@ -1,3 +1,10 @@
+import type { ExternalHandoffDecision } from "@/lib/security/origin";
+import type {
+  BillingCurrentEntitlementProjection,
+  BillingReconciliationEvidence,
+} from "@/contracts/gateways/billing-repository";
+import type { Sha256Digest } from "@/contracts/shared";
+
 import type {
   AccountBillingContext,
   AccountBillingSnapshot,
@@ -60,8 +67,13 @@ export interface RequestMetadataProvider {
 }
 
 export interface BillingHandoffUrlPolicy {
-  /** W00/W07-backed canonical-origin and vendor-host allowlist. */
-  isTrusted(url: string, purpose: "checkout" | "portal" | "invoice"): boolean;
+  /** W07 exact-purpose decision; checkout and portal policies are disjoint. */
+  validateBrowserHandoff(
+    url: string,
+    purpose: "paddle.checkout" | "paddle.portal",
+  ): ExternalHandoffDecision;
+  /** Invoice links use Paddle's separate short-lived document-host policy. */
+  isTrustedInvoice(url: string): boolean;
 }
 
 export interface LaunchCatalogue {
@@ -162,9 +174,7 @@ export interface VerifiedPaddleWebhook {
 
 export interface PaddleCommerceGateway {
   environment: BillingEnvironment;
-  readCataloguePrices(
-    vendorPriceIds: readonly string[],
-  ): Promise<readonly PaddleCataloguePrice[]>;
+  readCataloguePrices(vendorPriceIds: readonly string[]): Promise<readonly PaddleCataloguePrice[]>;
   previewPrices(input: {
     vendorPriceIds: readonly string[];
     customerIpAddress?: string;
@@ -185,9 +195,7 @@ export interface PaddleCommerceGateway {
     perPage: number;
     locale: string;
   }): Promise<PaddleTransactionHistoryPage>;
-  getInvoice(input: {
-    vendorTransactionId: string;
-  }): Promise<{ url: string; expiresAt: string }>;
+  getInvoice(input: { vendorTransactionId: string }): Promise<{ url: string; expiresAt: string }>;
   findTransaction(input: {
     vendorCustomerId: string | null;
     vendorTransactionId: string | null;
@@ -201,9 +209,7 @@ export interface PaddleCommerceGateway {
     vendorSubscriptionId: string;
     vendorPriceId: string;
   }): Promise<PaddleSubscriptionSnapshot>;
-  cancelAtPeriodEnd(input: {
-    vendorSubscriptionId: string;
-  }): Promise<PaddleSubscriptionSnapshot>;
+  cancelAtPeriodEnd(input: { vendorSubscriptionId: string }): Promise<PaddleSubscriptionSnapshot>;
   getSubscription(input: {
     vendorSubscriptionId: string;
     locale?: string;
@@ -226,7 +232,7 @@ export interface ResolvedEventOwner {
   organisationId: string | null;
   offer: LaunchOffer | null;
   offerEvidence: "event" | "current_projection" | null;
-  currentProjection: EntitlementProjection | null;
+  currentProjection: BillingCurrentEntitlementProjection | null;
 }
 
 export interface ConflictedEventOwner {
@@ -239,6 +245,7 @@ export interface ProjectionCommand {
   accountId: string;
   organisationId: string | null;
   offer: LaunchOffer | null;
+  currentProjection: BillingCurrentEntitlementProjection | null;
   entitlementState: EntitlementProjection["state"];
   subscriptionStatus: EntitlementProjection["subscriptionStatus"];
   transitionReason: BillingEntitlementTransitionReason;
@@ -261,18 +268,17 @@ export interface ReconciliationApplyCommand {
   graceEndsAt: string | null;
   checkedAt: string;
   reconciliationCursor: string;
+  source: BillingReconciliationEvidence;
 }
 
 export interface BillingStore {
   /** Must enforce principal/account/organisation mapping in the query itself. */
-  getAccountContext(
-    principal: BillingPrincipal,
-  ): Promise<AccountBillingContext>;
+  getAccountContext(principal: BillingPrincipal): Promise<AccountBillingContext>;
   getAccountSnapshot(accountId: string): Promise<AccountBillingSnapshot>;
   reserveCheckout(input: {
     accountId: string;
     offerCode: LaunchOfferCode;
-    idempotencyKey: string;
+    idempotencyKeyDigest: Sha256Digest;
     correlationId: string;
     createdAt: string;
   }): Promise<{ reservation: CheckoutReservation; created: boolean }>;
@@ -303,16 +309,12 @@ export interface BillingStore {
     limit: number;
     workerId: string;
   }): Promise<readonly StoredPaddleEvent[]>;
-  resolveEventOwner(
-    event: StoredPaddleEvent,
-  ): Promise<ResolvedEventOwner | ConflictedEventOwner>;
+  resolveEventOwner(event: StoredPaddleEvent): Promise<ResolvedEventOwner | ConflictedEventOwner>;
   /**
    * Atomically checks the per-resource Paddle cursor, applies the guarded state
    * transition, increments projection version, and inserts the outbox event.
    */
-  applyProjectionAndEnqueue(
-    command: ProjectionCommand,
-  ): Promise<ProjectionApplyResult>;
+  applyProjectionAndEnqueue(command: ProjectionCommand): Promise<ProjectionApplyResult>;
   markPaddleEventProcessed(eventId: string): Promise<void>;
   markPaddleEventForManualReview(input: {
     eventId: string;
@@ -341,25 +343,17 @@ export interface BillingStore {
   listReconciliationCandidates(input: {
     limit: number;
   }): Promise<readonly ReconciliationCandidate[]>;
-  applyReconciliation(
-    command: ReconciliationApplyCommand,
-  ): Promise<ProjectionApplyResult>;
+  applyReconciliation(command: ReconciliationApplyCommand): Promise<ProjectionApplyResult>;
 }
 
 export interface SafeBillingTelemetry {
-  count(
-    name: string,
-    attributes: Record<string, string | number | boolean>,
-  ): void;
+  count(name: string, attributes: Record<string, string | number | boolean>): void;
   timing(
     name: string,
     milliseconds: number,
     attributes: Record<string, string | number | boolean>,
   ): void;
-  error(
-    name: string,
-    attributes: Record<string, string | number | boolean>,
-  ): void;
+  error(name: string, attributes: Record<string, string | number | boolean>): void;
 }
 
 export interface BillingDependencies {

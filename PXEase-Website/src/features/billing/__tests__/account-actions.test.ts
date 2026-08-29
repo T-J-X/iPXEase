@@ -4,7 +4,7 @@ import test from "node:test";
 import { BillingError } from "../domain/errors";
 import { createFakeBillingHarness } from "../__fixtures__/fake-runtime";
 
-test("account overview and billing summary are principal-scoped and typed", async () => {
+void test("account overview and billing summary are principal-scoped and typed", async () => {
   const harness = createFakeBillingHarness();
   const overview = await harness.application.getAccountEntitlementOverview();
   assert.equal(overview.state, "ready");
@@ -25,12 +25,13 @@ test("account overview and billing summary are principal-scoped and typed", asyn
     assert.deepEqual(summary.summary.capabilities, {
       canOpenCustomerPortal: true,
       canPreviewPlanChange: true,
+      allowedPlanChangeOfferCodes: ["pro:annual"],
       canPreviewCancellation: true,
     });
   }
 });
 
-test("manual-review results retain authoritative state and account dates", async () => {
+void test("manual-review results retain authoritative state and account dates", async () => {
   const harness = createFakeBillingHarness();
   Object.assign(harness.store.snapshots.get(harness.context.accountId)!, {
     entitlementState: "chargeback_hold" as const,
@@ -54,12 +55,13 @@ test("manual-review results retain authoritative state and account dates", async
     assert.deepEqual(summary.summary.capabilities, {
       canOpenCustomerPortal: false,
       canPreviewPlanChange: false,
+      allowedPlanChangeOfferCodes: [],
       canPreviewCancellation: false,
     });
   }
 });
 
-test("organisation billing context must match the authenticated principal", async () => {
+void test("organisation billing context must match the authenticated principal", async () => {
   const harness = createFakeBillingHarness();
   harness.store.contexts.set(harness.context.accountId, {
     ...harness.context,
@@ -67,12 +69,11 @@ test("organisation billing context must match the authenticated principal", asyn
   });
   await assert.rejects(
     () => harness.application.getBillingSummary(),
-    (error: unknown) =>
-      error instanceof BillingError && error.code === "access_denied",
+    (error: unknown) => error instanceof BillingError && error.code === "access_denied",
   );
 });
 
-test("Business billing exposes organisation-safe action capabilities", async () => {
+void test("Business billing exposes organisation-safe action capabilities", async () => {
   const harness = createFakeBillingHarness();
   harness.principal.organisationId = "org_fixture_owner";
   harness.store.contexts.set(harness.context.accountId, {
@@ -92,12 +93,67 @@ test("Business billing exposes organisation-safe action capabilities", async () 
     assert.deepEqual(summary.summary.capabilities, {
       canOpenCustomerPortal: true,
       canPreviewPlanChange: false,
+      allowedPlanChangeOfferCodes: [],
       canPreviewCancellation: true,
     });
   }
 });
 
-test("account-owned subscriptions cannot preview an organisation offer", async () => {
+void test("organisation billing batch resolves one principal and exposes its binding", async () => {
+  const harness = createFakeBillingHarness();
+  harness.principal.organisationId = "org_fixture_owner";
+  harness.store.contexts.set(harness.context.accountId, {
+    ...harness.context,
+    organisationId: "org_fixture_owner",
+    activeOfferCode: "business:annual",
+  });
+  Object.assign(harness.store.snapshots.get(harness.context.accountId)!, {
+    offerCode: "business:annual" as const,
+  });
+  let principalResolutions = 0;
+  harness.dependencies.principals.requirePrincipal = async () => {
+    principalResolutions += 1;
+    return principalResolutions === 1
+      ? { ...harness.principal }
+      : {
+          ...harness.principal,
+          accountId: "acct_fixture_switched",
+          organisationId: "org_fixture_switched",
+        };
+  };
+
+  const projection = await harness.application.getOrganisationBillingProjection({});
+
+  assert.equal(principalResolutions, 1);
+  assert.equal(projection.state, "ready");
+  if (projection.state !== "ready") return;
+  assert.equal(projection.organisationId, "org_fixture_owner");
+  assert.equal(projection.summary.plan?.offerKey, "business");
+  assert.equal(projection.history.state, "ready");
+});
+
+void test("personal principal cannot request an organisation billing batch", async () => {
+  const harness = createFakeBillingHarness();
+  await assert.rejects(
+    () => harness.application.getOrganisationBillingProjection({}),
+    (error: unknown) => error instanceof BillingError && error.code === "access_denied",
+  );
+});
+
+void test("stale subscription state exposes no plan-change targets", async () => {
+  const harness = createFakeBillingHarness();
+  Object.assign(harness.store.snapshots.get(harness.context.accountId)!, {
+    entitlementState: "cancel_scheduled" as const,
+    cancelEffectiveAt: "2026-09-29T12:00:00.000Z",
+  });
+  const summary = await harness.application.getBillingSummary();
+  assert.equal(summary.state, "ready");
+  if (summary.state !== "ready") return;
+  assert.equal(summary.summary.capabilities.canPreviewPlanChange, false);
+  assert.deepEqual(summary.summary.capabilities.allowedPlanChangeOfferCodes, []);
+});
+
+void test("account-owned subscriptions cannot preview an organisation offer", async () => {
   const harness = createFakeBillingHarness();
   assert.deepEqual(
     await harness.application.previewPlanChange({
@@ -108,7 +164,7 @@ test("account-owned subscriptions cannot preview an organisation offer", async (
   );
 });
 
-test("portal derives customer/subscription from principal and requires fresh auth", async () => {
+void test("portal derives customer/subscription from principal and requires fresh auth", async () => {
   const harness = createFakeBillingHarness();
   const result = await harness.application.createCustomerPortalHandoff();
   assert.equal(result.state, "ready");
@@ -126,7 +182,19 @@ test("portal derives customer/subscription from principal and requires fresh aut
   );
 });
 
-test("plan change must consume a short-lived account-bound preview", async () => {
+void test("unauthorised billing context cannot obtain target eligibility", async () => {
+  const harness = createFakeBillingHarness();
+  harness.store.contexts.set(harness.context.accountId, {
+    ...harness.context,
+    accountId: "acct_fixture_attacker",
+  });
+  await assert.rejects(
+    () => harness.application.getBillingSummary(),
+    (error: unknown) => error instanceof BillingError && error.code === "access_denied",
+  );
+});
+
+void test("plan change must consume a short-lived account-bound preview", async () => {
   const harness = createFakeBillingHarness();
   const preview = await harness.application.previewPlanChange({
     offerKey: "pro",
@@ -155,7 +223,7 @@ test("plan change must consume a short-lived account-bound preview", async () =>
   );
 });
 
-test("expired or cross-account preview tokens cannot mutate a subscription", async () => {
+void test("expired or cross-account preview tokens cannot mutate a subscription", async () => {
   const harness = createFakeBillingHarness();
   const preview = await harness.application.previewPlanChange({
     offerKey: "pro",
@@ -163,8 +231,7 @@ test("expired or cross-account preview tokens cannot mutate a subscription", asy
   });
   assert.equal(preview.state, "ready");
   if (preview.state !== "ready") return;
-  harness.store.mutationPreviews.get(preview.previewToken)!.accountId =
-    "acct_fixture_attacker";
+  harness.store.mutationPreviews.get(preview.previewToken)!.accountId = "acct_fixture_attacker";
   assert.deepEqual(
     await harness.application.changePlan({
       previewToken: preview.previewToken,
@@ -181,15 +248,12 @@ test("expired or cross-account preview tokens cannot mutate a subscription", asy
   assert.equal(second.state, "ready");
   if (second.state !== "ready") return;
   harness.setNow("2026-08-29T12:11:00.000Z");
-  assert.deepEqual(
-    await harness.application.changePlan({ previewToken: second.previewToken }),
-    {
-      state: "preview_expired",
-    },
-  );
+  assert.deepEqual(await harness.application.changePlan({ previewToken: second.previewToken }), {
+    state: "preview_expired",
+  });
 });
 
-test("cancellation previews and applies only at the current period end", async () => {
+void test("cancellation previews and applies only at the current period end", async () => {
   const harness = createFakeBillingHarness();
   const preview = await harness.application.previewCancellation();
   assert.equal(preview.state, "ready");
@@ -210,7 +274,7 @@ test("cancellation previews and applies only at the current period end", async (
   );
 });
 
-test("ambiguous plan mutation is a typed pending outcome", async () => {
+void test("ambiguous plan mutation is a typed pending outcome", async () => {
   const harness = createFakeBillingHarness();
   const preview = await harness.application.previewPlanChange({
     offerKey: "pro",
@@ -230,7 +294,7 @@ test("ambiguous plan mutation is a typed pending outcome", async () => {
   assert.equal(harness.store.reconciliationCandidates.length, 1);
 });
 
-test("history, invoice and customer filtering never accept browser vendor ids", async () => {
+void test("history, invoice and customer filtering never accept browser vendor ids", async () => {
   const harness = createFakeBillingHarness();
   harness.paddle.transactionPage = {
     items: [
@@ -249,10 +313,7 @@ test("history, invoice and customer filtering never accept browser vendor ids", 
   const history = await harness.application.getBillingHistory({});
   assert.equal(history.state, "ready");
   if (history.state !== "ready") return;
-  assert.equal(
-    harness.paddle.lastHistoryInput?.vendorCustomerId,
-    harness.context.vendorCustomerId,
-  );
+  assert.equal(harness.paddle.lastHistoryInput?.vendorCustomerId, harness.context.vendorCustomerId);
   const invoice = await harness.application.getInvoiceHandoff({
     reference: history.items[0]!.reference,
   });
@@ -270,7 +331,7 @@ test("history, invoice and customer filtering never accept browser vendor ids", 
   );
 });
 
-test("billing history falls back to the principal-scoped durable projection", async () => {
+void test("billing history falls back to the principal-scoped durable projection", async () => {
   const harness = createFakeBillingHarness();
   harness.paddle.transactionPage = {
     items: [
@@ -292,9 +353,6 @@ test("billing history falls back to the principal-scoped durable projection", as
     throw new Error("synthetic Paddle outage");
   };
   const fallback = await harness.application.getBillingHistory({});
-  assert.equal(
-    fallback.state === "ready" ? fallback.source : null,
-    "projection",
-  );
+  assert.equal(fallback.state === "ready" ? fallback.source : null, "projection");
   assert.equal(fallback.state === "ready" ? fallback.items.length : 0, 1);
 });

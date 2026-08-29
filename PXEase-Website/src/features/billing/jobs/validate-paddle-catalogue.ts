@@ -1,9 +1,6 @@
 import { validateLaunchCatalogue } from "../domain/catalogue";
 import type { BillingTerm, LaunchOfferCode } from "../domain/types";
-import type {
-  BillingDependencies,
-  PaddleCataloguePrice,
-} from "../application/ports";
+import type { BillingDependencies, PaddleCataloguePrice } from "../application/ports";
 
 export type PaddleCatalogueDrift =
   | { code: "local_mapping_invalid"; detail: string }
@@ -15,15 +12,9 @@ export type PaddleCatalogueDrift =
 function cycleMatches(term: BillingTerm, price: PaddleCataloguePrice): boolean {
   if (term === "one_time") return price.billingCycle === null;
   if (term === "monthly") {
-    return (
-      price.billingCycle?.interval === "month" &&
-      price.billingCycle.frequency === 1
-    );
+    return price.billingCycle?.interval === "month" && price.billingCycle.frequency === 1;
   }
-  return (
-    price.billingCycle?.interval === "year" &&
-    price.billingCycle.frequency === 1
-  );
+  return price.billingCycle?.interval === "year" && price.billingCycle.frequency === 1;
 }
 
 /** Read-only validation: this function never creates, updates, or archives Paddle objects. */
@@ -31,8 +22,7 @@ export async function validatePaddleCatalogue(
   dependencies: BillingDependencies,
   input: { locale?: string } = {},
 ): Promise<{ valid: boolean; drift: readonly PaddleCatalogueDrift[] }> {
-  const locale =
-    input.locale ?? dependencies.catalogue.supportedLocales()[0] ?? "en-GB";
+  const locale = input.locale ?? dependencies.catalogue.supportedLocales()[0] ?? "en-GB";
   const offers = await dependencies.catalogue.launchOffers(locale);
   const local = validateLaunchCatalogue(offers);
   if (!local.valid) {

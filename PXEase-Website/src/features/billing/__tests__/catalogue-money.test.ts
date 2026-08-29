@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  findLaunchOffer,
-  toLaunchOfferCode,
-  validateLaunchCatalogue,
-} from "../domain/catalogue";
+import { findLaunchOffer, toLaunchOfferCode, validateLaunchCatalogue } from "../domain/catalogue";
 import { annualComparison, formatMinorUnits } from "../domain/money";
 import { validatePaddleCatalogue } from "../jobs/validate-paddle-catalogue";
 import {
@@ -16,25 +12,19 @@ import {
   parseLaunchOfferCode,
   PUBLIC_OFFER_KEYS,
 } from "../public/offer-selection";
-import {
-  createFakeBillingHarness,
-  fakeOffers,
-} from "../__fixtures__/fake-runtime";
+import { createFakeBillingHarness, fakeOffers } from "../__fixtures__/fake-runtime";
 
-test("the four launch offers have a complete, unique mapping", () => {
+void test("the four launch offers have a complete, unique mapping", () => {
   assert.deepEqual(validateLaunchCatalogue(fakeOffers), {
     valid: true,
     issues: [],
   });
   assert.equal(toLaunchOfferCode("personal", "monthly"), null);
   assert.equal(toLaunchOfferCode("pro", "annual"), "pro:annual");
-  assert.equal(
-    findLaunchOffer(fakeOffers, "business", "annual")?.code,
-    "business:annual",
-  );
+  assert.equal(findLaunchOffer(fakeOffers, "business", "annual")?.code, "business:annual");
 });
 
-test("public offer selection exports canonical runtime validators", () => {
+void test("public offer selection exports canonical runtime validators", () => {
   assert.deepEqual(PUBLIC_OFFER_KEYS, ["personal", "pro", "business"]);
   assert.deepEqual(BILLING_TERMS, ["one_time", "monthly", "annual"]);
   assert.equal(isPublicOfferKey("business"), true);
@@ -47,20 +37,15 @@ test("public offer selection exports canonical runtime validators", () => {
   assert.equal(parseLaunchOfferCode("personal:annual"), null);
 });
 
-test("catalogue validation detects missing and duplicate vendor mappings", () => {
-  const malformed = [
-    ...fakeOffers.slice(0, 3),
-    { ...fakeOffers[2]!, code: "pro:annual" as const },
-  ];
+void test("catalogue validation detects missing and duplicate vendor mappings", () => {
+  const malformed = [...fakeOffers.slice(0, 3), { ...fakeOffers[2]!, code: "pro:annual" as const }];
   const result = validateLaunchCatalogue(malformed);
   assert.equal(result.valid, false);
   assert(result.issues.some((issue) => issue.code === "missing_offer"));
   assert(result.issues.some((issue) => issue.code === "duplicate_offer"));
 
   const duplicatePrice = fakeOffers.map((offer, index) =>
-    index === 1
-      ? { ...offer, vendorPriceId: fakeOffers[0]!.vendorPriceId }
-      : offer,
+    index === 1 ? { ...offer, vendorPriceId: fakeOffers[0]!.vendorPriceId } : offer,
   );
   assert(
     validateLaunchCatalogue(duplicatePrice).issues.some(
@@ -69,7 +54,7 @@ test("catalogue validation detects missing and duplicate vendor mappings", () =>
   );
 });
 
-test("catalogue validation rejects identity and rights-policy enlargement", () => {
+void test("catalogue validation rejects identity and rights-policy enlargement", () => {
   const enlarged = fakeOffers.map((offer) =>
     offer.code === "personal:one_time"
       ? {
@@ -84,30 +69,17 @@ test("catalogue validation rejects identity and rights-policy enlargement", () =
   );
   const result = validateLaunchCatalogue(enlarged);
   assert.equal(result.valid, false);
-  assert(
-    result.issues.some((issue) => issue.code === "entitlement_policy_mismatch"),
-  );
+  assert(result.issues.some((issue) => issue.code === "entitlement_policy_mismatch"));
 });
 
-test("minor-unit formatting handles two- and zero-decimal Paddle currencies", () => {
-  assert.equal(
-    formatMinorUnits({ amount: "9900", currencyCode: "GBP" }, "en-GB"),
-    "£99.00",
-  );
-  assert.equal(
-    formatMinorUnits({ amount: "1500", currencyCode: "JPY" }, "ja-JP"),
-    "￥1,500",
-  );
-  assert.equal(
-    formatMinorUnits({ amount: "-5", currencyCode: "GBP" }, "en-GB"),
-    "-£0.05",
-  );
-  assert.throws(() =>
-    formatMinorUnits({ amount: "1.25", currencyCode: "GBP" }, "en-GB"),
-  );
+void test("minor-unit formatting handles two- and zero-decimal Paddle currencies", () => {
+  assert.equal(formatMinorUnits({ amount: "9900", currencyCode: "GBP" }, "en-GB"), "£99.00");
+  assert.equal(formatMinorUnits({ amount: "1500", currencyCode: "JPY" }, "ja-JP"), "￥1,500");
+  assert.equal(formatMinorUnits({ amount: "-5", currencyCode: "GBP" }, "en-GB"), "-£0.05");
+  assert.throws(() => formatMinorUnits({ amount: "1.25", currencyCode: "GBP" }, "en-GB"));
 });
 
-test("annual comparison uses integer minor units and rejects mixed currencies", () => {
+void test("annual comparison uses integer minor units and rejects mixed currencies", () => {
   assert.deepEqual(
     annualComparison(
       { amount: "1500", currencyCode: "GBP" },
@@ -127,7 +99,7 @@ test("annual comparison uses integer minor units and rejects mixed currencies", 
   );
 });
 
-test("read-only Paddle catalogue validation confirms amount and cadence", async () => {
+void test("read-only Paddle catalogue validation confirms amount and cadence", async () => {
   const harness = createFakeBillingHarness();
   assert.deepEqual(await validatePaddleCatalogue(harness.dependencies), {
     valid: true,
@@ -135,12 +107,9 @@ test("read-only Paddle catalogue validation confirms amount and cadence", async 
   });
 
   harness.paddle.readCataloguePrices = async (ids) => {
-    const prices =
-      await createFakeBillingHarness().paddle.readCataloguePrices(ids);
+    const prices = await createFakeBillingHarness().paddle.readCataloguePrices(ids);
     return prices.map((price, index) =>
-      index === 0
-        ? { ...price, unitPrice: { ...price.unitPrice, amount: "9800" } }
-        : price,
+      index === 0 ? { ...price, unitPrice: { ...price.unitPrice, amount: "9800" } } : price,
     );
   };
   const drift = await validatePaddleCatalogue(harness.dependencies);
