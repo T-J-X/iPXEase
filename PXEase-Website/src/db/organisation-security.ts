@@ -352,10 +352,10 @@ export function createOrganisationRateLimitSubjectResolver(
           resource: subject(hmacKey, "invitation-recipient", recipientAddress),
         });
       }
-      const recipientAddress = await invitationRecipientAddress(
-        database,
-        assertOpaqueReference(request.invitationId, "Invitation ID"),
-      );
+      // Acceptance is metered before any invitation lookup. A reference-bound
+      // resource subject keeps valid, expired, replayed, and unknown IDs on the
+      // same path while the locked acceptance transaction remains authoritative.
+      const invitationId = assertOpaqueReference(request.invitationId, "Invitation ID");
       return Object.freeze({
         network: subject(
           hmacKey,
@@ -363,7 +363,7 @@ export function createOrganisationRateLimitSubjectResolver(
           assertOpaqueReference(request.networkAddress.trim(), "Network address"),
         ),
         account,
-        resource: subject(hmacKey, "invitation-recipient", recipientAddress),
+        resource: subject(hmacKey, "invitation-reference", invitationId),
       });
     },
   });
