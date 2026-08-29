@@ -113,6 +113,7 @@ async function persistAudit(
 function sameBinding(
   row: Readonly<{
     operationReferenceDigest: string;
+    ceremonySecretDigest: string;
     userId: string;
     sessionId: string;
     purpose: string;
@@ -122,6 +123,7 @@ function sameBinding(
 ): boolean {
   return (
     row.operationReferenceDigest === command.operationReferenceDigest &&
+    row.ceremonySecretDigest === command.ceremonySecretDigest &&
     row.userId === command.userId &&
     row.sessionId === command.sessionId &&
     row.purpose === command.purpose &&
@@ -177,6 +179,7 @@ export function createRecoveryRevealOperationRepository(
           .select({
             id: authRecoveryRevealOperations.id,
             operationReferenceDigest: authRecoveryRevealOperations.operationReferenceDigest,
+            ceremonySecretDigest: authCeremonies.secretDigest,
             userId: authRecoveryRevealOperations.userId,
             sessionId: authRecoveryRevealOperations.sessionId,
             purpose: authRecoveryRevealOperations.purpose,
@@ -184,6 +187,7 @@ export function createRecoveryRevealOperationRepository(
             version: authRecoveryRevealOperations.version,
           })
           .from(authRecoveryRevealOperations)
+          .innerJoin(authCeremonies, eq(authCeremonies.id, authRecoveryRevealOperations.ceremonyId))
           .where(
             or(
               eq(
@@ -329,7 +333,7 @@ export function createRecoveryRevealOperationRepository(
         if (operation.state !== "pending" || !operation.leaseExpiresAt) {
           return { disposition: "state_conflict" };
         }
-        if (operation.leaseExpiresAt < completedAt) return { disposition: "lease_expired" };
+        if (operation.leaseExpiresAt <= completedAt) return { disposition: "lease_expired" };
 
         const ceremonyRows = await transaction
           .select({ id: authCeremonies.id })

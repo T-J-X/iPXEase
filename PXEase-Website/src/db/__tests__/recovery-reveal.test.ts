@@ -96,6 +96,72 @@ function scriptedDatabase(
   };
 }
 
+function boundaryDatabase(): Readonly<{
+  database: Database;
+  state: () => string;
+}> {
+  const operation: Record<string, unknown> = {
+    id: "018f0000-0000-7000-8000-000000000701",
+    state: "pending",
+    version: 1n,
+    leaseExpiresAt: new Date("2026-08-29T12:00:20.000Z"),
+  };
+  type Operation = "insert" | "select" | "update";
+  const builder = (operationKind: Operation, initialTable?: Table) => {
+    let tableName = initialTable ? getTableName(initialTable) : undefined;
+    let values: Record<string, unknown> = {};
+    const execute = (): readonly unknown[] => {
+      if (operationKind === "select") {
+        if (tableName === "auth_recovery_reveal_operations") return [{ ...operation }];
+        if (tableName === "auth_ceremonies") {
+          return [{ id: "018f0000-0000-7000-8000-000000000702" }];
+        }
+        return [];
+      }
+      if (operationKind === "update" && tableName === "auth_recovery_reveal_operations") {
+        for (const [key, value] of Object.entries(values)) {
+          operation[key] = key === "version" ? fixture<bigint>(operation.version) + 1n : value;
+        }
+        return [{ id: operation.id, version: operation.version }];
+      }
+      return [];
+    };
+    const chain = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (property === "then") {
+            return (resolve: (value: readonly unknown[]) => unknown) => resolve(execute());
+          }
+          return (value: unknown) => {
+            if (property === "from") tableName = getTableName(fixture<Table>(value));
+            if (property === "set" || property === "values") {
+              values = fixture<Record<string, unknown>>(value);
+            }
+            return chain;
+          };
+        },
+      },
+    );
+    return chain;
+  };
+  const transaction = {
+    select: () => builder("select"),
+    insert: (table: Table) => builder("insert", table),
+    update: (table: Table) => builder("update", table),
+  };
+  const database = {
+    ...transaction,
+    transaction: async <Result>(callback: (value: typeof transaction) => Promise<Result>) =>
+      callback(transaction),
+  };
+  return {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stateful lock-order DB double
+    database: database as unknown as Database,
+    state: () => fixture<string>(operation.state),
+  };
+}
+
 const DIGEST = "a".repeat(64);
 const SECRET_DIGEST = "b".repeat(64);
 const CREATED_AT = "2026-08-29T12:00:00.000Z";
@@ -179,6 +245,7 @@ describe("recovery reveal contract and repository", () => {
     const existing = {
       id: createCommand.operationId,
       operationReferenceDigest: createCommand.operationReferenceDigest,
+      ceremonySecretDigest: createCommand.ceremonySecretDigest,
       userId: createCommand.userId,
       sessionId: createCommand.sessionId,
       purpose: createCommand.purpose,
@@ -200,6 +267,17 @@ describe("recovery reveal contract and repository", () => {
         scriptedDatabase([[{ ...existing, sessionId: "other-session" }]]).database,
         mutations().port,
       ).createWithCeremony(createCommand),
+    ).resolves.toEqual({ disposition: "binding_conflict" });
+    await expect(
+      createRecoveryRevealOperationRepository(
+        scriptedDatabase([[existing]]).database,
+        mutations().port,
+      ).createWithCeremony(
+        fixture<CreateRecoveryRevealOperationCommand>({
+          ...createCommand,
+          ceremonySecretDigest: "c".repeat(64),
+        }),
+      ),
     ).resolves.toEqual({ disposition: "binding_conflict" });
   });
 
@@ -425,6 +503,18 @@ describe("recovery reveal contract and repository", () => {
           id: createCommand.operationId,
           state: "pending",
           version: 1n,
+          leaseExpiresAt: new Date("2026-08-29T12:00:20.000Z"),
+        },
+      ],
+      [],
+      "lease_expired",
+    ],
+    [
+      [
+        {
+          id: createCommand.operationId,
+          state: "pending",
+          version: 1n,
           leaseExpiresAt: new Date(LEASE_EXPIRES_AT),
         },
       ],
@@ -452,6 +542,54 @@ describe("recovery reveal contract and repository", () => {
         ),
       ).resolves.toEqual({ disposition });
       expect(scripted.writes).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["completion_lock_first", "lease_expired"],
+    ["expiry_lock_first", "version_conflict"],
+  ] as const)(
+    "never commits the one-time mutation at lease equality when %s",
+    async (lockOrder, expectedCompletionDisposition) => {
+      const boundary = boundaryDatabase();
+      const mutation = mutations();
+      const repository = createRecoveryRevealOperationRepository(boundary.database, mutation.port);
+      const completion = fixture<CompleteRecoveryRevealOperationCommand>({
+        operationId: createCommand.operationId,
+        operationReferenceDigest: DIGEST,
+        userId: createCommand.userId,
+        sessionId: createCommand.sessionId,
+        purpose: "rotation",
+        ceremonyId: createCommand.ceremonyId,
+        completedAt: "2026-08-29T12:00:20.000Z",
+        requestId: createCommand.requestId,
+        expectedVersion: 1n,
+        auditEvent,
+      });
+      const expiry = fixture<FailExpiredRecoveryRevealOperationCommand>({
+        operationId: createCommand.operationId,
+        operationReferenceDigest: DIGEST,
+        userId: createCommand.userId,
+        sessionId: createCommand.sessionId,
+        failedAt: "2026-08-29T12:00:20.000Z",
+        requestId: createCommand.requestId,
+        expectedVersion: 1n,
+      });
+
+      let completionResult: Awaited<ReturnType<typeof repository.complete>>;
+      let expiryResult: boolean;
+      if (lockOrder === "completion_lock_first") {
+        completionResult = await repository.complete(completion);
+        expiryResult = await repository.failExpiredPending(expiry);
+      } else {
+        expiryResult = await repository.failExpiredPending(expiry);
+        completionResult = await repository.complete(completion);
+      }
+      expect(completionResult).toEqual({ disposition: expectedCompletionDisposition });
+      expect(expiryResult).toBe(true);
+      expect(boundary.state()).toBe("failed");
+      expect(mutation.rotation).not.toHaveBeenCalled();
+      expect(mutation.totp).not.toHaveBeenCalled();
     },
   );
 
