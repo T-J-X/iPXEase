@@ -15,7 +15,8 @@ export function useOfflineAwareAuthView(result: unknown): {
   view: AuthActionView;
 } {
   const [offlineAttempt, setOfflineAttempt] = useState<Readonly<{ result: unknown }> | undefined>();
-  const isOfflineForCurrentResult = offlineAttempt?.result === result;
+  const isOfflineForCurrentResult =
+    offlineAttempt !== undefined && offlineAttempt.result === result;
 
   useEffect(() => {
     function markOffline() {
