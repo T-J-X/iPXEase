@@ -36,6 +36,14 @@
   outline-offset: -0.1875rem;
 }
 
+.bootSignal {
+  --boot-signal-surface: var(--ipx-ink-900);
+  --boot-signal-surface-raised: var(--ipx-graphite-850);
+  --boot-signal-text: var(--ipx-frost-50);
+  --boot-signal-text-muted: var(--ipx-steel-250);
+  --boot-signal-accent: var(--ipx-signal-cyan);
+}
+
 .hero {
   position: relative;
   min-block-size: min(58rem, 100svh);
@@ -247,6 +255,7 @@
   overflow: hidden;
   border: 1px solid var(--home-border-strong);
   border-radius: var(--ipx-radius-media, 1.125rem);
+  color: var(--home-text);
   background: var(--home-surface-raised);
 }
 

@@ -10,6 +10,7 @@ import { HomePage } from "./HomePage";
 import { HomeProductPreviewPanel } from "./HomeProductPreview";
 import { HomeReleaseAction } from "./HomeReleaseAction";
 import { HomePricingSummary, HomeProductTruths } from "./HomeSections";
+import styles from "./home.module.css";
 
 describe("Home route integration", () => {
   it("renders the real W02/W03/W04/W11 composition with release truth intact", () => {
@@ -32,6 +33,11 @@ describe("Home route integration", () => {
       throw new Error("The Home route must render the canonical W11 Boot Signal root.");
     }
     expect(bootSignal).toHaveAccessibleName(model.bootSignal.title);
+    expect(styles.bootSignal).toBeDefined();
+    if (!styles.bootSignal) {
+      throw new Error("The Home Boot Signal theme class must be defined.");
+    }
+    expect(bootSignal).toHaveClass(styles.bootSignal);
     const evidencePath = within(bootSignal).getByRole("list", { name: "Boot evidence path" });
     expect(
       within(evidencePath)

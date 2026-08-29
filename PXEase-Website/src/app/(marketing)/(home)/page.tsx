@@ -7,7 +7,19 @@ import { HomeProductPreviewPanel } from "@/components/marketing/home/HomeProduct
 import { getHomePageModel } from "@/components/marketing/home/compose-home-page-model";
 import { getRouteMetadata } from "@/content/seo";
 
+import styles from "@/components/marketing/home/home.module.css";
+
 const routeMetadata = getRouteMetadata("/");
+
+function requireStyleClass(className: string | undefined): string {
+  if (!className) {
+    throw new Error("The Home Boot Signal theme class is unavailable.");
+  }
+
+  return className;
+}
+
+const bootSignalClassName = requireStyleClass(styles.bootSignal);
 
 export const metadata: Metadata = {
   description: routeMetadata.description,
@@ -25,6 +37,7 @@ export function HomeRoute() {
 
   const bootSignal = (
     <BootSignalNarrative
+      className={bootSignalClassName}
       eyebrow={model.bootSignal.eyebrow}
       productMedia={
         <HomeProductPreviewPanel

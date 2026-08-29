@@ -421,6 +421,13 @@
 
 @media (forced-colors: active) {
   .root {
+    --_boot-surface: Canvas;
+    --_boot-surface-raised: Canvas;
+    --_boot-text: CanvasText;
+    --_boot-muted: CanvasText;
+    --_boot-border: CanvasText;
+    --_boot-signal: CanvasText;
+
     color: CanvasText;
     background: Canvas;
   }

@@ -27,7 +27,6 @@
 html {
   background: #080b0f;
   min-width: 20rem;
-  scroll-behavior: smooth;
 }
 
 body {
@@ -67,7 +66,6 @@ video {
   position: fixed;
   top: 1rem;
   transform: translateY(-200%);
-  transition: transform 120ms ease-out;
   z-index: 1000;
 }
 
