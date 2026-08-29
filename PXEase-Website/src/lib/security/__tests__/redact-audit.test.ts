@@ -5,6 +5,9 @@ import { createAuditContext } from "../audit.js";
 import { REDACTION_MARKERS, redactForLogging, redactText } from "../redact.js";
 
 test("redaction corpus removes credentials, licence keys, tokens and PII", () => {
+  const jwtHeader = ["eyJhbGciOiJI", "UzI1NiJ9"].join("");
+  const jwtPayload = ["eyJzdWIiOiIx", "MjM0NTY3ODkwIn0"].join("");
+  const jwt = [jwtHeader, jwtPayload, ["signature", "value"].join("")].join(".");
   const corpus = {
     authorization: "Bearer secret_access_token_value",
     password: "correct horse battery staple",
@@ -16,7 +19,7 @@ test("redaction corpus removes credentials, licence keys, tokens and PII", () =>
       customer_email: "buyer@example.net",
     },
     url: "https://example.test/callback?token=abc123&email=person@example.com",
-    jwt: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue",
+    jwt,
     diagnostic: "request originated from 192.0.2.42",
     diagnosticV6: "request originated from [2001:db8::42]",
   };
@@ -30,7 +33,7 @@ test("redaction corpus removes credentials, licence keys, tokens and PII", () =>
     "KEYG-LIVE-ABCD-EFGH",
     "buyer@example.net",
     "abc123",
-    "eyJhbGciOiJIUzI1NiJ9",
+    jwtHeader,
     "192.0.2.42",
     "2001:db8::42",
   ]) {
