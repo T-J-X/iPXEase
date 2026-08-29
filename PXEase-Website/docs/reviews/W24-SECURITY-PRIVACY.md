@@ -4,24 +4,24 @@
 
 ## Audit status
 
-| Field | Value |
-| --- | --- |
-| Packet | W24 |
-| Status | `phase_b_complete_findings_and_open_gates` |
-| Phase A planning baseline | `275b000c155a097966ef8503d9f633d9c84f308a` (`P0`) |
-| Integrated candidate | `6570e80a1aa471feca71cd2551d391c11934be38` (`I1`) |
-| Candidate parent | `f6231209451e0e00113f434c49472feb3f79bdac` |
-| Candidate subject | `fix: degrade unavailable account dependencies` |
-| Candidate checkout | Fresh disposable detached checkout at exact `I1`; tracked source remained clean |
-| Environment | Local macOS 27.0 build 26A5421a, arm64; production build/server; fake vendor mode; no credentials, production data, deployment, email send, or vendor write |
-| Standard | OWASP ASVS 5.0 Level 2, with selected higher-assurance recovery, secret, organisation, licensing, release, and operations checks |
-| Review date | 29 August 2026, Europe/London |
-| Sole writable report path | `PXEase-Website/docs/reviews/W24-SECURITY-PRIVACY.md` (filesystem traceability only) |
-| Critical/high findings | None |
-| Medium findings | Five |
-| Low findings | One |
-| Urgent secret disclosure | None; no suspected real secret was displayed or retained |
-| Common A1 assembly | Ready; the candidate itself is not launch-ready |
+| Field                     | Value                                                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packet                    | W24                                                                                                                                                         |
+| Status                    | `phase_b_complete_findings_and_open_gates`                                                                                                                  |
+| Phase A planning baseline | `275b000c155a097966ef8503d9f633d9c84f308a` (`P0`)                                                                                                           |
+| Integrated candidate      | `6570e80a1aa471feca71cd2551d391c11934be38` (`I1`)                                                                                                           |
+| Candidate parent          | `f6231209451e0e00113f434c49472feb3f79bdac`                                                                                                                  |
+| Candidate subject         | `fix: degrade unavailable account dependencies`                                                                                                             |
+| Candidate checkout        | Fresh disposable detached checkout at exact `I1`; tracked source remained clean                                                                             |
+| Environment               | Local macOS 27.0 build 26A5421a, arm64; production build/server; fake vendor mode; no credentials, production data, deployment, email send, or vendor write |
+| Standard                  | OWASP ASVS 5.0 Level 2, with selected higher-assurance recovery, secret, organisation, licensing, release, and operations checks                            |
+| Review date               | 29 August 2026, Europe/London                                                                                                                               |
+| Sole writable report path | `PXEase-Website/docs/reviews/W24-SECURITY-PRIVACY.md` (filesystem traceability only)                                                                        |
+| Critical/high findings    | None                                                                                                                                                        |
+| Medium findings           | Five                                                                                                                                                        |
+| Low findings              | One                                                                                                                                                         |
+| Urgent secret disclosure  | None; no suspected real secret was displayed or retained                                                                                                    |
+| Common A1 assembly        | Ready; the candidate itself is not launch-ready                                                                                                             |
 
 The review is complete for the source, local build, synthetic unit/contract fixtures, and credential-free local HTTP/browser surface available at `I1`. It is not an approval of a production deployment. Authentication, database, vendor, multi-tenant, and release runtimes are deliberately not configured in this candidate, so their live controls remain open even where source and fixture tests pass.
 
@@ -37,41 +37,41 @@ The review is complete for the source, local build, synthetic unit/contract fixt
 
 ### Tool and dependency identities
 
-| Tool/component | Observed identity |
-| --- | --- |
-| macOS | 27.0, build 26A5421a, arm64 |
-| Git | 2.55.0 |
-| ripgrep | 15.2.0 |
-| Node.js | 26.8.1 |
-| npm | 12.0.2, bootstrapped in the disposable directory because the host-global npm was not the candidate version |
-| Next.js | 16.3.3 |
-| React / React DOM | 19.2.8 / 19.2.8 |
-| TypeScript | 7.0.2 |
-| Oxlint / type-aware plugin | 1.80.0 / `oxlint-tsgolint` 7.0.2001 |
-| Better Auth / `auth` | 1.7.2 / 1.7.2 |
-| Tailwind CSS | 4.3.3 |
-| React Email | 6.9.3 |
-| Vitest | 4.1.11 |
-| Playwright | 1.62.1 |
-| cspell | 10.1.1 |
-| markdownlint-cli2 | 0.23.2, markdownlint 0.41.1 |
-| CycloneDX npm generator | 6.0.1, specification 1.6 output |
+| Tool/component             | Observed identity                                                                                          |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| macOS                      | 27.0, build 26A5421a, arm64                                                                                |
+| Git                        | 2.55.0                                                                                                     |
+| ripgrep                    | 15.2.0                                                                                                     |
+| Node.js                    | 26.8.1                                                                                                     |
+| npm                        | 12.0.2, bootstrapped in the disposable directory because the host-global npm was not the candidate version |
+| Next.js                    | 16.3.3                                                                                                     |
+| React / React DOM          | 19.2.8 / 19.2.8                                                                                            |
+| TypeScript                 | 7.0.2                                                                                                      |
+| Oxlint / type-aware plugin | 1.80.0 / `oxlint-tsgolint` 7.0.2001                                                                        |
+| Better Auth / `auth`       | 1.7.2 / 1.7.2                                                                                              |
+| Tailwind CSS               | 4.3.3                                                                                                      |
+| React Email                | 6.9.3                                                                                                      |
+| Vitest                     | 4.1.11                                                                                                     |
+| Playwright                 | 1.62.1                                                                                                     |
+| cspell                     | 10.1.1                                                                                                     |
+| markdownlint-cli2          | 0.23.2, markdownlint 0.41.1                                                                                |
+| CycloneDX npm generator    | 6.0.1, specification 1.6 output                                                                            |
 
 The authoritative direct dependency versions match the owner-mandated stack. ESLint, `eslint-config-next`, `typescript-eslint`, and direct `@typescript-eslint/*` parser/plugin packages are absent from the exact lock.
 
 ### Environment differences and limitations
 
-| Layer | Binding/result |
-| --- | --- |
-| Source | Exact detached `I1` |
-| Dependency graph | Exact lock installed with Node 26.8.1 and npm 12.0.2 |
-| Build | Local Next.js 16.3.3 production build from exact `I1` |
-| Browser/HTTP | Local loopback production server from that build, Chromium 1.62.1, credential-free |
-| Database | No database URL, synthetic users, or organisation fixtures were connected |
-| Paddle/Keygen/Resend | No credentials or sandbox connection; fake/unit fixtures only |
-| Deployment/CDN/TLS | No Vercel preview or production deployment supplied |
-| Logs | Local server output only; no hosted logs, Sentry project, or analytics property |
-| Native/release artefact | No signed/notarised native candidate or object-store artefact supplied |
+| Layer                   | Binding/result                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------- |
+| Source                  | Exact detached `I1`                                                                |
+| Dependency graph        | Exact lock installed with Node 26.8.1 and npm 12.0.2                               |
+| Build                   | Local Next.js 16.3.3 production build from exact `I1`                              |
+| Browser/HTTP            | Local loopback production server from that build, Chromium 1.62.1, credential-free |
+| Database                | No database URL, synthetic users, or organisation fixtures were connected          |
+| Paddle/Keygen/Resend    | No credentials or sandbox connection; fake/unit fixtures only                      |
+| Deployment/CDN/TLS      | No Vercel preview or production deployment supplied                                |
+| Logs                    | Local server output only; no hosted logs, Sentry project, or analytics property    |
+| Native/release artefact | No signed/notarised native candidate or object-store artefact supplied             |
 
 ## Scope and methodology
 
@@ -94,22 +94,22 @@ No production exploit, denial of service, credential guessing, real email, vendo
 
 Evidence IDs below refer only to redacted observations in this report. Raw cookies, tokens, licence keys, signatures, payloads, personal data, and scanner matches are excluded.
 
-| Evidence ID | Scope | Safe result |
-| --- | --- | --- |
-| `W24-I1-BASE-001-SRC` | Commit, parent, detached state, source diff | Exact `I1`; no tracked candidate change |
-| `W24-I1-BASE-002-BUILD` | Exact install/static/build/toolchain | PASS |
-| `W24-I1-SURF-001-SRC` | Route/page/Action/external-call inventory | 27 / 39 / 16; reconciled with build |
-| `W24-I1-AUTHZ-001-TEST` | Authn/authz/tenant/fresh-auth fixture corpus | PASS at source/unit level; live actor matrix OPEN |
-| `W24-I1-WEB-001-HTTP` | Credential-free route/method/origin/prefetch/header matrix | CSP and licence-reveal findings confirmed; other tested routes failed closed |
-| `W24-I1-WEB-002-BROWSER` | Chromium DOM/network/storage/header sample | No external origin, cookie, local-storage, or session-storage use; enforced CSP absent |
-| `W24-I1-PADDLE-001-TEST` | Signature/raw-body/replay/order/idempotency fixtures | PASS at unit level; sandbox/runtime OPEN |
-| `W24-I1-KEYGEN-001-TEST` | Signature/SSRF/replay/idempotency/outage fixtures | PASS at unit level; sandbox/runtime OPEN |
-| `W24-I1-REL-001-TEST` | Manifest/grant/object/range/recall fixtures | PASS at unit level; live artefact/runtime OPEN |
-| `W24-I1-SECRET-001-SRC` | Foundation source scan | PASS: 1,055 text files, zero hits |
-| `W24-I1-SECRET-002-BUILD` | Foundation and stronger build scans | PASS: 1,307/1,302 text files, zero hits |
-| `W24-I1-SECRET-003-SRC` | Release-workflow scanner against current tree | FAIL: 35 synthetic test assignments in 12 files; zero production-source hits |
-| `W24-I1-SCA-001-DOC` | npm audit/outdated/signatures/attestations/SBOM | PASS |
-| `W24-I1-PRIV-001-SRC` | Telemetry, legal, retention, deletion, scheduler | Telemetry off; legal/retention/deletion/runtime gates OPEN |
+| Evidence ID               | Scope                                                      | Safe result                                                                            |
+| ------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `W24-I1-BASE-001-SRC`     | Commit, parent, detached state, source diff                | Exact `I1`; no tracked candidate change                                                |
+| `W24-I1-BASE-002-BUILD`   | Exact install/static/build/toolchain                       | PASS                                                                                   |
+| `W24-I1-SURF-001-SRC`     | Route/page/Action/external-call inventory                  | 27 / 39 / 16; reconciled with build                                                    |
+| `W24-I1-AUTHZ-001-TEST`   | Authn/authz/tenant/fresh-auth fixture corpus               | PASS at source/unit level; live actor matrix OPEN                                      |
+| `W24-I1-WEB-001-HTTP`     | Credential-free route/method/origin/prefetch/header matrix | CSP and licence-reveal findings confirmed; other tested routes failed closed           |
+| `W24-I1-WEB-002-BROWSER`  | Chromium DOM/network/storage/header sample                 | No external origin, cookie, local-storage, or session-storage use; enforced CSP absent |
+| `W24-I1-PADDLE-001-TEST`  | Signature/raw-body/replay/order/idempotency fixtures       | PASS at unit level; sandbox/runtime OPEN                                               |
+| `W24-I1-KEYGEN-001-TEST`  | Signature/SSRF/replay/idempotency/outage fixtures          | PASS at unit level; sandbox/runtime OPEN                                               |
+| `W24-I1-REL-001-TEST`     | Manifest/grant/object/range/recall fixtures                | PASS at unit level; live artefact/runtime OPEN                                         |
+| `W24-I1-SECRET-001-SRC`   | Foundation source scan                                     | PASS: 1,055 text files, zero hits                                                      |
+| `W24-I1-SECRET-002-BUILD` | Foundation and stronger build scans                        | PASS: 1,307/1,302 text files, zero hits                                                |
+| `W24-I1-SECRET-003-SRC`   | Release-workflow scanner against current tree              | FAIL: 35 synthetic test assignments in 12 files; zero production-source hits           |
+| `W24-I1-SCA-001-DOC`      | npm audit/outdated/signatures/attestations/SBOM            | PASS                                                                                   |
+| `W24-I1-PRIV-001-SRC`     | Telemetry, legal, retention, deletion, scheduler           | Telemetry off; legal/retention/deletion/runtime gates OPEN                             |
 
 Commands actually run, with exact Node/npm paths selected in the disposable checkout, included:
 
@@ -145,25 +145,25 @@ The HTTP/browser drivers printed only route aliases, methods, status codes, byte
 
 ### Automated gate results
 
-| Gate | Result |
-| --- | --- |
-| Exact install | PASS; 1,284 packages installed |
-| Format / Markdown / spelling / type-aware Oxlint / strict TypeScript | PASS |
-| Unit | PASS; 205 files passed, one skipped; 2,199 tests passed, one intentional skip |
-| Integration | PASS; 4 files, 12 tests |
-| Contract | PASS; 3 files, 7 tests |
-| Foundation | PASS; 5 tests |
-| Coverage | PASS; 91.54% statements, 87.84% branches, 96.53% functions, 93.35% lines |
-| Next production build | PASS; Next.js 16.3.3 |
-| Route-aware bundle assertion | PASS; 473 JavaScript files, 10,696,136 bytes |
-| Public browser source maps | PASS; zero `.map` files under `.next/static` |
-| Source/build foundation secret scan | PASS |
-| Release-workflow current-tree secret scan | FAIL; finding W24-M-003 |
-| npm audit / project SCA | PASS; zero vulnerabilities at every severity |
-| npm outdated | PASS; empty result |
-| Registry signatures | PASS; 1,284 verified signatures and 379 verified attestations |
-| CycloneDX 1.6 SBOM verification | PASS; 1,057 components, zero failures, zero metadata warnings |
-| GitHub Action references | PASS; every external action is pinned to a 40-character commit |
+| Gate                                                                 | Result                                                                        |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Exact install                                                        | PASS; 1,284 packages installed                                                |
+| Format / Markdown / spelling / type-aware Oxlint / strict TypeScript | PASS                                                                          |
+| Unit                                                                 | PASS; 205 files passed, one skipped; 2,199 tests passed, one intentional skip |
+| Integration                                                          | PASS; 4 files, 12 tests                                                       |
+| Contract                                                             | PASS; 3 files, 7 tests                                                        |
+| Foundation                                                           | PASS; 5 tests                                                                 |
+| Coverage                                                             | PASS; 91.54% statements, 87.84% branches, 96.53% functions, 93.35% lines      |
+| Next production build                                                | PASS; Next.js 16.3.3                                                          |
+| Route-aware bundle assertion                                         | PASS; 473 JavaScript files, 10,696,136 bytes                                  |
+| Public browser source maps                                           | PASS; zero `.map` files under `.next/static`                                  |
+| Source/build foundation secret scan                                  | PASS                                                                          |
+| Release-workflow current-tree secret scan                            | FAIL; finding W24-M-003                                                       |
+| npm audit / project SCA                                              | PASS; zero vulnerabilities at every severity                                  |
+| npm outdated                                                         | PASS; empty result                                                            |
+| Registry signatures                                                  | PASS; 1,284 verified signatures and 379 verified attestations                 |
+| CycloneDX 1.6 SBOM verification                                      | PASS; 1,057 components, zero failures, zero metadata warnings                 |
+| GitHub Action references                                             | PASS; every external action is pinned to a 40-character commit                |
 
 ## Finding register
 
@@ -266,25 +266,25 @@ The following passes are limited to the recorded `I1` source/build/fake environm
 
 ## ASVS 5 Level 2 coverage
 
-| ASVS chapter | Status | Evidence/limit |
-| --- | --- | --- |
-| V1 Encoding and Sanitization | PASS | Source patterns, React/JSON/email/log validation, complete tests |
-| V2 Validation and Business Logic | PARTIAL | Source/fixture state machines pass; live DB/vendor/race matrix OPEN; W24-M-002 |
-| V3 Web Frontend Security | FAIL | Live headers/cache/storage sampled; W24-M-001 and W24-M-005 |
-| V4 API and Web Service | PARTIAL | Complete route inventory and credential-free matrix; live actor/vendor APIs OPEN; W24-M-004 |
-| V5 File Handling | PARTIAL | Release artefact source/fixtures pass; signed object-store candidate OPEN |
-| V6 Authentication | OPEN | Better Auth source/fixtures pass; installed registration/login/passkey/TOTP flow unavailable |
-| V7 Session Management | OPEN | Rotation/revocation/freshness source/fixtures pass; concurrent real sessions unavailable |
-| V8 Authorization | OPEN | Source and malicious fixture tests pass; connected U-A/U-B and O-A/O-B matrix unavailable |
-| V9 Self-contained Tokens | PARTIAL | Purpose/type/expiry tests pass; deployed token/cookie lifecycle OPEN |
-| V10 OAuth and OIDC | PASS disabled | Native public-client path is fail-closed; enabled PKCE/OIDC evidence remains a future gate |
-| V11 Cryptography | PARTIAL | CSPRNG/digest/signature source and vectors pass; production key custody/rotation OPEN |
-| V12 Secure Communication | OPEN | Outbound client policy reviewed; deployment TLS/HSTS/vendor network evidence unavailable; W24-L-001 |
-| V13 Configuration | FAIL | Exact local config reviewed; W24-M-001, W24-M-003, and W24-L-001; hosted controls OPEN |
-| V14 Data Protection | OPEN | Local propagation/telemetry checks pass; legal, retention, deletion, backup and processor evidence OPEN |
-| V15 Secure Coding and Architecture | FAIL | SCA/SBOM/action pins pass; W24-M-003 and W24-M-005 |
-| V16 Security Logging and Error Handling | PARTIAL | Redaction/fault fixtures pass; hosted sink/retention OPEN; W24-M-004 |
-| V17 WebRTC | N/A verified | No WebRTC surface or dependency found |
+| ASVS chapter                            | Status        | Evidence/limit                                                                                          |
+| --------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------- |
+| V1 Encoding and Sanitization            | PASS          | Source patterns, React/JSON/email/log validation, complete tests                                        |
+| V2 Validation and Business Logic        | PARTIAL       | Source/fixture state machines pass; live DB/vendor/race matrix OPEN; W24-M-002                          |
+| V3 Web Frontend Security                | FAIL          | Live headers/cache/storage sampled; W24-M-001 and W24-M-005                                             |
+| V4 API and Web Service                  | PARTIAL       | Complete route inventory and credential-free matrix; live actor/vendor APIs OPEN; W24-M-004             |
+| V5 File Handling                        | PARTIAL       | Release artefact source/fixtures pass; signed object-store candidate OPEN                               |
+| V6 Authentication                       | OPEN          | Better Auth source/fixtures pass; installed registration/login/passkey/TOTP flow unavailable            |
+| V7 Session Management                   | OPEN          | Rotation/revocation/freshness source/fixtures pass; concurrent real sessions unavailable                |
+| V8 Authorization                        | OPEN          | Source and malicious fixture tests pass; connected U-A/U-B and O-A/O-B matrix unavailable               |
+| V9 Self-contained Tokens                | PARTIAL       | Purpose/type/expiry tests pass; deployed token/cookie lifecycle OPEN                                    |
+| V10 OAuth and OIDC                      | PASS disabled | Native public-client path is fail-closed; enabled PKCE/OIDC evidence remains a future gate              |
+| V11 Cryptography                        | PARTIAL       | CSPRNG/digest/signature source and vectors pass; production key custody/rotation OPEN                   |
+| V12 Secure Communication                | OPEN          | Outbound client policy reviewed; deployment TLS/HSTS/vendor network evidence unavailable; W24-L-001     |
+| V13 Configuration                       | FAIL          | Exact local config reviewed; W24-M-001, W24-M-003, and W24-L-001; hosted controls OPEN                  |
+| V14 Data Protection                     | OPEN          | Local propagation/telemetry checks pass; legal, retention, deletion, backup and processor evidence OPEN |
+| V15 Secure Coding and Architecture      | FAIL          | SCA/SBOM/action pins pass; W24-M-003 and W24-M-005                                                      |
+| V16 Security Logging and Error Handling | PARTIAL       | Redaction/fault fixtures pass; hosted sink/retention OPEN; W24-M-004                                    |
+| V17 WebRTC                              | N/A verified  | No WebRTC surface or dependency found                                                                   |
 
 ## Residual, manual, privacy, and vendor risks
 
