@@ -71,6 +71,30 @@
   ],
   "overrides": [
     {
+      "filename": "public/brand/**/*.svg",
+      "ignoreRegExpList": ["/<[^>]+>/g"]
+    },
+    {
+      "filename": "public/brand/**",
+      "words": ["lockup"]
+    },
+    {
+      "filename": "src/components/brand/**",
+      "words": [
+        "Avenir",
+        "Checkmarks",
+        "colors",
+        "DHCPOFFER",
+        "Dinamo",
+        "hostable",
+        "lockup",
+        "nums",
+        "subsetting",
+        "wdth",
+        "wght"
+      ]
+    },
+    {
       "filename": "docs/00-NORTH-STAR-AND-PRODUCT-CONTRACT.md",
       "words": ["PXEASE"]
     },
