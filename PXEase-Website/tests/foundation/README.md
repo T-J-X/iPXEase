@@ -2,8 +2,9 @@
 
 Status: `phase_b_complete_awaiting_C1`. Phase B was validated in a disposable
 overlay rooted at exact F1 commit
-`e9031ea1312fd70b9793f7593cedbed5b1b570b9`; the W06 implementation branch
-remains rooted at planning baseline
+`e9031ea1312fd70b9793f7593cedbed5b1b570b9`, including the accepted W05
+producer at `0ce94db4ee25233546d619290b6760bec5074170`; the W06 implementation
+branch remains rooted at planning baseline
 `275b000c155a097966ef8503d9f633d9c84f308a`.
 
 This subtree is credential-free and test-only. It does not implement a product
@@ -54,14 +55,22 @@ collection, links, secrets, SCA, deterministic SBOM generation, report
 redaction, workflow policy, and actionlint. Deliberately bad Node and browser
 fixtures were rejected.
 
+The accepted W05 producer overlay passed its shared F1 unit command (6 files,
+19 tests). Its migration and synthetic-seed commands failed closed without the
+required environment, emitted no supplied connection-string sentinel, and
+exposed the canonical synthetic fixture, adversarial event, and seed exports.
+The combined TypeScript check remains integration-pending on W05 imports from
+feature/security producer paths that are not present in F1.
+
 The following remain explicit integration or approval gates:
 
 - W06 whole-`src` 85% coverage remains red until producer tests exercise the
   integrated runtime; F1's package-level coverage command passes independently.
 - Missing or changed visual baselines remain red until snapshots from a named
   integrated Linux CI candidate receive human review.
-- W05 migration and synthetic-seed execution remains pending its accepted
-  producer commit and a credential-free disposable database.
+- Applying W05 migrations and synthetic seed to a real database remains
+  pending an authorised credential-free disposable database; command guards,
+  redaction, exports, fixtures, and migration invariants are green.
 - Real Neon/Vercel lifecycle, protected preview, VoiceOver, and physical-device
   evidence remain pending authorised environments; fake Neon lifecycle coverage
   is green and performs no vendor writes.
@@ -207,8 +216,11 @@ PRs receive no preview credentials.
 
 W05 has frozen package scripts named `db:migrate` and `db:seed:synthetic` and
 the seed fails closed unless `IPXEASE_DATA_CLASSIFICATION=synthetic-only`.
-W01's F1 manifest exposes those shared entries; their command implementations
-and execution remain pending W05's accepted producer commit.
+W01's F1 manifest exposes those shared entries. W05's accepted producer
+implements `runMigrationCommand`, `runSyntheticSeedCommand`, and
+`seedSyntheticDatabase`; W06 validated their fail-closed guards and canonical
+synthetic exports without a vendor or database write. Applying them remains a
+disposable-preview integration gate.
 Vercel preview environment injection is also pending a project-scoped,
 owner-authorised integration; this packet does not mutate Vercel.
 
