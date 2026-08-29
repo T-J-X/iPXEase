@@ -1,0 +1,881 @@
+import { z } from "zod";
+
+import { routeIdSchema, type RouteId } from "./route-ids";
+import { getRouteByPath } from "./routes";
+import {
+  claimIdSchema,
+  evidenceIdSchema,
+  httpsUrlSchema,
+  isExpired,
+  isoDateTimeSchema,
+  nonEmptyStringSchema,
+  repositoryPathSchema,
+} from "./schema";
+
+export const claimStatusSchema = z.enum(["verified", "planned", "unavailable"]);
+export const claimDisclosureSchema = z.enum([
+  "capability",
+  "commercial-decision",
+  "limitation",
+  "roadmap",
+]);
+
+const evidenceLocationSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("repository"),
+      path: repositoryPathSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("official-web"),
+      url: httpsUrlSchema,
+    })
+    .strict(),
+]);
+
+export const evidenceRecordSchema = z
+  .object({
+    id: evidenceIdSchema,
+    title: nonEmptyStringSchema,
+    authority: z.enum(["planning-contract", "native-evidence", "official-guidance"]),
+    location: evidenceLocationSchema,
+    sourceRevision: nonEmptyStringSchema.nullable(),
+    observedAt: isoDateTimeSchema,
+    reviewedAt: isoDateTimeSchema,
+    expiresAt: isoDateTimeSchema,
+    summary: nonEmptyStringSchema,
+  })
+  .strict();
+
+export type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
+
+const reviewerSchema = z
+  .object({
+    name: nonEmptyStringSchema,
+    role: nonEmptyStringSchema,
+  })
+  .strict();
+
+export const productClaimSchema = z
+  .object({
+    id: claimIdSchema,
+    short: nonEmptyStringSchema,
+    detail: nonEmptyStringSchema,
+    status: claimStatusSchema,
+    disclosure: claimDisclosureSchema,
+    evidenceIds: z.array(evidenceIdSchema).min(1),
+    nativeVersion: nonEmptyStringSchema.nullable(),
+    reviewedAt: isoDateTimeSchema,
+    reviewer: reviewerSchema,
+    expiresAt: isoDateTimeSchema,
+    allowedRoutes: z.array(routeIdSchema).min(1),
+  })
+  .strict()
+  .superRefine((claim, context) => {
+    if (claim.status === "verified" && claim.disclosure === "limitation") {
+      context.addIssue({
+        code: "custom",
+        message: "Verified claims cannot use the limitation disclosure",
+        path: ["disclosure"],
+      });
+    }
+    if (claim.status !== "verified" && claim.disclosure === "capability") {
+      context.addIssue({
+        code: "custom",
+        message: "Only verified claims can be exposed as capabilities",
+        path: ["disclosure"],
+      });
+    }
+  });
+
+export type ProductClaim = z.infer<typeof productClaimSchema>;
+
+const CONTENT_REVIEW = {
+  reviewedAt: "2026-08-29T12:00:00+01:00",
+  reviewer: {
+    name: "Terry",
+    role: "IPXEase product owner",
+  },
+  expiresAt: "2026-09-29T23:59:59+01:00",
+} as const;
+
+export const evidenceRecords = z.array(evidenceRecordSchema).parse([
+  {
+    id: "evidence-owner-brand-name",
+    title: "Owner product-name decision",
+    authority: "planning-contract",
+    location: {
+      kind: "repository",
+      path: "PXEase-Website/content/decisions/2026-08-29-product-name.md",
+    },
+    sourceRevision: null,
+    observedAt: "2026-08-29T14:00:00+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Records the owner override naming the product and app IPXEase.",
+  },
+  {
+    id: "evidence-website-product-contract",
+    title: "Website north star and product contract",
+    authority: "planning-contract",
+    location: {
+      kind: "repository",
+      path: "PXEase-Website/docs/00-NORTH-STAR-AND-PRODUCT-CONTRACT.md",
+    },
+    sourceRevision: "275b000c155a097966ef8503d9f633d9c84f308a",
+    observedAt: "2026-08-29T09:00:00+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Settles product naming, native scope, authority, state, safety, and release-state rules.",
+  },
+  {
+    id: "evidence-website-routes-pricing-claims",
+    title: "Website routes, pricing, and claims contract",
+    authority: "planning-contract",
+    location: {
+      kind: "repository",
+      path: "PXEase-Website/docs/03-ROUTES-CONTENT-PRICING-AND-CLAIMS.md",
+    },
+    sourceRevision: "275b000c155a097966ef8503d9f633d9c84f308a",
+    observedAt: "2026-08-29T09:00:00+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Records route coverage, launch prices, exact proposed rights, and claim publication rules.",
+  },
+  {
+    id: "evidence-website-commerce-contract",
+    title: "Website commerce, licensing, and downloads contract",
+    authority: "planning-contract",
+    location: {
+      kind: "repository",
+      path: "PXEase-Website/docs/06-COMMERCE-LICENSING-AND-DOWNLOADS.md",
+    },
+    sourceRevision: "275b000c155a097966ef8503d9f633d9c84f308a",
+    observedAt: "2026-08-29T09:00:00+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Records the owner-approved offer recommendation and commerce availability gates.",
+  },
+  {
+    id: "evidence-native-consolidated-status",
+    title: "Canonical native project status and handoff",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/PXEASE_COMPLETE_PROJECT_STATUS_AND_NEXT_CHAT_HANDOFF_2026-08-11.md",
+    },
+    sourceRevision: "abe3c5a0acf78c8d70aa65245ca3f268ee0a8e03",
+    observedAt: "2026-08-11T23:59:59+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Separates implemented local foundations from qualified client and release outcomes.",
+  },
+  {
+    id: "evidence-native-architecture",
+    title: "Native architecture and trust boundaries",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/Architecture.md",
+    },
+    sourceRevision: "275b000c155a097966ef8503d9f633d9c84f308a",
+    observedAt: "2026-08-29T09:00:00+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Defines ProxyDHCP, explicit listener start, preparation, immutable publication, and fail-closed qualification.",
+  },
+  {
+    id: "evidence-native-known-limitations",
+    title: "Native known limitations",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/KNOWN_LIMITATIONS_2026-08-09.md",
+    },
+    sourceRevision: "275b000c155a097966ef8503d9f633d9c84f308a",
+    observedAt: "2026-08-10T23:59:59+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Records unqualified client families, Secure Boot, distribution, automation, and release boundaries.",
+  },
+  {
+    id: "evidence-native-release-checkpoint",
+    title: "Native development validation checkpoint",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/RELEASE_NOTES_2026-08-09.md",
+    },
+    sourceRevision: "275b000c155a097966ef8503d9f633d9c84f308a",
+    observedAt: "2026-08-10T23:59:59+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Labels the native checkpoint as development evidence rather than a public release.",
+  },
+  {
+    id: "evidence-native-windows-q2-build91",
+    title: "Protected Windows SMB Build 91 handoff",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/PXE_Q2_WINDOWS_SMB_HANDOFF_2026-08-29.md",
+    },
+    sourceRevision: "d3bb0bbc91ccdfda3f4c006ed1bba04b4beadd34",
+    observedAt: "2026-08-29T06:38:58+01:00",
+    reviewedAt: CONTENT_REVIEW.reviewedAt,
+    expiresAt: CONTENT_REVIEW.expiresAt,
+    summary: "Records a real attended Windows Setup path that still failed at the media-layout boundary; Q2 remains open.",
+  },
+]);
+
+export const claimRecords = z.array(productClaimSchema).parse([
+  {
+    id: "claim-native-macos-app",
+    short: "Native on macOS",
+    detail: "IPXEase is a native SwiftUI and AppKit macOS application, not a browser wrapper.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-owner-brand-name",
+      "evidence-website-product-contract",
+      "evidence-native-consolidated-status",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "release-notes",
+      "release-note",
+      "security",
+    ],
+  },
+  {
+    id: "claim-proxydhcp-router-authority",
+    short: "Your router keeps DHCP authority",
+    detail: "IPXEase uses ProxyDHCP for boot discovery while your router remains responsible for address leases.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-website-product-contract", "evidence-native-architecture"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+    ],
+  },
+  {
+    id: "claim-explicit-service-control",
+    short: "Start and Stop are explicit",
+    detail: "Opening IPXEase does not start network listeners. You start and stop services through explicit actions.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-website-product-contract", "evidence-native-architecture"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+    ],
+  },
+  {
+    id: "claim-state-separation",
+    short: "Readiness is not one state",
+    detail: "IPXEase keeps desired, prepared, published, observed, and proven client outcomes separate.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-website-product-contract", "evidence-native-consolidated-status"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-discovery-is-not-admission",
+    short: "Discovery does not publish media",
+    detail: "Folder discovery records observations. Exact media still needs verification, admission, preparation, and qualification.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-architecture", "evidence-native-consolidated-status"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "product", "workflow"],
+  },
+  {
+    id: "claim-managed-preparation",
+    short: "Preparation creates separate authority",
+    detail: "IPXEase revalidates selected media and creates managed prepared state before any eligible publication path.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-architecture", "evidence-native-consolidated-status"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "product", "workflow"],
+  },
+  {
+    id: "claim-immutable-active-menu",
+    short: "Active and desired menus stay separate",
+    detail: "The active client menu is an immutable generation and is not reconstructed from mutable desired profiles.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-architecture", "evidence-native-known-limitations"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "security"],
+  },
+  {
+    id: "claim-current-evidence-only",
+    short: "Stale evidence does not stay green",
+    detail: "Only current authoritative evidence may appear healthy, online, ready, or successful.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-website-product-contract", "evidence-native-consolidated-status"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-user-media-preserved",
+    short: "Discovery never deletes your media",
+    detail: "Discovery, reconciliation, and trial expiry do not delete user-owned media or application data.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-native-architecture",
+      "evidence-native-consolidated-status",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "pricing",
+      "security",
+      "support",
+      "support-licensing",
+    ],
+  },
+  {
+    id: "claim-unqualified-paths-fail-closed",
+    short: "Unqualified paths fail closed",
+    detail: "Unqualified image families, automation, custom scripts, and unsupported Secure Boot paths stay blocked.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-website-product-contract",
+      "evidence-native-architecture",
+      "evidence-native-known-limitations",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-release-prelaunch",
+    short: "IPXEase is in prelaunch",
+    detail: "The website remains in prelaunch until a verified release manifest unlocks a later state.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: [
+      "evidence-website-product-contract",
+      "evidence-native-release-checkpoint",
+      "evidence-native-windows-q2-build91",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "pricing",
+      "business",
+      "download",
+      "release-notes",
+      "security",
+      "support",
+      "support-contact",
+    ],
+  },
+  {
+    id: "claim-trial-launch-terms",
+    short: "14-day no-card launch trial",
+    detail: "The owner-approved launch plan is a free 14-day trial with no payment card, starting at first successful activation.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "pricing", "business", "support-licensing"],
+  },
+  {
+    id: "claim-personal-launch-terms",
+    short: "£99 Personal launch plan",
+    detail: "The owner-approved Personal launch plan is £99 once, for one person and two active Macs, with current-major rights and 12 months of updates.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "pricing", "support-licensing"],
+  },
+  {
+    id: "claim-pro-launch-terms",
+    short: "£15 monthly or £150 annual Pro launch plan",
+    detail: "The owner-approved Pro launch plan is £15 monthly or £150 annually for one commercial operator and five active Macs.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "pricing", "business", "support-licensing"],
+  },
+  {
+    id: "claim-business-launch-terms",
+    short: "Business launch plan from £749 annually",
+    detail: "The owner-approved Business launch plan starts at £749 annually for five members and ten active Macs.",
+    status: "verified",
+    disclosure: "commercial-decision",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["home", "pricing", "business"],
+  },
+  {
+    id: "claim-release-brand-identity",
+    short: "No public artifact is approved under the IPXEase identity",
+    detail: "The owner has renamed the product and app IPXEase, but no signed public release manifest yet binds that name to an artifact identity.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-owner-brand-name",
+      "evidence-native-release-checkpoint",
+      "evidence-native-known-limitations",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+    ],
+  },
+  {
+    id: "claim-public-download-available",
+    short: "No public download is available",
+    detail: "No public artifact has passed the release-manifest gates required for download availability.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-native-release-checkpoint",
+      "evidence-native-known-limitations",
+      "evidence-native-windows-q2-build91",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "pricing",
+      "download",
+      "release-notes",
+      "release-note",
+      "support",
+    ],
+  },
+  {
+    id: "claim-signed-notarised-public-release",
+    short: "No signed and notarised public release is approved",
+    detail: "Local ad-hoc app and package evidence does not prove a signed, notarised, Gatekeeper-ready public release.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-known-limitations", "evidence-native-release-checkpoint"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+    ],
+  },
+  {
+    id: "claim-broad-client-compatibility",
+    short: "Broad client compatibility is not qualified",
+    detail: "Local media and workflow tests do not qualify every operating system, firmware, or client path.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "support",
+    ],
+  },
+  {
+    id: "claim-windows-q2-qualified",
+    short: "Windows Q2 remains open",
+    detail: "Build 91 reached Windows Setup through protected SMB but failed at the media-layout boundary. Attended and unattended Q2 are not qualified.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-windows-q2-build91"],
+    nativeVersion: "0.1.0 build 91 local development package",
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-secure-boot-qualified",
+    short: "Secure Boot is not qualified",
+    detail: "No accepted Secure Boot first-stage and client outcome exists for a public compatibility claim.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["product", "workflow", "download", "release-notes", "security", "support"],
+  },
+  {
+    id: "claim-automated-install-qualified",
+    short: "Automated installation is not qualified",
+    detail: "Automated profiles remain blocked until secure delivery and retained client outcomes pass their gates.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-known-limitations", "evidence-native-consolidated-status"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-source-in-place-publication",
+    short: "Source-in-place publication is planned",
+    detail: "Referenced media can avoid the initial copy, but the trusted publication path still requires managed preparation.",
+    status: "planned",
+    disclosure: "roadmap",
+    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-architecture"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "claim-live-checkout-available",
+    short: "Live checkout is not enabled",
+    detail: "Checkout remains blocked until catalogue, tax, legal, licensing, and end-to-end sandbox gates pass.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-website-product-contract",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["pricing", "business", "support"],
+  },
+  {
+    id: "claim-business-organisation-controls",
+    short: "Business organisation controls are planned",
+    detail: "Organisation ownership, transferable activations, and procurement workflows remain planned until the account and commerce gates pass.",
+    status: "planned",
+    disclosure: "roadmap",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["pricing", "business", "support-licensing"],
+  },
+  {
+    id: "claim-business-offline-licence",
+    short: "Business offline licensing is planned",
+    detail: "The offline licence-file option remains a launch-plan right pending policy, implementation, security, and legal approval.",
+    status: "planned",
+    disclosure: "roadmap",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["pricing", "business", "support-licensing"],
+  },
+  {
+    id: "claim-support-service-level",
+    short: "No support response time is approved",
+    detail: "Support channels are part of the launch recommendation, but no response-time service level is approved.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-website-routes-pricing-claims",
+      "evidence-website-commerce-contract",
+    ],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["pricing", "business", "security", "support", "support-contact"],
+  },
+  {
+    id: "claim-exact-macos-release-support",
+    short: "Exact macOS release support is not published",
+    detail: "The first public release manifest must name and prove its supported macOS range and architectures.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
+    nativeVersion: null,
+    ...CONTENT_REVIEW,
+    allowedRoutes: ["product", "download", "release-notes", "support"],
+  },
+]);
+
+const evidenceById = new Map(evidenceRecords.map((record) => [record.id, record]));
+const claimById = new Map(claimRecords.map((claim) => [claim.id, claim]));
+
+export const claimIds = claimRecords.map((claim) => claim.id);
+
+export type PublicProductClaim = ProductClaim & {
+  evidencePaths: string[];
+};
+
+export type ClaimPublicationErrorCode =
+  | "claim-not-found"
+  | "route-not-allowed"
+  | "claim-not-verified"
+  | "claim-expired"
+  | "evidence-missing"
+  | "evidence-expired"
+  | "invalid-disclosure";
+
+export class ClaimPublicationError extends Error {
+  readonly code: ClaimPublicationErrorCode;
+  readonly claimId: string;
+
+  constructor(code: ClaimPublicationErrorCode, claimId: string, message: string) {
+    super(message);
+    this.name = "ClaimPublicationError";
+    this.code = code;
+    this.claimId = claimId;
+  }
+}
+
+function evidencePath(record: EvidenceRecord): string {
+  return record.location.kind === "repository" ? record.location.path : record.location.url;
+}
+
+function assertClaimEvidenceCurrent(
+  claim: ProductClaim,
+  at: Date,
+  recordsById: ReadonlyMap<string, EvidenceRecord> = evidenceById,
+): EvidenceRecord[] {
+  if (isExpired(claim.expiresAt, at)) {
+    throw new ClaimPublicationError(
+      "claim-expired",
+      claim.id,
+      `Claim ${claim.id} expired at ${claim.expiresAt}`,
+    );
+  }
+
+  return claim.evidenceIds.map((evidenceId) => {
+    const evidence = recordsById.get(evidenceId);
+    if (!evidence) {
+      throw new ClaimPublicationError(
+        "evidence-missing",
+        claim.id,
+        `Claim ${claim.id} references missing evidence ${evidenceId}`,
+      );
+    }
+    if (isExpired(evidence.expiresAt, at)) {
+      throw new ClaimPublicationError(
+        "evidence-expired",
+        claim.id,
+        `Evidence ${evidenceId} expired at ${evidence.expiresAt}`,
+      );
+    }
+    return evidence;
+  });
+}
+
+function requireClaim(
+  claimId: string,
+  recordsById: ReadonlyMap<string, ProductClaim> = claimById,
+): ProductClaim {
+  const claim = recordsById.get(claimId);
+  if (!claim) {
+    throw new ClaimPublicationError(
+      "claim-not-found",
+      claimId,
+      `Unknown product claim ${claimId}`,
+    );
+  }
+  return claim;
+}
+
+function assertAllowedRoute(claim: ProductClaim, routeId: RouteId): void {
+  if (!claim.allowedRoutes.includes(routeId)) {
+    throw new ClaimPublicationError(
+      "route-not-allowed",
+      claim.id,
+      `Claim ${claim.id} is not allowed on route ${routeId}`,
+    );
+  }
+}
+
+export function selectVerifiedClaim(
+  claimId: string,
+  routeId: RouteId,
+  at: Date = new Date(),
+): PublicProductClaim {
+  const claim = requireClaim(claimId);
+  assertAllowedRoute(claim, routeId);
+  if (claim.status !== "verified") {
+    throw new ClaimPublicationError(
+      "claim-not-verified",
+      claim.id,
+      `Claim ${claim.id} has status ${claim.status}`,
+    );
+  }
+  const evidence = assertClaimEvidenceCurrent(claim, at);
+  return {
+    ...claim,
+    evidencePaths: evidence.map(evidencePath),
+  };
+}
+
+export function selectVerifiedClaimFromLedger(
+  ledger: {
+    claims: readonly ProductClaim[];
+    evidence: readonly EvidenceRecord[];
+  },
+  claimId: string,
+  routeId: RouteId,
+  at: Date = new Date(),
+): PublicProductClaim {
+  const localClaims = new Map(ledger.claims.map((claim) => [claim.id, claim]));
+  const localEvidence = new Map(ledger.evidence.map((record) => [record.id, record]));
+  const claim = requireClaim(claimId, localClaims);
+  assertAllowedRoute(claim, routeId);
+  if (claim.status !== "verified") {
+    throw new ClaimPublicationError(
+      "claim-not-verified",
+      claim.id,
+      `Claim ${claim.id} has status ${claim.status}`,
+    );
+  }
+  const evidence = assertClaimEvidenceCurrent(claim, at, localEvidence);
+  return {
+    ...claim,
+    evidencePaths: evidence.map(evidencePath),
+  };
+}
+
+export function selectVerifiedClaimsForRoute(
+  routeId: RouteId,
+  at: Date = new Date(),
+): PublicProductClaim[] {
+  return claimRecords
+    .filter((claim) => claim.status === "verified" && claim.allowedRoutes.includes(routeId))
+    .map((claim) => selectVerifiedClaim(claim.id, routeId, at));
+}
+
+export function getVerifiedClaimsForRoute(
+  routePath: string,
+  at: Date = new Date(),
+): PublicProductClaim[] {
+  return selectVerifiedClaimsForRoute(getRouteByPath(routePath).id, at);
+}
+
+export function selectClaimDisclosure(
+  claimId: string,
+  routeId: RouteId,
+  at: Date = new Date(),
+): PublicProductClaim {
+  const claim = requireClaim(claimId);
+  assertAllowedRoute(claim, routeId);
+  if (claim.status === "verified" || !["limitation", "roadmap"].includes(claim.disclosure)) {
+    throw new ClaimPublicationError(
+      "invalid-disclosure",
+      claim.id,
+      `Claim ${claim.id} is not a planned or unavailable disclosure`,
+    );
+  }
+  const evidence = assertClaimEvidenceCurrent(claim, at);
+  return {
+    ...claim,
+    evidencePaths: evidence.map(evidencePath),
+  };
+}
+
+export function selectClaimDisclosuresForRoute(
+  routeId: RouteId,
+  at: Date = new Date(),
+): PublicProductClaim[] {
+  return claimRecords
+    .filter(
+      (claim) =>
+        claim.status !== "verified" &&
+        ["limitation", "roadmap"].includes(claim.disclosure) &&
+        claim.allowedRoutes.includes(routeId),
+    )
+    .map((claim) => selectClaimDisclosure(claim.id, routeId, at));
+}
+
+export function assertClaimReferencesExist(referencedClaimIds: readonly string[]): void {
+  for (const claimId of referencedClaimIds) {
+    requireClaim(claimId);
+  }
+}
+
+export function assertClaimsAllowedForRoute(
+  referencedClaimIds: readonly string[],
+  routeId: RouteId,
+): void {
+  for (const claimId of referencedClaimIds) {
+    assertAllowedRoute(requireClaim(claimId), routeId);
+  }
+}
+
+for (const claim of claimRecords) {
+  for (const evidenceId of claim.evidenceIds) {
+    if (!evidenceById.has(evidenceId)) {
+      throw new Error(`Claim ${claim.id} references missing evidence ${evidenceId}`);
+    }
+  }
+}

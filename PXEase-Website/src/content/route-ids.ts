@@ -1,0 +1,93 @@
+import { z } from "zod";
+
+export const ROUTE_IDS = [
+  "home",
+  "product",
+  "workflow",
+  "pricing",
+  "business",
+  "download",
+  "release-notes",
+  "release-note",
+  "security",
+  "support",
+  "support-licensing",
+  "support-contact",
+  "legal-privacy",
+  "legal-terms",
+  "legal-eula",
+  "legal-refunds",
+  "login",
+  "register",
+  "verify-email",
+  "forgot-password",
+  "reset-password",
+  "two-factor",
+  "recovery-code",
+  "passkey-setup",
+  "oauth-consent",
+  "oauth-result",
+  "session-expired",
+  "access-denied",
+  "account",
+  "account-licence",
+  "account-devices",
+  "account-downloads",
+  "account-billing",
+  "account-security",
+  "account-profile",
+  "account-organisation",
+  "account-organisation-billing",
+  "not-found",
+  "global-error",
+] as const;
+
+export const routeIdSchema = z.enum(ROUTE_IDS);
+
+export type RouteId = z.infer<typeof routeIdSchema>;
+
+export const DOCUMENTED_PUBLIC_ROUTE_IDS = [
+  "home",
+  "product",
+  "workflow",
+  "pricing",
+  "business",
+  "download",
+  "release-notes",
+  "release-note",
+  "security",
+  "support",
+  "support-licensing",
+  "support-contact",
+  "legal-privacy",
+  "legal-terms",
+  "legal-eula",
+  "legal-refunds",
+] as const satisfies readonly RouteId[];
+
+export const DOCUMENTED_AUTH_ROUTE_IDS = [
+  "login",
+  "register",
+  "verify-email",
+  "forgot-password",
+  "reset-password",
+  "two-factor",
+  "recovery-code",
+  "passkey-setup",
+  "oauth-consent",
+  "oauth-result",
+  "session-expired",
+  "access-denied",
+] as const satisfies readonly RouteId[];
+
+export const DOCUMENTED_ACCOUNT_ROUTE_IDS = [
+  "account",
+  "account-licence",
+  "account-devices",
+  "account-downloads",
+  "account-billing",
+  "account-security",
+  "account-profile",
+  "account-organisation",
+  "account-organisation-billing",
+] as const satisfies readonly RouteId[];
