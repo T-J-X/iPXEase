@@ -1,7 +1,4 @@
-import {
-  BootSignalNarrative,
-  type BootSignalStages,
-} from "../BootSignalNarrative";
+import { BootSignalNarrative, type BootSignalStages } from "../BootSignalNarrative";
 
 // integration-seam: W02 owns the production aperture components at
 // @/components/brand/IPXEaseMark and @/components/brand/TopologyTrace.
@@ -45,7 +42,7 @@ export interface BootSignalFixtureProps {
 export function BootSignalFixture({ id }: BootSignalFixtureProps) {
   return (
     <BootSignalNarrative
-      id={id}
+      {...(id === undefined ? {} : { id })}
       eyebrow="Boot Signal"
       title="Follow one request from source to evidence."
       summary="A synthetic fixture proves the static reading order without representing product evidence."
@@ -60,9 +57,7 @@ export function BootSignalFixture({ id }: BootSignalFixtureProps) {
           />
         </svg>
       }
-      productMedia={
-        <div aria-label="Synthetic product preview">Product preview</div>
-      }
+      productMedia={<div aria-label="Synthetic product preview">Product preview</div>}
       productMediaCaption="Product preview · synthetic test fixture, not release evidence"
     />
   );

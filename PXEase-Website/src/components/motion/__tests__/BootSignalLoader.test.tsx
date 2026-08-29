@@ -1,3 +1,5 @@
+// cspell:words unstub
+// oxlint-disable-next-line import/no-unassigned-import -- Registers DOM matchers by side effect.
 import "@testing-library/jest-dom/vitest";
 
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -12,11 +14,7 @@ vi.mock("next/dynamic", async () => {
   return {
     default: () => {
       return function MotionChunk({ rootId }: { rootId: string }) {
-        return React.createElement(
-          "output",
-          { "data-testid": "motion-chunk" },
-          rootId,
-        );
+        return React.createElement("output", { "data-testid": "motion-chunk" }, rootId);
       };
     },
   };
@@ -89,10 +87,7 @@ class TestMediaQueryList implements MediaQueryList {
     listener: EventListenerOrEventListenerObject | null,
     _options?: boolean | AddEventListenerOptions,
   ): void;
-  addEventListener(
-    _type: string,
-    listener: EventListenerOrEventListenerObject | null,
-  ) {
+  addEventListener(_type: string, listener: EventListenerOrEventListenerObject | null) {
     if (listener) {
       this.listeners.add(listener);
     }
@@ -108,10 +103,7 @@ class TestMediaQueryList implements MediaQueryList {
     listener: EventListenerOrEventListenerObject | null,
     _options?: boolean | EventListenerOptions,
   ): void;
-  removeEventListener(
-    _type: string,
-    listener: EventListenerOrEventListenerObject | null,
-  ) {
+  removeEventListener(_type: string, listener: EventListenerOrEventListenerObject | null) {
     if (listener) {
       this.listeners.delete(listener);
     }
@@ -140,9 +132,7 @@ class TestMediaQueryList implements MediaQueryList {
 function dispatchMediaChange(query: string) {
   const event = new Event("change");
 
-  TestMediaQueryList.instances
-    .get(query)
-    ?.forEach((queryList) => queryList.dispatchEvent(event));
+  TestMediaQueryList.instances.get(query)?.forEach((queryList) => queryList.dispatchEvent(event));
 }
 
 function createMediaQueryList(query: string): MediaQueryList {
@@ -158,10 +148,7 @@ describe("BootSignalLoader", () => {
     mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch, false);
     mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion, false);
     vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn<(query: string) => MediaQueryList>(createMediaQueryList),
-    );
+    vi.stubGlobal("matchMedia", vi.fn<(query: string) => MediaQueryList>(createMediaQueryList));
   });
 
   afterEach(() => {
@@ -180,8 +167,8 @@ describe("BootSignalLoader", () => {
     const target = document.getElementById("boot-signal-loader-test");
     const observer = TestIntersectionObserver.instances[0];
 
-    if (!target) {
-      throw new Error("Expected the loader target to exist.");
+    if (!target || !observer) {
+      throw new Error("Expected the loader target and observer to exist.");
     }
 
     expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
@@ -189,9 +176,7 @@ describe("BootSignalLoader", () => {
 
     act(() => observer.intersect(target));
 
-    expect(screen.getByTestId("motion-chunk")).toHaveTextContent(
-      "boot-signal-loader-test",
-    );
+    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-loader-test");
     expect(observer.disconnect).toHaveBeenCalledTimes(1);
   });
 
@@ -204,6 +189,10 @@ describe("BootSignalLoader", () => {
     );
     const firstObserver = TestIntersectionObserver.instances[0];
 
+    if (!firstObserver) {
+      throw new Error("Expected the first loader observer to exist.");
+    }
+
     first.unmount();
     expect(firstObserver.disconnect).toHaveBeenCalledTimes(1);
 
@@ -214,6 +203,10 @@ describe("BootSignalLoader", () => {
       </>,
     );
     const secondObserver = TestIntersectionObserver.instances[1];
+
+    if (!secondObserver) {
+      throw new Error("Expected the second loader observer to exist.");
+    }
 
     second.unmount();
     expect(secondObserver.disconnect).toHaveBeenCalledTimes(1);
@@ -232,8 +225,8 @@ describe("BootSignalLoader", () => {
     const target = document.getElementById("boot-signal-loader-touch");
     const observer = TestIntersectionObserver.instances[0];
 
-    if (!target) {
-      throw new Error("Expected the touch loader target to exist.");
+    if (!target || !observer) {
+      throw new Error("Expected the touch loader target and observer to exist.");
     }
 
     act(() => observer.intersect(target));
@@ -244,8 +237,6 @@ describe("BootSignalLoader", () => {
       dispatchMediaChange(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch);
     });
 
-    expect(screen.getByTestId("motion-chunk")).toHaveTextContent(
-      "boot-signal-loader-touch",
-    );
+    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-loader-touch");
   });
 });

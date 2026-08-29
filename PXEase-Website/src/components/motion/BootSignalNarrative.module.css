@@ -1,21 +1,14 @@
+/* cspell:words colors nums */
+
 .root {
-  --_boot-surface: var(
-    --boot-signal-surface,
-    var(--color-surface-marketing-strong, #0c1118)
-  );
+  --_boot-surface: var(--boot-signal-surface, var(--color-surface-marketing-strong, #0c1118));
   --_boot-surface-raised: var(
     --boot-signal-surface-raised,
     var(--color-surface-marketing-raised, #111720)
   );
   --_boot-text: var(--boot-signal-text, var(--color-text-on-strong, #f1f8fc));
-  --_boot-muted: var(
-    --boot-signal-text-muted,
-    var(--color-text-muted-on-strong, #a9b7c5)
-  );
-  --_boot-border: var(
-    --boot-signal-border,
-    color-mix(in srgb, currentColor 20%, transparent)
-  );
+  --_boot-muted: var(--boot-signal-text-muted, var(--color-text-muted-on-strong, #a9b7c5));
+  --_boot-border: var(--boot-signal-border, color-mix(in srgb, currentColor 20%, transparent));
   --_boot-signal: var(--boot-signal-accent, var(--color-signal, #35c7e6));
 
   position: relative;
@@ -29,8 +22,7 @@
   box-sizing: border-box;
   inline-size: min(100%, var(--boot-signal-canvas, 90rem));
   margin-inline: auto;
-  padding: clamp(3rem, 8vw, 7.5rem)
-    var(--boot-signal-gutter, clamp(1rem, 3vw, 2.5rem));
+  padding: clamp(3rem, 8vw, 7.5rem) var(--boot-signal-gutter, clamp(1rem, 3vw, 2.5rem));
 }
 
 .header {
@@ -137,8 +129,7 @@
 
 .pathSignal {
   background: var(--_boot-signal);
-  box-shadow: 0 0 1.25rem
-    color-mix(in srgb, var(--_boot-signal) 35%, transparent);
+  box-shadow: 0 0 1.25rem color-mix(in srgb, var(--_boot-signal) 35%, transparent);
 }
 
 .stages {

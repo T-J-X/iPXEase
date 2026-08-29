@@ -1,3 +1,4 @@
+// cspell:words unstub vars
 import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,8 +39,7 @@ const gsapHarness = vi.hoisted(() => ({
 class TestResizeObserver implements ResizeObserver {
   static instances: TestResizeObserver[] = [];
 
-  readonly observe =
-    vi.fn<(target: Element, options?: ResizeObserverOptions) => void>();
+  readonly observe = vi.fn<(target: Element, options?: ResizeObserverOptions) => void>();
   readonly unobserve = vi.fn<(target: Element) => void>();
   readonly disconnect = vi.fn<() => void>();
 
@@ -84,7 +84,7 @@ vi.mock("../gsap.client", async () => {
       const timeline: MockTimeline = {
         fromTo: () => timeline,
         kill: vi.fn<() => void>(),
-        scrollTrigger: trigger,
+        ...(trigger ? { scrollTrigger: trigger } : {}),
       };
 
       return timeline;
@@ -96,19 +96,14 @@ vi.mock("../gsap.client", async () => {
       return {
         add: (
           _queries: unknown,
-          callback: (context: {
-            conditions: typeof gsapHarness.conditions;
-          }) => (() => void) | void,
+          callback: (context: { conditions: typeof gsapHarness.conditions }) => (() => void) | void,
           _scope: Element,
         ) => {
           const triggerCount = gsapHarness.triggers.length;
           const candidateCleanup = callback({
             conditions: gsapHarness.conditions,
           });
-          cleanup =
-            typeof candidateCleanup === "function"
-              ? candidateCleanup
-              : undefined;
+          cleanup = typeof candidateCleanup === "function" ? candidateCleanup : undefined;
           ownedTriggers = gsapHarness.triggers.slice(triggerCount);
         },
         revert: () => {
@@ -123,15 +118,11 @@ vi.mock("../gsap.client", async () => {
 
   const ScrollTrigger = {
     getAll: () => gsapHarness.triggers,
-    getById: (id: string) =>
-      gsapHarness.triggers.find((trigger) => trigger.vars.id === id),
+    getById: (id: string) => gsapHarness.triggers.find((trigger) => trigger.vars.id === id),
     refresh: gsapHarness.refresh,
   };
 
-  const useGSAP = (
-    callback: () => void | (() => void),
-    config?: { dependencies?: unknown[] },
-  ) => {
+  const useGSAP = (callback: () => void | (() => void), config?: { dependencies?: unknown[] }) => {
     React.useEffect(callback, [callback, ...(config?.dependencies ?? [])]);
     return {};
   };
@@ -208,9 +199,7 @@ describe("BootSignalMotionClient lifecycle", () => {
 
     expect(gsapHarness.timelineConfigs).toHaveLength(3);
     expect(
-      gsapHarness.timelineConfigs.every(
-        (config) => config.scrollTrigger?.pin instanceof Element,
-      ),
+      gsapHarness.timelineConfigs.every((config) => config.scrollTrigger?.pin instanceof Element),
     ).toBe(true);
   });
 
@@ -224,9 +213,7 @@ describe("BootSignalMotionClient lifecycle", () => {
     };
 
     const root = mountStaticNarrative("boot-signal-reduced");
-    const view = render(
-      <BootSignalMotionClient rootId="boot-signal-reduced" />,
-    );
+    const view = render(<BootSignalMotionClient rootId="boot-signal-reduced" />);
 
     expect(root.dataset.bootMotionMode).toBe("reduced");
     expect(gsapHarness.triggers).toHaveLength(0);
@@ -284,9 +271,7 @@ describe("BootSignalMotionClient lifecycle", () => {
   ])("keeps the $label path unpinned", ({ conditions, expectedMode }) => {
     gsapHarness.conditions = conditions;
     const root = mountStaticNarrative(`boot-signal-${expectedMode}`);
-    const view = render(
-      <BootSignalMotionClient rootId={`boot-signal-${expectedMode}`} />,
-    );
+    const view = render(<BootSignalMotionClient rootId={`boot-signal-${expectedMode}`} />);
 
     expect(root.dataset.bootMotionMode).toBe(expectedMode);
     expect(gsapHarness.triggers).toHaveLength(0);
@@ -321,9 +306,7 @@ describe("BootSignalMotionClient lifecycle", () => {
       return 19;
     });
 
-    const view = render(
-      <BootSignalMotionClient rootId="boot-signal-layout-growth" />,
-    );
+    const view = render(<BootSignalMotionClient rootId="boot-signal-layout-growth" />);
     expect(gsapHarness.triggers).toHaveLength(1);
 
     sceneHeight = 1_000;
@@ -356,9 +339,7 @@ describe("BootSignalMotionClient lifecycle", () => {
       toJSON: () => ({}),
     });
 
-    const view = render(
-      <BootSignalMotionClient rootId="boot-signal-expanded" />,
-    );
+    const view = render(<BootSignalMotionClient rootId="boot-signal-expanded" />);
 
     expect(root.dataset.bootMotionMode).toBe("static");
     expect(gsapHarness.triggers).toHaveLength(0);

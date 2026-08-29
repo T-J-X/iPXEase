@@ -1,3 +1,4 @@
+// cspell:words unstub
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { watchBootSignalLayoutSettlement } from "../refresh-on-settle";
@@ -27,9 +28,7 @@ describe("watchBootSignalLayoutSettlement", () => {
       animationFrameCallback = callback;
       return 17;
     });
-    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(
-      () => undefined,
-    );
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => undefined);
     vi.stubGlobal(
       "ResizeObserver",
       class TestResizeObserver implements ResizeObserver {

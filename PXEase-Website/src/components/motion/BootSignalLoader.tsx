@@ -38,18 +38,13 @@ export function BootSignalLoader({ rootId }: BootSignalLoaderProps) {
       return undefined;
     }
 
-    if (
-      !("IntersectionObserver" in window) ||
-      typeof window.matchMedia !== "function"
-    ) {
+    if (!("IntersectionObserver" in window) || typeof window.matchMedia !== "function") {
       return undefined;
     }
 
     const wideQuery = window.matchMedia(BOOT_SIGNAL_MEDIA_QUERIES.wide);
     const touchQuery = window.matchMedia(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch);
-    const reducedMotionQuery = window.matchMedia(
-      BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion,
-    );
+    const reducedMotionQuery = window.matchMedia(BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion);
     const eligibilityQueries = [wideQuery, touchQuery, reducedMotionQuery];
     let isNearViewport = false;
     let didRequestEnhancement = false;

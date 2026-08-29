@@ -21,9 +21,7 @@ describe("Boot Signal motion plan", () => {
         smallTouch: true,
       }),
     ).toBe("small-touch");
-    expect(resolveBootSignalMotionMode({ limitedViewport: true })).toBe(
-      "static",
-    );
+    expect(resolveBootSignalMotionMode({ limitedViewport: true })).toBe("static");
     expect(resolveBootSignalMotionMode({ tablet: true })).toBe("tablet");
     expect(resolveBootSignalMotionMode({})).toBe("static");
   });
@@ -34,15 +32,9 @@ describe("Boot Signal motion plan", () => {
     expect(BOOT_SIGNAL_MEDIA_QUERIES.wide).toContain("pointer: fine");
     expect(BOOT_SIGNAL_MEDIA_QUERIES.tablet).toContain("max-width: 63.999rem");
     expect(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch).toContain("pointer: coarse");
-    expect(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch).toContain(
-      "any-pointer: coarse",
-    );
-    expect(BOOT_SIGNAL_MEDIA_QUERIES.limitedViewport).toContain(
-      "max-height: 51.999rem",
-    );
-    expect(BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion).toContain(
-      "prefers-reduced-motion: reduce",
-    );
+    expect(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch).toContain("any-pointer: coarse");
+    expect(BOOT_SIGNAL_MEDIA_QUERIES.limitedViewport).toContain("max-height: 51.999rem");
+    expect(BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion).toContain("prefers-reduced-motion: reduce");
   });
 
   it("derives a finite pin distance from stable measured geometry", () => {
@@ -67,8 +59,6 @@ describe("Boot Signal motion plan", () => {
         stageCount: Number.NEGATIVE_INFINITY,
       }),
     ).toBe(2);
-    expect(getBootSignalTriggerId("home-boot-signal")).toBe(
-      "boot-signal:home-boot-signal",
-    );
+    expect(getBootSignalTriggerId("home-boot-signal")).toBe("boot-signal:home-boot-signal");
   });
 });

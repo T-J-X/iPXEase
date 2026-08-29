@@ -2,10 +2,7 @@
 
 import { useRef } from "react";
 
-import {
-  collectBootSignalTriggers,
-  reportBootSignalTriggerLeaks,
-} from "./diagnostics";
+import { collectBootSignalTriggers, reportBootSignalTriggerLeaks } from "./diagnostics";
 import { gsap, ScrollTrigger, useGSAP } from "./gsap.client";
 import {
   BOOT_SIGNAL_MEDIA_QUERIES,
@@ -33,12 +30,8 @@ function getMotionElements(root: HTMLElement): MotionElements | null {
   const aperture = root.querySelector<HTMLElement>("[data-boot-aperture]");
   const track = root.querySelector<HTMLElement>("[data-boot-track]");
   const media = root.querySelector<HTMLElement>("[data-boot-media]");
-  const stageCopies = Array.from(
-    root.querySelectorAll<HTMLElement>("[data-boot-stage-copy]"),
-  );
-  const stageSignals = Array.from(
-    root.querySelectorAll<HTMLElement>("[data-boot-stage-signal]"),
-  );
+  const stageCopies = Array.from(root.querySelectorAll<HTMLElement>("[data-boot-stage-copy]"));
+  const stageSignals = Array.from(root.querySelectorAll<HTMLElement>("[data-boot-stage-signal]"));
 
   if (
     !scene ||
@@ -78,10 +71,7 @@ function renderFinalState(elements: MotionElements): void {
   });
 }
 
-function canPinWideNarrative(
-  root: HTMLElement,
-  elements: MotionElements,
-): boolean {
+function canPinWideNarrative(root: HTMLElement, elements: MotionElements): boolean {
   const sceneHeight = elements.scene.getBoundingClientRect().height;
   const pinOffset = readPinOffset(root);
 
@@ -100,11 +90,7 @@ function buildWideNarrative(
     return null;
   }
 
-  const transformTargets = [
-    elements.aperture,
-    elements.media,
-    ...elements.stageCopies,
-  ];
+  const transformTargets = [elements.aperture, elements.media, ...elements.stageCopies];
   const signalTargets = [elements.track, ...elements.stageSignals];
 
   gsap.set(transformTargets, { willChange: "transform" });
@@ -133,12 +119,7 @@ function buildWideNarrative(
     },
   });
 
-  timeline.fromTo(
-    elements.aperture,
-    { x: -12, scale: 0.96 },
-    { x: 0, scale: 1, duration: 0.7 },
-    0,
-  );
+  timeline.fromTo(elements.aperture, { x: -12, scale: 0.96 }, { x: 0, scale: 1, duration: 0.7 }, 0);
   timeline.fromTo(
     elements.track,
     { scaleY: 0.06, opacity: 0.35, transformOrigin: "top center" },
@@ -156,6 +137,11 @@ function buildWideNarrative(
     const signal = elements.stageSignals[index];
 
     timeline.fromTo(copy, { y: 10 }, { y: 0, duration: 0.6 }, position);
+
+    if (!signal) {
+      return;
+    }
+
     timeline.fromTo(
       signal,
       { scale: 0.72, opacity: 0.38 },
@@ -174,9 +160,7 @@ function buildWideNarrative(
   return timeline;
 }
 
-export default function BootSignalMotionClient({
-  rootId,
-}: BootSignalMotionClientProps) {
+export default function BootSignalMotionClient({ rootId }: BootSignalMotionClientProps) {
   const scope = useRef<HTMLElement | null>(null);
 
   useGSAP(
@@ -243,22 +227,15 @@ export default function BootSignalMotionClient({
         root,
       );
 
-      const stopWatchingLayout = watchBootSignalLayoutSettlement(root, () =>
-        reconcileLayout(),
-      );
+      const stopWatchingLayout = watchBootSignalLayoutSettlement(root, () => reconcileLayout());
 
       return () => {
-        const ownedTriggers = collectBootSignalTriggers(
-          ScrollTrigger.getAll(),
-          triggerId,
-        );
+        const ownedTriggers = collectBootSignalTriggers(ScrollTrigger.getAll(), triggerId);
 
         stopWatchingLayout();
         media.revert();
         root.dataset.bootMotionMode = "static";
-        reportBootSignalTriggerLeaks(triggerId, ownedTriggers, () =>
-          ScrollTrigger.getAll(),
-        );
+        reportBootSignalTriggerLeaks(triggerId, ownedTriggers, () => ScrollTrigger.getAll());
       };
     },
     {

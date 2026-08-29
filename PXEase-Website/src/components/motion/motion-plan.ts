@@ -1,9 +1,7 @@
 export const BOOT_SIGNAL_MEDIA_QUERIES = {
   wide: "(min-width: 64rem) and (min-height: 52rem) and (hover: hover) and (pointer: fine)",
-  tablet:
-    "(min-width: 48rem) and (max-width: 63.999rem) and (hover: hover) and (pointer: fine)",
-  smallTouch:
-    "(max-width: 47.999rem), (hover: none), (pointer: coarse), (any-pointer: coarse)",
+  tablet: "(min-width: 48rem) and (max-width: 63.999rem) and (hover: hover) and (pointer: fine)",
+  smallTouch: "(max-width: 47.999rem), (hover: none), (pointer: coarse), (any-pointer: coarse)",
   limitedViewport:
     "(min-width: 64rem) and (max-height: 51.999rem) and (hover: hover) and (pointer: fine)",
   reduceMotion: "(prefers-reduced-motion: reduce)",
@@ -17,8 +15,7 @@ export interface BootSignalMotionConditions {
   reduceMotion: boolean;
 }
 
-export type BootSignalMotionMode =
-  "wide" | "tablet" | "small-touch" | "reduced" | "static";
+export type BootSignalMotionMode = "wide" | "tablet" | "small-touch" | "reduced" | "static";
 
 export function resolveBootSignalMotionMode(
   conditions: Partial<BootSignalMotionConditions>,
@@ -71,9 +68,7 @@ export function calculateBootSignalPinDistance({
   const stationDistance = safeViewportHeight * 0.62 * safeStageCount;
   const compositionDistance = safeFrameHeight * 1.75;
 
-  return Math.round(
-    Math.max(safeViewportHeight * 2.4, stationDistance, compositionDistance),
-  );
+  return Math.round(Math.max(safeViewportHeight * 2.4, stationDistance, compositionDistance));
 }
 
 export function getBootSignalTriggerId(rootId: string): string {

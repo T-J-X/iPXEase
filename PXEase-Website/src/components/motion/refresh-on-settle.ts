@@ -4,10 +4,7 @@ type Cleanup = () => void;
  * Requests one safe ScrollTrigger refresh after layout-affecting resources
  * settle. Normal resize refreshes remain ScrollTrigger's responsibility.
  */
-export function watchBootSignalLayoutSettlement(
-  root: HTMLElement,
-  refresh: () => void,
-): Cleanup {
+export function watchBootSignalLayoutSettlement(root: HTMLElement, refresh: () => void): Cleanup {
   let active = true;
   let frameId: number | undefined;
   const cleanups: Cleanup[] = [];
@@ -45,9 +42,7 @@ export function watchBootSignalLayoutSettlement(
     }
 
     video.addEventListener("loadedmetadata", scheduleRefresh, { once: true });
-    cleanups.push(() =>
-      video.removeEventListener("loadedmetadata", scheduleRefresh),
-    );
+    cleanups.push(() => video.removeEventListener("loadedmetadata", scheduleRefresh));
   });
 
   if ("fonts" in document) {

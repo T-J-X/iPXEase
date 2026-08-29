@@ -1,3 +1,4 @@
+// cspell:words vars
 export interface TriggerDiagnostic {
   vars?: {
     id?: string | number;
@@ -24,23 +25,18 @@ export function reportBootSignalTriggerLeaks<T extends TriggerDiagnostic>(
   ownedBeforeCleanup: readonly T[],
   getCurrentTriggers: () => readonly T[],
 ): void {
-  if (
-    process.env.NODE_ENV === "production" ||
-    ownedBeforeCleanup.length === 0
-  ) {
+  if (process.env.NODE_ENV === "production" || ownedBeforeCleanup.length === 0) {
     return;
   }
 
   queueMicrotask(() => {
-    const retained = findRetainedBootSignalTriggers(
-      ownedBeforeCleanup,
-      getCurrentTriggers(),
-    );
+    const retained = findRetainedBootSignalTriggers(ownedBeforeCleanup, getCurrentTriggers());
 
     if (retained.length === 0) {
       return;
     }
 
+    // oxlint-disable-next-line no-console -- Non-production leak diagnostics are an explicit W11 requirement.
     console.warn(
       `[BootSignalNarrative] ${retained.length} ScrollTrigger instance(s) retained after cleanup for ${triggerId}.`,
     );

@@ -3,12 +3,7 @@ import type { ReactNode } from "react";
 import { BootSignalLoader } from "./BootSignalLoader";
 import styles from "./BootSignalNarrative.module.css";
 
-export const BOOT_SIGNAL_STAGE_IDS = [
-  "discover",
-  "prepare",
-  "publish",
-  "observe",
-] as const;
+export const BOOT_SIGNAL_STAGE_IDS = ["discover", "prepare", "publish", "observe"] as const;
 
 export type BootSignalStageId = (typeof BOOT_SIGNAL_STAGE_IDS)[number];
 
@@ -85,11 +80,7 @@ export function BootSignalNarrative({
         </header>
 
         <div className={styles.composition} data-boot-signal-scene="">
-          <div
-            className={styles.aperture}
-            data-boot-aperture=""
-            aria-hidden="true"
-          >
+          <div className={styles.aperture} data-boot-aperture="" aria-hidden="true">
             {signalAperture}
           </div>
 
@@ -113,16 +104,10 @@ export function BootSignalNarrative({
 
                   <div className={styles.stageCopy} data-boot-stage-copy="">
                     <h3 className={styles.stageTitle}>{stage.label}</h3>
-                    <div className={styles.stageDescription}>
-                      {stage.description}
-                    </div>
+                    <div className={styles.stageDescription}>{stage.description}</div>
                     <div className={styles.evidence}>
-                      <span className={styles.evidenceLabel}>
-                        {stage.evidenceLabel}
-                      </span>
-                      <div className={styles.evidenceValue}>
-                        {stage.evidence}
-                      </div>
+                      <span className={styles.evidenceLabel}>{stage.evidenceLabel}</span>
+                      <div className={styles.evidenceValue}>{stage.evidence}</div>
                     </div>
                   </div>
 
@@ -138,9 +123,7 @@ export function BootSignalNarrative({
 
           <figure className={styles.media} data-boot-media="">
             <div className={styles.mediaFrame}>{productMedia}</div>
-            <figcaption className={styles.mediaCaption}>
-              {productMediaCaption}
-            </figcaption>
+            <figcaption className={styles.mediaCaption}>{productMediaCaption}</figcaption>
           </figure>
         </div>
       </div>

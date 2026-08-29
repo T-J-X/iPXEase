@@ -1,13 +1,11 @@
+// oxlint-disable-next-line import/no-unassigned-import -- Registers DOM matchers by side effect.
 import "@testing-library/jest-dom/vitest";
 
 import { render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  BootSignalFixture,
-  bootSignalFixtureStages,
-} from "../__fixtures__/BootSignalFixture";
+import { BootSignalFixture, bootSignalFixtureStages } from "../__fixtures__/BootSignalFixture";
 
 vi.mock("../BootSignalLoader", () => ({
   BootSignalLoader: () => null,
@@ -15,9 +13,7 @@ vi.mock("../BootSignalLoader", () => ({
 
 describe("BootSignalNarrative static contract", () => {
   it("serializes the complete ordered narrative before any client code runs", () => {
-    const markup = renderToStaticMarkup(
-      <BootSignalFixture id="boot-signal-server" />,
-    );
+    const markup = renderToStaticMarkup(<BootSignalFixture id="boot-signal-server" />);
     const stageOffsets = bootSignalFixtureStages.map((stage) =>
       markup.indexOf(`data-boot-stage-id="${stage.id}"`),
     );
@@ -25,9 +21,7 @@ describe("BootSignalNarrative static contract", () => {
     expect(markup).toContain('data-boot-motion-mode="static"');
     expect(stageOffsets.every((offset) => offset >= 0)).toBe(true);
     expect(stageOffsets).toEqual(stageOffsets.toSorted((a, b) => a - b));
-    expect(markup).toContain(
-      "Product preview · synthetic test fixture, not release evidence",
-    );
+    expect(markup).toContain("Product preview · synthetic test fixture, not release evidence");
     expect(markup).not.toContain("opacity:0");
   });
 
@@ -43,19 +37,14 @@ describe("BootSignalNarrative static contract", () => {
     const headings = within(list).getAllByRole("heading", { level: 3 });
 
     expect(region).toHaveAttribute("data-boot-motion-mode", "static");
-    expect(region).toHaveAttribute(
-      "aria-describedby",
-      "boot-signal-test-summary",
-    );
+    expect(region).toHaveAttribute("aria-describedby", "boot-signal-test-summary");
     expect(headings.map((heading) => heading.textContent)).toEqual(
       bootSignalFixtureStages.map((stage) => stage.label),
     );
     expect(list.querySelectorAll("[data-boot-stage]")).toHaveLength(4);
     expect(within(region).getByText("Product preview")).toBeVisible();
     expect(
-      within(region).getByText(
-        "Product preview · synthetic test fixture, not release evidence",
-      ),
+      within(region).getByText("Product preview · synthetic test fixture, not release evidence"),
     ).toBeVisible();
   });
 
