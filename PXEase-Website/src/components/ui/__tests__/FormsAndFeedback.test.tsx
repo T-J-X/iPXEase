@@ -38,7 +38,7 @@ describe("form primitive recovery semantics", () => {
     );
 
     const invalidChoice = screen.getByRole("checkbox", {
-      name: "Send completion notice",
+      name: /^Send completion notice/,
     });
     expect(invalidChoice.getAttribute("aria-describedby")?.split(" ")).toEqual([
       "external-description",

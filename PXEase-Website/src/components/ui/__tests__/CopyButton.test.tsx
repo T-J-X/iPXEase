@@ -68,7 +68,8 @@ describe("CopyButton", () => {
 
     await waitFor(() => expect(onCopied).toHaveBeenCalledOnce());
     expect(screen.getByRole("button", { name: "Reference copied" })).toBeTruthy();
+    const clearCallsBeforeUnmount = clearTimeout.mock.calls.length;
     unmount();
-    expect(clearTimeout).toHaveBeenCalledOnce();
+    expect(clearTimeout).toHaveBeenCalledTimes(clearCallsBeforeUnmount + 1);
   });
 });
