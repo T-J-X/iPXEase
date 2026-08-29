@@ -2,25 +2,18 @@ import Darwin
 import Foundation
 import OSLog
 
-/// macOS 27 can keep a freshly mounted SMB volume in its per-user NetAuth
-/// session for roughly one minute. It can also wedge the first mount-scoped
-/// `smbutil` query after that cold boundary. Split the evidence budget so a
-/// wedged first process is reaped, the now-warm mount receives one final query,
-/// and both verification plus publication remain below the app's 300-second
-/// server-start boundary.
+/// Keep both supported detach routes below the app's server-start boundary.
+/// The primary path remains Disk Arbitration; the secondary path is a normal,
+/// never-forced unmount of the exact helper-owned UUID mount.
 enum MacOSSMBVerificationCommandBudget {
-    static let negotiatedSecurityAttempts: [Duration] = [
-        .seconds(45),
-        .seconds(30),
-    ]
     static let detach: Duration = .seconds(20)
     static let detachFallback: Duration = .seconds(10)
 }
 
 /// Runs a fixed tool either directly or in the login/audit session that owns
 /// a user-mounted network volume. A root helper has a different audit session
-/// from the GUI user; macOS 27 can otherwise stall both `smbutil` inspection
-/// and Disk Arbitration teardown for that user's SMB mount.
+/// from the GUI user; macOS 27 can otherwise stall Disk Arbitration teardown
+/// for that user's SMB mount.
 struct MacOSUserAuditSessionCommand: Equatable, Sendable {
     let executable: URL
     let arguments: [String]
@@ -50,63 +43,6 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
             "/usr/bin/sudo", "-n", "-H", "-u", "#\(ownerUserID)", "--",
             targetExecutable.path,
         ] + targetArguments
-    }
-}
-
-/// Obtains Apple's negotiated-session evidence without allowing one wedged
-/// `smbutil` process to consume the entire server-start deadline. Only a real
-/// command timeout is retryable; nonzero status, malformed JSON, or weak SMB
-/// security remains an immediate fail-closed result for the caller.
-struct MacOSSMBNegotiatedSecurityQuery: Sendable {
-    private static let logger = Logger(
-        subsystem: "dev.pxestudio.smb",
-        category: "negotiated-security"
-    )
-
-    private let runner: any CommandRunning
-    private let smbutilURL: URL
-
-    init(
-        runner: any CommandRunning,
-        smbutilURL: URL = URL(fileURLWithPath: "/usr/bin/smbutil")
-    ) {
-        self.runner = runner
-        self.smbutilURL = smbutilURL
-    }
-
-    func run(at mountPoint: URL, ownerUserID: UInt32?) async throws -> CommandResult {
-        let command = try MacOSUserAuditSessionCommand(
-            executable: smbutilURL,
-            arguments: ["statshares", "-m", mountPoint.path, "-f", "json"],
-            ownerUserID: ownerUserID
-        )
-        let budgets = MacOSSMBVerificationCommandBudget.negotiatedSecurityAttempts
-        precondition(!budgets.isEmpty)
-
-        for (index, budget) in budgets.enumerated() {
-            do {
-                let result = try await runner.run(
-                    executable: command.executable,
-                    arguments: command.arguments,
-                    timeout: budget
-                )
-                if index > 0 {
-                    Self.logger.notice(
-                        "smbutil negotiated-security query recovered attempt=\(index + 1, privacy: .public)"
-                    )
-                }
-                return result
-            } catch let serviceError as ServiceError {
-                guard case .commandTimedOut = serviceError,
-                      index < budgets.index(before: budgets.endIndex) else {
-                    throw serviceError
-                }
-                Self.logger.error(
-                    "smbutil negotiated-security query timed out attempt=\(index + 1, privacy: .public); retrying once"
-                )
-            }
-        }
-        preconditionFailure("A non-empty negotiated-security budget must return or throw")
     }
 }
 
@@ -199,10 +135,9 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             return
         }
 
-        // Disk Arbitration can itself wedge behind the same macOS 27 NetAuth
-        // session as smbutil. A normal (never forced) umount of this exact,
-        // UUID-shaped, helper-owned path succeeded in the retained Build 87
-        // failure recovery, so use it as the bounded secondary route.
+        // Disk Arbitration can itself wedge behind a macOS NetAuth session. A
+        // normal (never forced) umount of this exact, UUID-shaped,
+        // helper-owned path is the bounded secondary route.
         var fallbackStatus: Int32?
         do {
             let result = try await runner.run(

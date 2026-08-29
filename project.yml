@@ -246,6 +246,7 @@ targets:
           ditto "$SRCROOT/Sources/PXEStudioApp/StudioAppModel.swift" "$fixture_root/Sources/PXEStudioApp/StudioAppModel.swift"
           ditto "$SRCROOT/Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift" "$fixture_root/Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift"
           ditto "$SRCROOT/Sources/PXEServiceKit/WindowsSMBAppVerification.swift" "$fixture_root/Sources/PXEServiceKit/WindowsSMBAppVerification.swift"
+          ditto "$SRCROOT/Sources/PXEServiceKit/WindowsSMBVerificationMountProcess.swift" "$fixture_root/Sources/PXEServiceKit/WindowsSMBVerificationMountProcess.swift"
           ditto "$SRCROOT/Sources/PXEServiceKit/WindowsInstallSessionManager.swift" "$fixture_root/Sources/PXEServiceKit/WindowsInstallSessionManager.swift"
           ditto "$SRCROOT/Tools/WinPEBootstrap/src/main.rs" "$fixture_root/Tools/WinPEBootstrap/src/main.rs"
           ditto "$SRCROOT/project.yml" "$fixture_root/project.yml"

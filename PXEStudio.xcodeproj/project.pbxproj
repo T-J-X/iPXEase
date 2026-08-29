@@ -76,7 +76,6 @@
 		44C8B35741F78877C6B52527 /* PXECore.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 26F0287624FC8D12BDA9C32A /* PXECore.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		4616F2745575E10AC58246B9 /* OnDemandMediaCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF26838A35B313CDB6379223 /* OnDemandMediaCacheTests.swift */; };
 		493EB653CE28B8FA8C5F0109 /* StudioWindowsSMBProfileTokenViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89808A77F310113699E68429 /* StudioWindowsSMBProfileTokenViews.swift */; };
-		4976048935161A6A24E6A037 /* WindowsSMBNegotiatedSecurityEvidence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B7C87964EAE5553EBFF503 /* WindowsSMBNegotiatedSecurityEvidence.swift */; };
 		49A58FE020CCA588BB810277 /* RecipePackCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3668FCA22FA58A20A5EEEC61 /* RecipePackCatalogTests.swift */; };
 		4A633C5FA2C6CF284FAE6962 /* ReferencedImagePreparationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50D69CEC9807321718686EF5 /* ReferencedImagePreparationModels.swift */; };
 		4B5B57282986D59599B1F173 /* CommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02CF36D9A923AF2BADACC211 /* CommandRunner.swift */; };
@@ -689,7 +688,6 @@
 		B1D5B2599AA1930001F1F80A /* ServiceTelemetryModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServiceTelemetryModels.swift; sourceTree = "<group>"; };
 		B25425490F0E41743065F2AE /* PXEaseApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PXEaseApp.swift; sourceTree = "<group>"; };
 		B36BBB9B8F22BD7627BAFEEC /* StudioUpdateControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioUpdateControllerTests.swift; sourceTree = "<group>"; };
-		B4B7C87964EAE5553EBFF503 /* WindowsSMBNegotiatedSecurityEvidence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsSMBNegotiatedSecurityEvidence.swift; sourceTree = "<group>"; };
 		B573080C4CB8CC2CCAA241C9 /* StudioService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioService.swift; sourceTree = "<group>"; };
 		B59F95720C3D3C8534F592EA /* StudioBuildInfoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioBuildInfoTests.swift; sourceTree = "<group>"; };
 		B5D9213268E05B9BB5058410 /* SourceObservationIdentityModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceObservationIdentityModelTests.swift; sourceTree = "<group>"; };
@@ -1254,7 +1252,6 @@
 				DC1F7AE5723284CCA386F9E0 /* WindowsSMBAppVerification.swift */,
 				26C0ABB512E625FDDD0935D6 /* WindowsSMBCleanupOutcome.swift */,
 				ED732EAA7FF29C6076489CC5 /* WindowsSMBCredentialBroker.swift */,
-				B4B7C87964EAE5553EBFF503 /* WindowsSMBNegotiatedSecurityEvidence.swift */,
 				5F4D1C41277D67120820D9B8 /* WindowsSMBPreparationFailure.swift */,
 				6940815BE06B589EACA8614A /* WindowsSMBSessionAdmission.swift */,
 				CCA4FC4A7C0D5D46F8F85F01 /* WindowsSMBVerificationMountProcess.swift */,
@@ -1689,7 +1686,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nfixture_root=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures\"\nrm -rf \"$fixture_root\"\nmkdir -p \"$fixture_root/Sources/PXEStudioApp\"\nmkdir -p \"$fixture_root/Sources/PXEServiceKit\"\nmkdir -p \"$fixture_root/Tools/WinPEBootstrap/src\"\nditto \"$SRCROOT/Scripts\" \"$fixture_root/Scripts\"\nditto \"$SRCROOT/Resources\" \"$fixture_root/Resources\"\nditto \"$SRCROOT/Sources/PXEStudioApp/InProcessStudioService.swift\" \"$fixture_root/Sources/PXEStudioApp/InProcessStudioService.swift\"\nditto \"$SRCROOT/Sources/PXEStudioApp/StudioService.swift\" \"$fixture_root/Sources/PXEStudioApp/StudioService.swift\"\nditto \"$SRCROOT/Sources/PXEStudioApp/StudioAppModel.swift\" \"$fixture_root/Sources/PXEStudioApp/StudioAppModel.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift\" \"$fixture_root/Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/WindowsSMBAppVerification.swift\" \"$fixture_root/Sources/PXEServiceKit/WindowsSMBAppVerification.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/WindowsInstallSessionManager.swift\" \"$fixture_root/Sources/PXEServiceKit/WindowsInstallSessionManager.swift\"\nditto \"$SRCROOT/Tools/WinPEBootstrap/src/main.rs\" \"$fixture_root/Tools/WinPEBootstrap/src/main.rs\"\nditto \"$SRCROOT/project.yml\" \"$fixture_root/project.yml\"\nditto \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$fixture_root/THIRD_PARTY_NOTICES.md\"\n";
+			shellScript = "set -eu\nfixture_root=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ReleaseToolingFixtures\"\nrm -rf \"$fixture_root\"\nmkdir -p \"$fixture_root/Sources/PXEStudioApp\"\nmkdir -p \"$fixture_root/Sources/PXEServiceKit\"\nmkdir -p \"$fixture_root/Tools/WinPEBootstrap/src\"\nditto \"$SRCROOT/Scripts\" \"$fixture_root/Scripts\"\nditto \"$SRCROOT/Resources\" \"$fixture_root/Resources\"\nditto \"$SRCROOT/Sources/PXEStudioApp/InProcessStudioService.swift\" \"$fixture_root/Sources/PXEStudioApp/InProcessStudioService.swift\"\nditto \"$SRCROOT/Sources/PXEStudioApp/StudioService.swift\" \"$fixture_root/Sources/PXEStudioApp/StudioService.swift\"\nditto \"$SRCROOT/Sources/PXEStudioApp/StudioAppModel.swift\" \"$fixture_root/Sources/PXEStudioApp/StudioAppModel.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift\" \"$fixture_root/Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/WindowsSMBAppVerification.swift\" \"$fixture_root/Sources/PXEServiceKit/WindowsSMBAppVerification.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/WindowsSMBVerificationMountProcess.swift\" \"$fixture_root/Sources/PXEServiceKit/WindowsSMBVerificationMountProcess.swift\"\nditto \"$SRCROOT/Sources/PXEServiceKit/WindowsInstallSessionManager.swift\" \"$fixture_root/Sources/PXEServiceKit/WindowsInstallSessionManager.swift\"\nditto \"$SRCROOT/Tools/WinPEBootstrap/src/main.rs\" \"$fixture_root/Tools/WinPEBootstrap/src/main.rs\"\nditto \"$SRCROOT/project.yml\" \"$fixture_root/project.yml\"\nditto \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$fixture_root/THIRD_PARTY_NOTICES.md\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -1834,7 +1831,6 @@
 				B8055A69FAA02EE615D637F9 /* WindowsSMBAppVerification.swift in Sources */,
 				8B09DD9691BF7E857389188A /* WindowsSMBCleanupOutcome.swift in Sources */,
 				2B305F7CE014356EB3CD49EB /* WindowsSMBCredentialBroker.swift in Sources */,
-				4976048935161A6A24E6A037 /* WindowsSMBNegotiatedSecurityEvidence.swift in Sources */,
 				24B692BF27205C72129A11EE /* WindowsSMBPreparationFailure.swift in Sources */,
 				F42C0ABC221D637D55ECAF4C /* WindowsSMBSessionAdmission.swift in Sources */,
 				D091E6130EF0BED2D5B969D4 /* WindowsSMBVerificationMountProcess.swift in Sources */,

@@ -637,9 +637,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             mounted = true
 
             do {
-                try await verifyNegotiatedSessionSecurity(
-                    at: mountPoint,
-                    ownerUserID: ownerUserID
+                try verifyNegotiatedSessionSecurity(
+                    mountResult.securityEvidence
                 )
             }
             catch { throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity) }
@@ -787,23 +786,27 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 kNAUIOptionKey as String: kNAUIOptionNoUI,
                 kNetFSAllowLoopbackKey as String: true,
                 kNetFSUseGuestKey as String: false,
+                kNetFSForceNewSessionKey as String: true,
             ])
             let mountOptions = NSMutableDictionary(dictionary: [
                 kNetFSMountFlagsKey as String: NSNumber(value: UInt32(MNT_RDONLY | MNT_DONTBROWSE)),
                 kNetFSMountAtMountDirKey as String: true,
                 kNetFSSoftMountKey as String: true,
             ])
-            var mountedPaths: Unmanaged<CFArray>?
-            let status = NetFSMountURLSync(
-                endpoint as CFURL,
-                mountPoint as CFURL,
-                record.principal as CFString,
-                record.password as CFString,
-                openOptions,
-                mountOptions,
-                &mountedPaths
-            )
-            mountedPaths?.release()
+            let status = try MacOSWindowsSMBClientSecurityPolicy.withInstalledPolicy {
+                var mountedPaths: Unmanaged<CFArray>?
+                let status = NetFSMountURLSync(
+                    endpoint as CFURL,
+                    mountPoint as CFURL,
+                    record.principal as CFString,
+                    record.password as CFString,
+                    openOptions,
+                    mountOptions,
+                    &mountedPaths
+                )
+                mountedPaths?.release()
+                return status
+            }
             guard status == 0 else {
                 Self.logger.error(
                     "authenticated SMB loopback mount failed netfsStatus=\(status, privacy: .public)"
@@ -812,7 +815,9 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             }
             mounted = true
 
-            do { try await verifyNegotiatedSessionSecurity(at: mountPoint) }
+            do {
+                try verifyNegotiatedSessionSecurity(.required)
+            }
             catch { throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity) }
 
             do {
@@ -899,41 +904,11 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     }
 
     private func verifyNegotiatedSessionSecurity(
-        at mountPoint: URL,
-        ownerUserID: UInt32? = nil
-    ) async throws {
-        let result: CommandResult
-        do {
-            result = try await MacOSSMBNegotiatedSecurityQuery(runner: runner).run(
-                at: mountPoint,
-                ownerUserID: ownerUserID
-            )
-        } catch {
-            Self.logger.error("smbutil negotiated-security query could not execute")
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        guard result.status == 0 else {
-            Self.logger.error(
-                "smbutil negotiated-security query failed status=\(result.status, privacy: .public)"
-            )
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        guard let object = try? JSONSerialization.jsonObject(with: result.standardOutput) else {
-            Self.logger.error("smbutil negotiated-security JSON was malformed")
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        let evidence = WindowsSMBNegotiatedSecurityEvidence.assess(object)
-        let evidenceSHA256 = SHA256.hash(data: result.standardOutput)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        guard evidence.isQualified else {
-            Self.logger.error(
-                "smbutil statshares evidence rejected bytes=\(result.standardOutput.count, privacy: .public) sha256=\(evidenceSHA256, privacy: .public) smb2Or3=\(evidence.usesSMB2Or3, privacy: .public) signing=\(evidence.signingActive, privacy: .public) encryption=\(evidence.encryptionActive, privacy: .public)"
-            )
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
+        _ evidence: WindowsSMBVerificationMountSecurityEvidence
+    ) throws {
+        try evidence.validate()
         Self.logger.notice(
-            "smbutil statshares evidence verified bytes=\(result.standardOutput.count, privacy: .public) sha256=\(evidenceSHA256, privacy: .public) smb2Or3=true signing=true encryption=true"
+            "client-enforced SMB mount evidence verified policySHA256=\(evidence.policySHA256, privacy: .public) protocolVersionMap=\(evidence.protocolVersionMap, privacy: .public) signingRequired=true signingRequiredVersions=\(evidence.signingRequiredVersions, privacy: .public) sessionEncryptionRequired=true shareEncryptionRequired=true systemConfigurationOverrideAbsent=true"
         )
         Self.logger.notice("negotiated SMB security verified smb2Or3=true signing=true encryption=true")
     }

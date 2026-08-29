@@ -165,46 +165,104 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
-    @Test("smbutil security evidence accepts active Apple string and numeric forms")
-    func negotiatedSecurityEvidenceNormalizesAppleForms() {
-        let stringForm: [String: Any] = [
-            "SMB_NEGOTIATE": [
-                "SMB_VERSION": "SMB_3.1.1",
-                "SIGNING_ON": "TRUE",
-                "SMB_CURR_ENCRYPT_ALGORITHM": "AES_128_GCM",
-            ],
-        ]
-        let numericForm: [String: Any] = [
-            "SMB_NEGOTIATE_DIALECT": NSNumber(value: 0x0311),
-            "SMB_CURR_SIGN_ALGORITHM": NSNumber(value: 2),
-            "ENCRYPTION_REQUIRED": NSNumber(value: 1),
-        ]
+    @Test("SMB verification mount installs an exact private security policy")
+    func verificationMountPolicyIsExactAndPrivate() throws {
+        let expected = """
+        [default]
+        minauth=ntlmv2
+        port445=no_netbios
+        protocol_vers_map=4
+        signing_required=yes
+        signing_alg_map=3
+        signing_req_vers=4
+        validate_neg_off=no
+        force_sess_encrypt=yes
+        force_share_encrypt=yes
+        encrypt_cipher_map=15
+        mc_on=no
 
-        #expect(WindowsSMBNegotiatedSecurityEvidence.assess(stringForm).isQualified)
-        #expect(WindowsSMBNegotiatedSecurityEvidence.assess(numericForm).isQualified)
+        """
+        #expect(MacOSWindowsSMBClientSecurityPolicy.canonicalText == expected)
+        #expect(MacOSWindowsSMBClientSecurityPolicy.canonicalData.count == 220)
+        #expect(
+            MacOSWindowsSMBClientSecurityPolicy.canonicalSHA256
+                == "f93462206fa1fe53870aa3b1b4672177a942a1243c430ee845ebffcd947fa18f"
+        )
+
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "PXEStudio-SMBPolicyTests-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: scratch,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        let home = try MacOSWindowsSMBClientSecurityPolicy.makeIsolatedHome(
+            temporaryDirectory: scratch
+        )
+        let configuration = home.appendingPathComponent("Library/Preferences/nsmb.conf")
+        #expect(try Data(contentsOf: configuration) == Data(expected.utf8))
+        let attributes = try FileManager.default.attributesOfItem(atPath: configuration.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     }
 
-    @Test("smbutil support-only or SMB1 evidence remains non-qualifying")
-    func negotiatedSecurityEvidenceRemainsFailClosed() {
-        let supportOnly: [String: Any] = [
-            "SMB_VERSION": "SMB_3.1.1",
-            "SIGNING_SUPPORTED": 1,
-            "ENCRYPTION_SUPPORTED": 1,
-        ]
-        let smb1: [String: Any] = [
-            "SMB_VERSION": "SMB_1",
-            "SIGNING_ON": 1,
-            "ENCRYPTION_REQUIRED": 1,
-        ]
+    @Test("SMB mount security evidence rejects every weakened policy")
+    func verificationMountPolicyEvidenceRemainsFailClosed() throws {
+        let required = WindowsSMBVerificationMountSecurityEvidence.required
+        try required.validate()
+        #expect(required.protocolVersionMap == 4)
+        #expect(required.signingRequired)
+        #expect(required.signingRequiredVersions == 4)
+        #expect(required.sessionEncryptionRequired)
+        #expect(required.shareEncryptionRequired)
+        #expect(required.systemConfigurationOverrideAbsent)
 
-        #expect(!WindowsSMBNegotiatedSecurityEvidence.assess(supportOnly).isQualified)
-        #expect(!WindowsSMBNegotiatedSecurityEvidence.assess(smb1).isQualified)
+        let weakened = WindowsSMBVerificationMountSecurityEvidence(
+            protocolVersionMap: 6,
+            signingRequired: false,
+            signingRequiredVersions: 0,
+            sessionEncryptionRequired: false,
+            shareEncryptionRequired: false,
+            systemConfigurationOverrideAbsent: false,
+            policySHA256: required.policySHA256
+        )
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try weakened.validate()
+        }
     }
 
-    @Test("SMB verification tools inherit the mount owner's audit session")
+    @Test("SMB mount policy rejects any system configuration override")
+    func verificationMountPolicyRejectsSystemOverride() throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "PXEStudio-SMBSystemPolicyTests-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: scratch,
+            withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        let absent = scratch.appendingPathComponent("absent-nsmb.conf")
+        try MacOSWindowsSMBClientSecurityPolicy.validateSystemConfigurationAbsent(at: absent)
+
+        let present = scratch.appendingPathComponent("nsmb.conf")
+        try Data("[default]\nprotocol_vers_map=7\n".utf8).write(to: present)
+        #expect(throws: WindowsSMBPreparationFailure.self) {
+            try MacOSWindowsSMBClientSecurityPolicy.validateSystemConfigurationAbsent(
+                at: present
+            )
+        }
+    }
+
+    @Test("SMB detach tools inherit the mount owner's audit session")
     func verificationCommandsUseMountOwnerAuditSession() throws {
-        let target = URL(fileURLWithPath: "/usr/bin/smbutil")
-        let targetArguments = ["statshares", "-m", "/private/tmp/mount", "-f", "json"]
+        let target = URL(fileURLWithPath: "/usr/sbin/diskutil")
+        let targetArguments = ["unmount", "/private/tmp/mount"]
 
         let direct = try MacOSUserAuditSessionCommand(
             executable: target,
@@ -223,7 +281,7 @@ struct WindowsSMBNativePreparationTests {
         #expect(attributed.arguments == [
             "asuser", "501",
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/usr/bin/smbutil",
+            "/usr/sbin/diskutil",
         ] + targetArguments)
 
         #expect(throws: WindowsSMBSessionAdmissionFailure.self) {
@@ -261,67 +319,6 @@ struct WindowsSMBNativePreparationTests {
             "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
         #expect(invocations.first?.timeout == .seconds(20))
-    }
-
-    @Test("SMB negotiated-security query retries one timed-out cold process")
-    func negotiatedSecurityQueryRetriesOnlyTimeout() async throws {
-        let evidence = Data("bounded SMB evidence".utf8)
-        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
-            .timedOut,
-            .result(CommandResult(
-                status: 0,
-                standardOutput: evidence,
-                standardError: Data()
-            )),
-        ])
-        let mountPoint = URL(
-            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
-            isDirectory: true
-        )
-
-        let result = try await MacOSSMBNegotiatedSecurityQuery(runner: runner).run(
-            at: mountPoint,
-            ownerUserID: 501
-        )
-
-        #expect(result.status == 0)
-        #expect(result.standardOutput == evidence)
-        let invocations = await runner.invocations
-        #expect(invocations.count == 2)
-        #expect(invocations.map(\.timeout) == [.seconds(45), .seconds(30)])
-        for invocation in invocations {
-            #expect(invocation.executablePath == "/bin/launchctl")
-            #expect(invocation.arguments == [
-                "asuser", "501",
-                "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-                "/usr/bin/smbutil", "statshares", "-m", mountPoint.path,
-                "-f", "json",
-            ])
-        }
-    }
-
-    @Test("SMB negotiated-security query does not retry a completed rejection")
-    func negotiatedSecurityQueryDoesNotRetryNonzeroResult() async throws {
-        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
-            .result(CommandResult(
-                status: 77,
-                standardOutput: Data(),
-                standardError: Data("rejected".utf8)
-            )),
-        ])
-        let mountPoint = URL(
-            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
-            isDirectory: true
-        )
-
-        let result = try await MacOSSMBNegotiatedSecurityQuery(runner: runner).run(
-            at: mountPoint,
-            ownerUserID: 501
-        )
-
-        #expect(result.status == 77)
-        let invocations = await runner.invocations
-        #expect(invocations.count == 1)
     }
 
     @Test("SMB verification detach falls back to an exact normal unmount")
@@ -362,12 +359,8 @@ struct WindowsSMBNativePreparationTests {
         #expect(invocations[1].timeout == .seconds(10))
     }
 
-    @Test("SMB verification command budgets remain below the startup deadline")
-    func verificationCommandBudgetsCoverColdNetAuthSession() {
-        #expect(
-            MacOSSMBVerificationCommandBudget.negotiatedSecurityAttempts
-                == [.seconds(45), .seconds(30)]
-        )
+    @Test("SMB detach command budgets remain below the startup deadline")
+    func verificationDetachCommandBudgetsAreBounded() {
         #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(20))
         #expect(MacOSSMBVerificationCommandBudget.detachFallback == .seconds(10))
     }

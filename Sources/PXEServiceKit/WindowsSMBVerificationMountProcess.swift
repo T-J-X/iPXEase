@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import NetFS
@@ -41,13 +42,73 @@ public struct WindowsSMBVerificationMountRequest: Codable, Sendable, Equatable {
     }
 }
 
+/// Non-secret proof of the exact documented macOS SMB client policy that was
+/// active when the authenticated verification mount succeeded. `nsmb.conf(5)`
+/// defines these controls; forcing them before negotiation means mount success
+/// itself is fail-closed evidence, without opening a second SMB client session.
+public struct WindowsSMBVerificationMountSecurityEvidence:
+    Codable,
+    Sendable,
+    Equatable
+{
+    public let protocolVersionMap: UInt32
+    public let signingRequired: Bool
+    public let signingRequiredVersions: UInt32
+    public let sessionEncryptionRequired: Bool
+    public let shareEncryptionRequired: Bool
+    public let systemConfigurationOverrideAbsent: Bool
+    public let policySHA256: String
+
+    public init(
+        protocolVersionMap: UInt32,
+        signingRequired: Bool,
+        signingRequiredVersions: UInt32,
+        sessionEncryptionRequired: Bool,
+        shareEncryptionRequired: Bool,
+        systemConfigurationOverrideAbsent: Bool,
+        policySHA256: String
+    ) {
+        self.protocolVersionMap = protocolVersionMap
+        self.signingRequired = signingRequired
+        self.signingRequiredVersions = signingRequiredVersions
+        self.sessionEncryptionRequired = sessionEncryptionRequired
+        self.shareEncryptionRequired = shareEncryptionRequired
+        self.systemConfigurationOverrideAbsent = systemConfigurationOverrideAbsent
+        self.policySHA256 = policySHA256
+    }
+
+    public static var required: Self {
+        Self(
+            protocolVersionMap: 4,
+            signingRequired: true,
+            signingRequiredVersions: 4,
+            sessionEncryptionRequired: true,
+            shareEncryptionRequired: true,
+            systemConfigurationOverrideAbsent: true,
+            policySHA256: MacOSWindowsSMBClientSecurityPolicy.canonicalSHA256
+        )
+    }
+
+    public func validate() throws {
+        guard self == Self.required else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+    }
+}
+
 public struct WindowsSMBVerificationMountResult: Codable, Sendable, Equatable {
     public let sessionID: UUID
     public let mountPoint: URL
+    public let securityEvidence: WindowsSMBVerificationMountSecurityEvidence
 
-    public init(sessionID: UUID, mountPoint: URL) {
+    public init(
+        sessionID: UUID,
+        mountPoint: URL,
+        securityEvidence: WindowsSMBVerificationMountSecurityEvidence
+    ) {
         self.sessionID = sessionID
         self.mountPoint = mountPoint
+        self.securityEvidence = securityEvidence
     }
 
     public func validate(for request: WindowsSMBVerificationMountRequest) throws {
@@ -57,6 +118,183 @@ public struct WindowsSMBVerificationMountResult: Codable, Sendable, Equatable {
             throw ServiceError.invalidConfiguration(
                 "The Windows SMB verification mount result is not bound to its request."
             )
+        }
+        try securityEvidence.validate()
+    }
+}
+
+/// Installs a deterministic policy in a process-private temporary HOME. The
+/// production caller is a signed, single-purpose mount subprocess; the legacy
+/// provider invokes this synchronously without an actor suspension. The policy
+/// contains no credential and is removed as soon as NetFS returns.
+enum MacOSWindowsSMBClientSecurityPolicy {
+    static let systemConfiguration = URL(fileURLWithPath: "/etc/nsmb.conf")
+    static let canonicalText = """
+    [default]
+    minauth=ntlmv2
+    port445=no_netbios
+    protocol_vers_map=4
+    signing_required=yes
+    signing_alg_map=3
+    signing_req_vers=4
+    validate_neg_off=no
+    force_sess_encrypt=yes
+    force_share_encrypt=yes
+    encrypt_cipher_map=15
+    mc_on=no
+
+    """
+    static let canonicalData = Data(canonicalText.utf8)
+    static let canonicalSHA256 = SHA256.hash(data: canonicalData)
+        .map { String(format: "%02x", $0) }
+        .joined()
+
+    static func makeIsolatedHome(
+        fileManager: FileManager = .default,
+        temporaryDirectory: URL? = nil
+    ) throws -> URL {
+        let parent = (temporaryDirectory ?? fileManager.temporaryDirectory)
+            .standardizedFileURL
+        guard parent.isFileURL else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+        let root = parent.appendingPathComponent(
+            "PXEStudio-SMBPolicy-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let preferences = library.appendingPathComponent("Preferences", isDirectory: true)
+        let configuration = preferences.appendingPathComponent("nsmb.conf")
+
+        do {
+            try fileManager.createDirectory(
+                at: root,
+                withIntermediateDirectories: false,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try fileManager.createDirectory(
+                at: preferences,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            guard chmod(root.path, 0o700) == 0,
+                  chmod(library.path, 0o700) == 0,
+                  chmod(preferences.path, 0o700) == 0 else {
+                throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+            }
+            try canonicalData.write(to: configuration, options: .atomic)
+            guard chmod(configuration.path, 0o600) == 0 else {
+                throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+            }
+            try validatePolicyHome(root, configuration: configuration)
+            return root
+        } catch {
+            try? fileManager.removeItem(at: root)
+            if let preparation = error as? WindowsSMBPreparationFailure {
+                throw preparation
+            }
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+    }
+
+    static func withInstalledPolicy<T>(
+        fileManager: FileManager = .default,
+        systemConfiguration: URL = MacOSWindowsSMBClientSecurityPolicy.systemConfiguration,
+        operation: () throws -> T
+    ) throws -> T {
+        try validateSystemConfigurationAbsent(at: systemConfiguration)
+        let root = try makeIsolatedHome(fileManager: fileManager)
+        let originalHome = getenv("HOME").map { String(cString: $0) }
+        guard setenv("HOME", root.path, 1) == 0 else {
+            try? fileManager.removeItem(at: root)
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+
+        let result: Result<T, Error>
+        do {
+            result = .success(try operation())
+        } catch {
+            result = .failure(error)
+        }
+
+        let restoreStatus: Int32
+        if let originalHome {
+            restoreStatus = setenv("HOME", originalHome, 1)
+        } else {
+            restoreStatus = unsetenv("HOME")
+        }
+        let cleanupSucceeded: Bool
+        do {
+            try fileManager.removeItem(at: root)
+            cleanupSucceeded = true
+        } catch {
+            cleanupSucceeded = false
+        }
+
+        let systemConfigurationStillAbsent: Bool
+        do {
+            try validateSystemConfigurationAbsent(at: systemConfiguration)
+            systemConfigurationStillAbsent = true
+        } catch {
+            systemConfigurationStillAbsent = false
+        }
+
+        guard restoreStatus == 0,
+              cleanupSucceeded,
+              systemConfigurationStillAbsent else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+
+        switch result {
+        case .failure(let error):
+            throw error
+        case .success(let value):
+            return value
+        }
+    }
+
+    /// Apple merges `/etc/nsmb.conf` after the per-user file, so any global
+    /// file could override this transaction's exact fail-closed controls. A
+    /// protected mount therefore rejects its presence before and after NetFS.
+    static func validateSystemConfigurationAbsent(at configuration: URL) throws {
+        guard configuration.isFileURL, configuration.path.hasPrefix("/") else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+        var metadata = stat()
+        errno = 0
+        guard lstat(configuration.path, &metadata) != 0,
+              errno == ENOENT else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+    }
+
+    private static func validatePolicyHome(
+        _ root: URL,
+        configuration: URL
+    ) throws {
+        let library = root.appendingPathComponent("Library", isDirectory: true)
+        let preferences = library.appendingPathComponent("Preferences", isDirectory: true)
+        try validateNode(root, type: S_IFDIR, permissions: 0o700)
+        try validateNode(library, type: S_IFDIR, permissions: 0o700)
+        try validateNode(preferences, type: S_IFDIR, permissions: 0o700)
+        try validateNode(configuration, type: S_IFREG, permissions: 0o600)
+        guard try Data(contentsOf: configuration) == canonicalData else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
+        }
+    }
+
+    private static func validateNode(
+        _ url: URL,
+        type: mode_t,
+        permissions: mode_t
+    ) throws {
+        var metadata = stat()
+        let accessPermissions = mode_t(S_IRWXU | S_IRWXG | S_IRWXO)
+        guard lstat(url.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == type,
+              metadata.st_uid == geteuid(),
+              metadata.st_mode & accessPermissions == permissions else {
+            throw WindowsSMBPreparationFailure(stage: .negotiatedSecurity)
         }
     }
 }
@@ -97,7 +335,6 @@ public enum WindowsSMBVerificationMountProcess {
             kNetFSAllowLoopbackKey as String: true,
             kNetFSUseGuestKey as String: false,
             kNetFSForceNewSessionKey as String: true,
-            kNetFSNoUserPreferencesKey as String: true,
         ])
         let mountOptions = NSMutableDictionary(dictionary: [
             kNetFSMountFlagsKey as String: NSNumber(
@@ -106,24 +343,28 @@ public enum WindowsSMBVerificationMountProcess {
             kNetFSMountAtMountDirKey as String: true,
             kNetFSSoftMountKey as String: true,
         ])
-        var mountedPaths: Unmanaged<CFArray>?
-        let status = NetFSMountURLSync(
-            endpoint as CFURL,
-            request.mountPoint as CFURL,
-            request.admission.principal as CFString,
-            password as CFString,
-            openOptions,
-            mountOptions,
-            &mountedPaths
-        )
-        mountedPaths?.release()
+        let status = try MacOSWindowsSMBClientSecurityPolicy.withInstalledPolicy {
+            var mountedPaths: Unmanaged<CFArray>?
+            let status = NetFSMountURLSync(
+                endpoint as CFURL,
+                request.mountPoint as CFURL,
+                request.admission.principal as CFString,
+                password as CFString,
+                openOptions,
+                mountOptions,
+                &mountedPaths
+            )
+            mountedPaths?.release()
+            return status
+        }
         guard status == 0 else {
             throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
         }
         try validateMountedNamespace(request.mountPoint)
         return WindowsSMBVerificationMountResult(
             sessionID: request.admission.sessionID,
-            mountPoint: request.mountPoint
+            mountPoint: request.mountPoint,
+            securityEvidence: .required
         )
     }
 
