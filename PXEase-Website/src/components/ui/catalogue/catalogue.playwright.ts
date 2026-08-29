@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const catalogueUrl = process.env.IPXEASE_COMPONENT_CATALOGUE_URL;
 
@@ -19,6 +19,24 @@ const modes = [
 ] as const;
 
 const widths = [320, 768, 1440] as const;
+const screenshotStyle = "nextjs-portal { display: none !important; }";
+
+async function waitForCatalogueHydration(page: Page) {
+  const trigger = page.getByRole("button", { name: "Open account notice" });
+  const dialog = page.getByRole("dialog", { name: "Session boundary changed" });
+
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).not.toBeVisible();
+  await page.evaluate(() => {
+    const activeElement = document.activeElement;
+
+    if (activeElement instanceof HTMLElement) {
+      activeElement.blur();
+    }
+  });
+}
 
 test.describe("IPXEase component catalogue", () => {
   test.skip(
@@ -31,6 +49,7 @@ test.describe("IPXEase component catalogue", () => {
       test(`${width}px · ${mode.name} has no horizontal overflow`, async ({ page }, testInfo) => {
         await page.setViewportSize({ height: 900, width });
         await page.goto(catalogueUrl!);
+        await waitForCatalogueHydration(page);
         await page.evaluate((attributes) => {
           const root = document.documentElement;
           delete root.dataset.contrast;
@@ -52,6 +71,7 @@ test.describe("IPXEase component catalogue", () => {
           animations: "disabled",
           fullPage: true,
           path: testInfo.outputPath(`catalogue-${width}-${mode.name}.png`),
+          style: screenshotStyle,
         });
       });
     }
@@ -118,6 +138,7 @@ test.describe("IPXEase component catalogue", () => {
         animations: "disabled",
         fullPage: true,
         path: testInfo.outputPath(`catalogue-forced-colours-${zoom}-percent.png`),
+        style: screenshotStyle,
       });
     });
   }
