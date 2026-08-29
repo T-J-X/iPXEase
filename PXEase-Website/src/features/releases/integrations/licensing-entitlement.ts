@@ -40,12 +40,12 @@ function mapEligible(entitlement: PrincipalDownloadEntitlement): DownloadEntitle
     entitlement.ownerRelationship.owner === "user"
       ? entitlement.ownerRelationship.relationship === "self"
       : entitlement.ownerRelationship.relationship === "verified_member" &&
-        entitlement.ownerRelationship.membershipRequired === true &&
+        entitlement.ownerRelationship.membershipRequired &&
         SAFE_ID.test(entitlement.ownerRelationship.organisationId);
 
   if (
     entitlement.decision !== "eligible" ||
-    entitlement.canDownload !== true ||
+    !entitlement.canDownload ||
     !SAFE_ID.test(entitlement.licenceId) ||
     (entitlement.state !== "active" &&
       entitlement.state !== "past_due_grace" &&

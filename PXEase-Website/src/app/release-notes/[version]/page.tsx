@@ -13,6 +13,8 @@ interface ReleaseNotePageProps {
   readonly params: Promise<Readonly<{ version: string }>>;
 }
 
+export const dynamicParams = false;
+
 export function generateStaticParams() {
   return listReleaseNotes().map((entry) => ({ version: entry.slug }));
 }
@@ -20,7 +22,7 @@ export function generateStaticParams() {
 export async function generateMetadata(props: ReleaseNotePageProps): Promise<Metadata> {
   const { version } = await props.params;
   const entry = getReleaseNoteByVersion(version);
-  if (entry === null) return { robots: { index: false, follow: false } };
+  if (entry === null) notFound();
   return {
     title: entry.seo.title,
     description: entry.seo.description,
