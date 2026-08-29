@@ -48,6 +48,26 @@ describe("MaskedSecret", () => {
     expect(screen.getByText("ipxease_test_7X4M-19AQ-2KPL-88BZ")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy" }).hasAttribute("disabled")).toBe(false);
   });
+
+  it("keeps pending and unrecoverable error states free of protected content", () => {
+    const { rerender } = render(
+      <MaskedSecret label="Download token" maskedValue="•••• ••••" state="pending" />,
+    );
+
+    expect(screen.getByRole("button", { name: "Confirming…" })).toBeDisabled();
+
+    rerender(
+      <MaskedSecret
+        error="Fresh authentication expired."
+        label="Download token"
+        maskedValue="•••• ••••"
+        state="error"
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Fresh authentication expired.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
 });
 
 describe("FreshAuthGate", () => {
@@ -64,6 +84,25 @@ describe("FreshAuthGate", () => {
       <FreshAuthGate action={<button type="button">Confirm identity</button>} state="required" />,
     );
 
+    expect(screen.queryByText("Protected synthetic value")).toBeNull();
+  });
+
+  it("supports caller copy and actions without mounting protected children", () => {
+    const { rerender } = render(<FreshAuthGate state="pending" title="Checking session" />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Checking session");
+
+    rerender(
+      <FreshAuthGate
+        action={<button type="button">Retry identity</button>}
+        description="The synthetic check failed safely."
+        state="error"
+        title="Identity unavailable"
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The synthetic check failed safely.");
+    expect(screen.getByRole("button", { name: "Retry identity" })).toBeTruthy();
     expect(screen.queryByText("Protected synthetic value")).toBeNull();
   });
 });

@@ -2,7 +2,7 @@
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { PrimaryButton } from "../Button";
 import { Dialog } from "../Dialog";
@@ -94,6 +94,19 @@ function SensitiveDialogHarness() {
   );
 }
 
+function CapturedFocusDialogHarness() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button onClick={() => setOpen(true)} type="button">
+        Open minimal dialog
+      </button>
+      <Dialog closeLabel="Dismiss" onOpenChange={setOpen} open={open} title="Minimal notice" />
+    </>
+  );
+}
+
 describe("Dialog", () => {
   it("labels the native modal and restores focus after Escape cancellation", async () => {
     render(<DialogHarness />);
@@ -135,5 +148,65 @@ describe("Dialog", () => {
 
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
     await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("dismisses the default backdrop and restores the captured active trigger", async () => {
+    render(<CapturedFocusDialogHarness />);
+
+    const trigger = screen.getByRole("button", { name: "Open minimal dialog" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Minimal notice" });
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(true));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Dismiss" })),
+    );
+
+    fireEvent.click(dialog);
+
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(false));
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+
+    fireEvent.click(trigger);
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(false));
+  });
+
+  it("honours escape-only dismissal and a prevented keyboard event", async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    const { rerender } = render(
+      <Dialog dismissal="escape-only" onOpenChange={onOpenChange} open title="Keyboard boundary" />,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Keyboard boundary" });
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(true));
+
+    fireEvent.click(dialog);
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    const preventedEscape = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "Escape",
+    });
+    preventedEscape.preventDefault();
+    fireEvent(dialog, preventedEscape);
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    rerender(
+      <Dialog
+        dismissal="escape-only"
+        onOpenChange={onOpenChange}
+        open={false}
+        title="Keyboard boundary"
+      />,
+    );
+    await waitFor(() => expect(dialog.hasAttribute("open")).toBe(false));
   });
 });
