@@ -260,13 +260,116 @@ struct WindowsSMBNativePreparationTests {
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
             "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
-        #expect(invocations.first?.timeout == .seconds(90))
+        #expect(invocations.first?.timeout == .seconds(20))
     }
 
-    @Test("SMB verification command budgets outlive the macOS cold NetAuth session")
+    @Test("SMB negotiated-security query retries one timed-out cold process")
+    func negotiatedSecurityQueryRetriesOnlyTimeout() async throws {
+        let evidence = Data("bounded SMB evidence".utf8)
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
+            .timedOut,
+            .result(CommandResult(
+                status: 0,
+                standardOutput: evidence,
+                standardError: Data()
+            )),
+        ])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+
+        let result = try await MacOSSMBNegotiatedSecurityQuery(runner: runner).run(
+            at: mountPoint,
+            ownerUserID: 501
+        )
+
+        #expect(result.status == 0)
+        #expect(result.standardOutput == evidence)
+        let invocations = await runner.invocations
+        #expect(invocations.count == 2)
+        #expect(invocations.map(\.timeout) == [.seconds(45), .seconds(30)])
+        for invocation in invocations {
+            #expect(invocation.executablePath == "/bin/launchctl")
+            #expect(invocation.arguments == [
+                "asuser", "501",
+                "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+                "/usr/bin/smbutil", "statshares", "-m", mountPoint.path,
+                "-f", "json",
+            ])
+        }
+    }
+
+    @Test("SMB negotiated-security query does not retry a completed rejection")
+    func negotiatedSecurityQueryDoesNotRetryNonzeroResult() async throws {
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
+            .result(CommandResult(
+                status: 77,
+                standardOutput: Data(),
+                standardError: Data("rejected".utf8)
+            )),
+        ])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+
+        let result = try await MacOSSMBNegotiatedSecurityQuery(runner: runner).run(
+            at: mountPoint,
+            ownerUserID: 501
+        )
+
+        #expect(result.status == 77)
+        let invocations = await runner.invocations
+        #expect(invocations.count == 1)
+    }
+
+    @Test("SMB verification detach falls back to an exact normal unmount")
+    func verificationDetachUsesNormalUnmountFallback() async throws {
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
+            .timedOut,
+            .result(CommandResult(
+                status: 0,
+                standardOutput: Data(),
+                standardError: Data()
+            )),
+        ])
+        let inspection = SMBMountInspectionSequence([true, false])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try await detacher.detach(mountPoint, ownerUserID: 501)
+
+        let invocations = await runner.invocations
+        #expect(invocations.count == 2)
+        #expect(invocations[0].executablePath == "/bin/launchctl")
+        #expect(invocations[0].arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/usr/sbin/diskutil", "unmount", mountPoint.path,
+        ])
+        #expect(invocations[0].timeout == .seconds(20))
+        #expect(invocations[1].executablePath == "/sbin/umount")
+        #expect(invocations[1].arguments == [mountPoint.path])
+        #expect(invocations[1].timeout == .seconds(10))
+    }
+
+    @Test("SMB verification command budgets remain below the startup deadline")
     func verificationCommandBudgetsCoverColdNetAuthSession() {
-        #expect(MacOSSMBVerificationCommandBudget.negotiatedSecurity == .seconds(90))
-        #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(90))
+        #expect(
+            MacOSSMBVerificationCommandBudget.negotiatedSecurityAttempts
+                == [.seconds(45), .seconds(30)]
+        )
+        #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(20))
+        #expect(MacOSSMBVerificationCommandBudget.detachFallback == .seconds(10))
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")
@@ -425,6 +528,41 @@ private actor SMBVerificationCommandRunner: CommandRunning {
             timeout: timeout
         ))
         return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+    }
+}
+
+private enum SMBVerificationScriptedOutcome: Sendable {
+    case result(CommandResult)
+    case timedOut
+}
+
+private actor SMBVerificationScriptedCommandRunner: CommandRunning {
+    private(set) var invocations: [SMBVerificationCommandInvocation] = []
+    private var outcomes: [SMBVerificationScriptedOutcome]
+
+    init(outcomes: [SMBVerificationScriptedOutcome]) {
+        self.outcomes = outcomes
+    }
+
+    func run(
+        executable: URL,
+        arguments: [String],
+        timeout: Duration
+    ) async throws -> CommandResult {
+        invocations.append(SMBVerificationCommandInvocation(
+            executablePath: executable.path,
+            arguments: arguments,
+            timeout: timeout
+        ))
+        guard !outcomes.isEmpty else {
+            throw ServiceError.invalidConfiguration("Unexpected SMB verification command")
+        }
+        switch outcomes.removeFirst() {
+        case .result(let result):
+            return result
+        case .timedOut:
+            throw ServiceError.commandTimedOut(executable: executable.path)
+        }
     }
 }
 

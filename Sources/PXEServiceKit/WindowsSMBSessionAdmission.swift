@@ -904,15 +904,9 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     ) async throws {
         let result: CommandResult
         do {
-            let command = try MacOSUserAuditSessionCommand(
-                executable: URL(fileURLWithPath: "/usr/bin/smbutil"),
-                arguments: ["statshares", "-m", mountPoint.path, "-f", "json"],
+            result = try await MacOSSMBNegotiatedSecurityQuery(runner: runner).run(
+                at: mountPoint,
                 ownerUserID: ownerUserID
-            )
-            result = try await runner.run(
-                executable: command.executable,
-                arguments: command.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.negotiatedSecurity
             )
         } catch {
             Self.logger.error("smbutil negotiated-security query could not execute")
