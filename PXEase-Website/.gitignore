@@ -1,0 +1,20 @@
+# Dependencies and framework output
+node_modules/
+.next/
+out/
+
+# Local environment and platform state
+.env*
+!.env.example
+.vercel/
+.DS_Store
+
+# Test, analysis, and generated evidence
+.artifacts/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# React Email preview state
+.react-email/

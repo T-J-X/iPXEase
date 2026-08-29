@@ -6,6 +6,7 @@
     "analyzer",
     "appcast",
     "ASVS",
+    "autorun",
     "branchable",
     "cyclonedx",
     "Diatype",
@@ -19,10 +20,13 @@
     "HSTS",
     "IDOR",
     "inspectable",
+    "ipxease",
     "jank",
     "jittered",
     "Lenis",
     "lhci",
+    "libxmljs",
+    "lighthouserc",
     "llms",
     "lockups",
     "Lottie",
@@ -30,10 +34,14 @@
     "moodboard",
     "moodboards",
     "neondatabase",
+    "networkidle",
+    "nosniff",
     "PITR",
     "PKCE",
     "preheader",
-    "PXEase",
+    "proxydhcp",
+    "popups",
+    "IPXEase",
     "qrcode",
     "redesignable",
     "reflow",
@@ -45,9 +53,13 @@
     "Subresource",
     "timestamptz",
     "TOTP",
+    "tsgolint",
     "tradeoff",
     "tradeoffs",
+    "Turbopack",
     "ultrawide",
+    "unadmitted",
+    "unpooled",
     "Ventoy",
     "WCAG",
     "wordmark",
@@ -56,5 +68,19 @@
     "worktree",
     "worktrees",
     "writable"
+  ],
+  "overrides": [
+    {
+      "filename": "docs/00-NORTH-STAR-AND-PRODUCT-CONTRACT.md",
+      "words": ["PXEASE"]
+    },
+    {
+      "filename": "docs/08-PLATFORM-DELIVERY-AND-OPERATIONS.md",
+      "words": ["pxease"]
+    },
+    {
+      "filename": "FOUNDATION.md",
+      "words": ["pxease"]
+    }
   ]
 }
