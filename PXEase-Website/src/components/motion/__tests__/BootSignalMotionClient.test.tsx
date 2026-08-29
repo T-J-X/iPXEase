@@ -15,6 +15,14 @@ interface MockTimeline {
   scrollTrigger?: MockTrigger;
 }
 
+interface MockMotionConditions {
+  wide: boolean;
+  tablet: boolean;
+  smallTouch: boolean;
+  limitedViewport: boolean;
+  reduceMotion: boolean;
+}
+
 const gsapHarness = vi.hoisted(() => ({
   conditions: {
     wide: true,
@@ -22,7 +30,7 @@ const gsapHarness = vi.hoisted(() => ({
     smallTouch: false,
     limitedViewport: false,
     reduceMotion: false,
-  },
+  } as MockMotionConditions | undefined,
   refresh: vi.fn<(safe?: boolean) => void>(),
   set: vi.fn<(targets: unknown, vars: unknown) => void>(),
   timelineConfigs: [] as Array<{
@@ -31,6 +39,8 @@ const gsapHarness = vi.hoisted(() => ({
       pin?: Element;
       pinSpacing?: boolean;
       scrub?: number;
+      start?: () => string;
+      end?: () => string;
     };
   }>,
   triggers: [] as MockTrigger[],
@@ -63,6 +73,8 @@ vi.mock("../gsap.client", async () => {
         pin?: Element;
         pinSpacing?: boolean;
         scrub?: number;
+        start?: () => string;
+        end?: () => string;
       };
     }) => {
       gsapHarness.timelineConfigs.push(config);
@@ -203,6 +215,51 @@ describe("BootSignalMotionClient lifecycle", () => {
     ).toBe(true);
   });
 
+  it("uses the sticky-header offset and finite measured trigger callbacks", () => {
+    const root = mountStaticNarrative("boot-signal-offset");
+    root.style.setProperty("--boot-signal-pin-offset", "32px");
+    const view = render(<BootSignalMotionClient rootId="boot-signal-offset" />);
+    const trigger = gsapHarness.timelineConfigs[0]?.scrollTrigger;
+
+    if (!trigger?.start || !trigger.end) {
+      throw new Error("Expected the desktop trigger callbacks to exist.");
+    }
+
+    expect(trigger.start()).toBe("top 32px");
+    expect(trigger.end()).toMatch(/^\+=\d+$/);
+
+    view.unmount();
+  });
+
+  it("keeps missing or incomplete narrative roots static", () => {
+    const missingView = render(<BootSignalMotionClient rootId="boot-signal-absent" />);
+
+    expect(gsapHarness.triggers).toHaveLength(0);
+    missingView.unmount();
+
+    const incompleteRoot = document.createElement("section");
+    incompleteRoot.id = "boot-signal-incomplete";
+    incompleteRoot.dataset.bootMotionMode = "static";
+    document.body.append(incompleteRoot);
+    const incompleteView = render(<BootSignalMotionClient rootId="boot-signal-incomplete" />);
+
+    expect(incompleteRoot.dataset.bootMotionMode).toBe("static");
+    expect(gsapHarness.triggers).toHaveLength(0);
+    incompleteView.unmount();
+  });
+
+  it("defaults missing match-media conditions to the static final state", () => {
+    gsapHarness.conditions = undefined;
+    const root = mountStaticNarrative("boot-signal-no-conditions");
+    const view = render(<BootSignalMotionClient rootId="boot-signal-no-conditions" />);
+
+    expect(root.dataset.bootMotionMode).toBe("static");
+    expect(gsapHarness.triggers).toHaveLength(0);
+    expect(gsapHarness.set).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+  });
+
   it("renders the immediate final state without a trigger for reduced motion", () => {
     gsapHarness.conditions = {
       wide: true,
@@ -319,9 +376,41 @@ describe("BootSignalMotionClient lifecycle", () => {
     view.unmount();
   });
 
+  it("refreshes an active pin after settled geometry remains eligible", () => {
+    const root = mountStaticNarrative("boot-signal-stable-layout");
+    let frameCallback: FrameRequestCallback | undefined;
+
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frameCallback = callback;
+      return 23;
+    });
+
+    const view = render(<BootSignalMotionClient rootId="boot-signal-stable-layout" />);
+    const resizeObserver = TestResizeObserver.instances[0];
+
+    if (!resizeObserver) {
+      throw new Error("Expected the stable-layout resize observer to exist.");
+    }
+
+    resizeObserver.resize();
+
+    if (!frameCallback) {
+      throw new Error("Expected stable layout to schedule one refresh frame.");
+    }
+
+    frameCallback(0);
+
+    expect(root.dataset.bootMotionMode).toBe("wide");
+    expect(gsapHarness.refresh).toHaveBeenCalledWith(true);
+    expect(gsapHarness.triggers).toHaveLength(1);
+
+    view.unmount();
+  });
+
   it("declines pinning when expanded content cannot fit the visible scene", () => {
     const root = mountStaticNarrative("boot-signal-expanded");
     const scene = root.querySelector<HTMLElement>("[data-boot-signal-scene]");
+    let frameCallback: FrameRequestCallback | undefined;
 
     if (!scene) {
       throw new Error("Expected the static narrative scene to exist.");
@@ -338,12 +427,31 @@ describe("BootSignalMotionClient lifecycle", () => {
       y: 0,
       toJSON: () => ({}),
     });
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+      frameCallback = callback;
+      return 29;
+    });
 
     const view = render(<BootSignalMotionClient rootId="boot-signal-expanded" />);
 
     expect(root.dataset.bootMotionMode).toBe("static");
     expect(gsapHarness.triggers).toHaveLength(0);
     expect(gsapHarness.set).toHaveBeenCalledTimes(2);
+
+    const resizeObserver = TestResizeObserver.instances[0];
+
+    if (!resizeObserver) {
+      throw new Error("Expected the expanded-layout resize observer to exist.");
+    }
+
+    resizeObserver.resize();
+
+    if (!frameCallback) {
+      throw new Error("Expected expanded layout to schedule one settlement frame.");
+    }
+
+    frameCallback(0);
+    expect(gsapHarness.refresh).not.toHaveBeenCalled();
 
     view.unmount();
   });

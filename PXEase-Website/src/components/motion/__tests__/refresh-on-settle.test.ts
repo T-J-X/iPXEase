@@ -98,4 +98,61 @@ describe("watchBootSignalLayoutSettlement", () => {
     window.dispatchEvent(new PageTransitionEvent("pageshow"));
     expect(window.requestAnimationFrame).toHaveBeenCalledTimes(2);
   });
+
+  it("skips settled media and optional APIs, then ignores a stale cleanup frame", () => {
+    const root = document.createElement("div");
+    const image = document.createElement("img");
+    const video = document.createElement("video");
+    const refresh = vi.fn<() => void>();
+
+    Object.defineProperty(image, "complete", {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(video, "readyState", {
+      configurable: true,
+      value: HTMLMediaElement.HAVE_METADATA,
+    });
+    root.append(image, video);
+    Reflect.deleteProperty(document, "fonts");
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(window, "ResizeObserver");
+
+    const stop = watchBootSignalLayoutSettlement(root, refresh);
+
+    image.dispatchEvent(new Event("load"));
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(window.requestAnimationFrame).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new PageTransitionEvent("pageshow"));
+    expect(window.requestAnimationFrame).toHaveBeenCalledTimes(1);
+
+    stop();
+
+    if (!animationFrameCallback) {
+      throw new Error("Expected pageshow to schedule one settlement frame.");
+    }
+
+    animationFrameCallback(0);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(window.cancelAnimationFrame).toHaveBeenCalledWith(17);
+  });
+
+  it("keeps font readiness failure as a static no-op", async () => {
+    const root = document.createElement("div");
+    const refresh = vi.fn<() => void>();
+
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        ready: Promise.reject(new Error("Synthetic font readiness failure")),
+      },
+    });
+
+    const stop = watchBootSignalLayoutSettlement(root, refresh);
+    await Promise.resolve();
+
+    expect(refresh).not.toHaveBeenCalled();
+    stop();
+  });
 });

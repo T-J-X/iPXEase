@@ -37,12 +37,14 @@ export const bootSignalFixtureStages = [
 
 export interface BootSignalFixtureProps {
   id?: string;
+  className?: string;
 }
 
-export function BootSignalFixture({ id }: BootSignalFixtureProps) {
+export function BootSignalFixture({ id, className }: BootSignalFixtureProps) {
   return (
     <BootSignalNarrative
       {...(id === undefined ? {} : { id })}
+      {...(className === undefined ? {} : { className })}
       eyebrow="Boot Signal"
       title="Follow one request from source to evidence."
       summary="A synthetic fixture proves the static reading order without representing product evidence."

@@ -60,4 +60,14 @@ describe("BootSignalNarrative static contract", () => {
     );
     expect(container.querySelector("[hidden]")).not.toBeInTheDocument();
   });
+
+  it("composes the integrator class on the semantic root", () => {
+    render(<BootSignalFixture className="home-boot-signal-slot" />);
+
+    expect(
+      screen.getByRole("region", {
+        name: "Follow one request from source to evidence.",
+      }),
+    ).toHaveClass("home-boot-signal-slot");
+  });
 });

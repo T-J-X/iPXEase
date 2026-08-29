@@ -1,9 +1,17 @@
 // cspell:words vars
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { collectBootSignalTriggers, findRetainedBootSignalTriggers } from "../diagnostics";
+import {
+  collectBootSignalTriggers,
+  findRetainedBootSignalTriggers,
+  reportBootSignalTriggerLeaks,
+} from "../diagnostics";
 
 describe("Boot Signal trigger diagnostics", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("isolates only the trigger owned by one narrative instance", () => {
     const owned = { vars: { id: "boot-signal:home" } };
     const other = { vars: { id: "another-feature" } };
@@ -17,5 +25,17 @@ describe("Boot Signal trigger diagnostics", () => {
 
     expect(findRetainedBootSignalTriggers([oldTrigger], [remountedTrigger])).toEqual([]);
     expect(findRetainedBootSignalTriggers([oldTrigger], [oldTrigger])).toEqual([oldTrigger]);
+  });
+
+  it("warns when an owned trigger survives non-production cleanup", async () => {
+    const retained = { vars: { id: "boot-signal:home" } };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    reportBootSignalTriggerLeaks("boot-signal:home", [retained], () => [retained]);
+    await Promise.resolve();
+
+    expect(warn).toHaveBeenCalledWith(
+      "[BootSignalNarrative] 1 ScrollTrigger instance(s) retained after cleanup for boot-signal:home.",
+    );
   });
 });

@@ -39,14 +39,14 @@ class TestIntersectionObserver implements IntersectionObserver {
     TestIntersectionObserver.instances.push(this);
   }
 
-  intersect(target: Element) {
+  intersect(target: Element, isIntersecting = true) {
     this.callback(
       [
         {
           boundingClientRect: target.getBoundingClientRect(),
-          intersectionRatio: 1,
+          intersectionRatio: isIntersecting ? 1 : 0,
           intersectionRect: target.getBoundingClientRect(),
-          isIntersecting: true,
+          isIntersecting,
           rootBounds: null,
           target,
           time: 0,
@@ -174,10 +174,51 @@ describe("BootSignalLoader", () => {
     expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
     expect(observer.observe).toHaveBeenCalledWith(target);
 
+    act(() => observer.intersect(target, false));
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+    expect(observer.disconnect).not.toHaveBeenCalled();
+
     act(() => observer.intersect(target));
 
     expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-loader-test");
     expect(observer.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the static fallback when the target is absent", () => {
+    render(<BootSignalLoader rootId="boot-signal-missing" />);
+
+    expect(TestIntersectionObserver.instances).toHaveLength(0);
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+  });
+
+  it("keeps the static fallback when browser eligibility APIs are unavailable", () => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(window, "IntersectionObserver");
+    vi.stubGlobal("matchMedia", vi.fn<(query: string) => MediaQueryList>(createMediaQueryList));
+
+    const withoutObserver = render(
+      <>
+        <section id="boot-signal-no-observer" />
+        <BootSignalLoader rootId="boot-signal-no-observer" />
+      </>,
+    );
+
+    expect(TestIntersectionObserver.instances).toHaveLength(0);
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+    withoutObserver.unmount();
+
+    vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
+    vi.stubGlobal("matchMedia", undefined);
+
+    render(
+      <>
+        <section id="boot-signal-no-media-query" />
+        <BootSignalLoader rootId="boot-signal-no-media-query" />
+      </>,
+    );
+
+    expect(TestIntersectionObserver.instances).toHaveLength(0);
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
   });
 
   it("disconnects its observer during repeated unmounts", () => {
