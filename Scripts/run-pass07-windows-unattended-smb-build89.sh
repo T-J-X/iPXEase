@@ -59,7 +59,7 @@ exec "$project_root/Scripts/run-q0-product-transaction.sh" \
   --interface en7 --server 192.168.68.107 --http-port 9090 \
   --mac 52:54:00:60:0A:55 --firmware uefi \
   --profile B0094EF6-69D2-4752-9A4B-FA7384A942F9 --display cocoa \
-  --timeout 14400 --memory 20480 --smp 4 --disk 61440 \
+  --timeout 14400 --memory 20480 --smp 4 --disk 102400 \
   --capture-image B6F0B93D-374A-4E28-B4AF-5C02B5B1B49B \
   --capture-duration 14400 --capture-app '/Applications/PXE Studio.app' \
   --capture-startup-stabilization 90 \
