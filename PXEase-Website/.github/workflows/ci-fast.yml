@@ -1,0 +1,189 @@
+name: Website fast gates
+# cspell:words trufflesecurity vitest
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipxease-fast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 26.8.1
+  IPXEASE_TEST_REPORT_DIR: /tmp/ipxease-quality
+  SOURCE_DATE_EPOCH: 1787990400
+
+jobs:
+  static-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use locked Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install exact dependency graph
+        run: npm ci
+      - name: Formatting
+        run: npm run format:check
+      - name: Markdown
+        run: npm run lint:markdown
+      - name: Spelling
+        run: npm run lint:spelling
+      - name: Internal links
+        run: node scripts/quality/check-links.mjs --path . --output "$IPXEASE_TEST_REPORT_DIR/content/links.json"
+      - name: Type-aware Oxlint
+        run: npm run lint
+      - name: Strict TypeScript
+        run: npm run typecheck
+      - name: Validate workflow syntax and least privilege
+        run: node scripts/quality/validate-workflows.mjs --path .github/workflows --output "$IPXEASE_TEST_REPORT_DIR/security/workflows.json"
+      - name: Validate GitHub Actions semantics
+        run: node scripts/quality/run-actionlint.mjs
+      - name: Verify static reports are redacted
+        id: artifact_redaction
+        if: always()
+        run: node scripts/quality/verify-report-redaction.mjs --path "$IPXEASE_TEST_REPORT_DIR" --output "$RUNNER_TEMP/static-redaction.json"
+      - name: Upload static reports
+        if: ${{ always() && steps.artifact_redaction.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fast-static-${{ github.run_id }}
+          path: |
+            ${{ env.IPXEASE_TEST_REPORT_DIR }}
+            ${{ runner.temp }}/static-redaction.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  unit-contract-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use locked Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install exact dependency graph
+        run: npm ci
+      - name: Pure-Node infrastructure tests
+        run: node --test tests/foundation/node/*.test.mjs
+      - name: Unit tests
+        env:
+          VITEST_JUNIT_OUTPUT_FILE: ${{ env.IPXEASE_TEST_REPORT_DIR }}/vitest/unit.xml
+        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project unit --run
+      - name: Contract tests
+        env:
+          VITEST_JUNIT_OUTPUT_FILE: ${{ env.IPXEASE_TEST_REPORT_DIR }}/vitest/contract.xml
+        run: npx --no-install vitest --config tests/foundation/config/vitest.config.ts --project contract --run
+      - name: Coverage threshold
+        run: npx --no-install vitest --config tests/foundation/config/vitest.coverage.config.ts --run
+      - name: Verify test reports are redacted
+        id: artifact_redaction
+        if: always()
+        run: node scripts/quality/verify-report-redaction.mjs --path "$IPXEASE_TEST_REPORT_DIR" --output "$RUNNER_TEMP/test-redaction.json"
+      - name: Upload test reports
+        if: ${{ always() && steps.artifact_redaction.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fast-tests-${{ github.run_id }}
+          path: |
+            ${{ env.IPXEASE_TEST_REPORT_DIR }}
+            ${{ runner.temp }}/test-redaction.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  build-browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use locked Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install exact dependency graph
+        run: npm ci
+      - name: Production build
+        run: npm run build
+      - name: Install pinned Chromium runtime
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Chromium harness smoke
+        run: npx --no-install playwright test --config tests/foundation/config/playwright.config.ts --project=chromium-desktop-light tests/foundation/playwright/smoke.spec.ts
+      - name: Verify browser reports are redacted
+        id: artifact_redaction
+        if: always()
+        run: node scripts/quality/verify-report-redaction.mjs --path "$IPXEASE_TEST_REPORT_DIR" --output "$RUNNER_TEMP/browser-redaction.json"
+      - name: Upload browser reports
+        if: ${{ always() && steps.artifact_redaction.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fast-browser-${{ github.run_id }}
+          path: |
+            ${{ env.IPXEASE_TEST_REPORT_DIR }}
+            ${{ runner.temp }}/browser-redaction.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out exact revision with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use locked Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install exact dependency graph
+        run: npm ci
+      - name: Current-tree secret scan
+        run: node scripts/quality/scan-secrets.mjs --path . --output "$IPXEASE_TEST_REPORT_DIR/security/secrets.json"
+      - name: Verified secret scan over Git history
+        uses: trufflesecurity/trufflehog@20652fbbdefffcdaa493a5bf57ab2ac6b1db715b # v3.97.1
+        with:
+          version: 3.97.1
+          extra_args: --only-verified
+      - name: Software composition analysis
+        run: node scripts/quality/run-sca.mjs --path . --output "$IPXEASE_TEST_REPORT_DIR/security/npm-audit.json"
+      - name: Generate CycloneDX SBOM
+        run: npx --no-install cyclonedx-npm --output-file "$IPXEASE_TEST_REPORT_DIR/security/sbom.cdx.json" --output-format JSON --output-reproducible --spec-version 1.6 --validate
+      - name: Verify SBOM structure and redaction
+        run: node scripts/quality/verify-sbom.mjs --sbom "$IPXEASE_TEST_REPORT_DIR/security/sbom.cdx.json" --output "$IPXEASE_TEST_REPORT_DIR/security/sbom-verification.json"
+      - name: Verify all retained reports are redacted
+        id: artifact_redaction
+        if: always()
+        run: node scripts/quality/verify-report-redaction.mjs --path "$IPXEASE_TEST_REPORT_DIR" --output "$RUNNER_TEMP/report-redaction.json"
+      - name: Upload supply-chain reports
+        if: ${{ always() && steps.artifact_redaction.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fast-supply-chain-${{ github.run_id }}
+          path: |
+            ${{ env.IPXEASE_TEST_REPORT_DIR }}
+            ${{ runner.temp }}/report-redaction.json
+          if-no-files-found: warn
+          retention-days: 14

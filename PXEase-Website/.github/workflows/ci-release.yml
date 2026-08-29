@@ -1,0 +1,72 @@
+name: Website release evidence
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipxease-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 26.8.1
+  IPXEASE_TEST_REPORT_DIR: /tmp/ipxease-quality
+  SOURCE_DATE_EPOCH: 1787990400
+
+jobs:
+  guard-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the protected main branch
+        run: test "$GITHUB_REF" = "refs/heads/main"
+
+  full-gates:
+    needs: guard-main
+    uses: ./.github/workflows/ci-full.yml
+
+  release-evidence:
+    needs: full-gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: release-evidence
+    steps:
+      - name: Check out exact release candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use locked Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Install exact dependency graph
+        run: npm ci
+      - name: Clean production build
+        run: npm run build
+      - name: Current-tree secret scan
+        run: node scripts/quality/scan-secrets.mjs --path . --output "$IPXEASE_TEST_REPORT_DIR/release/secrets.json"
+      - name: Software composition analysis
+        run: node scripts/quality/run-sca.mjs --path . --output "$IPXEASE_TEST_REPORT_DIR/release/npm-audit.json"
+      - name: Release CycloneDX SBOM
+        run: npx --no-install cyclonedx-npm --output-file "$IPXEASE_TEST_REPORT_DIR/release/sbom.cdx.json" --output-format JSON --output-reproducible --spec-version 1.6 --validate --omit dev
+      - name: Verify release SBOM
+        run: node scripts/quality/verify-sbom.mjs --sbom "$IPXEASE_TEST_REPORT_DIR/release/sbom.cdx.json" --output "$IPXEASE_TEST_REPORT_DIR/release/sbom-verification.json"
+      - name: Record immutable commit
+        run: git rev-parse HEAD > "$IPXEASE_TEST_REPORT_DIR/release/commit.txt"
+      - name: Verify retained release evidence is redacted
+        id: artifact_redaction
+        if: always()
+        run: node scripts/quality/verify-report-redaction.mjs --path "$IPXEASE_TEST_REPORT_DIR/release" --output "$RUNNER_TEMP/release-redaction.json"
+      - name: Retain release evidence
+        if: ${{ always() && steps.artifact_redaction.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-evidence-${{ github.sha }}
+          path: |
+            ${{ env.IPXEASE_TEST_REPORT_DIR }}/release
+            ${{ runner.temp }}/release-redaction.json
+          if-no-files-found: error
+          retention-days: 90
