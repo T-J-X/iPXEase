@@ -11,7 +11,7 @@
 - **Audit environment:** local production build, fake vendors, no credentials
 - **Writable scope:** this report only
 
-<!-- cspell:words IPXEase JSDOM lastmod noarchive nocache nofollow noindex oxlint PricePreview proxydhcp tsgolint userconfig WebKit wimboot -->
+<!-- cspell:words IPXEase JSDOM lastmod noarchive nocache nofollow noindex oxlint PricePreview proxydhcp pxease tsgolint userconfig WebKit wimboot -->
 
 ## Decision
 
@@ -35,22 +35,22 @@ unavailable capability is presented as verified.
 
 ## Candidate, environment, and crawl scope
 
-| Item | Exact value or result |
-| --- | --- |
-| Candidate checkout | Fresh disposable detached worktree at exact I1 |
-| Candidate identity | `6570e80a1aa471feca71cd2551d391c11934be38`; detached; clean before audit |
-| Local origin | `http://127.0.0.1:41736`; production `next start`; not a deployment or public preview |
-| Runtime mode | `IPXEASE_VENDOR_MODE=fake`; no credentials, email, vendor write, deployment, or production data |
-| Host | macOS 27.0 build `26A5421a`, arm64 |
-| Node/npm | Node.js `26.8.1`; npm `12.0.2` |
-| Browser tools | Playwright `1.62.1`; Chromium `151.0.7922.34`; Firefox `153.0`; WebKit `26.5` |
-| Laboratory tool | Lighthouse `13.4.1` |
-| Retained browser-evidence window | 29 August 2026, 14:45:18 to 15:08:22 BST |
-| Release API | `200`, `{"state":"prelaunch"}` |
-| Public pricing API | Safe fake-mode `503`; no purchase or billing mutation |
-| Authentication | Public crawl only; no test account or credentials supplied |
-| Evidence root | `/private/tmp/ipxease-w26-i1.HMdcJy/evidence` outside the repository |
-| Mutations | None outside transient dependency/build/browser evidence and this report |
+| Item                             | Exact value or result                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Candidate checkout               | Fresh disposable detached worktree at exact I1                                                  |
+| Candidate identity               | `6570e80a1aa471feca71cd2551d391c11934be38`; detached; clean before audit                        |
+| Local origin                     | `http://127.0.0.1:41736`; production `next start`; not a deployment or public preview           |
+| Runtime mode                     | `IPXEASE_VENDOR_MODE=fake`; no credentials, email, vendor write, deployment, or production data |
+| Host                             | macOS 27.0 build `26A5421a`, arm64                                                              |
+| Node/npm                         | Node.js `26.8.1`; npm `12.0.2`                                                                  |
+| Browser tools                    | Playwright `1.62.1`; Chromium `151.0.7922.34`; Firefox `153.0`; WebKit `26.5`                   |
+| Laboratory tool                  | Lighthouse `13.4.1`                                                                             |
+| Retained browser-evidence window | 29 August 2026, 14:45:18 to 15:08:22 BST                                                        |
+| Release API                      | `200`, `{"state":"prelaunch"}`                                                                  |
+| Public pricing API               | Safe fake-mode `503`; no purchase or billing mutation                                           |
+| Authentication                   | Public crawl only; no test account or credentials supplied                                      |
+| Evidence root                    | `/private/tmp/ipxease-w26-i1.HMdcJy/evidence` outside the repository                            |
+| Mutations                        | None outside transient dependency/build/browser evidence and this report                        |
 
 The exact owner-mandated stack is present: Next.js `16.3.3`, React and React
 DOM `19.2.8`, Tailwind CSS `4.3.3`, TypeScript `7.0.2`, `oxlint` `1.80.0`,
@@ -97,27 +97,27 @@ or broad compatibility gate to PASS.
 
 ### Skill and guidance provenance
 
-| Source | Frozen identity read in full | Use in W26 |
-| --- | --- | --- |
-| [Vercel agent skills](https://github.com/vercel-labs/agent-skills) | `063bee94c3f4df8453406c830b0a7df0f2860278` | Writing and web-design guidance |
-| [Anthropic skills](https://github.com/anthropics/skills) | `3b3fad96af16a10759d930941b4520ba0c40edae` | Frontend-design guidance |
-| [Web Quality Skills](https://github.com/addyosmani/web-quality-skills) | `afa8da942115f2961fdbfa80807ea0b232ff6c00` | Accessibility, Best Practices, SEO, structured data, and web-quality audit |
-| [Paddle agent skills](https://github.com/PaddleHQ/paddle-agent-skills) | `de7fcd3f6cc43bf87a65d6b2e65067611b47353c` | Catalogue and pricing-page review |
-| Local `review-swarm` | `/Users/terry/.codex/skills/review-swarm/SKILL.md` | Four independent read-only review roles |
-| Local release evidence | `/Users/terry/.agents/skills/pxease-release-evidence/SKILL.md` | PASS/SUBSET/OPEN and public-release boundaries |
-| [Oxc](https://github.com/oxc-project/oxc) migration guidance | `784e9faad2a5e65e063f3e1f2f448203675909ec`; SHA-256 `3d2d8a2e3b57118819270689fdd32dfcd8f86edc68f2044f7f84f61282960536` | Exact lint-lock assessment only; no config change |
+| Source                                                                 | Frozen identity read in full                                                                                           | Use in W26                                                                 |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| [Vercel agent skills](https://github.com/vercel-labs/agent-skills)     | `063bee94c3f4df8453406c830b0a7df0f2860278`                                                                             | Writing and web-design guidance                                            |
+| [Anthropic skills](https://github.com/anthropics/skills)               | `3b3fad96af16a10759d930941b4520ba0c40edae`                                                                             | Frontend-design guidance                                                   |
+| [Web Quality Skills](https://github.com/addyosmani/web-quality-skills) | `afa8da942115f2961fdbfa80807ea0b232ff6c00`                                                                             | Accessibility, Best Practices, SEO, structured data, and web-quality audit |
+| [Paddle agent skills](https://github.com/PaddleHQ/paddle-agent-skills) | `de7fcd3f6cc43bf87a65d6b2e65067611b47353c`                                                                             | Catalogue and pricing-page review                                          |
+| Local `review-swarm`                                                   | `/Users/terry/.codex/skills/review-swarm/SKILL.md`                                                                     | Four independent read-only review roles                                    |
+| Local release evidence                                                 | `/Users/terry/.agents/skills/pxease-release-evidence/SKILL.md`                                                         | PASS/SUBSET/OPEN and public-release boundaries                             |
+| [Oxc](https://github.com/oxc-project/oxc) migration guidance           | `784e9faad2a5e65e063f3e1f2f448203675909ec`; SHA-256 `3d2d8a2e3b57118819270689fdd32dfcd8f86edc68f2044f7f84f61282960536` | Exact lint-lock assessment only; no config change                          |
 
 No selected guidance produced package or implementation writes. Fresh official
 source checks on 29 August 2026 produced:
 
-| Official source | Direct result | Audit consequence |
-| --- | --- | --- |
-| [Paddle PricePreview](https://developer.paddle.com/api-reference/pricing-preview/preview-prices/) and [pricing page](https://developer.paddle.com/build/checkout/build-pricing-page/) | 200 | Paddle remains local-total/tax display authority; no catalogue credentials were available |
-| [Google SoftwareApplication](https://developers.google.com/search/docs/appearance/structured-data/software-app) | 200 | No eligible public release, offer plus rating/review; markup remains disabled |
-| [Google Product](https://developers.google.com/search/docs/appearance/structured-data/product-snippet) | 200 | No live catalogue offer; Product/Offer markup remains disabled |
-| [Google FAQ URL](https://developers.google.com/search/docs/appearance/structured-data/faqpage) | Redirects to the maintained removal notice | No FAQ markup remains correct; recorded research wording is stale under W26-L01 |
-| [Schema.org WebSite](https://schema.org/WebSite) and Validator | 200; source object has zero errors/warnings | Minimal source is valid; runtime omission is W26-M02 |
-| [GOV.UK distance selling](https://www.gov.uk/online-and-distance-selling-for-businesses), [ICO UK GDPR](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/), and [WCAG 2.2](https://www.w3.org/TR/WCAG22/) | 200 | Qualified legal/accessibility gates remain external; no legal determination made |
+| Official source                                                                                                                                                                                                              | Direct result                               | Audit consequence                                                                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [Paddle PricePreview](https://developer.paddle.com/api-reference/pricing-preview/preview-prices/) and [pricing page](https://developer.paddle.com/build/checkout/build-pricing-page/)                                        | 200                                         | Paddle remains local-total/tax display authority; no catalogue credentials were available |
+| [Google SoftwareApplication](https://developers.google.com/search/docs/appearance/structured-data/software-app)                                                                                                              | 200                                         | No eligible public release, offer plus rating/review; markup remains disabled             |
+| [Google Product](https://developers.google.com/search/docs/appearance/structured-data/product-snippet)                                                                                                                       | 200                                         | No live catalogue offer; Product/Offer markup remains disabled                            |
+| [Google FAQ URL](https://developers.google.com/search/docs/appearance/structured-data/faqpage)                                                                                                                               | Redirects to the maintained removal notice  | No FAQ markup remains correct; recorded research wording is stale under W26-L01           |
+| [Schema.org WebSite](https://schema.org/WebSite) and Validator                                                                                                                                                               | 200; source object has zero errors/warnings | Minimal source is valid; runtime omission is W26-M02                                      |
+| [GOV.UK distance selling](https://www.gov.uk/online-and-distance-selling-for-businesses), [ICO UK GDPR](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/), and [WCAG 2.2](https://www.w3.org/TR/WCAG22/) | 200                                         | Qualified legal/accessibility gates remain external; no legal determination made          |
 
 ## Findings
 
@@ -374,26 +374,26 @@ path exists, and every selector succeeded for every allowed route at the audit
 date. All claims and evidence expire on 29 September 2026 and require review
 before later publication.
 
-| Disposition | Count | Claim IDs | Result |
-| --- | ---: | --- | --- |
-| Verified capability | 10 | `claim-native-macos-app`; `claim-proxydhcp-router-authority`; `claim-explicit-service-control`; `claim-state-separation`; `claim-discovery-is-not-admission`; `claim-managed-preparation`; `claim-immutable-active-menu`; `claim-current-evidence-only`; `claim-user-media-preserved`; `claim-unqualified-paths-fail-closed` | PASS: wording matches accepted native boundaries; no broad outcome promotion |
-| Verified release/commercial decision | 7 | `claim-release-prelaunch`; `claim-paused-release-unavailable`; `claim-recalled-release-unavailable`; `claim-trial-launch-terms`; `claim-personal-launch-terms`; `claim-pro-launch-terms`; `claim-business-launch-terms` | PASS: current state and locked offer decisions render truthfully |
-| Planned | 3 | `claim-source-in-place-publication`; `claim-business-organisation-controls`; `claim-business-offline-licence` | PASS: visibly planned; never rendered as current capability |
-| Unavailable/limitation | 10 | `claim-release-brand-identity`; `claim-public-download-available`; `claim-signed-notarised-public-release`; `claim-broad-client-compatibility`; `claim-windows-q2-qualified`; `claim-secure-boot-qualified`; `claim-automated-install-qualified`; `claim-live-checkout-available`; `claim-support-service-level`; `claim-exact-macos-release-support` | PASS: limitations remain explicit; no download, notarisation, compatibility, automation, Secure Boot, checkout, SLA, or exact macOS support claim |
+| Disposition                          | Count | Claim IDs                                                                                                                                                                                                                                                                                                                                             | Result                                                                                                                                            |
+| ------------------------------------ | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Verified capability                  |    10 | `claim-native-macos-app`; `claim-proxydhcp-router-authority`; `claim-explicit-service-control`; `claim-state-separation`; `claim-discovery-is-not-admission`; `claim-managed-preparation`; `claim-immutable-active-menu`; `claim-current-evidence-only`; `claim-user-media-preserved`; `claim-unqualified-paths-fail-closed`                          | PASS: wording matches accepted native boundaries; no broad outcome promotion                                                                      |
+| Verified release/commercial decision |     7 | `claim-release-prelaunch`; `claim-paused-release-unavailable`; `claim-recalled-release-unavailable`; `claim-trial-launch-terms`; `claim-personal-launch-terms`; `claim-pro-launch-terms`; `claim-business-launch-terms`                                                                                                                               | PASS: current state and locked offer decisions render truthfully                                                                                  |
+| Planned                              |     3 | `claim-source-in-place-publication`; `claim-business-organisation-controls`; `claim-business-offline-licence`                                                                                                                                                                                                                                         | PASS: visibly planned; never rendered as current capability                                                                                       |
+| Unavailable/limitation               |    10 | `claim-release-brand-identity`; `claim-public-download-available`; `claim-signed-notarised-public-release`; `claim-broad-client-compatibility`; `claim-windows-q2-qualified`; `claim-secure-boot-qualified`; `claim-automated-install-qualified`; `claim-live-checkout-available`; `claim-support-service-level`; `claim-exact-macos-release-support` | PASS: limitations remain explicit; no download, notarisation, compatibility, automation, Secure Boot, checkout, SLA, or exact macOS support claim |
 
 ### Evidence register
 
-| Evidence ID | Authority/source | Revision | Result |
-| --- | --- | --- | --- |
-| `evidence-owner-brand-name` | Product-name decision record | Current repository | PASS |
-| `evidence-website-product-contract` | Website doc 00 | P0 | PASS |
-| `evidence-website-routes-pricing-claims` | Website doc 03 | P0 | PASS |
-| `evidence-website-commerce-contract` | Website doc 06 | P0 | PASS |
-| `evidence-native-consolidated-status` | Native consolidated status/handoff | `abe3c5a0acf78c8d70aa65245ca3f268ee0a8e03` | PASS as status authority; not release proof |
-| `evidence-native-architecture` | Native architecture | P0-bound source | PASS as architecture authority |
-| `evidence-native-known-limitations` | Native known limitations | P0-bound source | PASS |
-| `evidence-native-release-checkpoint` | Native development checkpoint | P0-bound source | PASS as local checkpoint; not public-release proof |
-| `evidence-native-windows-q2-build91` | Windows Q2 build 91 handoff | `d3bb0bbc91ccdfda3f4c006ed1bba04b4beadd34` | PASS as open/failed-boundary evidence; not Windows qualification |
+| Evidence ID                              | Authority/source                   | Revision                                   | Result                                                           |
+| ---------------------------------------- | ---------------------------------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| `evidence-owner-brand-name`              | Product-name decision record       | Current repository                         | PASS                                                             |
+| `evidence-website-product-contract`      | Website doc 00                     | P0                                         | PASS                                                             |
+| `evidence-website-routes-pricing-claims` | Website doc 03                     | P0                                         | PASS                                                             |
+| `evidence-website-commerce-contract`     | Website doc 06                     | P0                                         | PASS                                                             |
+| `evidence-native-consolidated-status`    | Native consolidated status/handoff | `abe3c5a0acf78c8d70aa65245ca3f268ee0a8e03` | PASS as status authority; not release proof                      |
+| `evidence-native-architecture`           | Native architecture                | P0-bound source                            | PASS as architecture authority                                   |
+| `evidence-native-known-limitations`      | Native known limitations           | P0-bound source                            | PASS                                                             |
+| `evidence-native-release-checkpoint`     | Native development checkpoint      | P0-bound source                            | PASS as local checkpoint; not public-release proof               |
+| `evidence-native-windows-q2-build91`     | Windows Q2 build 91 handoff        | `d3bb0bbc91ccdfda3f4c006ed1bba04b4beadd34` | PASS as open/failed-boundary evidence; not Windows qualification |
 
 ### Media
 
@@ -407,13 +407,13 @@ W26-M06 mobile layering.
 
 ## Price, rights, and catalogue matrix
 
-| Offer | Source and rendered anchor | Exact rights/boundary | Publication result |
-| --- | --- | --- | --- |
-| Trial | `£0` for 14 days; no card | One verified person, one active Mac; starts on first successful activation; expiry does not delete user media/data | PASS; checkout disabled |
-| Personal Perpetual | `£99` one time | Personal/non-commercial; one person; two active Macs; current major version; 12 months of updates | PASS; no “lifetime” claim; qualified legal review remains open |
-| Pro monthly | `£15` per month | Commercial use by one person; five active Macs; updates while active; standard email support with no response-time promise | PASS; checkout disabled |
-| Pro annual | `£150` per year | Same Pro rights; source and rendered copy state a £30, 16.7% comparison against 12 monthly payments | PASS; arithmetic matches `12 × £15 − £150 = £30` |
-| Business | `from £749` per year | Base of five members and ten active Macs; organisation ownership, transfers, procurement, offline licence, and priority handling are all visibly planned | PASS for source/render parity; not available for sale |
+| Offer              | Source and rendered anchor | Exact rights/boundary                                                                                                                                    | Publication result                                             |
+| ------------------ | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Trial              | `£0` for 14 days; no card  | One verified person, one active Mac; starts on first successful activation; expiry does not delete user media/data                                       | PASS; checkout disabled                                        |
+| Personal Perpetual | `£99` one time             | Personal/non-commercial; one person; two active Macs; current major version; 12 months of updates                                                        | PASS; no “lifetime” claim; qualified legal review remains open |
+| Pro monthly        | `£15` per month            | Commercial use by one person; five active Macs; updates while active; standard email support with no response-time promise                               | PASS; checkout disabled                                        |
+| Pro annual         | `£150` per year            | Same Pro rights; source and rendered copy state a £30, 16.7% comparison against 12 monthly payments                                                      | PASS; arithmetic matches `12 × £15 − £150 = £30`               |
+| Business           | `from £749` per year       | Base of five members and ten active Macs; organisation ownership, transfers, procurement, offline licence, and priority handling are all visibly planned | PASS for source/render parity; not available for sale          |
 
 UK consumer anchors say applicable VAT is included; Business tax treatment is
 explicitly pending catalogue and qualified review. The browser performs no tax
@@ -427,28 +427,28 @@ checkout, refund, cancellation, entitlement, and recovery are `HUMAN_GATE` or
 
 ## Route, metadata, schema, link, and status matrix
 
-| Surface | Direct result | Metadata/indexing result | Disposition |
-| --- | --- | --- | --- |
-| `/` | `200`, truthful prelaunch Home | Unique title/description; indexable; canonical and OG URL/image absent | FAIL: W26-H03, W26-M02; W26-M06 visual |
-| `/product` | `200`; required source sections present | Indexable; canonical and OG URL/image absent | FAIL: W26-H03, W26-M01, W26-M02 |
-| `/workflow` | `200`; all five ledger stages expose input, authority, action, evidence, blocked/degraded state, next action; final requirements/support section absent | Indexable; canonical and OG URL/image absent | FAIL: W26-H03, W26-M01, W26-M02, W26-M07 |
-| `/pricing` | `200`; all locked prices/rights; safe `503` live preview fallback | Canonical on frozen host; OG URL/image absent | FAIL: W26-M02, W26-M03 |
-| `/business` | `200`; base and planned boundaries truthful | Canonical on frozen host; OG URL/image absent | FAIL: W26-M02; content PASS |
-| `/download` | `200`; “not available to download yet”; no artifact | Canonical on frozen host; OG URL/image absent | FAIL: W26-M02; release truth PASS |
-| `/release-notes` | `200`; empty approved-release ledger | Canonical on frozen host; OG URL/image absent | FAIL: W26-M02; publication truth PASS |
-| `/security` | `200`; boundaries and unqualified claims explicit | Canonical and OG URL on frozen host; no OG image | FAIL: W26-M02; content PASS |
-| `/support`, `/support/licensing`, `/support/contact` | All `200`; bounded routing; no SLA or live-delivery promise | Canonical and OG URL on frozen host; no OG image | FAIL: W26-M02; content PASS |
-| Four `/legal/*` routes | All `200`; clear unavailable draft shells | `noindex, follow, nocache`; canonical/OG URL on frozen host; no legal body invented | PASS for draft gate; qualified review open |
-| `/login` | `200` | `noindex, nofollow, nocache`; no canonical | PASS |
-| `/account` | `200`; safe dependency-degraded view | `noindex, nofollow`; no canonical | PASS under fake/no-credential scope |
-| Unknown and invalid release-note paths | True `404`; branded H1; Home/Product/Support/Account links | `noindex`; no canonical | PASS |
-| Production-disabled development routes | True `404` | `noindex`, but blank without JavaScript | FAIL: W26-M05 |
-| `/robots.txt` | `404` HTML | No crawl policy | FAIL: W26-H01 |
-| `/sitemap.xml` | `404` HTML | No sitemap | FAIL: W26-H02 |
-| Web manifest and release feed | `404` HTML | Not published | FAIL: W26-M02 |
-| Favicons and web-app icon | All reviewed paths `200` with correct image media types | Present in root metadata | PASS |
-| `/api/public/releases/current` | `200`, prelaunch; no-store edge policy | `X-Robots-Tag: noindex, nofollow, noarchive` | PASS |
-| `/api/public/pricing` | Safe fake-mode `503`, JSON, private no-store | No `X-Robots-Tag`; mixed problem origin | FAIL: W26-M04 and W26-H04 |
+| Surface                                              | Direct result                                                                                                                                           | Metadata/indexing result                                                            | Disposition                                |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------ |
+| `/`                                                  | `200`, truthful prelaunch Home                                                                                                                          | Unique title/description; indexable; canonical and OG URL/image absent              | FAIL: W26-H03, W26-M02; W26-M06 visual     |
+| `/product`                                           | `200`; required source sections present                                                                                                                 | Indexable; canonical and OG URL/image absent                                        | FAIL: W26-H03, W26-M01, W26-M02            |
+| `/workflow`                                          | `200`; all five ledger stages expose input, authority, action, evidence, blocked/degraded state, next action; final requirements/support section absent | Indexable; canonical and OG URL/image absent                                        | FAIL: W26-H03, W26-M01, W26-M02, W26-M07   |
+| `/pricing`                                           | `200`; all locked prices/rights; safe `503` live preview fallback                                                                                       | Canonical on frozen host; OG URL/image absent                                       | FAIL: W26-M02, W26-M03                     |
+| `/business`                                          | `200`; base and planned boundaries truthful                                                                                                             | Canonical on frozen host; OG URL/image absent                                       | FAIL: W26-M02; content PASS                |
+| `/download`                                          | `200`; “not available to download yet”; no artifact                                                                                                     | Canonical on frozen host; OG URL/image absent                                       | FAIL: W26-M02; release truth PASS          |
+| `/release-notes`                                     | `200`; empty approved-release ledger                                                                                                                    | Canonical on frozen host; OG URL/image absent                                       | FAIL: W26-M02; publication truth PASS      |
+| `/security`                                          | `200`; boundaries and unqualified claims explicit                                                                                                       | Canonical and OG URL on frozen host; no OG image                                    | FAIL: W26-M02; content PASS                |
+| `/support`, `/support/licensing`, `/support/contact` | All `200`; bounded routing; no SLA or live-delivery promise                                                                                             | Canonical and OG URL on frozen host; no OG image                                    | FAIL: W26-M02; content PASS                |
+| Four `/legal/*` routes                               | All `200`; clear unavailable draft shells                                                                                                               | `noindex, follow, nocache`; canonical/OG URL on frozen host; no legal body invented | PASS for draft gate; qualified review open |
+| `/login`                                             | `200`                                                                                                                                                   | `noindex, nofollow, nocache`; no canonical                                          | PASS                                       |
+| `/account`                                           | `200`; safe dependency-degraded view                                                                                                                    | `noindex, nofollow`; no canonical                                                   | PASS under fake/no-credential scope        |
+| Unknown and invalid release-note paths               | True `404`; branded H1; Home/Product/Support/Account links                                                                                              | `noindex`; no canonical                                                             | PASS                                       |
+| Production-disabled development routes               | True `404`                                                                                                                                              | `noindex`, but blank without JavaScript                                             | FAIL: W26-M05                              |
+| `/robots.txt`                                        | `404` HTML                                                                                                                                              | No crawl policy                                                                     | FAIL: W26-H01                              |
+| `/sitemap.xml`                                       | `404` HTML                                                                                                                                              | No sitemap                                                                          | FAIL: W26-H02                              |
+| Web manifest and release feed                        | `404` HTML                                                                                                                                              | Not published                                                                       | FAIL: W26-M02                              |
+| Favicons and web-app icon                            | All reviewed paths `200` with correct image media types                                                                                                 | Present in root metadata                                                            | PASS                                       |
+| `/api/public/releases/current`                       | `200`, prelaunch; no-store edge policy                                                                                                                  | `X-Robots-Tag: noindex, nofollow, noarchive`                                        | PASS                                       |
+| `/api/public/pricing`                                | Safe fake-mode `503`, JSON, private no-store                                                                                                            | No `X-Robots-Tag`; mixed problem origin                                             | FAIL: W26-M04 and W26-H04                  |
 
 No rendered page contains JSON-LD. This avoids fabricated Product, Offer,
 rating, review, or FAQ data, but conflicts with the source policy to publish
@@ -489,14 +489,14 @@ starting URLs returned 200 after redirects. The FAQ guidance drift is W26-L01.
 
 ## Release, legal, and publication gates
 
-| Gate/state | Evidence | Decision |
-| --- | --- | --- |
-| Current `prelaunch` | Direct API, Home, Product, Workflow, Pricing, Business, Download, Release Notes | PASS |
-| `private_beta`, `public_trial`, `available`, `paused`, `recalled` selectors | Source schemas and locked unit tests | SUBSET; not runtime-injected into immutable I1 |
-| Public artifact/download | Approved release is `null`; native signing/notarisation and compatibility gates open | BLOCKED |
-| Live checkout | All offer `checkoutEnabled` values false; catalogue/tax/legal/licensing gates open | BLOCKED |
-| Legal publication | Privacy, terms, EULA, and refund records are `0.0-draft.1`, with no approver/effective date | HUMAN_GATE; candidate correctly keeps them unavailable and `noindex` |
-| Support delivery | Provider/address not configured; no response-time promise | OPEN; candidate correctly avoids a live-delivery claim |
+| Gate/state                                                                  | Evidence                                                                                    | Decision                                                             |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Current `prelaunch`                                                         | Direct API, Home, Product, Workflow, Pricing, Business, Download, Release Notes             | PASS                                                                 |
+| `private_beta`, `public_trial`, `available`, `paused`, `recalled` selectors | Source schemas and locked unit tests                                                        | SUBSET; not runtime-injected into immutable I1                       |
+| Public artifact/download                                                    | Approved release is `null`; native signing/notarisation and compatibility gates open        | BLOCKED                                                              |
+| Live checkout                                                               | All offer `checkoutEnabled` values false; catalogue/tax/legal/licensing gates open          | BLOCKED                                                              |
+| Legal publication                                                           | Privacy, terms, EULA, and refund records are `0.0-draft.1`, with no approver/effective date | HUMAN_GATE; candidate correctly keeps them unavailable and `noindex` |
+| Support delivery                                                            | Provider/address not configured; no response-time promise                                   | OPEN; candidate correctly avoids a live-delivery claim               |
 
 The source tests cover verified/planned/unavailable claims, stale and missing
 evidence rejection, media publication gates, legal draft rejection, pricing
@@ -631,16 +631,16 @@ JSON files to the external evidence root.
 
 Representative retained hashes:
 
-| Evidence file | SHA-256 |
-| --- | --- |
-| Home 390 × 844 first scan | `e6b80b52125464eb491be785af7a4953ad083fe283d146377a3c98aa095d2ca9` |
-| Product 390 × 844 first scan | `ac6bde5c3e7ea5dc2296bef2e14c349ccd74e326db5f0a6641b2db4fb318c54a` |
+| Evidence file                 | SHA-256                                                            |
+| ----------------------------- | ------------------------------------------------------------------ |
+| Home 390 × 844 first scan     | `e6b80b52125464eb491be785af7a4953ad083fe283d146377a3c98aa095d2ca9` |
+| Product 390 × 844 first scan  | `ac6bde5c3e7ea5dc2296bef2e14c349ccd74e326db5f0a6641b2db4fb318c54a` |
 | Workflow 390 × 844 first scan | `39ee76397d0323aa769f89e6f9025aac110e2c1be320bd4a26b42531eee3e55b` |
-| Pricing 390 × 844 first scan | `302cfa00006dc9f1dcb9b7ed68cb3e86fa515b2499010857b936e2dd692ac19a` |
-| Home Lighthouse JSON | `7ab79c526f456835f3ead436d4b63341a03e08096c0d9743770328158b178b10` |
-| Product Lighthouse JSON | `5fac6a193b49e83075bea64e168672d224c946bbdcc4e25aceb2170ebf227f96` |
-| Pricing Lighthouse JSON | `2b8a653a5a667ce53e9879fa4566b03365e9ac5063784992fd428eefd908063f` |
-| Download Lighthouse JSON | `f519a9671bc5e5be112d6800a878c8d4d3c82fcad07a2045c5b12634db93b759` |
+| Pricing 390 × 844 first scan  | `302cfa00006dc9f1dcb9b7ed68cb3e86fa515b2499010857b936e2dd692ac19a` |
+| Home Lighthouse JSON          | `7ab79c526f456835f3ead436d4b63341a03e08096c0d9743770328158b178b10` |
+| Product Lighthouse JSON       | `5fac6a193b49e83075bea64e168672d224c946bbdcc4e25aceb2170ebf227f96` |
+| Pricing Lighthouse JSON       | `2b8a653a5a667ce53e9879fa4566b03365e9ac5063784992fd428eefd908063f` |
+| Download Lighthouse JSON      | `f519a9671bc5e5be112d6800a878c8d4d3c82fcad07a2045c5b12634db93b759` |
 
 W00 separately supplied the common integrated gate: static/type green; 2,199
 unit tests plus one intentional skip; integration 12/12; contract 7/7;
