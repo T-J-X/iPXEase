@@ -109,6 +109,19 @@ describe("toPublicPricingProjection", () => {
 
     expect(incomplete.state).toBe("authoritative");
     expect(incomplete.checkoutMode).toBe("disabled");
+
+    const unsupportedCombination = toPublicPricingProjection(
+      {
+        state: "success",
+        source: "paddle",
+        locale: "en-GB",
+        generatedAt: "2026-08-29T12:00:00.000Z",
+        offers: [{ ...offers[3], billingTerm: "monthly" }],
+      },
+      pricingContentFixture,
+    );
+
+    expect(unsupportedCombination).toEqual({ checkoutMode: "disabled", state: "error" });
   });
 
   it.each([
@@ -130,6 +143,7 @@ describe("toPublicPricingProjection", () => {
       },
       "unsupported-locale",
     ],
+    [{ state: "loading", locale: "en-GB" }, "fallback"],
     [{ state: "error", retryable: true, supportReference: "safe-ref" }, "error"],
   ] as const)("maps non-authoritative W16 result %# safely", (result, state) => {
     expect(toPublicPricingProjection(result, pricingContentFixture)).toEqual({

@@ -18,4 +18,9 @@ describe("requestedPricingLocale", () => {
     expect(requestedPricingLocale("<script>, *;q=0.8")).toBe("en-GB");
     expect(requestedPricingLocale("a".repeat(600))).toBe("en-GB");
   });
+
+  it("ignores malformed quality values and preserves source order on a tie", () => {
+    expect(requestedPricingLocale("en-US;q=invalid, fr-FR;q=0.8")).toBe("fr-FR");
+    expect(requestedPricingLocale("de-DE;q=0.7, en-US;q=0.7")).toBe("de-DE");
+  });
 });
