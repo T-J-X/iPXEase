@@ -1,0 +1,478 @@
+.mark {
+  --brand-mark-body: currentColor;
+  --brand-mark-frost: #d7f6fc;
+  --brand-mark-signal: #35c7e6;
+  --brand-mark-packet: #315cff;
+  display: block;
+  width: 100%;
+  height: auto;
+  color: var(--brand-mark-body);
+  overflow: visible;
+}
+
+.markBody {
+  fill: var(--brand-mark-body);
+}
+
+.markRailFrost {
+  fill: var(--brand-mark-frost);
+  stroke: var(--brand-mark-frost);
+}
+
+.markRailSignal {
+  fill: var(--brand-mark-signal);
+  stroke: var(--brand-mark-signal);
+}
+
+.markRailPacket {
+  fill: var(--brand-mark-packet);
+  stroke: var(--brand-mark-packet);
+}
+
+.wordmark {
+  color: inherit;
+  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-size: 1em;
+  font-variation-settings: "wdth" 98, "wght" 650;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 0.92;
+  white-space: nowrap;
+}
+
+.lockup,
+.stackedLockup {
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+}
+
+.lockup {
+  gap: 0.56em;
+}
+
+.lockupMark {
+  flex: none;
+  width: 1.34em;
+}
+
+.stackedLockup {
+  flex-direction: column;
+  gap: 0.42em;
+}
+
+.stackedLockupMark {
+  width: 3.4em;
+}
+
+.lockupSerial {
+  color: var(--brand-text-muted, #8592a3);
+  font-family: var(--font-telemetry, "Geist Mono Variable", "Geist Mono", ui-monospace, monospace);
+  font-size: 0.22em;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  letter-spacing: 0.16em;
+  line-height: 1;
+}
+
+.packetLabel {
+  --packet-accent: var(--brand-text-muted, #8592a3);
+  display: inline-flex;
+  min-width: 0;
+  min-height: 1.75rem;
+  align-items: center;
+  gap: 0.48rem;
+  padding: 0.3rem 0.62rem 0.3rem 0.46rem;
+  border: 1px solid color-mix(in srgb, var(--packet-accent) 52%, transparent);
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, var(--packet-accent) 8%, transparent);
+  color: var(--brand-text, currentColor);
+  font-family: var(--font-telemetry, "Geist Mono Variable", "Geist Mono", ui-monospace, monospace);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 540;
+  letter-spacing: 0.035em;
+  line-height: 1.25;
+}
+
+.packetLabel[data-state="active"] {
+  --packet-accent: var(--brand-signal, #35c7e6);
+}
+
+.packetLabel[data-state="blocked"] {
+  --packet-accent: var(--brand-danger, #f0645d);
+}
+
+.packetLabel[data-state="observed"] {
+  --packet-accent: var(--brand-observed, #7467e8);
+}
+
+.packetLabel[data-state="proven"] {
+  --packet-accent: var(--brand-success, #43c982);
+}
+
+.packetMarker {
+  width: 0.42rem;
+  height: 0.42rem;
+  flex: none;
+  border: 1.5px solid var(--packet-accent);
+  background: transparent;
+}
+
+.packetLabel[data-kind="interface"] .packetMarker {
+  border-radius: 50%;
+}
+
+.packetLabel[data-kind="packet"] .packetMarker {
+  transform: rotate(45deg);
+}
+
+.packetLabel[data-kind="gate"] .packetMarker {
+  width: 0.5rem;
+  border-width: 0 2px;
+}
+
+.packetLabel[data-kind="evidence"] .packetMarker {
+  border-radius: 50%;
+  border-style: dashed;
+}
+
+.packetText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.glyph {
+  display: block;
+  width: 1.5rem;
+  height: auto;
+  overflow: visible;
+}
+
+.trace {
+  --trace-field: var(--brand-field, #0c1118);
+  --trace-surface: var(--brand-surface, #111720);
+  --trace-muted: var(--brand-topology-muted, #526176);
+  --trace-text: var(--brand-text, #f1f8fc);
+  --trace-detail: var(--brand-text-muted, #9eabba);
+  --trace-signal: var(--brand-signal, #35c7e6);
+  --trace-observed: var(--brand-observed, #7467e8);
+  --trace-blocked: var(--brand-danger, #f0645d);
+  --trace-proven: var(--brand-success, #43c982);
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.traceField {
+  fill: var(--trace-field);
+}
+
+.traceLink {
+  fill: none;
+  stroke: var(--trace-muted);
+  stroke-width: 2;
+}
+
+.traceLink[data-state="reached"] {
+  stroke: var(--trace-signal);
+  stroke-width: 4;
+}
+
+.traceNode {
+  fill: var(--trace-surface);
+  stroke: var(--trace-muted);
+  stroke-width: 3;
+}
+
+.traceStation[data-state="current"] .traceNode,
+.traceStation[data-state="reached"] .traceNode {
+  stroke: var(--trace-signal);
+}
+
+.traceStation[data-state="observed"] .traceNode,
+.traceStation[data-state="pending"]:last-of-type .traceNode {
+  stroke: var(--trace-observed);
+  stroke-dasharray: 4 4;
+}
+
+.traceStation[data-state="blocked"] .traceNode {
+  stroke: var(--trace-blocked);
+}
+
+.traceStation[data-state="proven"] .traceNode {
+  stroke: var(--trace-proven);
+}
+
+.traceGlyphFill {
+  fill: var(--trace-muted);
+}
+
+.traceGlyphStroke {
+  stroke: var(--trace-muted);
+}
+
+.traceStation[data-state="current"] .traceGlyphFill,
+.traceStation[data-state="reached"] .traceGlyphFill {
+  fill: var(--trace-signal);
+}
+
+.traceStation[data-state="current"] .traceGlyphStroke,
+.traceStation[data-state="reached"] .traceGlyphStroke {
+  stroke: var(--trace-signal);
+}
+
+.traceStation[data-state="observed"] .traceGlyphFill,
+.traceStation[data-state="pending"]:last-of-type .traceGlyphFill {
+  fill: var(--trace-observed);
+}
+
+.traceStation[data-state="observed"] .traceGlyphStroke,
+.traceStation[data-state="pending"]:last-of-type .traceGlyphStroke {
+  stroke: var(--trace-observed);
+}
+
+.traceStation[data-state="blocked"] .traceGlyphFill {
+  fill: var(--trace-blocked);
+}
+
+.traceStation[data-state="blocked"] .traceGlyphStroke {
+  stroke: var(--trace-blocked);
+}
+
+.traceStation[data-state="proven"] .traceGlyphFill {
+  fill: var(--trace-proven);
+}
+
+.traceStation[data-state="proven"] .traceGlyphStroke {
+  stroke: var(--trace-proven);
+}
+
+.traceTitle,
+.traceTitleCompact {
+  fill: var(--trace-text);
+  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.traceTitleCompact {
+  font-size: 19px;
+}
+
+.traceDetail,
+.traceDetailCompact {
+  fill: var(--trace-detail);
+  font-family: var(--font-telemetry, "Geist Mono Variable", "Geist Mono", ui-monospace, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 540;
+  letter-spacing: 0.05em;
+}
+
+.traceStation[data-state="blocked"] .traceDetail,
+.traceStation[data-state="blocked"] .traceDetailCompact {
+  fill: var(--trace-blocked);
+}
+
+.traceStation[data-state="observed"] .traceDetail,
+.traceStation[data-state="observed"] .traceDetailCompact {
+  fill: var(--trace-observed);
+}
+
+.traceStation[data-state="proven"] .traceDetail,
+.traceStation[data-state="proven"] .traceDetailCompact {
+  fill: var(--trace-proven);
+}
+
+.socialCard {
+  --card-field: #07090c;
+  --card-surface: #0c1118;
+  --card-rule: #253140;
+  --card-text: #f1f8fc;
+  --card-muted: #a8b3c1;
+  position: relative;
+  display: flex;
+  width: 1200px;
+  height: 630px;
+  box-sizing: border-box;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 72px;
+  background: var(--card-field);
+  color: var(--card-text);
+  isolation: isolate;
+}
+
+.socialCard[data-tone="light"] {
+  --card-field: #f7f6f2;
+  --card-surface: #ffffff;
+  --card-rule: #ccd2d5;
+  --card-text: #0c1118;
+  --card-muted: #455467;
+  --brand-mark-body: #0c1118;
+  --brand-mark-frost: #087f95;
+  --brand-mark-signal: #087f95;
+  --brand-mark-packet: #234adb;
+}
+
+.socialCard::before,
+.socialCard::after {
+  position: absolute;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+}
+
+.socialCard::before {
+  inset: 117px 0;
+  border-block: 1px solid var(--card-rule);
+}
+
+.socialCard::after {
+  top: -208px;
+  right: -192px;
+  width: 656px;
+  height: 656px;
+  border: 144px solid var(--card-rule);
+  border-radius: 50%;
+}
+
+.socialIdentity {
+  display: inline-flex;
+  align-items: center;
+  gap: 13px;
+  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-size: 38px;
+  font-variation-settings: "wdth" 98, "wght" 650;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+}
+
+.socialMark {
+  width: 72px;
+}
+
+.socialEyebrow,
+.socialFooter {
+  font-family: var(--font-telemetry, "Geist Mono Variable", "Geist Mono", ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.socialEyebrow {
+  margin: 56px 0 0;
+  color: var(--card-muted);
+  font-size: 14px;
+  text-transform: none;
+}
+
+.socialTitle {
+  max-width: 736px;
+  margin: 18px 0 0;
+  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-size: 76px;
+  font-variation-settings: "wdth" 94, "wght" 650;
+  font-weight: 650;
+  letter-spacing: -0.055em;
+  line-height: 0.98;
+  text-wrap: balance;
+}
+
+.socialSummary {
+  margin: 22px 0 0;
+  color: var(--card-muted);
+  font-family: var(--font-display, "Instrument Sans Variable", "Instrument Sans", "Avenir Next", Arial, sans-serif);
+  font-size: 24px;
+}
+
+.socialRoute {
+  position: absolute;
+  right: 120px;
+  bottom: 152px;
+  display: flex;
+  width: 272px;
+  justify-content: space-between;
+}
+
+.socialRoute::before {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #35c7e6 0 66%, #7467e8 66% 100%);
+  content: "";
+}
+
+.socialRoute span {
+  z-index: 1;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #35c7e6;
+  border-radius: 50%;
+  background: var(--card-surface);
+}
+
+.socialRoute span:last-child {
+  border-color: #7467e8;
+  border-style: dashed;
+}
+
+.socialFooter {
+  margin: auto 0 0;
+  color: var(--card-muted);
+  font-size: 14px;
+}
+
+@media (forced-colors: active) {
+  .mark,
+  .socialCard {
+    --brand-mark-body: CanvasText;
+    --brand-mark-frost: CanvasText;
+    --brand-mark-signal: CanvasText;
+    --brand-mark-packet: CanvasText;
+  }
+
+  .socialCard {
+    --card-field: Canvas;
+    --card-surface: Canvas;
+    --card-rule: CanvasText;
+    --card-text: CanvasText;
+    --card-muted: CanvasText;
+    forced-color-adjust: auto;
+  }
+
+  .packetLabel {
+    --packet-accent: CanvasText;
+    border-color: CanvasText;
+    forced-color-adjust: auto;
+  }
+
+  .trace {
+    --trace-field: Canvas;
+    --trace-surface: Canvas;
+    --trace-muted: GrayText;
+    --trace-text: CanvasText;
+    --trace-detail: CanvasText;
+    --trace-signal: LinkText;
+    --trace-observed: Highlight;
+    --trace-blocked: Mark;
+    --trace-proven: CanvasText;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .packetLabel {
+    border-width: 2px;
+  }
+
+  .traceLink,
+  .traceNode {
+    stroke-width: 4;
+  }
+}

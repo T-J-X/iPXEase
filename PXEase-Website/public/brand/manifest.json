@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 1,
+  "brand": "IPXEase Boot Signal",
+  "researchFreeze": "2026-08-29T23:59:59+01:00",
+  "nativeSourceDimensions": "1254 × 1254 px",
+  "nativeSourceSha256": "b0858a72c7511332af5452dcd57c96167152adafc3f5aa76733b16f008b713d9",
+  "sourcePolicy": "First-party IPXEase geometry and original W02 artwork only; no generated imagery or third-party artwork is embedded.",
+  "assets": [
+    {
+      "path": "/brand/marks/ipxease-mark.svg",
+      "source": "Website redraw derived from the first-party legacy source path Resources/Design/PXEaseIconMaster.png and its silhouette and signal rails.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 128 128",
+      "semanticRole": "Primary mark on dark fields.",
+      "optimizationStatus": "Compact authored paths; XML and security validated; no scripts, metadata, raster data, or external references."
+    },
+    {
+      "path": "/brand/marks/ipxease-mark-on-light.svg",
+      "source": "Colour adaptation of the first-party-derived website mark.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 128 128",
+      "semanticRole": "Primary mark on light or warm-paper fields.",
+      "optimizationStatus": "Compact authored paths; XML and security validated; no external content."
+    },
+    {
+      "path": "/brand/marks/ipxease-mark-mono-dark.svg",
+      "source": "Monochrome adaptation of the first-party-derived website mark.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 128 128",
+      "semanticRole": "Single-colour dark mark for light backgrounds and print.",
+      "optimizationStatus": "Compact authored paths; XML and security validated; no external content."
+    },
+    {
+      "path": "/brand/marks/ipxease-mark-mono-light.svg",
+      "source": "Monochrome adaptation of the first-party-derived website mark.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 128 128",
+      "semanticRole": "Single-colour light mark for dark backgrounds and print.",
+      "optimizationStatus": "Compact authored paths; XML and security validated; no external content."
+    },
+    {
+      "path": "/brand/marks/ipxease-mark-high-contrast.svg",
+      "source": "High-contrast adaptation of the first-party-derived website mark.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 128 128",
+      "semanticRole": "Forced-colour and maximum-contrast contexts.",
+      "optimizationStatus": "Fixed black-and-white export; XML and security validated; no external content."
+    },
+    {
+      "path": "/brand/marks/ipxease-lockup-horizontal.svg",
+      "source": "First-party-derived mark plus typographic IPXEase wordmark composed by W02.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 512 128",
+      "semanticRole": "Horizontal masthead and partner lockup on dark fields.",
+      "optimizationStatus": "XML and security validated; live fallback text retained intentionally."
+    },
+    {
+      "path": "/brand/marks/ipxease-lockup-stacked.svg",
+      "source": "First-party-derived mark plus typographic IPXEase wordmark and Boot Signal serial composed by W02.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 320 312",
+      "semanticRole": "Stacked editorial lockup for square and chapter compositions.",
+      "optimizationStatus": "XML and security validated; live fallback text retained intentionally."
+    },
+    {
+      "path": "/brand/marks/ipxease-lockup-mono.svg",
+      "source": "Monochrome first-party-derived mark plus typographic wordmark composed by W02.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 512 128",
+      "semanticRole": "Single-colour horizontal lockup.",
+      "optimizationStatus": "XML and security validated; live fallback text retained intentionally."
+    },
+    {
+      "path": "/brand/grammar/node.svg",
+      "source": "Original W02 topology grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 24 24",
+      "semanticRole": "A bounded topology endpoint, never a success state.",
+      "optimizationStatus": "Compact authored geometry; XML and security validated."
+    },
+    {
+      "path": "/brand/grammar/link.svg",
+      "source": "Original W02 topology grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 64 24",
+      "semanticRole": "A scoped relationship or route between nodes.",
+      "optimizationStatus": "Compact authored geometry; XML and security validated."
+    },
+    {
+      "path": "/brand/grammar/interface.svg",
+      "source": "Original W02 topology grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 48 24",
+      "semanticRole": "A network-interface boundary.",
+      "optimizationStatus": "Compact authored geometry; XML and security validated."
+    },
+    {
+      "path": "/brand/grammar/packet-label.svg",
+      "source": "Original W02 topology grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 112 32",
+      "semanticRole": "Container grammar for a packet or evidence label; consuming text supplies meaning.",
+      "optimizationStatus": "Compact authored geometry; XML and security validated."
+    },
+    {
+      "path": "/brand/grammar/gate.svg",
+      "source": "Original W02 topology grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 32 32",
+      "semanticRole": "An explicit publication or authority boundary.",
+      "optimizationStatus": "Compact authored geometry; XML and security validated."
+    },
+    {
+      "path": "/brand/grammar/observed.svg",
+      "source": "Original W02 topology grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 32 32",
+      "semanticRole": "Evidence observed without implying a proven outcome.",
+      "optimizationStatus": "Compact authored geometry; XML and security validated."
+    },
+    {
+      "path": "/brand/grammar/topology-trace-horizontal.svg",
+      "source": "Original W02 composition using the Boot Signal grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 960 240",
+      "semanticRole": "Meaningful wide Discover, Prepare, Publish, Observe route with an observed outcome.",
+      "optimizationStatus": "XML and security validated; embedded text is static and no font binary is present."
+    },
+    {
+      "path": "/brand/grammar/topology-trace-compact.svg",
+      "source": "Original W02 compact composition using the Boot Signal grammar.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 320 680",
+      "semanticRole": "Meaningful compact route with the same static stage order as the wide trace.",
+      "optimizationStatus": "XML and security validated; embedded text is static and no font binary is present."
+    },
+    {
+      "path": "/brand/social/og-template-dark.svg",
+      "source": "Original W02 Boot Signal social composition.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 1200 630",
+      "semanticRole": "Dark Open Graph composition template without fake product UI.",
+      "optimizationStatus": "XML and security validated; live fallback text retained for template editing."
+    },
+    {
+      "path": "/brand/social/og-template-light.svg",
+      "source": "Original W02 Boot Signal social composition.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 1200 630",
+      "semanticRole": "Light Open Graph composition template without fake product UI.",
+      "optimizationStatus": "XML and security validated; live fallback text retained for template editing."
+    },
+    {
+      "path": "/brand/social/social-square.svg",
+      "source": "Original W02 Boot Signal social composition.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 1080 1080",
+      "semanticRole": "Square social composition without fake product UI.",
+      "optimizationStatus": "XML and security validated; live fallback text retained for template editing."
+    },
+    {
+      "path": "/brand/icons/favicon.svg",
+      "source": "Small-size redraw derived from the first-party IPXEase icon master and W02 website mark.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "viewBox": "0 0 64 64",
+      "semanticRole": "Scalable browser icon with simplified signal points.",
+      "optimizationStatus": "XML and security validated; no external content."
+    },
+    {
+      "path": "/brand/icons/favicon-16.png",
+      "source": "Raster derivation of /brand/icons/favicon.svg using macOS Image Events via sips.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "dimensions": "16 × 16 px",
+      "semanticRole": "Legacy 16 px browser icon.",
+      "optimizationStatus": "Exact dimensions and small-size silhouette visually checked."
+    },
+    {
+      "path": "/brand/icons/favicon-24.png",
+      "source": "Raster derivation of /brand/icons/favicon.svg using macOS Image Events via sips.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "dimensions": "24 × 24 px",
+      "semanticRole": "24 px browser and bookmark icon proof.",
+      "optimizationStatus": "Exact dimensions and small-size silhouette visually checked."
+    },
+    {
+      "path": "/brand/icons/favicon-32.png",
+      "source": "Raster derivation of /brand/icons/favicon.svg using macOS Image Events via sips.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "dimensions": "32 × 32 px",
+      "semanticRole": "Legacy 32 px browser icon.",
+      "optimizationStatus": "Exact dimensions and small-size silhouette visually checked."
+    },
+    {
+      "path": "/brand/icons/favicon-48.png",
+      "source": "Raster derivation of /brand/icons/favicon.svg using macOS Image Events via sips.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "dimensions": "48 × 48 px",
+      "semanticRole": "48 px browser and shortcut icon proof.",
+      "optimizationStatus": "Exact dimensions and small-size silhouette visually checked."
+    },
+    {
+      "path": "/brand/icons/apple-touch-icon-180.png",
+      "source": "Raster derivation of /brand/icons/favicon.svg using macOS Image Events via sips.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "dimensions": "180 × 180 px",
+      "semanticRole": "Apple touch icon candidate.",
+      "optimizationStatus": "Exact dimensions and silhouette visually checked."
+    },
+    {
+      "path": "/brand/icons/web-app-icon-512.png",
+      "source": "Raster derivation of /brand/icons/favicon.svg using macOS Image Events via sips.",
+      "licence": "IPXEase first-party asset; all rights reserved.",
+      "dimensions": "512 × 512 px",
+      "semanticRole": "Web-app icon candidate and large-size proof.",
+      "optimizationStatus": "Exact dimensions and silhouette visually checked."
+    }
+  ]
+}

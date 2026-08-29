@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080" role="img" aria-labelledby="title desc">
+  <title id="title">IPXEase square social template</title>
+  <desc id="desc">A square IPXEase statement card with an aperture crop and static evidence route. It contains no product screenshot.</desc>
+  <rect width="1080" height="1080" fill="#07090C"/>
+  <circle cx="1080" cy="540" r="430" fill="none" stroke="#202B39" stroke-width="150"/>
+  <path d="M0 170h1080M0 890h1080" stroke="#253140"/>
+  <text x="76" y="112" fill="#9EABBA" font-family="Geist Mono Variable, Geist Mono, monospace" font-size="20" font-weight="550" letter-spacing="2">IPXEase / BOOT SIGNAL</text>
+  <text x="76" y="332" fill="#F1F8FC" font-family="Instrument Sans Variable, Instrument Sans, Arial, sans-serif" font-size="104" font-weight="650" letter-spacing="-4">
+    <tspan x="76" dy="0">Make network</tspan>
+    <tspan x="76" dy="112">boot make sense.</tspan>
+  </text>
+  <text x="76" y="608" fill="#A8B3C1" font-family="Instrument Sans Variable, Instrument Sans, Arial, sans-serif" font-size="31">Preparation, publication, and boot evidence stay distinct.</text>
+  <g transform="translate(76 760)">
+    <path d="M22 22h720" fill="none" stroke="#334155" stroke-width="2"/>
+    <path d="M22 22h480" fill="none" stroke="#35C7E6" stroke-width="4"/>
+    <path d="M502 22h240" fill="none" stroke="#7467E8" stroke-dasharray="7 9" stroke-width="3"/>
+    <g fill="#0C1118" stroke-width="3">
+      <circle cx="22" cy="22" r="18" stroke="#35C7E6"/>
+      <circle cx="262" cy="22" r="18" stroke="#35C7E6"/>
+      <circle cx="502" cy="22" r="18" stroke="#35C7E6"/>
+      <circle cx="742" cy="22" r="18" stroke="#7467E8" stroke-dasharray="4 4"/>
+    </g>
+  </g>
+  <text x="76" y="958" fill="#7F8C9D" font-family="Geist Mono Variable, Geist Mono, monospace" font-size="18" letter-spacing="1.5">DISCOVER → PREPARE → PUBLISH → OBSERVE</text>
+</svg>
