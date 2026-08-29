@@ -430,10 +430,9 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             let directoryCount = grants.count {
                 $0.access == .traverse || $0.access == .readDirectory
             }
-            let executableFileCount = grants.count { $0.access == .readExecutableFile }
             let readFileCount = grants.count { $0.access == .readFile }
             Self.logger.notice(
-                "session-scoped SMB ACL verified directories=\(directoryCount, privacy: .public) readFiles=\(readFileCount, privacy: .public) executableFiles=\(executableFileCount, privacy: .public) rights=read-execute-no-write"
+                "session-scoped SMB ACL verified directories=\(directoryCount, privacy: .public) readFiles=\(readFileCount, privacy: .public) executableFiles=0 rights=read-no-write"
             )
             await credentials.insert(record, for: request.sessionID)
             let admission = try WindowsSMBSessionAdmission(

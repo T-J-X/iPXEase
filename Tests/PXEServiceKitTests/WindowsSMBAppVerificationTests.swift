@@ -44,7 +44,7 @@ struct WindowsSMBAppVerificationTests {
                     sha256: String(repeating: "a", count: 64)
                 )
             },
-            setupExecuteAccessErrno: 0,
+            setupSourceReadAccessErrno: 0,
             writeProbeErrno: EROFS
         )
 
@@ -53,8 +53,8 @@ struct WindowsSMBAppVerificationTests {
         }
     }
 
-    @Test("proof rejects a mounted client without Setup execute access")
-    func proofRejectsSetupExecuteDenial() throws {
+    @Test("proof rejects a mounted client without Setup source read access")
+    func proofRejectsSetupSourceReadDenial() throws {
         let challenge = try makeChallenge()
         #expect(throws: ServiceError.self) {
             _ = try DaemonWindowsSMBVerificationProof(
@@ -68,7 +68,7 @@ struct WindowsSMBAppVerificationTests {
                         sha256: String(repeating: "a", count: 64)
                     )
                 },
-                setupExecuteAccessErrno: EACCES,
+                setupSourceReadAccessErrno: EACCES,
                 writeProbeErrno: EROFS
             )
         }
@@ -163,7 +163,7 @@ struct WindowsSMBAppVerificationTests {
         #expect(
             WindowsSMBAppVerificationContract.completedVerificationEvidenceMarkers == [
                 "authenticated SMB Setup topology verified",
-                "authenticated SMB Setup execute permission verified",
+                "authenticated SMB Setup source read permission verified",
                 "authenticated boot/BCD one-byte read verified",
                 "authenticated SMB read-only write rejection verified",
             ]
@@ -228,7 +228,7 @@ struct WindowsSMBAppVerificationTests {
                     sha256: String(repeating: "a", count: 64)
                 )
             },
-            setupExecuteAccessErrno: 0,
+            setupSourceReadAccessErrno: 0,
             writeProbeErrno: EROFS
         )
     }

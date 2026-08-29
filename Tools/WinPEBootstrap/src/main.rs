@@ -71,11 +71,13 @@ fn run() -> Result<(), String> {
         "PXEase authenticated SMB source mapped to {}",
         arguments.drive
     );
-    verify_setup_execute_access(&arguments)?;
+    verify_smb_install_image_read_access(&arguments)?;
     println!(
-        "PXEase authenticated SMB Setup execute access verified on {}",
+        "PXEase authenticated SMB install image read access verified on {}",
         arguments.drive
     );
+    verify_local_setup_execute_access()?;
+    println!("PXEase local Windows Setup engine execute access verified at X:\\sources\\setup.exe");
     Ok(())
 }
 
@@ -378,6 +380,13 @@ unsafe extern "system" {
     ) -> *mut std::ffi::c_void;
 
     fn CloseHandle(object: *mut std::ffi::c_void) -> i32;
+    fn ReadFile(
+        file: *mut std::ffi::c_void,
+        buffer: *mut std::ffi::c_void,
+        bytes_to_read: u32,
+        bytes_read: *mut u32,
+        overlapped: *mut std::ffi::c_void,
+    ) -> i32;
     fn GetLastError() -> u32;
 }
 
@@ -427,8 +436,66 @@ fn cancel_share_windows(drive: &str) {
 }
 
 #[cfg(windows)]
-fn verify_setup_execute_access(arguments: &Arguments) -> Result<(), String> {
-    let mut setup_path = wide(&format!("{}\\setup.exe", arguments.drive));
+fn verify_smb_install_image_read_access(arguments: &Arguments) -> Result<(), String> {
+    let mut image_path = wide(&format!("{}\\sources\\install.wim", arguments.drive));
+    let handle = unsafe {
+        CreateFileW(
+            image_path.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        let status = unsafe { GetLastError() };
+        image_path.fill(0);
+        return Err(format!(
+            "Windows denied read access to the authenticated install image (status={status})"
+        ));
+    }
+    image_path.fill(0);
+
+    let mut byte = [0u8; 1];
+    let mut bytes_read = 0u32;
+    let read_status = unsafe {
+        ReadFile(
+            handle,
+            byte.as_mut_ptr().cast(),
+            1,
+            &mut bytes_read,
+            std::ptr::null_mut(),
+        )
+    };
+    byte.fill(0);
+    if read_status == 0 || bytes_read != 1 {
+        let status = unsafe { GetLastError() };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return Err(format!(
+            "Windows could not read the authenticated install image (status={status}, bytes={bytes_read})"
+        ));
+    }
+    if unsafe { CloseHandle(handle) } == 0 {
+        let status = unsafe { GetLastError() };
+        return Err(format!(
+            "Windows could not close the authenticated install image probe (status={status})"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn verify_smb_install_image_read_access(_arguments: &Arguments) -> Result<(), String> {
+    Err("Windows install image read access is only available in the WinPE target".into())
+}
+
+#[cfg(windows)]
+fn verify_local_setup_execute_access() -> Result<(), String> {
+    let mut setup_path = wide("X:\\sources\\setup.exe");
     let handle = unsafe {
         CreateFileW(
             setup_path.as_ptr(),
@@ -444,22 +511,22 @@ fn verify_setup_execute_access(arguments: &Arguments) -> Result<(), String> {
         let status = unsafe { GetLastError() };
         setup_path.fill(0);
         return Err(format!(
-            "Windows denied generic read/execute access to the authenticated Setup source (status={status})"
+            "Windows denied execute access to the local Setup engine (status={status})"
         ));
     }
     setup_path.fill(0);
     if unsafe { CloseHandle(handle) } == 0 {
         let status = unsafe { GetLastError() };
         return Err(format!(
-            "Windows could not close the authenticated Setup execute probe (status={status})"
+            "Windows could not close the local Setup execute probe (status={status})"
         ));
     }
     Ok(())
 }
 
 #[cfg(not(windows))]
-fn verify_setup_execute_access(_arguments: &Arguments) -> Result<(), String> {
-    Err("Windows Setup execute access is only available in the WinPE target".into())
+fn verify_local_setup_execute_access() -> Result<(), String> {
+    Err("Local Windows Setup execute access is only available in the WinPE target".into())
 }
 
 #[cfg(windows)]

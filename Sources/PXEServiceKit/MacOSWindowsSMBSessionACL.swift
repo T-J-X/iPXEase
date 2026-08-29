@@ -6,7 +6,6 @@ struct MacOSWindowsSMBACLGrant: Equatable, Sendable {
         case traverse
         case readDirectory
         case readFile
-        case readExecutableFile
     }
 
     let item: URL
@@ -102,12 +101,12 @@ struct MacOSWindowsSMBSessionACL: Sendable {
                     grants: &grants
                 )
             case S_IFREG:
-                let executeBits = mode_t(S_IXUSR | S_IXGRP | S_IXOTH)
-                let access: MacOSWindowsSMBACLGrant.Access =
-                    childMetadata.st_mode & executeBits == 0
-                        ? .readFile
-                        : .readExecutableFile
-                grants.append(MacOSWindowsSMBACLGrant(item: canonicalChild, access: access))
+                // The protected share is an installation-image repository,
+                // not an executable namespace. WinPE runs the signed Setup
+                // engine already present in boot.wim and reads install.wim
+                // from SMB, so every published regular file deliberately
+                // receives data-read rights only.
+                grants.append(MacOSWindowsSMBACLGrant(item: canonicalChild, access: .readFile))
             default:
                 throw ServiceError.unsafePath(
                     "The Windows SMB ACL publication tree contains an unsupported item."
@@ -321,11 +320,6 @@ struct MacOSWindowsSMBSessionACL: Sendable {
                 ACL_READ_DATA, ACL_READ_ATTRIBUTES, ACL_READ_EXTATTRIBUTES,
                 ACL_READ_SECURITY, ACL_SYNCHRONIZE,
             ]
-        case .readExecutableFile:
-            [
-                ACL_READ_DATA, ACL_EXECUTE, ACL_READ_ATTRIBUTES,
-                ACL_READ_EXTATTRIBUTES, ACL_READ_SECURITY, ACL_SYNCHRONIZE,
-            ]
         }
     }
 
@@ -345,11 +339,9 @@ struct MacOSWindowsSMBSessionACL: Sendable {
         if let access {
             let expectedType: mode_t = switch access {
             case .traverse, .readDirectory: S_IFDIR
-            case .readFile, .readExecutableFile: S_IFREG
+            case .readFile: S_IFREG
             }
-            guard metadata.st_mode & S_IFMT == expectedType,
-                  access != .readExecutableFile
-                    || metadata.st_mode & mode_t(S_IXUSR | S_IXGRP | S_IXOTH) != 0 else {
+            guard metadata.st_mode & S_IFMT == expectedType else {
                 throw ServiceError.unsafePath(
                     "The Windows SMB ACL target does not match its qualified access class."
                 )

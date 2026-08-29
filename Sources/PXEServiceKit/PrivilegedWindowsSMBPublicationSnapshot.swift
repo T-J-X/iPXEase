@@ -534,17 +534,16 @@ enum PrivilegedWindowsSMBPublicationSnapshot {
         }
     }
 
-    /// Preserve the source execute classification while stripping every write
-    /// and special-mode bit from the independent APFS copy. The session ACL
-    /// later turns this immutable classification into a direct file-scoped
-    /// read/execute ACE for the exact SMB role identity.
-    private static func publicationMode(sourceMode: mode_t, kind: EntryKind) -> mode_t {
+    /// Publish regular files as immutable data, regardless of executable bits
+    /// inherited from optical media. WinPE executes the signed Setup engine
+    /// already present in boot.wim and consumes install.wim through this
+    /// read-only repository, so SMB never needs remote program execution.
+    private static func publicationMode(sourceMode _: mode_t, kind: EntryKind) -> mode_t {
         switch kind {
         case .directory:
             return mode_t(0o555)
         case .regularFile:
-            let executeBits = mode_t(S_IXUSR | S_IXGRP | S_IXOTH)
-            return sourceMode & executeBits == 0 ? mode_t(0o444) : mode_t(0o555)
+            return mode_t(0o444)
         }
     }
 

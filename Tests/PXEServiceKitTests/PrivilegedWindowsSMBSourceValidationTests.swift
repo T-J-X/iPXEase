@@ -70,8 +70,8 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         #expect(lstat(media.appendingPathComponent("setup.exe").path, &sourceMetadata) == 0)
         #expect(lstat(snapshot.root.appendingPathComponent("setup.exe").path, &snapshotMetadata) == 0)
         #expect(snapshotMetadata.st_mode & S_IFMT == S_IFREG)
-        #expect(snapshotMetadata.st_mode & mode_t(0o7777) == mode_t(0o555))
-        #expect(access(snapshot.root.appendingPathComponent("setup.exe").path, X_OK) == 0)
+        #expect(snapshotMetadata.st_mode & mode_t(0o7777) == mode_t(0o444))
+        #expect(access(snapshot.root.appendingPathComponent("setup.exe").path, X_OK) == -1)
         #expect(snapshotMetadata.st_nlink == 1)
         #expect(
             sourceMetadata.st_dev != snapshotMetadata.st_dev
@@ -86,8 +86,8 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         #expect(dataMetadata.st_mode & mode_t(0o222) == 0)
     }
 
-    @Test("a non-executable Setup source is rejected before SMB activation")
-    func rejectsNonExecutableSetup() async throws {
+    @Test("the SMB snapshot treats a source Setup executable as read-only data")
+    func acceptsSetupAsReadOnlySourceData() async throws {
         let media = try makeClientVisibleMedia()
         let snapshotRoot = try makeSnapshotRoot()
         defer {
@@ -97,23 +97,19 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         let setup = media.appendingPathComponent("setup.exe")
         #expect(chmod(setup.path, mode_t(0o444)) == 0)
 
-        #expect(throws: ServiceError.self) {
-            try WindowsSMBClientVisibleSourceValidation.validate(at: media)
-        }
-        do {
-            _ = try await PrivilegedWindowsSMBPublicationSnapshot.create(
-                from: media,
-                at: snapshotRoot,
-                limits: .init(
-                    maximumEntryCount: 100,
-                    maximumLogicalByteCount: 1_024,
-                    minimumFreeSpaceReserve: 0
-                )
+        try WindowsSMBClientVisibleSourceValidation.validate(at: media)
+        let snapshot = try await PrivilegedWindowsSMBPublicationSnapshot.create(
+            from: media,
+            at: snapshotRoot,
+            limits: .init(
+                maximumEntryCount: 100,
+                maximumLogicalByteCount: 1_024,
+                minimumFreeSpaceReserve: 0
             )
-            Issue.record("A non-executable Setup source reached SMB activation.")
-        } catch let failure as PrivilegedWindowsSMBPublicationSnapshotFailure {
-            #expect(failure.stage == .finalValidation)
-        }
+        )
+        var metadata = stat()
+        #expect(lstat(snapshot.root.appendingPathComponent("setup.exe").path, &metadata) == 0)
+        #expect(metadata.st_mode & mode_t(0o7777) == mode_t(0o444))
     }
 
     @Test("a symlink staging view is rejected before SMB activation")
@@ -230,9 +226,9 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         #expect(
             lstat(snapshot.root.appendingPathComponent("setup.exe").path, &setupMetadata) == 0
         )
-        #expect(setupMetadata.st_mode & mode_t(0o7777) == mode_t(0o555))
+        #expect(setupMetadata.st_mode & mode_t(0o7777) == mode_t(0o444))
         #expect(setupMetadata.st_mode & mode_t(0o222) == 0)
-        #expect(access(snapshot.root.appendingPathComponent("setup.exe").path, X_OK) == 0)
+        #expect(access(snapshot.root.appendingPathComponent("setup.exe").path, X_OK) == -1)
         #expect(
             try Data(contentsOf: snapshot.root.appendingPathComponent("boot/bcd")).count
                 == 16_384
@@ -246,6 +242,8 @@ struct PrivilegedWindowsSMBSourceValidationTests {
         )
         #expect(installMetadata.st_mode & S_IFMT == S_IFREG)
         #expect(installMetadata.st_size == 4_332_322_774)
+        #expect(installMetadata.st_mode & mode_t(0o7777) == mode_t(0o444))
+        #expect(access(snapshot.root.appendingPathComponent("sources/install.wim").path, X_OK) == -1)
     }
 
     private func permits(

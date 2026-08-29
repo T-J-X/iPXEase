@@ -67,34 +67,28 @@ enum WindowsSMBClientVisibleSourceValidation {
     private struct RequiredEntry {
         let relativePath: String
         let expectedType: mode_t
-        let requiresClientExecute: Bool
     }
 
     private static let requiredEntries: [RequiredEntry] = [
         RequiredEntry(
             relativePath: "setup.exe",
-            expectedType: S_IFREG,
-            requiresClientExecute: true
+            expectedType: S_IFREG
         ),
         RequiredEntry(
             relativePath: "boot",
-            expectedType: S_IFDIR,
-            requiresClientExecute: false
+            expectedType: S_IFDIR
         ),
         RequiredEntry(
             relativePath: "boot/bcd",
-            expectedType: S_IFREG,
-            requiresClientExecute: false
+            expectedType: S_IFREG
         ),
         RequiredEntry(
             relativePath: "sources",
-            expectedType: S_IFDIR,
-            requiresClientExecute: false
+            expectedType: S_IFDIR
         ),
         RequiredEntry(
             relativePath: "sources/install.wim",
-            expectedType: S_IFREG,
-            requiresClientExecute: false
+            expectedType: S_IFREG
         ),
     ]
 
@@ -116,11 +110,9 @@ enum WindowsSMBClientVisibleSourceValidation {
             var metadata = stat()
             guard lstat(candidate.path, &metadata) == 0,
                   metadata.st_mode & S_IFMT == required.expectedType,
-                  required.expectedType != S_IFREG || metadata.st_size > 0,
-                  !required.requiresClientExecute
-                    || metadata.st_mode & mode_t(S_IXOTH) == mode_t(S_IXOTH) else {
+                  required.expectedType != S_IFREG || metadata.st_size > 0 else {
                 throw ServiceError.unsafePath(
-                    "The Windows SMB publication contains a missing, empty, non-executable, or symbolic Setup path."
+                    "The Windows SMB publication contains a missing, empty, or symbolic Setup path."
                 )
             }
         }

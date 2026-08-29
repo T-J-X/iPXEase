@@ -120,20 +120,20 @@ public struct DaemonWindowsSMBVerificationProof: Codable, Sendable, Equatable {
     public let challengeID: UUID
     public let sessionID: UUID
     public let readProofs: [DaemonWindowsSMBReadProbeProof]
-    public let setupExecuteAccessErrno: Int32
+    public let setupSourceReadAccessErrno: Int32
     public let writeProbeErrno: Int32
 
     public init(
         challengeID: UUID,
         sessionID: UUID,
         readProofs: [DaemonWindowsSMBReadProbeProof],
-        setupExecuteAccessErrno: Int32,
+        setupSourceReadAccessErrno: Int32,
         writeProbeErrno: Int32
     ) throws {
         self.challengeID = challengeID
         self.sessionID = sessionID
         self.readProofs = readProofs
-        self.setupExecuteAccessErrno = setupExecuteAccessErrno
+        self.setupSourceReadAccessErrno = setupSourceReadAccessErrno
         self.writeProbeErrno = writeProbeErrno
         try validate()
     }
@@ -145,7 +145,7 @@ public struct DaemonWindowsSMBVerificationProof: Codable, Sendable, Equatable {
               readProofs.map(\.relativePath)
                 == WindowsSMBAppVerificationContract.requiredRelativePaths,
               Set(readProofs.map(\.probeID)).count == readProofs.count,
-              setupExecuteAccessErrno == 0,
+              setupSourceReadAccessErrno == 0,
               WindowsSMBAppVerificationContract.acceptedWriteErrnos.contains(writeProbeErrno) else {
             throw ServiceError.invalidConfiguration(
                 "The Windows SMB app-attributed verification proof is invalid."
@@ -211,7 +211,7 @@ enum WindowsSMBAppVerificationContract {
     /// and verification-mount cleanup have all succeeded.
     static let completedVerificationEvidenceMarkers = [
         "authenticated SMB Setup topology verified",
-        "authenticated SMB Setup execute permission verified",
+        "authenticated SMB Setup source read permission verified",
         "authenticated boot/BCD one-byte read verified",
         "authenticated SMB read-only write rejection verified",
     ]
@@ -249,15 +249,15 @@ public enum WindowsSMBAppAttributedVerification {
         let setupExecutable = challenge.mountPoint.appendingPathComponent(
             WindowsSMBAppVerificationContract.setupExecutableRelativePath
         )
-        let setupExecuteStatus = Darwin.access(setupExecutable.path, X_OK)
-        let setupExecuteErrno = setupExecuteStatus == 0 ? 0 : errno
-        guard setupExecuteStatus == 0 else {
+        let setupSourceReadStatus = Darwin.access(setupExecutable.path, R_OK)
+        let setupSourceReadErrno = setupSourceReadStatus == 0 ? 0 : errno
+        guard setupSourceReadStatus == 0 else {
             logger.error(
-                "app-attributed authenticated SMB Setup execute access denied errno=\(setupExecuteErrno, privacy: .public)"
+                "app-attributed authenticated SMB Setup source read access denied errno=\(setupSourceReadErrno, privacy: .public)"
             )
-            throw WindowsSMBPreparationFailure(stage: .setupExecuteAccess)
+            throw WindowsSMBPreparationFailure(stage: .setupSourceReadAccess)
         }
-        logger.notice("app-attributed authenticated SMB Setup execute access verified")
+        logger.notice("app-attributed authenticated SMB Setup source read access verified")
 
         let proofs = try challenge.readProbes.map { probe in
             let file = challenge.mountPoint.appendingPathComponent(probe.relativePath)
@@ -316,7 +316,7 @@ public enum WindowsSMBAppAttributedVerification {
             challengeID: challenge.challengeID,
             sessionID: challenge.admission.sessionID,
             readProofs: proofs,
-            setupExecuteAccessErrno: setupExecuteErrno,
+            setupSourceReadAccessErrno: setupSourceReadErrno,
             writeProbeErrno: writeErrno
         )
     }

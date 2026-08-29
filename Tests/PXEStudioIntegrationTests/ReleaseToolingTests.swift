@@ -488,21 +488,26 @@ struct ReleaseToolingTests {
         #expect(!source.contains("sleep \"$stabilization_seconds\""))
     }
 
-    @Test("protected SMB transaction requires client-visible Setup execution evidence")
-    func protectedSMBSetupExecutionContract() throws {
+    @Test("protected SMB transaction executes local Setup against the read-only network image")
+    func protectedSMBLocalSetupContract() throws {
         let runner = try scriptSource("Scripts/run-q0-product-transaction.sh")
         let acl = try scriptSource("Sources/PXEServiceKit/MacOSWindowsSMBSessionACL.swift")
         let appProof = try scriptSource("Sources/PXEServiceKit/WindowsSMBAppVerification.swift")
         let bootstrap = try scriptSource("Tools/WinPEBootstrap/src/main.rs")
         let session = try scriptSource("Sources/PXEServiceKit/WindowsInstallSessionManager.swift")
 
-        #expect(runner.contains("authenticated SMB Setup execute permission verified"))
-        #expect(acl.contains("case readExecutableFile"))
-        #expect(acl.contains("ACL_READ_DATA, ACL_EXECUTE"))
+        #expect(runner.contains("authenticated SMB Setup source read permission verified"))
+        #expect(acl.range(of: "case readExecutableFile") == nil)
+        #expect(acl.contains("ACL_READ_DATA, ACL_READ_ATTRIBUTES, ACL_READ_EXTATTRIBUTES"))
         #expect(acl.contains("ACL_READ_SECURITY, ACL_SYNCHRONIZE"))
-        #expect(appProof.contains("Darwin.access(setupExecutable.path, X_OK)"))
+        #expect(appProof.contains("Darwin.access(setupExecutable.path, R_OK)"))
+        #expect(bootstrap.contains("sources\\\\install.wim"))
+        #expect(bootstrap.contains("Windows denied read access to the authenticated install image"))
         #expect(bootstrap.contains("GENERIC_READ | GENERIC_EXECUTE"))
         #expect(bootstrap.contains("CreateFileW("))
+        #expect(session.contains("X:\\\\sources\\\\setup.exe /installfrom"))
+        #expect(session.contains("Z:\\\\sources\\\\install.wim"))
+        #expect(session.range(of: "Z:\\\\setup.exe") == nil)
         #expect(session.components(separatedBy: " --host ").count == 2)
     }
 
