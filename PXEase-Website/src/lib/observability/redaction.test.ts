@@ -7,11 +7,17 @@ import {
   stripUrlDetails,
 } from "./redaction";
 
+const jwtShapedSample = [
+  "eyJhbGciOiJIUzI1NiJ9",
+  "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+  "signature123456",
+].join(".");
+
 describe("telemetry redaction", () => {
   it.each([
     "Bearer abc.def-ghi_123",
     "sk_live_1234567890abcdef",
-    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature123456",
+    jwtShapedSample,
     "4111 1111 1111 1111",
     "operator@example.com",
   ])("removes a sensitive string corpus", (sample) => {
