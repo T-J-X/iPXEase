@@ -1,0 +1,439 @@
+/* cspell:ignore nums colors */
+
+.page {
+  width: min(100% - 2rem, 72rem);
+  margin-inline: auto;
+  padding-block: clamp(2rem, 6vw, 5rem);
+  color: var(--color-text, #f4f7f6);
+}
+
+.pageHeader {
+  max-width: 52rem;
+  margin-block-end: 2rem;
+}
+
+.page h1,
+.page h2,
+.page h3,
+.page p {
+  margin-block-start: 0;
+}
+
+.page h1 {
+  max-width: 100%;
+  margin-block-end: 0.75rem;
+  font-size: clamp(2rem, 8vw, 4.5rem);
+  line-height: 0.98;
+  overflow-wrap: anywhere;
+}
+
+.page h2 {
+  margin-block-end: 0.65rem;
+  font-size: clamp(1.3rem, 4vw, 1.85rem);
+  line-height: 1.2;
+}
+
+.eyebrow {
+  margin-block-end: 0.65rem;
+  color: var(--color-accent, #8ddfca);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.intro {
+  max-width: 46rem;
+  color: var(--color-text-muted, #b8c6c2);
+  font-size: clamp(1rem, 2.5vw, 1.18rem);
+  line-height: 1.65;
+}
+
+.panel,
+.dangerPanel {
+  margin-block: 1rem;
+  padding: clamp(1rem, 4vw, 1.75rem);
+  border: 1px solid var(--color-border, #34443f);
+  border-radius: var(--radius-panel, 1rem);
+  background: var(--color-surface, #14201d);
+}
+
+.dangerPanel {
+  border-color: var(--color-danger-border, #9b554e);
+  background: var(--color-danger-surface, #271a18);
+}
+
+.sectionHeader,
+.recordHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.metricGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+.metricCard {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border, #34443f);
+  border-radius: var(--radius-card, 0.75rem);
+  background: var(--color-surface-raised, #1a2925);
+}
+
+.metricCard span,
+.secondaryText,
+.hint {
+  color: var(--color-text-muted, #b8c6c2);
+}
+
+.metricCard strong {
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.recordList {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recordCard {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--color-border, #34443f);
+  border-radius: var(--radius-card, 0.75rem);
+  background: var(--color-surface-raised, #1a2925);
+}
+
+.recordTitle {
+  margin-block-end: 0.25rem;
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+
+.privateValue,
+.breakable,
+.supportReference span {
+  overflow-wrap: anywhere;
+}
+
+.privateValue {
+  margin-block-end: 0;
+  color: var(--color-text-muted, #b8c6c2);
+}
+
+.roleBadge,
+.currentBadge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding-inline: 0.65rem;
+  border: 1px solid var(--color-border-strong, #527066);
+  border-radius: 999px;
+  color: var(--color-accent, #8ddfca);
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.currentBadge {
+  min-height: 1.45rem;
+  margin-inline-start: 0.5rem;
+  padding-inline: 0.5rem;
+  color: var(--color-text, #f4f7f6);
+  font-size: 0.7rem;
+  vertical-align: middle;
+}
+
+.definitionList {
+  display: grid;
+  gap: 0.5rem;
+  margin-block: 1rem;
+}
+
+.definitionList div {
+  display: grid;
+  grid-template-columns: minmax(5rem, 0.4fr) 1fr;
+  gap: 0.75rem;
+}
+
+.definitionList dt {
+  color: var(--color-text-muted, #b8c6c2);
+}
+
+.definitionList dd {
+  margin: 0;
+}
+
+.stackForm,
+.dangerForm {
+  display: grid;
+  gap: 1rem;
+  max-width: 38rem;
+  margin-block-start: 1rem;
+}
+
+.dangerForm {
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--color-danger-border, #9b554e);
+}
+
+.inlineForm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.75rem;
+  max-width: 38rem;
+  margin-block-start: 1rem;
+}
+
+.smallActionForm {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+}
+
+.field,
+.compactField {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.field label,
+.compactField label,
+.checkboxLabel {
+  font-weight: 650;
+}
+
+.field input,
+.field select,
+.compactField input,
+.compactField select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--color-input-border, #527066);
+  border-radius: 0.5rem;
+  color: var(--color-text, #f4f7f6);
+  background: var(--color-input, #0d1715);
+  font: inherit;
+}
+
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"] {
+  border-color: var(--color-danger, #ff9b8f);
+}
+
+.checkboxLabel {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  align-items: start;
+  gap: 0.65rem;
+  line-height: 1.5;
+}
+
+.checkboxLabel input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0.15rem 0 0;
+}
+
+.primaryButton,
+.dangerButton,
+.textButton,
+.textDangerButton,
+.primaryLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: fit-content;
+  min-height: 2.75rem;
+  padding: 0.65rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primaryButton,
+.primaryLink {
+  color: var(--color-button-text, #07110f);
+  background: var(--color-accent, #8ddfca);
+}
+
+.dangerButton {
+  color: var(--color-danger-button-text, #240807);
+  background: var(--color-danger, #ff9b8f);
+}
+
+.textButton,
+.textDangerButton {
+  min-height: 2.75rem;
+  padding-inline: 0.75rem;
+  border-color: var(--color-border-strong, #527066);
+  color: var(--color-text, #f4f7f6);
+  background: transparent;
+}
+
+.textDangerButton {
+  border-color: var(--color-danger-border, #9b554e);
+  color: var(--color-danger, #ff9b8f);
+}
+
+.primaryButton:disabled,
+.dangerButton:disabled,
+.textButton:disabled,
+.textDangerButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.primaryButton:focus-visible,
+.dangerButton:focus-visible,
+.textButton:focus-visible,
+.textDangerButton:focus-visible,
+.primaryLink:focus-visible,
+.field input:focus-visible,
+.field select:focus-visible,
+.compactField input:focus-visible,
+.compactField select:focus-visible,
+.checkboxLabel input:focus-visible,
+.linkList a:focus-visible {
+  outline: 3px solid var(--color-focus, #f7d77a);
+  outline-offset: 3px;
+}
+
+.recordActions,
+.linkList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-block-start: 1rem;
+}
+
+.linkList a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: var(--color-accent, #8ddfca);
+  text-underline-offset: 0.2em;
+}
+
+.actionStatus,
+.actionError {
+  display: grid;
+  gap: 0.35rem;
+  grid-column: 1 / -1;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--color-status-surface, #20342e);
+}
+
+.actionError {
+  color: var(--color-danger, #ffb0a7);
+  background: var(--color-danger-surface, #351e1b);
+}
+
+.actionStatus p,
+.actionError p,
+.hint,
+.supportReference,
+.consequence,
+.emptyState,
+.secondaryText {
+  margin-block-end: 0;
+  line-height: 1.55;
+}
+
+.supportReference {
+  margin-block-start: 0.35rem;
+  font-size: 0.82rem;
+}
+
+.fieldErrors {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  color: var(--color-danger, #ffb0a7);
+}
+
+.consequence {
+  color: var(--color-danger, #ffb0a7);
+}
+
+.emptyState {
+  padding-block: 0.75rem;
+  color: var(--color-text-muted, #b8c6c2);
+}
+
+@media (max-width: 34rem) {
+  .page {
+    width: min(100% - 1rem, 72rem);
+  }
+
+  .panel,
+  .dangerPanel,
+  .recordCard {
+    border-radius: 0.65rem;
+  }
+
+  .recordHeader,
+  .sectionHeader {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .inlineForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .primaryButton,
+  .dangerButton,
+  .primaryLink {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page *,
+  .page *::before,
+  .page *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .panel,
+  .dangerPanel,
+  .metricCard,
+  .recordCard,
+  .roleBadge,
+  .currentBadge,
+  .actionStatus,
+  .actionError {
+    border: 1px solid CanvasText;
+  }
+
+  .primaryButton,
+  .dangerButton,
+  .textButton,
+  .textDangerButton,
+  .primaryLink {
+    border-color: ButtonText;
+  }
+}
