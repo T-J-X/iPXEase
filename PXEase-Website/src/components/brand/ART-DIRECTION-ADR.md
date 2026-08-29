@@ -4,7 +4,7 @@
 - Date: 29 August 2026
 - Decision owner: IPXEase owner
 - Workstream: W02 brand and art direction
-- Provisional location: this W02-owned path until W01 assigns the shared ADR destination
+- Canonical location: this W02-owned path through C1/Phase B; do not relocate or duplicate it
 
 ## Context
 
