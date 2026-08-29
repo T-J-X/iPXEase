@@ -146,7 +146,7 @@ Do not ship:
 
 W01 owns package files, runtime metadata, global CSS, and shared tooling. W02 requests no dependency or shared-file change in Phase A.
 
-The authoritative integration baseline is Node.js 26.8.1, npm 12.0.2, Next.js 16.3.3, React 19.2.8, React DOM 19.2.8, Tailwind CSS 4.3.3, TypeScript 7.0.2, `oxlint` 1.80.0, `oxlint-tsgolint` 7.0.2001, Better Auth 1.7.2, Auth 1.7.2, and React Email 6.9.3. ESLint, eslint-config-next, typescript-eslint, and direct `@typescript-eslint/*` parser or plugin packages are explicitly out of scope.
+The authoritative integration baseline is Node.js 26.8.1, npm 12.0.2, Next.js 16.3.3, React 19.2.8, React DOM 19.2.8, Tailwind CSS 4.3.3, TypeScript 7.0.2, `oxlint` 1.80.0, `oxlint-tsgolint` 7.0.2001, Better Auth 1.7.2, Auth 1.7.2, React Email 6.9.3, and `server-only` 0.0.1. ESLint, eslint-config-next, typescript-eslint, and direct `@typescript-eslint/*` parser or plugin packages are explicitly out of scope.
 
 W04 and W08 through W11 may import components directly from `src/components/brand`. Public metadata may reference `/brand/icons` and `/brand/social`. Consumers must use their canonical content contracts for claims and prices; the static study copy is design evidence, not a duplicate runtime content source.
 
