@@ -1,23 +1,18 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// cspell:words noarchive remask unstub
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn() }),
+  useRouter: () => ({ refresh: vi.fn<() => void>() }),
 }));
 
 vi.mock("@/features/auth/public/recovery-codes.client", () => ({
-  revealRecoveryCodes: vi.fn(),
+  revealRecoveryCodes: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("@/features/auth/public/security", () => ({
-  prepareRecoveryCodeRegeneration: vi.fn(),
+  prepareRecoveryCodeRegeneration: vi.fn<() => Promise<unknown>>(),
 }));
 
 import { revealRecoveryCodes } from "@/features/auth/public/recovery-codes.client";
@@ -26,8 +21,10 @@ import { prepareRecoveryCodeRegeneration } from "@/features/auth/public/security
 import { LicenceSecretControls } from "../licence-secret-controls";
 import { RecoveryCodesControl } from "../recovery-codes-control";
 
+const unresolved = () => undefined;
+
 function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
+  let resolve: (value: T) => void = unresolved;
   const promise = new Promise<T>((resolvePromise) => {
     resolve = resolvePromise;
   });
@@ -71,13 +68,11 @@ afterEach(() => {
 describe("one-time secret lifecycle", () => {
   it("drops a licence reveal that resolves after the page is hidden", async () => {
     let visibility: DocumentVisibilityState = "visible";
-    vi.spyOn(document, "visibilityState", "get").mockImplementation(
-      () => visibility,
-    );
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     const response = deferred<Response>();
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => response.promise),
+      vi.fn<typeof fetch>(() => response.promise),
     );
 
     render(<LicenceSecretControls maskedKey="MASK-••••-TAIL" />);
@@ -86,9 +81,7 @@ describe("one-time secret lifecycle", () => {
 
     visibility = "hidden";
     document.dispatchEvent(new Event("visibilitychange"));
-    await act(async () =>
-      response.resolve(revealedResponse("secret-material")),
-    );
+    await act(async () => response.resolve(revealedResponse("secret-material")));
 
     expect(screen.queryByText("secret-material")).toBeNull();
     expect(screen.getByText("MASK-••••-TAIL")).toBeTruthy();
@@ -98,7 +91,7 @@ describe("one-time secret lifecycle", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => revealedResponse("focused-secret-material")),
+      vi.fn<typeof fetch>(async () => revealedResponse("focused-secret-material")),
     );
 
     render(<LicenceSecretControls maskedKey="MASK-••••-TAIL" />);
@@ -109,26 +102,20 @@ describe("one-time secret lifecycle", () => {
     });
     await waitFor(() => expect(document.activeElement).toBe(copyButton));
     expect(
-      screen.getAllByText(
-        "Full licence key revealed. Treat it like a password.",
-      ),
+      screen.getAllByText("Full licence key revealed. Treat it like a password."),
     ).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Hide full key" }));
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Reveal full key" }),
-      ),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reveal full key" })),
     );
   });
 
   it("restores licence focus after a background-triggered remask", async () => {
     let visibility: DocumentVisibilityState = "visible";
-    vi.spyOn(document, "visibilityState", "get").mockImplementation(
-      () => visibility,
-    );
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => revealedResponse("backgrounded-secret-material")),
+      vi.fn<typeof fetch>(async () => revealedResponse("backgrounded-secret-material")),
     );
 
     render(<LicenceSecretControls maskedKey="MASK-••••-TAIL" />);
@@ -144,17 +131,13 @@ describe("one-time secret lifecycle", () => {
     document.dispatchEvent(new Event("visibilitychange"));
 
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: "Reveal full key" }),
-      ),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reveal full key" })),
     );
   });
 
   it("drops replacement recovery codes that resolve after hiding", async () => {
     let visibility: DocumentVisibilityState = "visible";
-    vi.spyOn(document, "visibilityState", "get").mockImplementation(
-      () => visibility,
-    );
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue({
       data: {
         endpoint: "/api/auth/recovery-codes/reveal",
@@ -170,9 +153,7 @@ describe("one-time secret lifecycle", () => {
     vi.mocked(revealRecoveryCodes).mockReturnValue(reveal.promise);
 
     render(<RecoveryCodesControl />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Generate replacement codes" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
     await waitFor(() => expect(revealRecoveryCodes).toHaveBeenCalledOnce());
 
     visibility = "hidden";
@@ -187,16 +168,12 @@ describe("one-time secret lifecycle", () => {
     );
 
     expect(screen.queryByText("recovery-material-sentinel")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Generate replacement codes" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Generate replacement codes" })).toBeTruthy();
   });
 
   it("restores recovery-code focus after background hiding", async () => {
     let visibility: DocumentVisibilityState = "visible";
-    vi.spyOn(document, "visibilityState", "get").mockImplementation(
-      () => visibility,
-    );
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue({
       data: {
         endpoint: "/api/auth/recovery-codes/reveal",
@@ -216,9 +193,7 @@ describe("one-time secret lifecycle", () => {
     });
 
     render(<RecoveryCodesControl />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Generate replacement codes" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
     const copyButton = await screen.findByRole("button", {
       name: "Copy all recovery codes",
     });

@@ -1,5 +1,7 @@
 import "server-only";
 
+// cspell:words trialing
+
 import type { BillingInterruption } from "@/features/billing/public/billing-interruption";
 import type { GetAccountEntitlementOverviewResult } from "@/features/billing/public/get-account-entitlement-overview";
 import type {
@@ -63,9 +65,7 @@ function safeProblem(
     detail,
     requestId: resolveRequestId(supportReference, createRequestId, "trusted"),
     retryable,
-    title: retryable
-      ? "Billing is temporarily unavailable"
-      : "Billing needs review",
+    title: retryable ? "Billing is temporarily unavailable" : "Billing needs review",
   };
 }
 
@@ -134,9 +134,7 @@ function recurringTotal(summary: BillingSummary): string | null {
   return `${summary.recurringTotal.formattedTotal} · ${summary.recurringTotal.taxDisclosure}`;
 }
 
-function toHistoryItem(
-  item: PublicBillingHistoryItem,
-): BillingHistoryItemViewModel {
+function toHistoryItem(item: PublicBillingHistoryItem): BillingHistoryItemViewModel {
   return {
     description: item.description,
     id: item.reference,
@@ -148,10 +146,7 @@ function toHistoryItem(
   };
 }
 
-function optionDescription(
-  offer: PublicPricingOffer,
-  source: "paddle" | "catalogue",
-): string {
+function optionDescription(offer: PublicPricingOffer, source: "paddle" | "catalogue"): string {
   const cadence = {
     month: "per month",
     once: "one-time",
@@ -159,9 +154,7 @@ function optionDescription(
   } as const;
   const qualifier = offer.priceQualifier === "from" ? "From " : "";
   const sourceLabel =
-    source === "paddle"
-      ? "Live total"
-      : "Catalogue reference; the preview reloads the live total";
+    source === "paddle" ? "Live total" : "Catalogue reference; the preview reloads the live total";
 
   return `${qualifier}${offer.formattedTotal} ${cadence[offer.cadence]} · ${offer.taxDisclosure.label} · ${sourceLabel}`;
 }
@@ -239,10 +232,7 @@ export function toBillingViewModel(
     summaryResult.state === "manual_review"
       ? safeProblem(summaryResult.supportReference, false)
       : null;
-  const history =
-    historyResult.state === "ready"
-      ? historyResult.items.map(toHistoryItem)
-      : [];
+  const history = historyResult.state === "ready" ? historyResult.items.map(toHistoryItem) : [];
   const historyProblem =
     historyResult.state === "degraded"
       ? safeProblem(historyResult.supportReference, historyResult.retryable)
@@ -262,14 +252,12 @@ export function toBillingViewModel(
     accessEndsAt: summary.cancellationEffectiveAt,
     availability: mutationsAvailable ? "ready" : "degraded",
     billingInterval: billingInterval(summary),
-    canCancel:
-      mutationsAvailable && summary.capabilities.canPreviewCancellation,
+    canCancel: mutationsAvailable && summary.capabilities.canPreviewCancellation,
     canChangePlan:
       mutationsAvailable &&
       summary.capabilities.canPreviewPlanChange &&
       options.some((option) => !option.disabled),
-    canOpenPortal:
-      mutationsAvailable && summary.capabilities.canOpenCustomerPortal,
+    canOpenPortal: mutationsAvailable && summary.capabilities.canOpenCustomerPortal,
     history,
     planName: summary.plan?.displayName ?? null,
     planChangeOptions: options,

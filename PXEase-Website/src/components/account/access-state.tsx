@@ -27,11 +27,7 @@ export type AccountAccessState =
       readonly requestId: string;
     };
 
-export function AccountAccessStateView({
-  state,
-}: {
-  readonly state: AccountAccessState;
-}) {
+export function AccountAccessStateView({ state }: { readonly state: AccountAccessState }) {
   switch (state.kind) {
     case "step_up_required":
       return (
@@ -47,8 +43,8 @@ export function AccountAccessStateView({
           />
           <AccountNotice title="No account change was made">
             <p>
-              The requested protected data remains hidden until the server
-              confirms the required assurance.
+              The requested protected data remains hidden until the server confirms the required
+              assurance.
             </p>
             <p>
               <Link
@@ -76,15 +72,10 @@ export function AccountAccessStateView({
           />
           <AccountNotice title="No account change was made" role="alert">
             <p>
-              Sensitive form values were not retained. You can safely start
-              again after signing in.
+              Sensitive form values were not retained. You can safely start again after signing in.
             </p>
             <p>
-              <Link
-                className={styles.textLink}
-                href={state.signInPath}
-                prefetch={false}
-              >
+              <Link className={styles.textLink} href={state.signInPath} prefetch={false}>
                 Sign in again
               </Link>
             </p>
@@ -133,6 +124,8 @@ export function AccountAccessStateView({
           />
         </>
       );
+    default:
+      return unreachable(state);
   }
 }
 
@@ -159,4 +152,8 @@ function RequestNotice({
       </p>
     </AccountNotice>
   );
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account access state: ${String(value)}`);
 }

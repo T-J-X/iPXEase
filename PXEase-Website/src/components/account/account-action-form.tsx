@@ -13,20 +13,12 @@ import {
 } from "react";
 import type { ReactElement, ReactNode } from "react";
 
-import {
-  DangerButton,
-  PrimaryButton,
-  QuietButton,
-} from "@/components/ui/Button";
+import { DangerButton, PrimaryButton, QuietButton } from "@/components/ui/Button";
 import type { SafeFieldErrorCode } from "@/lib/security/safe-problem";
 
 import styles from "./account.module.css";
 import { getActionAnnouncement } from "./presentation";
-import type {
-  AccountActionResult,
-  AccountFormAction,
-  AccountReturnPath,
-} from "./types";
+import type { AccountActionResult, AccountFormAction, AccountReturnPath } from "./types";
 
 export type AccountActionVariant = "primary" | "quiet" | "danger";
 
@@ -70,6 +62,8 @@ function ActionButton({
       return <QuietButton {...props} />;
     case "danger":
       return <DangerButton {...props} />;
+    default:
+      return unreachable(variant);
   }
 }
 
@@ -95,9 +89,7 @@ export function AccountActionForm({
       !refreshOnResult ||
       result === null ||
       refreshedRequestId.current === result.requestId ||
-      (result.state !== "success" &&
-        result.state !== "conflict" &&
-        result.state !== "error")
+      (result.state !== "success" && result.state !== "conflict" && result.state !== "error")
     ) {
       return;
     }
@@ -141,14 +133,14 @@ export function AccountActionForm({
   );
 }
 
-export function ActionFeedback<T>({
+export function ActionFeedback({
   id,
   result,
   successMessage = "The action completed.",
   returnPath = "/account",
 }: {
   readonly id: string;
-  readonly result: AccountActionResult<T> | null;
+  readonly result: AccountActionResult<unknown> | null;
   readonly successMessage?: string;
   readonly returnPath?: AccountReturnPath;
 }) {
@@ -159,12 +151,9 @@ export function ActionFeedback<T>({
     return <p className={styles.visuallyHidden} id={id} aria-live="polite" />;
   }
 
-  if (
-    result.state === "fresh_auth_required" ||
-    result.state === "mfa_required"
-  ) {
+  if (result.state === "fresh_auth_required" || result.state === "mfa_required") {
     return (
-      <div className={styles.notice} id={id} role="status" aria-atomic="true">
+      <div aria-atomic="true" aria-live="polite" className={styles.notice} id={id}>
         <p>{announcement}</p>
         <ActionRequestReference requestId={result.requestId} />
         <Link
@@ -182,10 +171,7 @@ export function ActionFeedback<T>({
     );
   }
 
-  if (
-    result.state === "authentication_required" ||
-    result.state === "session_expired"
-  ) {
+  if (result.state === "authentication_required" || result.state === "session_expired") {
     return (
       <div className={styles.notice} id={id} role="alert" aria-atomic="true">
         <p>{announcement}</p>
@@ -213,11 +199,7 @@ export function ActionFeedback<T>({
             {fieldIssues.map(({ field, issue, presentation }) => (
               <li key={`${field}-${issue}`}>
                 {presentation.id ? (
-                  <Link
-                    className={styles.textLink}
-                    href={`#${presentation.id}`}
-                    prefetch={false}
-                  >
+                  <Link className={styles.textLink} href={`#${presentation.id}`} prefetch={false}>
                     {presentation.label}: {FIELD_ISSUE_MESSAGES[issue]}
                   </Link>
                 ) : (
@@ -235,9 +217,9 @@ export function ActionFeedback<T>({
 
   if (result.state === "success") {
     return (
-      <p className={styles.notice} id={id} role="status" aria-atomic="true">
+      <output className={styles.notice} id={id} aria-atomic="true">
         {successMessage}
-      </p>
+      </output>
     );
   }
 
@@ -245,16 +227,11 @@ export function ActionFeedback<T>({
     return (
       <div className={styles.notice} id={id} role="alert" aria-atomic="true">
         <p>
-          The billing change may still be processing. Do not submit it again.
-          Wait at least {retryAfterSeconds} seconds, then refresh the billing
-          status.
+          The billing change may still be processing. Do not submit it again. Wait at least{" "}
+          {retryAfterSeconds} seconds, then refresh the billing status.
         </p>
         <ActionRequestReference requestId={result.requestId} />
-        <Link
-          className={styles.textLink}
-          href="/account/billing"
-          prefetch={false}
-        >
+        <Link className={styles.textLink} href="/account/billing" prefetch={false}>
           Refresh billing status
         </Link>
       </div>
@@ -341,14 +318,12 @@ export function fieldIssueMessage(
     return undefined;
   }
 
-  return [...new Set(issues)]
-    .map((issue) => FIELD_ISSUE_MESSAGES[issue])
-    .join(" ");
+  return [...new Set(issues)].map((issue) => FIELD_ISSUE_MESSAGES[issue]).join(" ");
 }
 
-function withFieldErrors<T>(
+function withFieldErrors(
   children: ReactNode,
-  result: AccountActionResult<T> | null,
+  result: AccountActionResult<unknown> | null,
 ): ReactNode {
   if (result?.state !== "validation_error") {
     return children;
@@ -356,9 +331,7 @@ function withFieldErrors<T>(
 
   return Children.map(children, (child) => {
     if (
-      !isValidElement<{ id?: unknown; name?: unknown; error?: ReactNode }>(
-        child,
-      ) ||
+      !isValidElement<{ id?: unknown; name?: unknown; error?: ReactNode }>(child) ||
       typeof child.type === "string" ||
       typeof child.props.name !== "string" ||
       !isKnownField(child.props.name)
@@ -380,12 +353,14 @@ function withFieldErrors<T>(
   });
 }
 
-function ambiguousRetryAfter<T>(
-  result: AccountActionResult<T> | null,
-): number | null {
+function ambiguousRetryAfter(result: AccountActionResult<unknown> | null): number | null {
   return result?.state === "error" &&
     result.problem.code === "temporarily_unavailable" &&
     result.problem.retryAfterSeconds !== undefined
     ? result.problem.retryAfterSeconds
     : null;
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account action variant: ${String(value)}`);
 }

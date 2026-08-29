@@ -42,34 +42,44 @@ export const entitlementStates = [
   "manual_review",
 ] as const satisfies readonly AccountEntitlementState[];
 
-export const accountOverviewByState: Readonly<
-  Record<AccountEntitlementState, AccountOverviewViewModel>
-> = Object.fromEntries(
-  entitlementStates.map((state) => [
-    state,
-    {
-      displayName: "Synthetic Account",
-      maskedEmail: "a••••••@example.invalid",
-      availability: "ready",
-      entitlement: {
-        ...baseEntitlement,
-        state,
-        accessStartsAt: state === "trial" ? null : syntheticNow,
-      },
-      licence: {
-        state: state === "paid_provisioning" ? "provisioning" : "active",
-        maskedKey: "MASK-••••-TAIL",
-        policyLabel: "Synthetic policy",
-      },
-      release: {
-        availability: "available",
-        version: "0.0-synthetic",
-        publishedAt: syntheticNow,
-      },
-      problem: null,
+function syntheticOverview(state: AccountEntitlementState): AccountOverviewViewModel {
+  return {
+    displayName: "Synthetic Account",
+    maskedEmail: "a••••••@example.invalid",
+    availability: "ready",
+    entitlement: {
+      ...baseEntitlement,
+      state,
+      accessStartsAt: state === "trial" ? null : syntheticNow,
     },
-  ]),
-) as Record<AccountEntitlementState, AccountOverviewViewModel>;
+    licence: {
+      state: state === "paid_provisioning" ? "provisioning" : "active",
+      maskedKey: "MASK-••••-TAIL",
+      policyLabel: "Synthetic policy",
+    },
+    release: {
+      availability: "available",
+      version: "0.0-synthetic",
+      publishedAt: syntheticNow,
+    },
+    problem: null,
+  };
+}
+
+export const accountOverviewByState = {
+  pending_payment: syntheticOverview("pending_payment"),
+  paid_provisioning: syntheticOverview("paid_provisioning"),
+  trial: syntheticOverview("trial"),
+  active: syntheticOverview("active"),
+  past_due_grace: syntheticOverview("past_due_grace"),
+  cancel_scheduled: syntheticOverview("cancel_scheduled"),
+  cancelled: syntheticOverview("cancelled"),
+  expired: syntheticOverview("expired"),
+  refunded: syntheticOverview("refunded"),
+  chargeback_hold: syntheticOverview("chargeback_hold"),
+  revoked: syntheticOverview("revoked"),
+  manual_review: syntheticOverview("manual_review"),
+} satisfies Readonly<Record<AccountEntitlementState, AccountOverviewViewModel>>;
 
 export const noEntitlementOverview: AccountOverviewViewModel = {
   displayName: "Synthetic Account",

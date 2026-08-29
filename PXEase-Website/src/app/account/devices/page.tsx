@@ -12,10 +12,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AccountDevicesPage() {
-  const [summary, devices] = await Promise.all([
-    getMaskedLicenceSummary(),
-    listLicenceDevices(),
-  ]);
+  const [summary, devices] = await Promise.all([getMaskedLicenceSummary(), listLicenceDevices()]);
   const result = toDevicesPageModel(summary, devices, "/account/devices");
 
   if (result.state === "access") {
@@ -23,9 +20,6 @@ export default async function AccountDevicesPage() {
   }
 
   return (
-    <AccountDevices
-      deactivateDeviceAction={deactivateAccountDeviceAction}
-      model={result.model}
-    />
+    <AccountDevices deactivateDeviceAction={deactivateAccountDeviceAction} model={result.model} />
   );
 }

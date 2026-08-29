@@ -38,8 +38,8 @@ export function AccountProfile({
       {!mutationsAvailable ? (
         <AccountNotice title="Profile changes are paused" role="alert">
           <p>
-            Live account data is unavailable, so no profile or email change will
-            be submitted. Existing details remain unchanged.
+            Live account data is unavailable, so no profile or email change will be submitted.
+            Existing details remain unchanged.
           </p>
         </AccountNotice>
       ) : null}
@@ -66,11 +66,7 @@ export function AccountProfile({
               required
             />
 
-            <input
-              name="locale"
-              type="hidden"
-              value={profile.locale ?? "en-GB"}
-            />
+            <input name="locale" type="hidden" value={profile.locale ?? "en-GB"} />
 
             <Checkbox
               defaultChecked={profile.productUpdatesEnabled}
@@ -80,9 +76,7 @@ export function AccountProfile({
               name="productUpdatesEnabled"
               value="enabled"
             />
-            <p className={styles.muted}>
-              Language and region: {profile.locale ?? "Unavailable"}
-            </p>
+            <p className={styles.muted}>Language and region: {profile.locale ?? "Unavailable"}</p>
           </AccountActionForm>
         </div>
       </AccountSection>
@@ -109,9 +103,9 @@ export function AccountProfile({
 
           <AccountNotice title="A protected change">
             <p>
-              Email changes require a recent password or passkey confirmation.
-              IPXEase confirms the change with both the old and new addresses
-              and does not silently move licence ownership.
+              Email changes require a recent password or passkey confirmation. IPXEase confirms the
+              change with both the old and new addresses and does not silently move licence
+              ownership.
             </p>
           </AccountNotice>
 

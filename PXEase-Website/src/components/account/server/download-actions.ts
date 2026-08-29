@@ -5,16 +5,9 @@ import { redirect } from "next/navigation";
 import { issueAccountDownload } from "@/features/releases/public/account-download-actions";
 import { createRequestId } from "@/lib/observability/request-id";
 import { sanitizeReturnPath } from "@/lib/security/origin";
-import {
-  mapSecurityFailure,
-  problemActionResult,
-} from "@/lib/security/safe-problem";
+import { mapSecurityFailure, problemActionResult } from "@/lib/security/safe-problem";
 
-import type {
-  AccountActionResult,
-  AccountActionSuccess,
-  AccountFormAction,
-} from "../types";
+import type { AccountActionResult, AccountActionSuccess, AccountFormAction } from "../types";
 import { containsAsciiControlCharacter } from "../presentation";
 import { refreshAccountPaths } from "./account-revalidation";
 
@@ -32,18 +25,11 @@ function opaqueReleaseId(formData: FormData): string | null {
   return value;
 }
 
-function problemResult(
-  failure: Parameters<typeof mapSecurityFailure>[0],
-): AccountActionResult {
-  return problemActionResult<AccountActionSuccess>(
-    mapSecurityFailure(failure, createRequestId()),
-  );
+function problemResult(failure: Parameters<typeof mapSecurityFailure>[0]): AccountActionResult {
+  return problemActionResult<AccountActionSuccess>(mapSecurityFailure(failure, createRequestId()));
 }
 
-export const issueAccountDownloadAction: AccountFormAction = async (
-  _previousState,
-  formData,
-) => {
+export const issueAccountDownloadAction: AccountFormAction = async (_previousState, formData) => {
   const releaseId = opaqueReleaseId(formData);
   if (releaseId === null) {
     return problemResult("invalid_request");

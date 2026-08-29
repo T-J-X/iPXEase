@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  changePassword: vi.fn(),
-  deletePasskey: vi.fn(),
-  disableTotp: vi.fn(),
-  redirect: vi.fn(),
-  requestEmailChange: vi.fn(),
-  revalidatePath: vi.fn(),
-  revokeOtherSessions: vi.fn(),
-  revokeSession: vi.fn(),
-  updateProfile: vi.fn(),
+  changePassword: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  deletePasskey: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  disableTotp: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  redirect: vi.fn<(path: string) => never>(),
+  requestEmailChange: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  revalidatePath: vi.fn<(path: string) => void>(),
+  revokeOtherSessions: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  revokeSession: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  updateProfile: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }));
 
 vi.mock("server-only", () => ({}));
@@ -29,10 +29,7 @@ vi.mock("@/features/auth/public/sessions", () => ({
   revokeSession: mocks.revokeSession,
 }));
 
-import {
-  changeAccountPasswordAction,
-  revokeAccountSessionAction,
-} from "../server/auth-actions";
+import { changeAccountPasswordAction, revokeAccountSessionAction } from "../server/auth-actions";
 
 beforeEach(() => {
   mocks.redirect.mockImplementation((path: string) => {
@@ -55,9 +52,9 @@ describe("account authentication action navigation", () => {
       state: "success",
     });
 
-    await expect(
-      changeAccountPasswordAction(null, new FormData()),
-    ).rejects.toThrow("redirect:/login");
+    await expect(changeAccountPasswordAction(null, new FormData())).rejects.toThrow(
+      "redirect:/login",
+    );
     expect(mocks.redirect).toHaveBeenCalledWith("/login");
   });
 
@@ -71,9 +68,9 @@ describe("account authentication action navigation", () => {
       state: "success",
     });
 
-    await expect(
-      revokeAccountSessionAction(null, new FormData()),
-    ).rejects.toThrow("redirect:/login");
+    await expect(revokeAccountSessionAction(null, new FormData())).rejects.toThrow(
+      "redirect:/login",
+    );
     expect(mocks.redirect).toHaveBeenCalledWith("/login");
   });
 });

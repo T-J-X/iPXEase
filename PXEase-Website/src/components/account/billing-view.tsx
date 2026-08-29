@@ -2,10 +2,7 @@ import Link from "next/link";
 
 import styles from "./account.module.css";
 import { AccountActionForm } from "./account-action-form";
-import {
-  CancellationPreviewControl,
-  PlanChangePreviewControl,
-} from "./billing-preview-controls";
+import { CancellationPreviewControl, PlanChangePreviewControl } from "./billing-preview-controls";
 import {
   AccountDefinitionList,
   AccountNotice,
@@ -55,9 +52,8 @@ export function AccountBilling({
       {!mutationsAvailable ? (
         <AccountNotice title="Billing changes are paused" role="alert">
           <p>
-            Existing projected access continues according to policy, but no
-            portal, plan change or cancellation request will pretend to succeed
-            while the billing service is unavailable.
+            Existing projected access continues according to policy, but no portal, plan change or
+            cancellation request will pretend to succeed while the billing service is unavailable.
           </p>
         </AccountNotice>
       ) : null}
@@ -87,9 +83,8 @@ export function AccountBilling({
             ]}
           />
           <p className={styles.muted}>
-            Localised totals, tax and proration come from Paddle.
-            Browser-supplied prices or customer references are never accepted as
-            authority.
+            Localised totals, tax and proration come from Paddle. Browser-supplied prices or
+            customer references are never accepted as authority.
           </p>
         </div>
       </AccountSection>
@@ -102,8 +97,8 @@ export function AccountBilling({
           <div className={styles.surface}>
             <h3 className={styles.surfaceTitle}>Payment methods & invoices</h3>
             <p className={styles.bodyCopy}>
-              Open an authorised Paddle portal session created for the signed-in
-              principal. No customer ID is accepted from this page.
+              Open an authorised Paddle portal session created for the signed-in principal. No
+              customer ID is accepted from this page.
             </p>
             {model.canOpenPortal && mutationsAvailable ? (
               <AccountActionForm
@@ -121,12 +116,9 @@ export function AccountBilling({
           <div className={styles.surface}>
             <h3 className={styles.surfaceTitle}>Change plan</h3>
             <p className={styles.bodyCopy}>
-              Review Paddle's current price, tax and proration before confirming
-              a plan change.
+              Review Paddle’s current price, tax and proration before confirming a plan change.
             </p>
-            {model.canChangePlan &&
-            model.planChangeOptions.length > 0 &&
-            mutationsAvailable ? (
+            {model.canChangePlan && model.planChangeOptions.length > 0 && mutationsAvailable ? (
               <PlanChangePreviewControl
                 applyAction={applyPlanChangeAction}
                 options={model.planChangeOptions}
@@ -140,14 +132,12 @@ export function AccountBilling({
           <div className={styles.surface}>
             <h3 className={styles.surfaceTitle}>Cancel subscription</h3>
             <p className={styles.bodyCopy}>
-              Cancellation defaults to the end of the paid period. The preview
-              shows the exact access end date before confirmation.
+              Cancellation defaults to the end of the paid period. The preview shows the exact
+              access end date before confirmation.
             </p>
             {model.canCancel && mutationsAvailable ? (
               <details>
-                <summary className={styles.summary}>
-                  Review cancellation
-                </summary>
+                <summary className={styles.summary}>Review cancellation</summary>
                 <div className={styles.detailsBody}>
                   <CancellationPreviewControl
                     applyAction={applyCancellationAction}
@@ -175,11 +165,7 @@ export function AccountBilling({
           </AccountNotice>
         )}
         <p>
-          <Link
-            className={styles.textLink}
-            href="/legal/refunds"
-            prefetch={false}
-          >
+          <Link className={styles.textLink} href="/legal/refunds" prefetch={false}>
             Read the cancellation and refund policy
           </Link>
         </p>
@@ -188,49 +174,25 @@ export function AccountBilling({
   );
 }
 
-function BillingStatus({
-  status,
-}: {
-  readonly status: BillingViewModel["status"];
-}) {
+function BillingStatus({ status }: { readonly status: BillingViewModel["status"] }) {
   const presentation = {
-    unavailable: [
-      "Unavailable",
-      "neutral",
-      "Live billing status could not be checked.",
-    ],
-    none: [
-      "No plan",
-      "neutral",
-      "No Paddle billing relationship is projected.",
-    ],
-    trial: [
-      "Product trial",
-      "neutral",
-      "This no-card trial is not a Paddle subscription.",
-    ],
+    unavailable: ["Unavailable", "neutral", "Live billing status could not be checked."],
+    none: ["No plan", "neutral", "No Paddle billing relationship is projected."],
+    trial: ["Product trial", "neutral", "This no-card trial is not a Paddle subscription."],
     active: ["Active", "positive", "The subscription is active."],
     past_due: [
       "Payment needs attention",
       "warning",
       "The subscription is in a bounded past-due state.",
     ],
-    paused: [
-      "Paused",
-      "warning",
-      "The billing authority reports this subscription as paused.",
-    ],
+    paused: ["Paused", "warning", "The billing authority reports this subscription as paused."],
     cancel_scheduled: [
       "Cancellation scheduled",
       "warning",
       "The subscription will not renew after the confirmed end date.",
     ],
     cancelled: ["Cancelled", "neutral", "The subscription no longer renews."],
-    refunded: [
-      "Refunded",
-      "neutral",
-      "The payment projection records a refund.",
-    ],
+    refunded: ["Refunded", "neutral", "The payment projection records a refund."],
     manual_review: [
       "Manual review",
       "warning",
@@ -246,18 +208,12 @@ function BillingStatus({
   );
 }
 
-function BillingHistoryRecord({
-  item,
-}: {
-  readonly item: BillingHistoryItemViewModel;
-}) {
+function BillingHistoryRecord({ item }: { readonly item: BillingHistoryItemViewModel }) {
   return (
     <li className={styles.record}>
       <div className={styles.recordHeader}>
         <h3 className={styles.recordTitle}>{item.description}</h3>
-        <span className={styles.telemetry}>
-          {formatBillingHistoryStatus(item.status)}
-        </span>
+        <span className={styles.telemetry}>{formatBillingHistoryStatus(item.status)}</span>
       </div>
       <AccountDefinitionList
         items={[
@@ -266,9 +222,7 @@ function BillingHistoryRecord({
           { label: "Total", value: item.total },
           {
             label: "Invoice",
-            value: item.invoiceAvailable
-              ? "Available in the billing portal"
-              : "Not available",
+            value: item.invoiceAvailable ? "Available in the billing portal" : "Not available",
           },
         ]}
       />
@@ -276,9 +230,7 @@ function BillingHistoryRecord({
   );
 }
 
-function formatBillingHistoryStatus(
-  status: BillingHistoryItemViewModel["status"],
-): string {
+function formatBillingHistoryStatus(status: BillingHistoryItemViewModel["status"]): string {
   const labels = {
     completed: "Completed",
     disputed: "Disputed",

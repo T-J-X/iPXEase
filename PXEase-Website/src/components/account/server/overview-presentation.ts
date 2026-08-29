@@ -1,5 +1,7 @@
 import "server-only";
 
+// cspell:words dtos
+
 import type { ProfileResult } from "@/features/auth/public/contracts";
 import type {
   AccountEntitlementOverview,
@@ -25,18 +27,12 @@ export type OverviewPageResult =
   | Readonly<{ state: "ready"; model: AccountOverviewViewModel }>
   | Readonly<{ state: "access"; access: AccountAccessState }>;
 
-function billingProblem(
-  supportReference: string,
-  retryable: boolean,
-): SafeProblemViewModel {
+function billingProblem(supportReference: string, retryable: boolean): SafeProblemViewModel {
   return {
-    detail:
-      "Live entitlement state could not be checked. No access decision was inferred.",
+    detail: "Live entitlement state could not be checked. No access decision was inferred.",
     requestId: resolveRequestId(supportReference, createRequestId, "trusted"),
     retryable,
-    title: retryable
-      ? "Entitlement is temporarily unavailable"
-      : "Entitlement needs review",
+    title: retryable ? "Entitlement is temporarily unavailable" : "Entitlement needs review",
   };
 }
 
@@ -48,9 +44,7 @@ export function authoritativePresentationState(
     return null;
   }
 
-  return overview.entitlementState === "active" && isTrial
-    ? "trial"
-    : overview.entitlementState;
+  return overview.entitlementState === "active" && isTrial ? "trial" : overview.entitlementState;
 }
 
 function entitlementModel(
@@ -70,9 +64,7 @@ function entitlementModel(
 
   if (result.state === "manual_review") {
     const state =
-      result.overview.entitlementState === "chargeback_hold"
-        ? "chargeback_hold"
-        : "manual_review";
+      result.overview.entitlementState === "chargeback_hold" ? "chargeback_hold" : "manual_review";
     return {
       entitlement: {
         accessEndsAt: result.overview.accessEndsAt,
@@ -109,10 +101,7 @@ function entitlementModel(
     if (result.overview.entitlement.state === "manual_review") {
       return {
         entitlement: null,
-        problem: billingProblem(
-          result.overview.entitlement.supportReference,
-          false,
-        ),
+        problem: billingProblem(result.overview.entitlement.supportReference, false),
       };
     }
 
@@ -196,14 +185,9 @@ export function toOverviewPageModel(
     return licence;
   }
 
-  const entitlement = entitlementModel(
-    entitlementResult,
-    licence,
-    licenceResult,
-  );
+  const entitlement = entitlementModel(entitlementResult, licence, licenceResult);
   const licenceModel = licence.model;
-  const problem =
-    profile.model.problem ?? entitlement.problem ?? licenceModel.problem;
+  const problem = profile.model.problem ?? entitlement.problem ?? licenceModel.problem;
   const degraded =
     profile.model.availability !== "ready" ||
     entitlement.problem !== null ||

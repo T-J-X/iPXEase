@@ -17,10 +17,5 @@ export default async function AccountDownloadsPage() {
     return <AccountAccessStateView state={result.access} />;
   }
 
-  return (
-    <AccountDownloads
-      issueDownloadAction={issueAccountDownloadAction}
-      model={result.model}
-    />
-  );
+  return <AccountDownloads issueDownloadAction={issueAccountDownloadAction} model={result.model} />;
 }

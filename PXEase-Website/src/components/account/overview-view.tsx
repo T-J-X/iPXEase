@@ -21,11 +21,7 @@ import type {
   CompactReleaseViewModel,
 } from "./types";
 
-export function AccountOverview({
-  overview,
-}: {
-  readonly overview: AccountOverviewViewModel;
-}) {
+export function AccountOverview({ overview }: { readonly overview: AccountOverviewViewModel }) {
   return (
     <>
       <AccountPageHeader
@@ -34,18 +30,13 @@ export function AccountOverview({
         description="See the entitlement, licence, activation and release facts currently projected for this account."
       />
 
-      {overview.problem ? (
-        <SafeProblemNotice problem={overview.problem} />
-      ) : null}
+      {overview.problem ? <SafeProblemNotice problem={overview.problem} /> : null}
 
       {overview.availability === "offline" ? (
-        <AccountNotice
-          title="Live account data is temporarily unavailable"
-          role="alert"
-        >
+        <AccountNotice title="Live account data is temporarily unavailable" role="alert">
           <p>
-            No entitlement or licence decision will be guessed while the account
-            service is offline. Retry when the connection is restored.
+            No entitlement or licence decision will be guessed while the account service is offline.
+            Retry when the connection is restored.
           </p>
         </AccountNotice>
       ) : null}
@@ -57,9 +48,7 @@ export function AccountOverview({
         {overview.entitlement ? (
           <div className={styles.surface}>
             <EntitlementStatus
-              presentation={getEntitlementPresentation(
-                overview.entitlement.state,
-              )}
+              presentation={getEntitlementPresentation(overview.entitlement.state)}
             />
             <AccountDefinitionList
               items={[
@@ -74,21 +63,15 @@ export function AccountOverview({
                     overview.entitlement.state === "trial" &&
                     overview.entitlement.accessStartsAt === null
                       ? "First successful activation"
-                      : formatAccountDateTime(
-                          overview.entitlement.accessStartsAt,
-                        ),
+                      : formatAccountDateTime(overview.entitlement.accessStartsAt),
                 },
                 {
                   label: "Access ends",
-                  value: formatAccountDateTime(
-                    overview.entitlement.accessEndsAt,
-                  ),
+                  value: formatAccountDateTime(overview.entitlement.accessEndsAt),
                 },
                 {
                   label: "Updates through",
-                  value: formatAccountDateTime(
-                    overview.entitlement.updatesThrough,
-                  ),
+                  value: formatAccountDateTime(overview.entitlement.updatesThrough),
                 },
                 {
                   label: "Active devices",
@@ -105,25 +88,13 @@ export function AccountOverview({
           <AccountNotice title="No active IPXEase entitlement">
             <p>This account does not currently have product access.</p>
             <div className={styles.actionRow}>
-              <Link
-                className={styles.textLink}
-                href="/pricing"
-                prefetch={false}
-              >
+              <Link className={styles.textLink} href="/pricing" prefetch={false}>
                 Review plans
               </Link>
-              <Link
-                className={styles.textLink}
-                href="/account/billing"
-                prefetch={false}
-              >
+              <Link className={styles.textLink} href="/account/billing" prefetch={false}>
                 Restore a purchase
               </Link>
-              <Link
-                className={styles.textLink}
-                href="/support"
-                prefetch={false}
-              >
+              <Link className={styles.textLink} href="/support" prefetch={false}>
                 Contact support
               </Link>
             </div>
@@ -131,8 +102,8 @@ export function AccountOverview({
         ) : (
           <AccountNotice title="Current access is unavailable" role="alert">
             <p>
-              Live entitlement state could not be checked, so this page will not
-              infer whether product access is available.
+              Live entitlement state could not be checked, so this page will not infer whether
+              product access is available.
             </p>
           </AccountNotice>
         )}
@@ -143,11 +114,7 @@ export function AccountOverview({
           <div className={styles.surface}>
             <CompactLicence licence={overview.licence} />
             <p>
-              <Link
-                className={styles.textLink}
-                href="/account/licence"
-                prefetch={false}
-              >
+              <Link className={styles.textLink} href="/account/licence" prefetch={false}>
                 Manage licence
               </Link>
             </p>
@@ -158,11 +125,7 @@ export function AccountOverview({
           <div className={styles.surface}>
             <CompactRelease release={overview.release} />
             <p>
-              <Link
-                className={styles.textLink}
-                href="/account/downloads"
-                prefetch={false}
-              >
+              <Link className={styles.textLink} href="/account/downloads" prefetch={false}>
                 View eligible downloads
               </Link>
             </p>
@@ -179,11 +142,7 @@ export function AccountOverview({
             ]}
           />
           <p>
-            <Link
-              className={styles.textLink}
-              href="/account/profile"
-              prefetch={false}
-            >
+            <Link className={styles.textLink} href="/account/profile" prefetch={false}>
               Manage profile
             </Link>
           </p>
@@ -193,11 +152,7 @@ export function AccountOverview({
   );
 }
 
-function CompactLicence({
-  licence,
-}: {
-  readonly licence: CompactLicenceViewModel | null;
-}) {
+function CompactLicence({ licence }: { readonly licence: CompactLicenceViewModel | null }) {
   if (licence === null || licence.state === "unavailable") {
     return (
       <AccountStatus label="Unavailable" tone="neutral">
@@ -231,11 +186,7 @@ function CompactLicence({
   );
 }
 
-function CompactRelease({
-  release,
-}: {
-  readonly release: CompactReleaseViewModel | null;
-}) {
+function CompactRelease({ release }: { readonly release: CompactReleaseViewModel | null }) {
   if (release === null) {
     return (
       <AccountStatus label="Unavailable" tone="neutral">

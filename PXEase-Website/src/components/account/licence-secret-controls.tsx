@@ -1,14 +1,9 @@
 "use client";
 
+// cspell:words Faccount Flicence noarchive remask
+
 import Link from "next/link";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 
 import { PrimaryButton, QuietButton } from "@/components/ui/Button";
@@ -31,10 +26,7 @@ import {
 } from "@/lib/security/safe-problem";
 
 import styles from "./account.module.css";
-import {
-  containsAsciiControlCharacter,
-  getSafeRevealedSecret,
-} from "./presentation";
+import { containsAsciiControlCharacter, getSafeRevealedSecret } from "./presentation";
 
 type RevealFailureState = Exclude<SecurityActionState, "success">;
 const REVEAL_BODY_LIMIT_BYTES = 4_096;
@@ -59,9 +51,7 @@ export interface LicenceSecretControlsProps {
   readonly maskedKey: string;
 }
 
-export function LicenceSecretControls({
-  maskedKey,
-}: LicenceSecretControlsProps) {
+export function LicenceSecretControls({ maskedKey }: LicenceSecretControlsProps) {
   const [state, setState] = useState<LicenceRevealState>({ status: "idle" });
   const [visibilityStatus, setVisibilityStatus] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -121,14 +111,23 @@ export function LicenceSecretControls({
 
   useEffect(() => {
     if (state.status !== "revealed") {
-      return;
+      return undefined;
     }
 
     if (document.visibilityState !== "visible") {
-      restoreFocusAfterBackground.current =
-        controls.current?.contains(document.activeElement) === true;
-      remask("Full licence key hidden.", false);
-      return;
+      let cancelled = false;
+      window.queueMicrotask(() => {
+        if (cancelled || document.visibilityState === "visible") {
+          return;
+        }
+
+        restoreFocusAfterBackground.current =
+          controls.current?.contains(document.activeElement) === true;
+        remask("Full licence key hidden.", false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const remaining = new Date(state.displayUntil).getTime() - Date.now();
@@ -186,9 +185,8 @@ export function LicenceSecretControls({
       </div>
 
       <p className={styles.muted} id={secretId}>
-        A full licence key grants product access. Reveal or copy it only where
-        it cannot be observed or recorded. It is hidden again after 60 seconds
-        or when this page moves to the background.
+        A full licence key grants product access. Reveal or copy it only where it cannot be observed
+        or recorded. It is hidden again after 60 seconds or when this page moves to the background.
       </p>
 
       {revealedValue === null ? (
@@ -222,20 +220,14 @@ export function LicenceSecretControls({
       )}
 
       <LicenceRevealFeedback id={feedbackId} state={state} />
-      <p
-        aria-atomic="true"
-        aria-live="polite"
-        className={styles.visuallyHidden}
-      >
+      <p aria-atomic="true" aria-live="polite" className={styles.visuallyHidden}>
         {visibilityStatus}
       </p>
     </div>
   );
 }
 
-export async function requestReveal(
-  parentSignal?: AbortSignal,
-): Promise<LicenceRevealState> {
+export async function requestReveal(parentSignal?: AbortSignal): Promise<LicenceRevealState> {
   const request = new AbortController();
   const abort = () => request.abort();
   if (parentSignal?.aborted) {
@@ -269,21 +261,13 @@ export async function requestReveal(
       return { status: "error" };
     }
 
-    if (
-      !response.headers
-        .get("content-type")
-        ?.toLowerCase()
-        .startsWith("application/json")
-    ) {
+    if (!response.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
       request.abort();
       await cancelResponseBody(response);
       return { status: "error" };
     }
 
-    const body = await readBoundedUtf8ResponseBody(
-      response,
-      REVEAL_BODY_LIMIT_BYTES,
-    );
+    const body = await readBoundedUtf8ResponseBody(response, REVEAL_BODY_LIMIT_BYTES);
     if (body === null || body.length === 0) {
       return { status: "error" };
     }
@@ -291,8 +275,7 @@ export async function requestReveal(
     const result = parseLicenceRevealResponse(JSON.parse(body));
     if (
       (result.status === "revealed" && response.status !== 200) ||
-      (result.status === "failure" &&
-        (response.ok || result.responseStatus !== response.status))
+      (result.status === "failure" && (response.ok || result.responseStatus !== response.status))
     ) {
       return { status: "error" };
     }
@@ -336,6 +319,8 @@ export async function readBoundedUtf8ResponseBody(
 
   try {
     for (;;) {
+      // Stream chunks require ordered reads to preserve backpressure and the byte cap.
+      // oxlint-disable-next-line no-await-in-loop
       const chunk = await reader.read();
       if (chunk.done) {
         body += decoder.decode();
@@ -344,6 +329,8 @@ export async function readBoundedUtf8ResponseBody(
 
       receivedBytes += chunk.value.byteLength;
       if (receivedBytes > maximumBytes) {
+        // Cancellation must finish before the request deadline is released.
+        // oxlint-disable-next-line no-await-in-loop
         await cancelResponseReader(reader);
         return null;
       }
@@ -377,20 +364,17 @@ async function cancelResponseReader(
 }
 
 export function parseLicenceRevealResponse(value: unknown): LicenceRevealState {
-  if (typeof value !== "object" || value === null || !("state" in value)) {
+  if (!isRecord(value) || !("state" in value)) {
     return { status: "error" };
   }
 
-  const candidate = value as Record<string, unknown>;
+  const candidate = value;
   if (candidate.state === "revealed") {
+    const displayUntilValue = candidate.displayUntil;
     const safeValue =
-      typeof candidate.key === "string"
-        ? getSafeRevealedSecret(candidate.key)
-        : null;
+      typeof candidate.key === "string" ? getSafeRevealedSecret(candidate.key) : null;
     const displayUntil =
-      typeof candidate.displayUntil === "string"
-        ? new Date(candidate.displayUntil).getTime()
-        : Number.NaN;
+      typeof displayUntilValue === "string" ? new Date(displayUntilValue).getTime() : Number.NaN;
     const remaining = displayUntil - Date.now();
     const revealedAt =
       typeof candidate.revealedAt === "string"
@@ -404,6 +388,7 @@ export function parseLicenceRevealResponse(value: unknown): LicenceRevealState {
 
     if (
       safeValue === null ||
+      typeof displayUntilValue !== "string" ||
       !isSafeRequestId(candidate.requestId) ||
       !licenceIdIsSafe ||
       !Number.isFinite(displayUntil) ||
@@ -418,27 +403,23 @@ export function parseLicenceRevealResponse(value: unknown): LicenceRevealState {
     }
 
     return {
-      displayUntil: candidate.displayUntil as string,
+      displayUntil: displayUntilValue,
       status: "revealed",
       value: safeValue,
     };
   }
 
+  const failureState = candidate.state;
+  const problem = candidate.problem;
   if (
-    typeof candidate.state === "string" &&
-    candidate.state !== "success" &&
-    SECURITY_ACTION_STATES.includes(candidate.state as SecurityActionState) &&
+    isRevealFailureState(failureState) &&
     isSafeRequestId(candidate.requestId) &&
-    isMatchingFailureProblem(
-      candidate.problem,
-      candidate.requestId,
-      candidate.state as RevealFailureState,
-    )
+    isMatchingFailureProblem(problem, candidate.requestId, failureState)
   ) {
     return {
-      failureState: candidate.state as RevealFailureState,
+      failureState,
       requestId: candidate.requestId,
-      responseStatus: (candidate.problem as { status: number }).status,
+      responseStatus: problem.status,
       status: "failure",
     };
   }
@@ -455,13 +436,8 @@ export function hasRequiredSecretResponseHeaders(headers: Headers): boolean {
     cacheControl.includes("private") &&
     cacheControl.includes("no-store") &&
     cacheControl.includes("max-age=0") &&
-    (headers.get("cdn-cache-control")?.toLowerCase().includes("no-store") ??
-      false) &&
-    (headers
-      .get("vercel-cdn-cache-control")
-      ?.toLowerCase()
-      .includes("no-store") ??
-      false) &&
+    (headers.get("cdn-cache-control")?.toLowerCase().includes("no-store") ?? false) &&
+    (headers.get("vercel-cdn-cache-control")?.toLowerCase().includes("no-store") ?? false) &&
     headers.get("pragma")?.toLowerCase() === "no-cache" &&
     headers.get("expires") === "0" &&
     vary.includes("cookie") &&
@@ -475,35 +451,50 @@ function isMatchingFailureProblem(
   problem: unknown,
   requestId: string,
   failureState: RevealFailureState,
-): problem is Readonly<{ requestId: string; status: number }> {
-  if (typeof problem !== "object" || problem === null) {
+): problem is SafeProblem {
+  if (!isCanonicalSafeProblem(problem)) {
     return false;
   }
 
-  const candidate = problem as Record<string, unknown>;
-  const code = candidate.code;
+  return problem.requestId === requestId && problemToActionState(problem) === failureState;
+}
+
+function isCanonicalSafeProblem(problem: unknown): problem is SafeProblem {
   if (
-    typeof code !== "string" ||
-    !SAFE_PROBLEM_CODES.includes(code as SafeProblemCode)
+    !isRecord(problem) ||
+    !isSafeProblemCode(problem.code) ||
+    !isSafeRequestId(problem.requestId)
   ) {
     return false;
   }
 
-  const safeCode = code as SafeProblemCode;
-  const definition = SAFE_PROBLEM_DEFINITIONS[safeCode];
+  const definition = SAFE_PROBLEM_DEFINITIONS[problem.code];
   return (
-    candidate.requestId === requestId &&
-    candidate.type === `${SAFE_PROBLEM_TYPE_BASE}/${safeCode}` &&
-    candidate.status === definition.status &&
-    candidate.title === definition.title &&
-    candidate.detail === definition.detail &&
-    problemToActionState(candidate as unknown as SafeProblem) ===
-      failureState &&
-    (candidate.retryAfterSeconds === undefined ||
-      (typeof candidate.retryAfterSeconds === "number" &&
-        Number.isInteger(candidate.retryAfterSeconds) &&
-        candidate.retryAfterSeconds > 0))
+    problem.type === `${SAFE_PROBLEM_TYPE_BASE}/${problem.code}` &&
+    problem.status === definition.status &&
+    problem.title === definition.title &&
+    problem.detail === definition.detail &&
+    (problem.retryAfterSeconds === undefined ||
+      (typeof problem.retryAfterSeconds === "number" &&
+        Number.isInteger(problem.retryAfterSeconds) &&
+        problem.retryAfterSeconds > 0))
   );
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null;
+}
+
+function isSafeProblemCode(value: unknown): value is SafeProblemCode {
+  return typeof value === "string" && SAFE_PROBLEM_CODES.some((code) => code === value);
+}
+
+function isSecurityActionState(value: unknown): value is SecurityActionState {
+  return typeof value === "string" && SECURITY_ACTION_STATES.some((state) => state === value);
+}
+
+function isRevealFailureState(value: unknown): value is RevealFailureState {
+  return isSecurityActionState(value) && value !== "success";
 }
 
 function LicenceRevealFeedback({
@@ -527,11 +518,16 @@ function LicenceRevealFeedback({
     case "error":
       return (
         <p className={styles.notice} id={id} role="alert">
-          The secure reveal request did not complete safely. The key remains
-          hidden; you can retry.
+          The secure reveal request did not complete safely. The key remains hidden; you can retry.
         </p>
       );
+    default:
+      return unreachable(state);
   }
+}
+
+function unreachable(value: never): never {
+  throw new Error(`Unsupported licence reveal state: ${String(value)}`);
 }
 
 function RevealFailureFeedback({
@@ -541,12 +537,9 @@ function RevealFailureFeedback({
   readonly id: string;
   readonly state: Extract<LicenceRevealState, { status: "failure" }>;
 }) {
-  if (
-    state.failureState === "fresh_auth_required" ||
-    state.failureState === "mfa_required"
-  ) {
+  if (state.failureState === "fresh_auth_required" || state.failureState === "mfa_required") {
     return (
-      <div className={styles.notice} id={id} role="status" aria-atomic="true">
+      <div aria-atomic="true" aria-live="polite" className={styles.notice} id={id}>
         <p>
           {state.failureState === "mfa_required"
             ? "Complete multi-factor authentication before revealing the key."
@@ -591,24 +584,16 @@ function RevealFailureFeedback({
     Record<
       Exclude<
         RevealFailureState,
-        | "authentication_required"
-        | "fresh_auth_required"
-        | "mfa_required"
-        | "session_expired"
+        "authentication_required" | "fresh_auth_required" | "mfa_required" | "session_expired"
       >,
       string
     >
   > = {
-    access_denied:
-      "The licence key is unavailable to this account. No secret was returned.",
-    conflict:
-      "The licence changed before the reveal completed. Refresh and try again.",
-    error:
-      "The secure reveal service is temporarily unavailable. The key remains hidden.",
-    rate_limited:
-      "Too many reveal requests were made. Wait before trying again.",
-    validation_error:
-      "The reveal request was rejected safely. Refresh before trying again.",
+    access_denied: "The licence key is unavailable to this account. No secret was returned.",
+    conflict: "The licence changed before the reveal completed. Refresh and try again.",
+    error: "The secure reveal service is temporarily unavailable. The key remains hidden.",
+    rate_limited: "Too many reveal requests were made. Wait before trying again.",
+    validation_error: "The reveal request was rejected safely. Refresh before trying again.",
   };
 
   return (

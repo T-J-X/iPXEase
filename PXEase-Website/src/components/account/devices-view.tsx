@@ -9,21 +9,14 @@ import {
   SafeProblemNotice,
 } from "./account-frame";
 import { formatAccountDateTime } from "./presentation";
-import type {
-  AccountFormAction,
-  DevicesViewModel,
-  DeviceViewModel,
-} from "./types";
+import type { AccountFormAction, DevicesViewModel, DeviceViewModel } from "./types";
 
 export interface AccountDevicesProps {
   readonly model: DevicesViewModel;
   readonly deactivateDeviceAction: AccountFormAction;
 }
 
-export function AccountDevices({
-  model,
-  deactivateDeviceAction,
-}: AccountDevicesProps) {
+export function AccountDevices({ model, deactivateDeviceAction }: AccountDevicesProps) {
   return (
     <>
       <AccountPageHeader
@@ -37,8 +30,8 @@ export function AccountDevices({
       {model.availability !== "ready" ? (
         <AccountNotice title="Device changes are paused" role="alert">
           <p>
-            Live activation authority is unavailable. Existing records may be
-            shown for context, but no deactivation will be submitted.
+            Live activation authority is unavailable. Existing records may be shown for context, but
+            no deactivation will be submitted.
           </p>
         </AccountNotice>
       ) : null}
@@ -56,8 +49,8 @@ export function AccountDevices({
             ]}
           />
           <p className={styles.muted}>
-            The licensing authority resolves concurrent activation-limit races;
-            this page does not infer or reserve a slot in the browser.
+            The licensing authority resolves concurrent activation-limit races; this page does not
+            infer or reserve a slot in the browser.
           </p>
         </div>
       </AccountSection>
@@ -68,9 +61,7 @@ export function AccountDevices({
       >
         {model.devices.length === 0 ? (
           <AccountNotice title="No device activations">
-            <p>
-              The trial does not start until the first successful activation.
-            </p>
+            <p>The trial does not start until the first successful activation.</p>
           </AccountNotice>
         ) : (
           <ul className={styles.recordList}>
@@ -131,17 +122,14 @@ function DeviceRecord({
         ]}
       />
 
-      {device.canDeactivate &&
-      device.state === "active" &&
-      mutationsAvailable ? (
+      {device.canDeactivate && device.state === "active" && mutationsAvailable ? (
         <details>
           <summary className={styles.summary}>Review deactivation</summary>
           <div className={styles.detailsBody}>
             <AccountNotice title={`Deactivate ${device.label}?`}>
               <p>
-                IPXEase on this device may lose access. Fresh authentication is
-                required, MFA must be complete, and the server rechecks
-                ownership before changing the activation.
+                IPXEase on this device may lose access. Fresh authentication is required, MFA must
+                be complete, and the server rechecks ownership before changing the activation.
               </p>
             </AccountNotice>
             <AccountActionForm
@@ -154,11 +142,7 @@ function DeviceRecord({
             >
               {/* ASVS 8.2.2: opaque input selects a record; it never grants access. */}
               <input name="deviceId" type="hidden" value={device.id} />
-              <input
-                name="requestKey"
-                type="hidden"
-                value={device.requestKey}
-              />
+              <input name="requestKey" type="hidden" value={device.requestKey} />
             </AccountActionForm>
           </div>
         </details>
@@ -169,31 +153,15 @@ function DeviceRecord({
 
 function DeviceStatus({ state }: { readonly state: DeviceViewModel["state"] }) {
   const presentation = {
-    active: [
-      "Active",
-      "positive",
-      "This activation currently counts towards the limit.",
-    ],
+    active: ["Active", "positive", "This activation currently counts towards the limit."],
     deactivating: [
       "Deactivation pending",
       "warning",
       "The licensing authority is still reconciling this deactivation.",
     ],
-    deactivated: [
-      "Deactivated",
-      "neutral",
-      "This record no longer counts as an active device.",
-    ],
-    blocked: [
-      "Blocked",
-      "danger",
-      "This activation cannot currently validate the licence.",
-    ],
-    unknown: [
-      "State unavailable",
-      "warning",
-      "The activation state could not be confirmed.",
-    ],
+    deactivated: ["Deactivated", "neutral", "This record no longer counts as an active device."],
+    blocked: ["Blocked", "danger", "This activation cannot currently validate the licence."],
+    unknown: ["State unavailable", "warning", "The activation state could not be confirmed."],
   } as const;
   const [label, tone, summary] = presentation[state];
 

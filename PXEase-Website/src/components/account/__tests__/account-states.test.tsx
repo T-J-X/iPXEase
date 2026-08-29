@@ -1,16 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+// cspell:words Faccount
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn() }),
+  useRouter: () => ({ refresh: vi.fn<() => void>() }),
 }));
 
 vi.mock("@/features/auth/public/recovery-codes.client", () => ({
-  revealRecoveryCodes: vi.fn(),
+  revealRecoveryCodes: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock("@/features/auth/public/security", () => ({
-  prepareRecoveryCodeRegeneration: vi.fn(),
+  prepareRecoveryCodeRegeneration: vi.fn<() => Promise<unknown>>(),
 }));
 
 import {
@@ -25,10 +27,7 @@ import {
   noEntitlementOverview,
   securitySummary,
 } from "../__fixtures__/account-fixtures";
-import {
-  AccountAccessStateView,
-  type AccountAccessState,
-} from "../access-state";
+import { AccountAccessStateView, type AccountAccessState } from "../access-state";
 import { AccountBilling } from "../billing-view";
 import { AccountDevices } from "../devices-view";
 import { AccountDownloads } from "../downloads-view";
@@ -50,9 +49,7 @@ const noOpAction: AccountFormAction = async () => ({
   data: { completed: true },
 });
 
-const noOpPlanPreviewAction: AccountFormAction<
-  PlanChangePreviewViewModel
-> = async () => ({
+const noOpPlanPreviewAction: AccountFormAction<PlanChangePreviewViewModel> = async () => ({
   state: "success",
   requestId: "synthetic-plan-preview-reference",
   data: {
@@ -103,9 +100,7 @@ describe("account state rendering", () => {
     ];
 
     for (const state of states) {
-      const html = renderToStaticMarkup(
-        <AccountAccessStateView state={state} />,
-      );
+      const html = renderToStaticMarkup(<AccountAccessStateView state={state} />);
 
       expect(html).not.toContain("undefined");
       expect(html).not.toContain("UNMASKED-SENTINEL");
@@ -124,9 +119,7 @@ describe("account state rendering", () => {
   });
 
   it("renders the no-entitlement state without implying access", () => {
-    const html = renderToStaticMarkup(
-      <AccountOverview overview={noEntitlementOverview} />,
-    );
+    const html = renderToStaticMarkup(<AccountOverview overview={noEntitlementOverview} />);
 
     expect(html).toContain("No active IPXEase entitlement");
     expect(html).toContain("does not currently have product access");
@@ -203,10 +196,7 @@ describe("account state rendering", () => {
 
     expect(
       renderToStaticMarkup(
-        <AccountDevices
-          deactivateDeviceAction={noOpAction}
-          model={emptyDevices}
-        />,
+        <AccountDevices deactivateDeviceAction={noOpAction} model={emptyDevices} />,
       ),
     ).toContain("No device activations");
   });

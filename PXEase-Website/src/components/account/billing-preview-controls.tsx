@@ -5,11 +5,7 @@ import { useActionState, useId } from "react";
 import { DangerButton, QuietButton } from "@/components/ui/Button";
 import { RadioGroup } from "@/components/ui/RadioGroup";
 
-import {
-  AccountActionForm,
-  ActionFeedback,
-  fieldIssueMessage,
-} from "./account-action-form";
+import { AccountActionForm, ActionFeedback, fieldIssueMessage } from "./account-action-form";
 import { AccountDefinitionList, AccountNotice } from "./account-frame";
 import styles from "./account.module.css";
 import { formatAccountDateTime } from "./presentation";
@@ -44,9 +40,7 @@ export function PlanChangePreviewControl({
     <div className={styles.section}>
       <form
         action={formAction}
-        aria-describedby={
-          result !== null && result.state !== "success" ? feedbackId : undefined
-        }
+        aria-describedby={result !== null && result.state !== "success" ? feedbackId : undefined}
         className={styles.form}
       >
         <RadioGroup
@@ -59,11 +53,7 @@ export function PlanChangePreviewControl({
           options={options}
           required
         />
-        <QuietButton
-          isPending={isPending}
-          pendingLabel="Preparing preview…"
-          type="submit"
-        >
+        <QuietButton isPending={isPending} pendingLabel="Preparing preview…" type="submit">
           Preview plan change
         </QuietButton>
       </form>
@@ -116,51 +106,23 @@ export function PlanChangePreviewControl({
             returnPath="/account/billing"
             submitLabel={`Confirm change to ${preview.targetLabel}`}
           >
-            <input
-              name="targetOffer"
-              type="hidden"
-              value={preview.targetOffer}
-            />
-            <input
-              name="expectedTargetLabel"
-              type="hidden"
-              value={preview.targetLabel}
-            />
-            <input
-              name="expectedChargeNow"
-              type="hidden"
-              value={preview.chargeNow ?? ""}
-            />
+            <input name="targetOffer" type="hidden" value={preview.targetOffer} />
+            <input name="expectedTargetLabel" type="hidden" value={preview.targetLabel} />
+            <input name="expectedChargeNow" type="hidden" value={preview.chargeNow ?? ""} />
             <input
               name="expectedChargeNowTaxDisclosure"
               type="hidden"
               value={preview.chargeNowTaxDisclosure ?? ""}
             />
-            <input
-              name="expectedNextCharge"
-              type="hidden"
-              value={preview.nextCharge ?? ""}
-            />
-            <input
-              name="expectedNextChargeAt"
-              type="hidden"
-              value={preview.nextChargeAt ?? ""}
-            />
+            <input name="expectedNextCharge" type="hidden" value={preview.nextCharge ?? ""} />
+            <input name="expectedNextChargeAt" type="hidden" value={preview.nextChargeAt ?? ""} />
             <input
               name="expectedNextChargeTaxDisclosure"
               type="hidden"
               value={preview.nextChargeTaxDisclosure ?? ""}
             />
-            <input
-              name="expectedEffectiveAt"
-              type="hidden"
-              value={preview.effectiveAt}
-            />
-            <input
-              name="expectedExpiresAt"
-              type="hidden"
-              value={preview.expiresAt}
-            />
+            <input name="expectedEffectiveAt" type="hidden" value={preview.effectiveAt} />
+            <input name="expectedExpiresAt" type="hidden" value={preview.expiresAt} />
           </AccountActionForm>
         </div>
       ) : null}
@@ -185,16 +147,10 @@ export function CancellationPreviewControl({
     <div className={styles.section}>
       <form
         action={formAction}
-        aria-describedby={
-          result !== null && result.state !== "success" ? feedbackId : undefined
-        }
+        aria-describedby={result !== null && result.state !== "success" ? feedbackId : undefined}
         className={styles.form}
       >
-        <DangerButton
-          isPending={isPending}
-          pendingLabel="Preparing preview…"
-          type="submit"
-        >
+        <DangerButton isPending={isPending} pendingLabel="Preparing preview…" type="submit">
           Preview cancellation
         </DangerButton>
       </form>
@@ -226,8 +182,8 @@ export function CancellationPreviewControl({
           />
           <AccountNotice title="Review before confirming">
             <p>
-              The subscription will stop renewing at the stated boundary. This
-              preview does not change billing until you confirm below.
+              The subscription will stop renewing at the stated boundary. This preview does not
+              change billing until you confirm below.
             </p>
           </AccountNotice>
           <AccountActionForm
@@ -237,21 +193,9 @@ export function CancellationPreviewControl({
             submitLabel="Confirm cancellation"
             variant="danger"
           >
-            <input
-              name="expectedAccessEndsAt"
-              type="hidden"
-              value={preview.accessEndsAt}
-            />
-            <input
-              name="expectedEffectiveAt"
-              type="hidden"
-              value={preview.effectiveAt}
-            />
-            <input
-              name="expectedExpiresAt"
-              type="hidden"
-              value={preview.expiresAt}
-            />
+            <input name="expectedAccessEndsAt" type="hidden" value={preview.accessEndsAt} />
+            <input name="expectedEffectiveAt" type="hidden" value={preview.effectiveAt} />
+            <input name="expectedExpiresAt" type="hidden" value={preview.expiresAt} />
           </AccountActionForm>
         </div>
       ) : null}

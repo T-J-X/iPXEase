@@ -14,10 +14,7 @@ import type {
   SafeProblemViewModel,
   SecurityViewModel,
 } from "../types";
-import {
-  toAccountProfileViewModel,
-  toSecurityViewModel,
-} from "./auth-presentation";
+import { toAccountProfileViewModel, toSecurityViewModel } from "./auth-presentation";
 
 export type AuthPageResult<Model> =
   | Readonly<{ state: "ready"; model: Model }>
@@ -73,9 +70,7 @@ function toProblem(problem: SafeProblem): SafeProblemViewModel {
   return {
     detail: problem.detail,
     requestId: problem.requestId,
-    retryable:
-      problem.code === "rate_limited" ||
-      problem.code === "temporarily_unavailable",
+    retryable: problem.code === "rate_limited" || problem.code === "temporarily_unavailable",
     title: problem.title,
   };
 }

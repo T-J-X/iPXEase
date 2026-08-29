@@ -3,6 +3,8 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
+// cspell:words noarchive noimageindex
+
 import { AccountShell } from "@/components/account/account-shell";
 import { evaluateSensitiveRequest } from "@/lib/security/cache-policy";
 
@@ -27,9 +29,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export default async function AccountLayout({
-  children,
-}: Readonly<{ children: ReactNode }>) {
+export default async function AccountLayout({ children }: Readonly<{ children: ReactNode }>) {
   const requestDecision = evaluateSensitiveRequest(await headers());
   if (!requestDecision.allowed) {
     // Stop speculative RSC/router requests before any principal-scoped child

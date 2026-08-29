@@ -19,11 +19,7 @@ export interface AccountPageHeaderProps {
   readonly description: string;
 }
 
-export function AccountPageHeader({
-  eyebrow,
-  title,
-  description,
-}: AccountPageHeaderProps) {
+export function AccountPageHeader({ eyebrow, title, description }: AccountPageHeaderProps) {
   return (
     <header className={styles.pageHeader}>
       <p className={styles.eyebrow}>{eyebrow}</p>
@@ -40,12 +36,7 @@ export interface AccountSectionProps {
   readonly children: ReactNode;
 }
 
-export function AccountSection({
-  id,
-  title,
-  description,
-  children,
-}: AccountSectionProps) {
+export function AccountSection({ id, title, description, children }: AccountSectionProps) {
   return (
     <section className={styles.section} id={id}>
       <div>
@@ -100,11 +91,7 @@ export function AccountNotice({ title, children, role }: AccountNoticeProps) {
   );
 }
 
-export function SafeProblemNotice({
-  problem,
-}: {
-  readonly problem: SafeProblemViewModel;
-}) {
+export function SafeProblemNotice({ problem }: { readonly problem: SafeProblemViewModel }) {
   return (
     <AccountNotice title={problem.title} role="alert">
       <p>{problem.detail}</p>
@@ -124,11 +111,7 @@ export interface DefinitionItem {
   readonly value: ReactNode;
 }
 
-export function AccountDefinitionList({
-  items,
-}: {
-  readonly items: readonly DefinitionItem[];
-}) {
+export function AccountDefinitionList({ items }: { readonly items: readonly DefinitionItem[] }) {
   return (
     <dl className={styles.definitionList}>
       {items.map((item) => (

@@ -53,9 +53,8 @@ export function AccountSecurity({
       {!mutationsAvailable ? (
         <AccountNotice title="Security changes are paused" role="alert">
           <p>
-            The account service is unavailable. Existing security factors and
-            sessions are not changed, and the browser does not assume a cached
-            fresh-auth or MFA state.
+            The account service is unavailable. Existing security factors and sessions are not
+            changed, and the browser does not assume a cached fresh-auth or MFA state.
           </p>
         </AccountNotice>
       ) : null}
@@ -86,9 +85,7 @@ export function AccountSecurity({
             </AccountStatus>
             {mutationsAvailable && model.passwordConfigured ? (
               <details>
-                <summary className={styles.summary}>
-                  Review password change
-                </summary>
+                <summary className={styles.summary}>Review password change</summary>
                 <div className={styles.detailsBody}>
                   <AccountActionForm
                     action={changePasswordAction}
@@ -126,11 +123,7 @@ export function AccountSecurity({
               </details>
             ) : mutationsAvailable && model.passwordConfigured === false ? (
               <p>
-                <Link
-                  className={styles.textLink}
-                  href="/forgot-password"
-                  prefetch={false}
-                >
+                <Link className={styles.textLink} href="/forgot-password" prefetch={false}>
                   Set a password through verified email recovery
                 </Link>
               </p>
@@ -142,17 +135,11 @@ export function AccountSecurity({
               label={`${model.passkeys.length} passkey${model.passkeys.length === 1 ? "" : "s"}`}
               tone={model.passkeys.length > 0 ? "positive" : "neutral"}
             >
-              <p>
-                Passkeys resist phishing and keep credentials off the server.
-              </p>
+              <p>Passkeys resist phishing and keep credentials off the server.</p>
             </AccountStatus>
             {mutationsAvailable ? (
               <p>
-                <Link
-                  className={styles.textLink}
-                  href="/passkey/setup"
-                  prefetch={false}
-                >
+                <Link className={styles.textLink} href="/passkey/setup" prefetch={false}>
                   Add a passkey securely
                 </Link>
               </p>
@@ -205,15 +192,12 @@ export function AccountSecurity({
             {mutationsAvailable ? (
               model.totpEnabled ? (
                 <details>
-                  <summary className={styles.summary}>
-                    Review TOTP removal
-                  </summary>
+                  <summary className={styles.summary}>Review TOTP removal</summary>
                   <div className={styles.detailsBody}>
                     <AccountNotice title="Removing TOTP changes account recovery">
                       <p>
-                        Fresh authentication and an enrolled factor are
-                        required. Existing recovery material may need rotation
-                        afterwards.
+                        Fresh authentication and an enrolled factor are required. Existing recovery
+                        material may need rotation afterwards.
                       </p>
                     </AccountNotice>
                     <AccountActionForm
@@ -228,11 +212,7 @@ export function AccountSecurity({
                 </details>
               ) : (
                 <p>
-                  <Link
-                    className={styles.textLink}
-                    href="/two-factor/setup"
-                    prefetch={false}
-                  >
+                  <Link className={styles.textLink} href="/two-factor/setup" prefetch={false}>
                     Set up TOTP securely
                   </Link>
                 </p>
@@ -249,14 +229,12 @@ export function AccountSecurity({
               </p>
             </AccountStatus>
             <p className={styles.muted}>
-              New codes are shown once in the protected recovery flow.
-              Generating them invalidates every previous code.
+              New codes are shown once in the protected recovery flow. Generating them invalidates
+              every previous code.
             </p>
             {mutationsAvailable && model.totpEnabled ? (
               <details>
-                <summary className={styles.summary}>
-                  Review recovery-code replacement
-                </summary>
+                <summary className={styles.summary}>Review recovery-code replacement</summary>
                 <div className={styles.detailsBody}>
                   <RecoveryCodesControl />
                 </div>
@@ -334,8 +312,8 @@ function PasskeyRecord({
           <div className={styles.detailsBody}>
             <AccountNotice title={`Remove ${passkey.label}?`}>
               <p>
-                Make sure another sign-in and recovery method is available. The
-                server checks fresh authentication before removal.
+                Make sure another sign-in and recovery method is available. The server checks fresh
+                authentication before removal.
               </p>
             </AccountNotice>
             <AccountActionForm
@@ -397,9 +375,7 @@ function SessionRecord({
       />
       {!session.isCurrent && mutationsAvailable ? (
         <details>
-          <summary className={styles.summary}>
-            Review session revocation
-          </summary>
+          <summary className={styles.summary}>Review session revocation</summary>
           <div className={styles.detailsBody}>
             <AccountActionForm
               action={revokeSessionAction}

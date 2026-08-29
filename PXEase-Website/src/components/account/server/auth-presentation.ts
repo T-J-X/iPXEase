@@ -9,9 +9,7 @@ import type {
 import type { AccountProfileViewModel, SecurityViewModel } from "../types";
 
 /** Presentation-only mapping; W13 remains the identity and session authority. */
-export function toAccountProfileViewModel(
-  profile: ProfileDto,
-): AccountProfileViewModel {
+export function toAccountProfileViewModel(profile: ProfileDto): AccountProfileViewModel {
   return {
     availability: "ready",
     displayName: profile.displayName,

@@ -11,18 +11,12 @@ import {
   cancelSubscription,
   type CancelSubscriptionResult,
 } from "@/features/billing/public/cancel-subscription";
-import {
-  changePlan,
-  type ChangePlanResult,
-} from "@/features/billing/public/change-plan";
+import { changePlan, type ChangePlanResult } from "@/features/billing/public/change-plan";
 import {
   createCustomerPortalHandoff,
   type CreateCustomerPortalHandoffResult,
 } from "@/features/billing/public/create-customer-portal-handoff";
-import {
-  parseLaunchOfferCode,
-  toLaunchOfferCode,
-} from "@/features/billing/public/offer-selection";
+import { parseLaunchOfferCode, toLaunchOfferCode } from "@/features/billing/public/offer-selection";
 import {
   previewCancellation,
   type PreviewCancellationResult,
@@ -54,10 +48,7 @@ const BILLING_PROJECTION_PATHS = ["/account/billing", "/account"] as const;
 const INVALID_OPTIONAL_VALUE = Symbol("invalid-optional-value");
 
 type ReadyPlanPreview = Extract<PreviewPlanChangeResult, { state: "ready" }>;
-type ReadyCancellationPreview = Extract<
-  PreviewCancellationResult,
-  { state: "ready" }
->;
+type ReadyCancellationPreview = Extract<PreviewCancellationResult, { state: "ready" }>;
 
 interface ExpectedPlanReview {
   readonly targetOffer: string;
@@ -89,9 +80,7 @@ function problemResult<Data = never>(
   const problem = mapSecurityFailure(
     failure,
     requestId,
-    options.retryAfterSeconds === undefined
-      ? {}
-      : { retryAfterSeconds: options.retryAfterSeconds },
+    options.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: options.retryAfterSeconds },
   );
 
   return problemActionResult<Data>(problem);
@@ -104,22 +93,13 @@ function interruptionResult<Data = never>(
 }
 
 function validationResult<Data = never>(
-  fieldErrors: Readonly<
-    Record<string, readonly SafeFieldErrorCode[] | undefined>
-  >,
+  fieldErrors: Readonly<Record<string, readonly SafeFieldErrorCode[] | undefined>>,
 ): AccountActionResult<Data> {
   const requestId = createRequestId();
-  return validationActionResult(
-    mapSecurityFailure("validation_failed", requestId),
-    fieldErrors,
-  );
+  return validationActionResult(mapSecurityFailure("validation_failed", requestId), fieldErrors);
 }
 
-function formText(
-  formData: FormData,
-  name: string,
-  maximumLength = 512,
-): string | null {
+function formText(formData: FormData, name: string, maximumLength = 512): string | null {
   const value = formData.get(name);
   if (
     typeof value !== "string" ||
@@ -151,17 +131,13 @@ function optionalFormText(
 }
 
 function safeDisplayText(value: string, maximumLength = 512): string | null {
-  return value.length > 0 &&
-    value.length <= maximumLength &&
-    !containsAsciiControlCharacter(value)
+  return value.length > 0 && value.length <= maximumLength && !containsAsciiControlCharacter(value)
     ? value
     : null;
 }
 
 function safePreviewToken(value: string): string | null {
-  return value.length > 0 &&
-    value.length <= 512 &&
-    !containsAsciiControlCharacter(value)
+  return value.length > 0 && value.length <= 512 && !containsAsciiControlCharacter(value)
     ? value
     : null;
 }
@@ -182,9 +158,7 @@ function validPreviewExpiry(value: string): boolean {
 
   const expiresAt = Date.parse(value);
   const remaining = expiresAt - Date.now();
-  return (
-    Number.isFinite(expiresAt) && remaining > 0 && remaining <= 20 * 60_000
-  );
+  return Number.isFinite(expiresAt) && remaining > 0 && remaining <= 20 * 60_000;
 }
 
 function toPlanPreviewViewModel(
@@ -194,29 +168,19 @@ function toPlanPreviewViewModel(
   const previewToken = safePreviewToken(result.previewToken);
   const targetLabel = safeDisplayText(result.target.displayName, 200);
   const chargeNow =
-    result.chargeNow === null
-      ? null
-      : safeDisplayText(result.chargeNow.formattedTotal);
+    result.chargeNow === null ? null : safeDisplayText(result.chargeNow.formattedTotal);
   const chargeNowTaxDisclosure =
-    result.chargeNow === null
-      ? null
-      : safeDisplayText(result.chargeNow.taxDisclosure);
+    result.chargeNow === null ? null : safeDisplayText(result.chargeNow.taxDisclosure);
   const nextCharge =
-    result.nextCharge === null
-      ? null
-      : safeDisplayText(result.nextCharge.formattedTotal);
+    result.nextCharge === null ? null : safeDisplayText(result.nextCharge.formattedTotal);
   const nextChargeTaxDisclosure =
-    result.nextCharge === null
-      ? null
-      : safeDisplayText(result.nextCharge.taxDisclosure);
+    result.nextCharge === null ? null : safeDisplayText(result.nextCharge.taxDisclosure);
 
   if (
     previewToken === null ||
     targetLabel === null ||
-    (result.chargeNow !== null &&
-      (chargeNow === null || chargeNowTaxDisclosure === null)) ||
-    (result.nextCharge !== null &&
-      (nextCharge === null || nextChargeTaxDisclosure === null)) ||
+    (result.chargeNow !== null && (chargeNow === null || chargeNowTaxDisclosure === null)) ||
+    (result.nextCharge !== null && (nextCharge === null || nextChargeTaxDisclosure === null)) ||
     !validIsoDate(result.effectiveAt) ||
     !validPreviewExpiry(result.expiresAt) ||
     (result.nextCharge !== null && !validIsoDate(result.nextCharge.at))
@@ -262,16 +226,10 @@ function readExpectedPlanReview(
 ): ExpectedPlanReview | null {
   const chargeNow = optionalFormText(formData, "expectedChargeNow");
   const targetLabel = formText(formData, "expectedTargetLabel", 200);
-  const chargeNowTaxDisclosure = optionalFormText(
-    formData,
-    "expectedChargeNowTaxDisclosure",
-  );
+  const chargeNowTaxDisclosure = optionalFormText(formData, "expectedChargeNowTaxDisclosure");
   const nextCharge = optionalFormText(formData, "expectedNextCharge");
   const nextChargeAt = optionalFormText(formData, "expectedNextChargeAt", 64);
-  const nextChargeTaxDisclosure = optionalFormText(
-    formData,
-    "expectedNextChargeTaxDisclosure",
-  );
+  const nextChargeTaxDisclosure = optionalFormText(formData, "expectedNextChargeTaxDisclosure");
   const effectiveAt = formText(formData, "expectedEffectiveAt", 64);
   const expiresAt = formText(formData, "expectedExpiresAt", 64);
 
@@ -303,9 +261,7 @@ function readExpectedPlanReview(
   };
 }
 
-function readExpectedCancellationReview(
-  formData: FormData,
-): ExpectedCancellationReview | null {
+function readExpectedCancellationReview(formData: FormData): ExpectedCancellationReview | null {
   const accessEndsAt = formText(formData, "expectedAccessEndsAt", 64);
   const effectiveAt = formText(formData, "expectedEffectiveAt", 64);
   const expiresAt = formText(formData, "expectedExpiresAt", 64);
@@ -345,8 +301,7 @@ function cancellationReviewStillMatches(
   current: CancellationPreviewViewModel,
 ): boolean {
   return (
-    expected.accessEndsAt === current.accessEndsAt &&
-    expected.effectiveAt === current.effectiveAt
+    expected.accessEndsAt === current.accessEndsAt && expected.effectiveAt === current.effectiveAt
   );
 }
 
@@ -358,9 +313,7 @@ function completedBillingMutation(): AccountActionResult {
 export const openAccountCustomerPortalAction: AccountFormAction = async () => {
   let result: BillingResultWithInterruption<CreateCustomerPortalHandoffResult>;
   try {
-    result = await captureBillingInterruption(() =>
-      createCustomerPortalHandoff(),
-    );
+    result = await captureBillingInterruption(() => createCustomerPortalHandoff());
   } catch {
     return problemResult("internal");
   }
@@ -385,23 +338,20 @@ export const openAccountCustomerPortalAction: AccountFormAction = async () => {
   }
 };
 
-export const previewAccountPlanChangeAction: AccountFormAction<
-  PlanChangePreviewViewModel
-> = async (_previousState, formData) => {
+export const previewAccountPlanChangeAction: AccountFormAction<PlanChangePreviewViewModel> = async (
+  _previousState,
+  formData,
+) => {
   const selection = parseLaunchOfferCode(formData.get("targetOffer"));
   const targetOffer =
-    selection === null
-      ? null
-      : toLaunchOfferCode(selection.offerKey, selection.billingTerm);
+    selection === null ? null : toLaunchOfferCode(selection.offerKey, selection.billingTerm);
   if (selection === null || targetOffer === null) {
     return validationResult({ targetOffer: ["invalid"] });
   }
 
   let result: BillingResultWithInterruption<PreviewPlanChangeResult>;
   try {
-    result = await captureBillingInterruption(() =>
-      previewPlanChange(selection),
-    );
+    result = await captureBillingInterruption(() => previewPlanChange(selection));
   } catch {
     return problemResult("internal");
   }
@@ -430,15 +380,10 @@ export const previewAccountPlanChangeAction: AccountFormAction<
   }
 };
 
-export const applyAccountPlanChangeAction: AccountFormAction = async (
-  _previousState,
-  formData,
-) => {
+export const applyAccountPlanChangeAction: AccountFormAction = async (_previousState, formData) => {
   const selection = parseLaunchOfferCode(formData.get("targetOffer"));
   const targetOffer =
-    selection === null
-      ? null
-      : toLaunchOfferCode(selection.offerKey, selection.billingTerm);
+    selection === null ? null : toLaunchOfferCode(selection.offerKey, selection.billingTerm);
   if (selection === null || targetOffer === null) {
     return validationResult({ targetOffer: ["invalid"] });
   }
@@ -449,9 +394,7 @@ export const applyAccountPlanChangeAction: AccountFormAction = async (
 
   let latestPreview: BillingResultWithInterruption<PreviewPlanChangeResult>;
   try {
-    latestPreview = await captureBillingInterruption(() =>
-      previewPlanChange(selection),
-    );
+    latestPreview = await captureBillingInterruption(() => previewPlanChange(selection));
   } catch {
     return problemResult("internal");
   }
@@ -472,19 +415,13 @@ export const applyAccountPlanChangeAction: AccountFormAction = async (
     case "ready": {
       const current = toPlanPreviewViewModel(latestPreview, targetOffer);
       const previewToken = safePreviewToken(latestPreview.previewToken);
-      if (
-        current === null ||
-        previewToken === null ||
-        !planReviewStillMatches(expected, current)
-      ) {
+      if (current === null || previewToken === null || !planReviewStillMatches(expected, current)) {
         return problemResult(current === null ? "internal" : "conflict");
       }
 
       let applied: BillingResultWithInterruption<ChangePlanResult>;
       try {
-        applied = await captureBillingInterruption(() =>
-          changePlan({ previewToken }),
-        );
+        applied = await captureBillingInterruption(() => changePlan({ previewToken }));
       } catch {
         return problemResult("internal");
       }
@@ -560,9 +497,7 @@ export const applyAccountCancellationAction: AccountFormAction = async (
 
   let latestPreview: BillingResultWithInterruption<PreviewCancellationResult>;
   try {
-    latestPreview = await captureBillingInterruption(() =>
-      previewCancellation(),
-    );
+    latestPreview = await captureBillingInterruption(() => previewCancellation());
   } catch {
     return problemResult("internal");
   }
@@ -593,9 +528,7 @@ export const applyAccountCancellationAction: AccountFormAction = async (
 
       let applied: BillingResultWithInterruption<CancelSubscriptionResult>;
       try {
-        applied = await captureBillingInterruption(() =>
-          cancelSubscription({ previewToken }),
-        );
+        applied = await captureBillingInterruption(() => cancelSubscription({ previewToken }));
       } catch {
         return problemResult("internal");
       }

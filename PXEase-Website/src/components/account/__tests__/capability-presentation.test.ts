@@ -40,10 +40,11 @@ describe("principal-scoped capability presentation", () => {
     );
 
     expect(result.state).toBe("ready");
-    if (result.state === "ready") {
-      expect(result.model.revealAllowed).toBe(true);
-      expect(result.model.rotateAllowed).toBe(true);
+    if (result.state !== "ready") {
+      throw new Error("Expected the synthetic licence model to be ready.");
     }
+    expect(result.model.revealAllowed).toBe(true);
+    expect(result.model.rotateAllowed).toBe(true);
   });
 
   it("keeps public offers disabled without an account target allowlist", () => {

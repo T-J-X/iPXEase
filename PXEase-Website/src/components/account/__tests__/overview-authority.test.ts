@@ -33,9 +33,7 @@ describe("authoritative account entitlement presentation", () => {
   });
 
   it("uses a trial label only for an authoritative active entitlement", () => {
-    expect(authoritativePresentationState(overview("active"), true)).toBe(
-      "trial",
-    );
+    expect(authoritativePresentationState(overview("active"), true)).toBe("trial");
     expect(authoritativePresentationState(overview(null), true)).toBeNull();
   });
 });

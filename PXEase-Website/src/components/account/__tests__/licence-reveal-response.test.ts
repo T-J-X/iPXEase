@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// cspell:words noarchive unstub
+
 import { createSafeProblem } from "@/lib/security/safe-problem";
 
 import {
@@ -50,10 +52,7 @@ describe("licence reveal transport validation", () => {
   });
 
   it("requires a matching safe problem for a typed failure", () => {
-    const problem = createSafeProblem(
-      "mfa_required",
-      "synthetic-reveal-reference",
-    );
+    const problem = createSafeProblem("mfa_required", "synthetic-reveal-reference");
 
     expect(
       parseLicenceRevealResponse({
@@ -96,32 +95,28 @@ describe("licence reveal transport validation", () => {
   it("cancels an oversized streamed response before decoding it", async () => {
     const response = new Response(new Uint8Array(4_097));
 
-    await expect(
-      readBoundedUtf8ResponseBody(response, 4_096),
-    ).resolves.toBeNull();
+    await expect(readBoundedUtf8ResponseBody(response, 4_096)).resolves.toBeNull();
   });
 
   it("rejects an invalid declared response length", async () => {
-    const cancel = vi.fn();
+    const cancel = vi.fn<(reason?: unknown) => void>();
     const response = new Response(new ReadableStream({ cancel }), {
       headers: { "Content-Length": "not-a-number" },
     });
 
-    await expect(
-      readBoundedUtf8ResponseBody(response, 4_096),
-    ).resolves.toBeNull();
+    await expect(readBoundedUtf8ResponseBody(response, 4_096)).resolves.toBeNull();
     expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("cancels a never-ending body when response policy validation fails", async () => {
-    const cancel = vi.fn();
+    const cancel = vi.fn<(reason?: unknown) => void>();
     const response = new Response(new ReadableStream({ cancel }), {
       headers: { "Content-Type": "application/json" },
       status: 200,
     });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => response),
+      vi.fn<typeof fetch>(async () => response),
     );
 
     await expect(requestReveal()).resolves.toEqual({ status: "error" });
@@ -133,8 +128,12 @@ describe("licence reveal transport validation", () => {
     const requestState: { signal: AbortSignal | null } = { signal: null };
     vi.stubGlobal(
       "fetch",
-      vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
-        requestState.signal = init?.signal as AbortSignal;
+      vi.fn<typeof fetch>((_input, init) => {
+        const signal = init?.signal;
+        if (signal === undefined || signal === null) {
+          throw new Error("Expected the reveal request to carry an abort signal.");
+        }
+        requestState.signal = signal;
         return new Promise<Response>((_resolve, reject) => {
           requestState.signal?.addEventListener(
             "abort",

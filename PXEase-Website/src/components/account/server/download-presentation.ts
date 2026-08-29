@@ -1,5 +1,7 @@
 import "server-only";
 
+// cspell:words Faccount Fdownloads
+
 import type {
   AccountDownloadDTO,
   AccountReleaseMetadata,
@@ -19,9 +21,7 @@ function supportedMacOS(release: AccountReleaseMetadata): string {
     : `${release.minimumMacOS} or later`;
 }
 
-function toArtifact(
-  release: AccountReleaseMetadata,
-): DownloadArtifactViewModel {
+function toArtifact(release: AccountReleaseMetadata): DownloadArtifactViewModel {
   return {
     architectures: release.architectures,
     build: null,
@@ -40,25 +40,18 @@ function ineligibleReason(
   reason: Extract<AccountDownloadDTO, { state: "ineligible" }>["reason"],
 ): string {
   const reasons = {
-    "access-denied":
-      "This signed-in account cannot access the requested release.",
-    "authentication-required":
-      "Sign in again before checking download eligibility.",
-    expired:
-      "The current entitlement has expired and does not grant this download.",
-    "no-entitlement":
-      "This account does not currently have a download entitlement.",
-    revoked:
-      "The current entitlement has been revoked and cannot grant this download.",
+    "access-denied": "This signed-in account cannot access the requested release.",
+    "authentication-required": "Sign in again before checking download eligibility.",
+    expired: "The current entitlement has expired and does not grant this download.",
+    "no-entitlement": "This account does not currently have a download entitlement.",
+    revoked: "The current entitlement has been revoked and cannot grant this download.",
   } as const;
 
   return reasons[reason];
 }
 
 /** W18 decides eligibility and release state; this mapper only supplies copy. */
-export function toDownloadsViewModel(
-  source: AccountDownloadDTO,
-): DownloadsViewModel {
+export function toDownloadsViewModel(source: AccountDownloadDTO): DownloadsViewModel {
   switch (source.state) {
     case "available":
       return {
@@ -81,8 +74,7 @@ export function toDownloadsViewModel(
         artifacts: [],
         availability: "ready",
         problem: null,
-        reason:
-          "The current release has been recalled and cannot be downloaded.",
+        reason: "The current release has been recalled and cannot be downloaded.",
         releaseState: "recalled",
       };
     case "no-compatible":
@@ -119,9 +111,7 @@ export function toDownloadsViewModel(
   }
 }
 
-export function toDownloadsPageModel(
-  source: AccountDownloadDTO,
-): DownloadsPageResult {
+export function toDownloadsPageModel(source: AccountDownloadDTO): DownloadsPageResult {
   if (source.state === "ineligible") {
     if (source.reason === "authentication-required") {
       return {

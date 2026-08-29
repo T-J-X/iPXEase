@@ -76,13 +76,11 @@ const ENTITLEMENT_PRESENTATIONS: Readonly<
     label: "Expired",
     summary: "This entitlement is no longer active.",
     tone: "neutral",
-    nextAction:
-      "Review available plans or contact support if this is unexpected.",
+    nextAction: "Review available plans or contact support if this is unexpected.",
   },
   refunded: {
     label: "Refunded",
-    summary:
-      "The authoritative billing projection records this purchase as refunded.",
+    summary: "The authoritative billing projection records this purchase as refunded.",
     tone: "neutral",
     nextAction: "Contact support if the refund status is unexpected.",
   },
@@ -162,25 +160,24 @@ export function describeStepUp(requirement: StepUpRequirement): string {
       return "Complete multi-factor authentication to continue.";
     case "fresh_auth_and_mfa":
       return "Confirm your identity and complete multi-factor authentication to continue.";
+    default:
+      return unreachable(requirement);
   }
 }
 
-export function getActionAnnouncement<T>(
-  result: AccountActionResult<T> | null,
-): string {
+export function getActionAnnouncement(result: AccountActionResult<unknown> | null): string {
   if (result === null) {
     return "";
   }
 
-  return result.state === "success"
-    ? ""
-    : `${result.problem.title}. ${result.problem.detail}`;
+  return result.state === "success" ? "" : `${result.problem.title}. ${result.problem.detail}`;
 }
 
-export function formatAccountDateTime(
-  value: IsoDateTime | null,
-  locale = "en-GB",
-): string {
+function unreachable(value: never): never {
+  throw new Error(`Unsupported account presentation state: ${String(value)}`);
+}
+
+export function formatAccountDateTime(value: IsoDateTime | null, locale = "en-GB"): string {
   if (value === null) {
     return "Not available";
   }

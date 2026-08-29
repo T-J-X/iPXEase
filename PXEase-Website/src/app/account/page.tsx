@@ -29,11 +29,7 @@ export default async function AccountOverviewPage() {
   ]);
 
   if (entitlement.state === "interrupted") {
-    return (
-      <AccountAccessStateView
-        state={toBillingInterruptionAccess(entitlement, "/account")}
-      />
-    );
+    return <AccountAccessStateView state={toBillingInterruptionAccess(entitlement, "/account")} />;
   }
 
   const result = toOverviewPageModel(profile, entitlement, licence, download);

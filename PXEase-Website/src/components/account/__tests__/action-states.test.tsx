@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+// cspell:words Faccount Fsecurity
+
 import {
   createSafeProblem,
   problemActionResult,
@@ -42,14 +44,9 @@ describe("account security action states", () => {
 
   it("renders every non-validation W07 state with allowlisted copy and a reference", () => {
     for (const [problemCode, expectedState] of actionFailures) {
-      const problem = createSafeProblem(
-        problemCode,
-        "synthetic-action-reference",
-      );
+      const problem = createSafeProblem(problemCode, "synthetic-action-reference");
       const result = problemActionResult(problem);
-      const html = renderToStaticMarkup(
-        <ActionFeedback id="feedback" result={result} />,
-      );
+      const html = renderToStaticMarkup(<ActionFeedback id="feedback" result={result} />);
 
       expect(result.state).toBe(expectedState);
       expect(html).toContain(problem.title);
@@ -59,19 +56,12 @@ describe("account security action states", () => {
   });
 
   it("renders reviewed field issue copy without arbitrary messages", () => {
-    const problem = createSafeProblem(
-      "validation_failed",
-      "synthetic-validation-reference",
-    );
+    const problem = createSafeProblem("validation_failed", "synthetic-validation-reference");
     const result = validationActionResult(problem, {
       email: ["required", "invalid"],
     });
     const html = renderToStaticMarkup(
-      <ActionFeedback
-        id="feedback"
-        returnPath="/account/profile"
-        result={result}
-      />,
+      <ActionFeedback id="feedback" returnPath="/account/profile" result={result} />,
     );
 
     expect(html).toContain("Complete this required field.");
@@ -86,11 +76,7 @@ describe("account security action states", () => {
       createSafeProblem("fresh_auth_required", "synthetic-step-up-reference"),
     );
     const html = renderToStaticMarkup(
-      <ActionFeedback
-        id="feedback"
-        returnPath="/account/security"
-        result={result}
-      />,
+      <ActionFeedback id="feedback" returnPath="/account/security" result={result} />,
     );
 
     expect(html).toContain("/login?returnTo=%2Faccount%2Fsecurity");
@@ -98,18 +84,12 @@ describe("account security action states", () => {
 
   it("warns against replaying an ambiguous billing mutation", () => {
     const result = problemActionResult(
-      createSafeProblem(
-        "temporarily_unavailable",
-        "synthetic-pending-reference",
-        { retryAfterSeconds: 30 },
-      ),
+      createSafeProblem("temporarily_unavailable", "synthetic-pending-reference", {
+        retryAfterSeconds: 30,
+      }),
     );
     const html = renderToStaticMarkup(
-      <ActionFeedback
-        id="feedback"
-        returnPath="/account/billing"
-        result={result}
-      />,
+      <ActionFeedback id="feedback" returnPath="/account/billing" result={result} />,
     );
 
     expect(html).toContain("Do not submit it again");

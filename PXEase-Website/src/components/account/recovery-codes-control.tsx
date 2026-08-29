@@ -1,15 +1,10 @@
 "use client";
 
+// cspell:words Faccount Fsecurity
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useTransition,
-} from "react";
+import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 
 import { DangerButton, QuietButton } from "@/components/ui/Button";
@@ -24,7 +19,10 @@ import styles from "./account.module.css";
 
 type RecoveryCodesState =
   | Readonly<{ state: "idle" }>
-  | Readonly<{ state: "revealed"; recoveryCodes: readonly string[] }>
+  | Readonly<{
+      state: "revealed";
+      recoveryCodes: readonly Readonly<{ id: string; value: string }>[];
+    }>
   | Readonly<{
       state:
         | "authentication_required"
@@ -40,8 +38,9 @@ type RecoveryCodesState =
 export function RecoveryCodesControl() {
   const router = useRouter();
   const [state, setState] = useState<RecoveryCodesState>({ state: "idle" });
-  const [preparation, setPreparation] =
-    useState<PrepareRecoveryCodeRegenerationResult | null>(null);
+  const [preparation, setPreparation] = useState<PrepareRecoveryCodeRegenerationResult | null>(
+    null,
+  );
   const [visibilityStatus, setVisibilityStatus] = useState("");
   const [isPending, startTransition] = useTransition();
   const feedbackId = useId();
@@ -70,10 +69,7 @@ export function RecoveryCodesControl() {
       if (ceremonyActive.current) {
         restoreFocusAfterBackground.current =
           controls.current?.contains(document.activeElement) === true;
-        hide(
-          "Recovery codes hidden. Generate replacements if they were not saved.",
-          false,
-        );
+        hide("Recovery codes hidden. Generate replacements if they were not saved.", false);
       }
     };
     const hideWhenBackgrounded = () => {
@@ -99,25 +95,27 @@ export function RecoveryCodesControl() {
 
   useEffect(() => {
     if (state.state !== "revealed") {
-      return;
+      return undefined;
     }
 
     if (document.visibilityState !== "visible") {
-      restoreFocusAfterBackground.current =
-        controls.current?.contains(document.activeElement) === true;
-      hide(
-        "Recovery codes hidden. Generate replacements if they were not saved.",
-        false,
-      );
-      return;
+      let cancelled = false;
+      window.queueMicrotask(() => {
+        if (cancelled || document.visibilityState === "visible") {
+          return;
+        }
+
+        restoreFocusAfterBackground.current =
+          controls.current?.contains(document.activeElement) === true;
+        hide("Recovery codes hidden. Generate replacements if they were not saved.", false);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
 
     const timer = window.setTimeout(
-      () =>
-        hide(
-          "Recovery codes hidden. Generate replacements if they were not saved.",
-          true,
-        ),
+      () => hide("Recovery codes hidden. Generate replacements if they were not saved.", true),
       5 * 60_000,
     );
 
@@ -145,10 +143,7 @@ export function RecoveryCodesControl() {
         return;
       }
 
-      if (
-        ceremonyVersion.current !== version ||
-        document.visibilityState !== "visible"
-      ) {
+      if (ceremonyVersion.current !== version || document.visibilityState !== "visible") {
         return;
       }
 
@@ -171,21 +166,19 @@ export function RecoveryCodesControl() {
         return;
       }
 
-      if (
-        ceremonyVersion.current !== version ||
-        document.visibilityState !== "visible"
-      ) {
+      if (ceremonyVersion.current !== version || document.visibilityState !== "visible") {
         return;
       }
 
       if (result.state === "revealed") {
         setState({
-          recoveryCodes: result.recoveryCodes,
+          recoveryCodes: result.recoveryCodes.map((value, position) => ({
+            id: `recovery-code-${version}-${position}`,
+            value,
+          })),
           state: "revealed",
         });
-        setVisibilityStatus(
-          "New recovery codes revealed. Previous recovery codes no longer work.",
-        );
+        setVisibilityStatus("New recovery codes revealed. Previous recovery codes no longer work.");
         window.requestAnimationFrame(() => revealedControl.current?.focus());
         return;
       }
@@ -204,27 +197,23 @@ export function RecoveryCodesControl() {
     router.refresh();
   }
 
-  const preparationFailure =
-    preparation?.state === "success" ? null : preparation;
+  const preparationFailure = preparation?.state === "success" ? null : preparation;
 
   if (state.state === "revealed") {
-    const copyValue = state.recoveryCodes.join("\n");
+    const copyValue = state.recoveryCodes.map(({ value }) => value).join("\n");
 
     return (
-      <div
-        className={`${styles.secret} ${styles.recoveryCodes}`}
-        ref={controls}
-      >
+      <div className={`${styles.secret} ${styles.recoveryCodes}`} ref={controls}>
         <AccountNotice title="Save these replacement codes now" role="alert">
           <p>
-            Each code works once. Previous recovery codes no longer work, and
-            this one-time list cannot be revealed again.
+            Each code works once. Previous recovery codes no longer work, and this one-time list
+            cannot be revealed again.
           </p>
         </AccountNotice>
         <ul className={styles.recoveryCodeList} aria-label="New recovery codes">
-          {state.recoveryCodes.map((code, index) => (
-            <li key={index}>
-              <code translate="no">{code}</code>
+          {state.recoveryCodes.map((code) => (
+            <li key={code.id}>
+              <code translate="no">{code.value}</code>
             </li>
           ))}
         </ul>
@@ -241,8 +230,7 @@ export function RecoveryCodesControl() {
           </QuietButton>
         </div>
         <p className={styles.muted}>
-          This list is hidden after five minutes or as soon as the page moves to
-          the background.
+          This list is hidden after five minutes or as soon as the page moves to the background.
         </p>
         <VisibilityAnnouncement value={visibilityStatus} />
       </div>
@@ -253,9 +241,8 @@ export function RecoveryCodesControl() {
     <div className={styles.section} ref={controls}>
       <AccountNotice title="Replacing codes is irreversible">
         <p id={helpId}>
-          Generating replacements invalidates every previous recovery code. The
-          server requires fresh authentication and MFA before the one-time
-          display.
+          Generating replacements invalidates every previous recovery code. The server requires
+          fresh authentication and MFA before the one-time display.
         </p>
       </AccountNotice>
       <form
@@ -272,22 +259,14 @@ export function RecoveryCodesControl() {
           Generate replacement codes
         </DangerButton>
       </form>
-      <ActionFeedback
-        id={feedbackId}
-        returnPath="/account/security"
-        result={preparationFailure}
-      />
+      <ActionFeedback id={feedbackId} returnPath="/account/security" result={preparationFailure} />
       <RecoveryRevealFailure state={state} />
       <VisibilityAnnouncement value={visibilityStatus} />
     </div>
   );
 }
 
-function RecoveryRevealFailure({
-  state,
-}: {
-  readonly state: RecoveryCodesState;
-}) {
+function RecoveryRevealFailure({ state }: { readonly state: RecoveryCodesState }) {
   if (state.state === "idle" || state.state === "revealed") {
     return null;
   }
@@ -318,10 +297,7 @@ function RecoveryRevealFailure({
     );
   }
 
-  if (
-    state.state === "authentication_required" ||
-    state.state === "session_expired"
-  ) {
+  if (state.state === "authentication_required" || state.state === "session_expired") {
     return (
       <AccountNotice title="Your secure session ended" role="alert">
         <p>No recovery codes were retained by this page.</p>
@@ -352,11 +328,7 @@ function RecoveryRevealFailure({
   );
 }
 
-function RecoveryRequestReference({
-  requestId,
-}: {
-  readonly requestId: string | undefined;
-}) {
+function RecoveryRequestReference({ requestId }: { readonly requestId: string | undefined }) {
   return requestId === undefined ? null : (
     <p>
       Request reference:{" "}

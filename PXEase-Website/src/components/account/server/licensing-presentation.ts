@@ -1,5 +1,7 @@
 import "server-only";
 
+// cspell:words dtos
+
 import type {
   LicenceDeviceListResult,
   MaskedLicenceSummaryResult,
@@ -31,9 +33,7 @@ function toProblem(problem: SafeProblem): SafeProblemViewModel {
   return {
     detail: problem.detail,
     requestId: problem.requestId,
-    retryable:
-      problem.code === "rate_limited" ||
-      problem.code === "temporarily_unavailable",
+    retryable: problem.code === "rate_limited" || problem.code === "temporarily_unavailable",
     title: problem.title,
   };
 }
@@ -90,9 +90,7 @@ function planName(plan: AvailableSummary["plan"]): string {
   return names[plan];
 }
 
-function licenceState(
-  state: AvailableSummary["state"],
-): LicenceViewModel["state"] {
+function licenceState(state: AvailableSummary["state"]): LicenceViewModel["state"] {
   return state === "paid_provisioning" ? "provisioning" : state;
 }
 
@@ -213,10 +211,7 @@ export function toDevicesPageModel(
     return degradedDevices(devicesResult, returnPath);
   }
 
-  if (
-    summaryResult.data.summary === null ||
-    devicesResult.data.licence === "absent"
-  ) {
+  if (summaryResult.data.summary === null || devicesResult.data.licence === "absent") {
     return {
       model: unavailableDevices("ready", null),
       state: "ready",

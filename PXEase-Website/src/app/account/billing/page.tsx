@@ -43,16 +43,12 @@ export default async function AccountBillingPage() {
 
   if (summary.state === "interrupted") {
     return (
-      <AccountAccessStateView
-        state={toBillingInterruptionAccess(summary, "/account/billing")}
-      />
+      <AccountAccessStateView state={toBillingInterruptionAccess(summary, "/account/billing")} />
     );
   }
   if (history.state === "interrupted") {
     return (
-      <AccountAccessStateView
-        state={toBillingInterruptionAccess(history, "/account/billing")}
-      />
+      <AccountAccessStateView state={toBillingInterruptionAccess(history, "/account/billing")} />
     );
   }
   if (entitlement.state === "interrupted") {

@@ -18,10 +18,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AccountSecurityPage() {
-  const [summary, sessions] = await Promise.all([
-    readSecuritySummary(),
-    listSessions(),
-  ]);
+  const [summary, sessions] = await Promise.all([readSecuritySummary(), listSessions()]);
   const result = toSecurityPageModel(summary, sessions, "/account/security");
 
   if (result.state === "access") {

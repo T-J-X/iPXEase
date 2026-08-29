@@ -21,25 +21,17 @@ describe("account entitlement presentation", () => {
 
       expect(presentation.label.length).toBeGreaterThan(0);
       expect(presentation.summary.length).toBeGreaterThan(0);
-      expect(["neutral", "positive", "warning", "danger"]).toContain(
-        presentation.tone,
-      );
+      expect(["neutral", "positive", "warning", "danger"]).toContain(presentation.tone);
     }
   });
 
   it("does not claim success for payment or provisioning states", () => {
-    expect(getEntitlementPresentation("pending_payment").summary).toContain(
-      "not been confirmed",
-    );
-    expect(getEntitlementPresentation("paid_provisioning").summary).toContain(
-      "still reconciling",
-    );
+    expect(getEntitlementPresentation("pending_payment").summary).toContain("not been confirmed");
+    expect(getEntitlementPresentation("paid_provisioning").summary).toContain("still reconciling");
   });
 
   it("states that a trial starts with activation", () => {
-    expect(getEntitlementPresentation("trial").summary).toContain(
-      "first successful activation",
-    );
+    expect(getEntitlementPresentation("trial").summary).toContain("first successful activation");
   });
 });
 
@@ -54,15 +46,11 @@ describe("licence-key masking defence", () => {
 
   it("fails closed for control characters or oversized input", () => {
     expect(getSafeMaskedSecret("MASK-••••\n-TAIL")).toBe("Key unavailable");
-    expect(getSafeMaskedSecret(`MASK-••••-${"X".repeat(80)}`)).toBe(
-      "Key unavailable",
-    );
+    expect(getSafeMaskedSecret(`MASK-••••-${"X".repeat(80)}`)).toBe("Key unavailable");
   });
 
   it("bounds revealed values before they can enter the DOM", () => {
-    expect(getSafeRevealedSecret("printable-test-sentinel")).toBe(
-      "printable-test-sentinel",
-    );
+    expect(getSafeRevealedSecret("printable-test-sentinel")).toBe("printable-test-sentinel");
     expect(getSafeRevealedSecret("line\nbreak")).toBeNull();
     expect(getSafeRevealedSecret("x".repeat(257))).toBeNull();
   });
@@ -70,9 +58,7 @@ describe("licence-key masking defence", () => {
 
 describe("safe action navigation", () => {
   it("allows a plain same-origin path", () => {
-    expect(getSafeInternalPath("/release-notes/1.0")).toBe(
-      "/release-notes/1.0",
-    );
+    expect(getSafeInternalPath("/release-notes/1.0")).toBe("/release-notes/1.0");
   });
 
   it("rejects external, protocol-relative and backslash paths", () => {
@@ -84,13 +70,8 @@ describe("safe action navigation", () => {
 
 describe("action announcements", () => {
   it("adds the exact step-up requirement", () => {
-    expect(describeStepUp("fresh_auth_and_mfa")).toContain(
-      "multi-factor authentication",
-    );
-    const problem = createSafeProblem(
-      "fresh_auth_required",
-      "synthetic-request-reference",
-    );
+    expect(describeStepUp("fresh_auth_and_mfa")).toContain("multi-factor authentication");
+    const problem = createSafeProblem("fresh_auth_required", "synthetic-request-reference");
     expect(
       getActionAnnouncement({
         state: "fresh_auth_required",
@@ -101,10 +82,7 @@ describe("action announcements", () => {
   });
 
   it("returns safe server copy for errors", () => {
-    const problem = createSafeProblem(
-      "internal_error",
-      "synthetic-request-reference",
-    );
+    const problem = createSafeProblem("internal_error", "synthetic-request-reference");
     expect(
       getActionAnnouncement({
         state: "error",

@@ -11,10 +11,7 @@ export const metadata: Metadata = {
 };
 
 export default async function AccountLicencePage() {
-  const result = toLicencePageModel(
-    await getMaskedLicenceSummary(),
-    "/account/licence",
-  );
+  const result = toLicencePageModel(await getMaskedLicenceSummary(), "/account/licence");
 
   if (result.state === "access") {
     return <AccountAccessStateView state={result.access} />;

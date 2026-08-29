@@ -2,19 +2,9 @@
 
 import { redirect } from "next/navigation";
 
-import {
-  requestEmailChange,
-  updateProfile,
-} from "@/features/auth/public/profile";
-import {
-  changePassword,
-  deletePasskey,
-  disableTotp,
-} from "@/features/auth/public/security";
-import {
-  revokeOtherSessions,
-  revokeSession,
-} from "@/features/auth/public/sessions";
+import { requestEmailChange, updateProfile } from "@/features/auth/public/profile";
+import { changePassword, deletePasskey, disableTotp } from "@/features/auth/public/security";
+import { revokeOtherSessions, revokeSession } from "@/features/auth/public/sessions";
 import { createRequestId } from "@/lib/observability/request-id";
 import {
   mapSecurityFailure,
@@ -54,24 +44,15 @@ async function safelyComplete<Data, Field extends string>(
   }
 }
 
-export const updateAccountProfileAction: AccountFormAction = async (
-  _previousState,
-  formData,
-) =>
-  safelyComplete(
-    () => updateProfile(undefined, formData),
-    ["/account/profile", "/account"],
-  );
+export const updateAccountProfileAction: AccountFormAction = async (_previousState, formData) =>
+  safelyComplete(() => updateProfile(undefined, formData), ["/account/profile", "/account"]);
 
 export const requestAccountEmailChangeAction: AccountFormAction = async (
   _previousState,
   formData,
 ) => safelyComplete(() => requestEmailChange(undefined, formData));
 
-export const changeAccountPasswordAction: AccountFormAction = async (
-  _previousState,
-  formData,
-) => {
+export const changeAccountPasswordAction: AccountFormAction = async (_previousState, formData) => {
   let result: Awaited<ReturnType<typeof changePassword>>;
   try {
     result = await changePassword(undefined, formData);
@@ -89,29 +70,19 @@ export const changeAccountPasswordAction: AccountFormAction = async (
   // W13 rotates the session assurance boundary after a password change. Only
   // its reviewed sign-in destination is accepted; unexpected paths fail safe.
   redirect(
-    result.data.navigation.kind === "internal" &&
-      result.data.navigation.path === "/login"
+    result.data.navigation.kind === "internal" && result.data.navigation.path === "/login"
       ? result.data.navigation.path
       : "/login",
   );
 };
 
-export const deleteAccountPasskeyAction: AccountFormAction = async (
-  _previousState,
-  formData,
-) =>
-  safelyComplete(
-    () => deletePasskey(undefined, formData),
-    ["/account/security"],
-  );
+export const deleteAccountPasskeyAction: AccountFormAction = async (_previousState, formData) =>
+  safelyComplete(() => deletePasskey(undefined, formData), ["/account/security"]);
 
 export const disableAccountTotpAction: AccountFormAction = async () =>
   safelyComplete(() => disableTotp(undefined), ["/account/security"]);
 
-export const revokeAccountSessionAction: AccountFormAction = async (
-  _previousState,
-  formData,
-) => {
+export const revokeAccountSessionAction: AccountFormAction = async (_previousState, formData) => {
   let result: Awaited<ReturnType<typeof revokeSession>>;
   try {
     result = await revokeSession(undefined, formData);

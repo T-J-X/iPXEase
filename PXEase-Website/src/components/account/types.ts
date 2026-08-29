@@ -72,12 +72,7 @@ export interface CompactLicenceViewModel {
 
 export interface CompactReleaseViewModel {
   readonly availability:
-    | "available"
-    | "paused"
-    | "recalled"
-    | "no_compatible_release"
-    | "ineligible"
-    | "degraded";
+    "available" | "paused" | "recalled" | "no_compatible_release" | "ineligible" | "degraded";
   readonly version: string | null;
   readonly publishedAt: IsoDateTime | null;
 }
@@ -138,8 +133,7 @@ export interface DeviceViewModel {
   readonly architecture: string;
   readonly activatedAt: IsoDateTime;
   readonly lastSeenAt: IsoDateTime | null;
-  readonly state:
-    "active" | "deactivating" | "deactivated" | "blocked" | "unknown";
+  readonly state: "active" | "deactivating" | "deactivated" | "blocked" | "unknown";
   readonly isCurrentDevice: boolean | null;
   readonly canDeactivate: boolean;
 }
@@ -168,12 +162,7 @@ export interface DownloadArtifactViewModel {
 export interface DownloadsViewModel {
   readonly availability: AccountDataAvailability;
   readonly releaseState:
-    | "available"
-    | "paused"
-    | "recalled"
-    | "no_compatible_release"
-    | "ineligible"
-    | "degraded";
+    "available" | "paused" | "recalled" | "no_compatible_release" | "ineligible" | "degraded";
   readonly reason: string;
   readonly artifacts: readonly DownloadArtifactViewModel[];
   readonly problem: SafeProblemViewModel | null;
@@ -185,8 +174,7 @@ export interface BillingHistoryItemViewModel {
   readonly description: string;
   readonly issuedAt: IsoDateTime;
   readonly total: string;
-  readonly status:
-    "paid" | "completed" | "refunded" | "partially_refunded" | "disputed";
+  readonly status: "paid" | "completed" | "refunded" | "partially_refunded" | "disputed";
   readonly invoiceAvailable: boolean;
 }
 
@@ -278,8 +266,7 @@ export interface AccountActionSuccess {
   readonly completed: true;
 }
 
-export type AccountActionResult<T = AccountActionSuccess> =
-  SecurityActionResult<T>;
+export type AccountActionResult<T = AccountActionSuccess> = SecurityActionResult<T>;
 
 export type AccountFormAction<T = AccountActionSuccess> = (
   previousState: AccountActionResult<T> | null,

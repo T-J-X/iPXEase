@@ -9,28 +9,16 @@ import {
   AccountSection,
   SafeProblemNotice,
 } from "./account-frame";
-import {
-  formatAccountDateTime,
-  formatBytes,
-  getSafeInternalPath,
-} from "./presentation";
-import type {
-  AccountFormAction,
-  DownloadArtifactViewModel,
-  DownloadsViewModel,
-} from "./types";
+import { formatAccountDateTime, formatBytes, getSafeInternalPath } from "./presentation";
+import type { AccountFormAction, DownloadArtifactViewModel, DownloadsViewModel } from "./types";
 
 export interface AccountDownloadsProps {
   readonly model: DownloadsViewModel;
   readonly issueDownloadAction: AccountFormAction;
 }
 
-export function AccountDownloads({
-  model,
-  issueDownloadAction,
-}: AccountDownloadsProps) {
-  const downloadsAvailable =
-    model.availability === "ready" && model.releaseState === "available";
+export function AccountDownloads({ model, issueDownloadAction }: AccountDownloadsProps) {
+  const downloadsAvailable = model.availability === "ready" && model.releaseState === "available";
 
   return (
     <>
@@ -68,9 +56,9 @@ export function AccountDownloads({
       <AccountSection title="Verify the download">
         <div className={styles.surface}>
           <p className={styles.bodyCopy}>
-            IPXEase release records include an immutable size, SHA-256 digest
-            and signing/notarisation evidence. Compare the downloaded file with
-            the values shown here before installation.
+            IPXEase release records include an immutable size, SHA-256 digest and
+            signing/notarisation evidence. Compare the downloaded file with the values shown here
+            before installation.
           </p>
           <p>
             <Link className={styles.textLink} href="/security" prefetch={false}>
@@ -83,17 +71,13 @@ export function AccountDownloads({
   );
 }
 
-function ReleaseAvailabilityNotice({
-  model,
-}: {
-  readonly model: DownloadsViewModel;
-}) {
+function ReleaseAvailabilityNotice({ model }: { readonly model: DownloadsViewModel }) {
   if (model.availability === "offline" || model.availability === "degraded") {
     return (
       <AccountNotice title="Live download checks are unavailable" role="alert">
         <p>
-          Existing account data remains unchanged. New download links will not
-          be issued until eligibility and release state can be checked again.
+          Existing account data remains unchanged. New download links will not be issued until
+          eligibility and release state can be checked again.
         </p>
       </AccountNotice>
     );
@@ -171,11 +155,7 @@ function DownloadRecord({
           <input name="releaseId" type="hidden" value={artifact.releaseId} />
         </AccountActionForm>
         {releaseNotesPath ? (
-          <Link
-            className={styles.textLink}
-            href={releaseNotesPath}
-            prefetch={false}
-          >
+          <Link className={styles.textLink} href={releaseNotesPath} prefetch={false}>
             Read release notes
           </Link>
         ) : null}
