@@ -144,7 +144,7 @@ export const approvedReleaseManifestSchema = z
 
 export type ApprovedReleaseManifest = z.infer<typeof approvedReleaseManifestSchema>;
 
-// No public candidate has passed the release gates. This remains null until W26
+// No public candidate has passed the release gates. This remains null until W18
 // supplies an approved immutable manifest through its canonical producer path.
 export const currentApprovedRelease: ApprovedReleaseManifest | null = null;
 
