@@ -20,6 +20,7 @@ struct ReleaseToolingTests {
             "Scripts/Installer/postinstall",
             "Scripts/LocalInstaller/postinstall",
             "Scripts/run-phase0-evidence.sh",
+            "Scripts/qualify-swift64.sh",
             "Scripts/q0-capture-process-pids.sh",
             "Scripts/run-q0-product-transaction.sh",
             "Scripts/run-windows-existing-server-qemu.sh",
@@ -77,6 +78,22 @@ struct ReleaseToolingTests {
         )
 
         #expect(result.status == 0, Comment(rawValue: result.output))
+    }
+
+    @Test("Swift 6.4 qualification bounds Xcode beta 6 diagnostics")
+    func swift64QualificationDiagnosticsContract() throws {
+        let source = try scriptSource("Scripts/qualify-swift64.sh")
+        let testInvocationStart = try #require(
+            source.range(of: #"capture "$evidence_dir/test-without-building.log""#)?.lowerBound
+        )
+        let testInvocationEnd = try #require(
+            source.range(of: "test-without-building || exit $?", range: testInvocationStart ..< source.endIndex)?.upperBound
+        )
+        let testInvocation = source[testInvocationStart ..< testInvocationEnd]
+
+        #expect(testInvocation.contains("-collect-test-diagnostics never"))
+        #expect(testInvocation.contains("-resultBundlePath \"$test_result\""))
+        #expect(testInvocation.contains("-parallel-testing-enabled NO"))
     }
 
     @Test("phase-0 capture lifecycle is fail-closed to owned tcpdump processes")

@@ -198,6 +198,7 @@ capture "$evidence_dir/test-without-building.log" env DEVELOPER_DIR="$developer_
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$derived_data" \
   -resultBundlePath "$test_result" \
+  -collect-test-diagnostics never \
   -parallel-testing-enabled NO \
   "${targets_to_test[@]}" \
   test-without-building || exit $?
