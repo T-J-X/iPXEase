@@ -56,7 +56,7 @@ vi.mock("@playwright/test", () => {
 
 function createPageDouble() {
   const execution = {
-    gotos: [] as string[],
+    navigations: [] as string[],
     keys: [] as string[],
     locatorSelectors: [] as string[],
     roleNames: [] as string[],
@@ -79,7 +79,7 @@ function createPageDouble() {
       return locator;
     },
     goto: (url: string) => {
-      execution.gotos.push(url);
+      execution.navigations.push(url);
       return Promise.resolve();
     },
     keyboard: {
@@ -161,7 +161,7 @@ describe("catalogue browser evidence contract", () => {
     );
 
     expect(execution.viewports).toEqual([{ height: 900, width: 320 }]);
-    expect(execution.gotos).toEqual(["http://localhost:43107/component-catalogue"]);
+    expect(execution.navigations).toEqual(["http://localhost:43107/component-catalogue"]);
     expect(execution.roleNames).toEqual(["Open account notice", "Session boundary changed"]);
     expect(execution.keys).toEqual(["Escape"]);
     expect(execution.locatorSelectors).toEqual(["[data-component-catalogue]"]);
