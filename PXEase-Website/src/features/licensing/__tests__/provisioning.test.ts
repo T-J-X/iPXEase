@@ -8,7 +8,12 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { TEST_POLICY_IDS, testEntitlement, testLicenceProjection } from "../__fixtures__/keygen";
+import {
+  TEST_NOW,
+  TEST_POLICY_IDS,
+  testEntitlement,
+  testLicenceProjection,
+} from "../__fixtures__/keygen";
 import {
   createProvisioningKey,
   provisionEntitlement,
@@ -54,6 +59,8 @@ function fakes(
     gateway,
     environmentCode: "sandbox",
     policyIds: TEST_POLICY_IDS,
+    now: () => TEST_NOW,
+    random: () => 0,
   };
 }
 
@@ -180,7 +187,10 @@ describe("entitlement provisioning lifecycle", () => {
     });
     expect(create).toHaveBeenCalledOnce();
     expect(dependencies.store.queueRetry).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: "ambiguous_create" }),
+      expect.objectContaining({
+        reason: "ambiguous_create",
+        retryAt: "2026-08-29T12:00:30.000Z",
+      }),
     );
   });
 
@@ -275,6 +285,12 @@ describe("entitlement provisioning lifecycle", () => {
       reason: "vendor_unavailable",
     });
     expect(dependencies.store.complete).not.toHaveBeenCalled();
+    expect(dependencies.store.queueRetry).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "vendor_unavailable",
+        retryAt: "2026-08-29T12:00:02.000Z",
+      }),
+    );
   });
 
   it.each([

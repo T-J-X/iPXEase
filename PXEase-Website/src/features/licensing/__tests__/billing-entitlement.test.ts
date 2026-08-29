@@ -12,7 +12,7 @@ import {
   type BillingEntitlementEventV1,
 } from "@/features/billing/public/billing-entitlement-event";
 
-import { TEST_POLICY_IDS, testLicenceProjection } from "../__fixtures__/keygen";
+import { TEST_NOW, TEST_POLICY_IDS, testLicenceProjection } from "../__fixtures__/keygen";
 import {
   processBillingEntitlementEvent,
   type BillingEntitlementDependencies,
@@ -96,6 +96,8 @@ function dependencies(
     billingEnvironment: "sandbox",
     environmentCode: "sandbox",
     policyIds: TEST_POLICY_IDS,
+    now: () => TEST_NOW,
+    random: () => 0,
     store: {
       claim: vi.fn(async () => ({ status: "duplicate" as const, current })),
       complete: vi.fn(async () => undefined),
@@ -243,6 +245,7 @@ describe("W16 paid-entitlement ingestion", () => {
       expect.objectContaining({
         operationId: "operation_terminal_0001",
         reason: "ambiguous_terminal_action",
+        retryAt: "2026-08-29T12:00:30.000Z",
         event: expect.objectContaining({
           topic: BILLING_ENTITLEMENT_CHANGED_V1,
         }),
@@ -389,6 +392,12 @@ describe("W16 paid-entitlement ingestion", () => {
     await expect(
       processBillingEntitlementEvent(recoverable, billingEvent({ plan: null, status: "revoked" })),
     ).resolves.toEqual({ status: "terminal_queued", reason: "vendor_unavailable" });
+    expect(terminalStore.queueTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "vendor_unavailable",
+        retryAt: "2026-08-29T12:00:05.000Z",
+      }),
+    );
 
     const terminal = new TypeError("test-only terminal programming failure");
     const nonRecoverable = dependencies({

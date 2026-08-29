@@ -30,7 +30,7 @@ import type {
   PrincipalLicenceRecord,
 } from "../application/principal-licensing-ports";
 import type { LicenceDeviceSummary, MaskedLicenceSummary } from "../domain/licensing-types";
-import { KeygenAmbiguousWriteError } from "../server/keygen/errors";
+import { KeygenAmbiguousWriteError, KeygenRequestError } from "../server/keygen/errors";
 import { createSensitiveLicenceKey } from "../server/keygen/sensitive-licence-key";
 
 const PERSONAL_PRINCIPAL: AuthorizationPrincipal = {
@@ -208,6 +208,7 @@ function dependencies(
     policyIds: TEST_POLICY_IDS,
     createAuditEventId: () => "audit_licensing_00000001",
     now: () => TEST_NOW,
+    random: () => 0,
   };
   return Object.assign({ ...base, ...overrides }, { auditEvents });
 }
@@ -786,8 +787,50 @@ describe("reveal and mutation policy", () => {
     expect(deps.revocationStore.queue).toHaveBeenCalledWith({
       operationId: "operation_revocation_0001",
       reason: "ambiguous_revoke",
+      retryAt: "2026-08-29T12:00:30.000Z",
     });
     expect(deps.revocationStore.markManualReview).not.toHaveBeenCalled();
+  });
+
+  it("preserves provider Retry-After when queueing a principal revocation", async () => {
+    const deps = dependencies({
+      revocationStore: {
+        claim: vi.fn(async () => ({
+          status: "acquired" as const,
+          operationId: "operation_revocation_0001",
+          current: licenceRecord(),
+        })),
+        complete: vi.fn(async () => undefined),
+        queue: vi.fn(async () => undefined),
+        markManualReview: vi.fn(async () => undefined),
+      },
+      gateway: {
+        ...dependencies().gateway,
+        revokeLicence: vi.fn(async () => {
+          throw new KeygenRequestError({
+            kind: "rate_limited",
+            status: 429,
+            vendorCodes: [],
+            requestId: null,
+            retryable: true,
+            retryAfterSeconds: 600,
+          });
+        }),
+      },
+    });
+    await expect(
+      createPrincipalLicensingApplication(deps).revokeLicence({
+        requestKey: "revocation-request-0000001",
+      }),
+    ).resolves.toMatchObject({
+      state: "error",
+      problem: { retryAfterSeconds: 600 },
+    });
+    expect(deps.revocationStore.queue).toHaveBeenCalledWith({
+      operationId: "operation_revocation_0001",
+      reason: "vendor_unavailable",
+      retryAt: "2026-08-29T12:10:00.000Z",
+    });
   });
 
   it("queues an ambiguous device deactivation for reconciliation", async () => {
@@ -817,6 +860,7 @@ describe("reveal and mutation policy", () => {
     expect(deps.deactivationStore.queue).toHaveBeenCalledWith({
       operationId: "operation_deactivation_0001",
       reason: "ambiguous_deactivation",
+      retryAt: "2026-08-29T12:00:30.000Z",
     });
     expect(deps.deactivationStore.complete).not.toHaveBeenCalled();
   });

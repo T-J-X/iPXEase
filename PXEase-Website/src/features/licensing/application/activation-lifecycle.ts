@@ -20,6 +20,10 @@ import {
   isKeygenRecoverableFailure,
 } from "../server/keygen/errors";
 import type { KeygenMachineProjection } from "../server/keygen/gateway";
+import {
+  deriveKeygenRetryAt,
+  type KeygenRetrySchedulingDependencies,
+} from "./keygen-retry-schedule";
 
 export interface ActivationRequest {
   readonly requestKey: string;
@@ -66,11 +70,13 @@ export type ActivationResult =
   | Readonly<{ status: "manual_review" }>;
 
 export async function activateDevice(
-  dependencies: Readonly<{
-    store: ActivationStore;
-    gateway: ActivationGateway;
-    pseudonymSecret: string;
-  }>,
+  dependencies: Readonly<
+    KeygenRetrySchedulingDependencies & {
+      store: ActivationStore;
+      gateway: ActivationGateway;
+      pseudonymSecret: string;
+    }
+  >,
   request: ActivationRequest,
 ): Promise<ActivationResult> {
   assertActivationRequest(request);
@@ -131,6 +137,7 @@ export async function activateDevice(
         await dependencies.store.queue({
           operationId: claim.operationId,
           reason: "ambiguous_activation",
+          retryAt: deriveKeygenRetryAt(error, dependencies),
         });
         return { status: "queued", reason: "ambiguous_activation" };
       }
@@ -168,6 +175,7 @@ export async function activateDevice(
       await dependencies.store.queue({
         operationId: claim.operationId,
         reason: "vendor_unavailable",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       return { status: "queued", reason: "vendor_unavailable" };
     }

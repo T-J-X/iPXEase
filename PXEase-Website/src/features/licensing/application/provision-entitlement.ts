@@ -9,6 +9,11 @@ import type {
   LicencePlan,
 } from "../domain/licensing-types";
 import { KeygenAmbiguousWriteError, isKeygenRecoverableFailure } from "../server/keygen/errors";
+import type { IsoDateTime } from "@/contracts/shared";
+import {
+  deriveKeygenRetryAt,
+  type KeygenRetrySchedulingDependencies,
+} from "./keygen-retry-schedule";
 
 export type ProvisioningClaim =
   | Readonly<{
@@ -35,6 +40,7 @@ export interface LicenceProvisioningStore {
     readonly entitlement: EntitlementProjection;
     readonly reason:
       "vendor_unavailable" | "ambiguous_create" | "ambiguous_terminal_action" | "operation_busy";
+    readonly retryAt: IsoDateTime;
   }): Promise<void>;
   markManualReview(input: {
     readonly operationId: string;
@@ -89,7 +95,7 @@ export type ProvisionEntitlementResult =
   | Readonly<{ status: "ignored_out_of_order" }>
   | Readonly<{ status: "manual_review"; reason: string }>;
 
-export interface ProvisionEntitlementDependencies {
+export interface ProvisionEntitlementDependencies extends KeygenRetrySchedulingDependencies {
   readonly store: LicenceProvisioningStore;
   readonly gateway: ProvisioningGateway;
   readonly environmentCode: string;
@@ -189,6 +195,7 @@ export async function provisionEntitlement(
         operationId: claim.operationId,
         entitlement,
         reason: "ambiguous_terminal_action",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       return { status: "queued", reason: "ambiguous_terminal_action" };
     }
@@ -198,6 +205,7 @@ export async function provisionEntitlement(
         operationId: claim.operationId,
         entitlement,
         reason: "vendor_unavailable",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       return { status: "queued", reason: "vendor_unavailable" };
     }
@@ -266,6 +274,7 @@ async function ensureCurrentLicence(
             operationId: claim.operationId,
             entitlement,
             reason: "ambiguous_create",
+            retryAt: deriveKeygenRetryAt(error, dependencies),
           });
           return { status: "queued", reason: "ambiguous_create" };
         }

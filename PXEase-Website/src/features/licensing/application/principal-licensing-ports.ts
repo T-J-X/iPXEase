@@ -9,6 +9,7 @@ import type { RateLimitOperation, RateLimitSubjects } from "@/lib/security/rate-
 import type { SecurityFailure } from "@/lib/security/safe-problem";
 import type { SensitiveResponseKind } from "@/lib/security/cache-policy";
 import type { SecurityAuditContext } from "@/lib/security/audit";
+import type { IsoDateTime } from "@/contracts/shared";
 
 import type {
   EntitlementProjection,
@@ -135,6 +136,7 @@ export interface LicenceRotationStore {
     input: Readonly<{
       operationId: string;
       reason: "vendor_unavailable" | "ambiguous_create" | "predecessor_revoke_pending";
+      retryAt: IsoDateTime;
     }>,
   ): Promise<void>;
   markManualReview(
@@ -182,6 +184,7 @@ export interface LicenceRevocationStore {
     input: Readonly<{
       operationId: string;
       reason: "vendor_unavailable" | "ambiguous_revoke";
+      retryAt: IsoDateTime;
     }>,
   ): Promise<void>;
   markManualReview(
@@ -227,6 +230,7 @@ export interface DeviceDeactivationStore {
     input: Readonly<{
       operationId: string;
       reason: "vendor_unavailable" | "ambiguous_deactivation";
+      retryAt: IsoDateTime;
     }>,
   ): Promise<void>;
 }

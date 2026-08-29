@@ -9,8 +9,12 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import type { Sha256Digest } from "@/contracts/shared";
+import {
+  LICENSING_RETRY_DELAY_FALLBACK_SECONDS,
+  LICENSING_RETRY_DELAY_MAX_SECONDS,
+} from "@/contracts/gateways/licensing-repository";
 
-import { TEST_LICENCE_ID, testMachineProjection } from "../__fixtures__/keygen";
+import { TEST_LICENCE_ID, TEST_NOW, testMachineProjection } from "../__fixtures__/keygen";
 import {
   activateDevice,
   pseudonymizeFingerprint,
@@ -18,6 +22,7 @@ import {
   type ActivationRequest,
   type ActivationStore,
 } from "../application/activation-lifecycle";
+import { deriveKeygenRetryAt } from "../application/keygen-retry-schedule";
 import { decideExistingAccess, type SignedLeaseState } from "../domain/outage-grace";
 import { KeygenAmbiguousWriteError, KeygenRequestError } from "../server/keygen/errors";
 
@@ -64,8 +69,86 @@ function activationFakes(
     findMachineByFingerprint: vi.fn(async () => []),
     ...input.gateway,
   };
-  return { store, gateway, pseudonymSecret: PSEUDONYM_SECRET };
+  return {
+    store,
+    gateway,
+    pseudonymSecret: PSEUDONYM_SECRET,
+    now: () => TEST_NOW,
+    random: () => 0,
+  };
 }
+
+describe("durable Keygen retry scheduling", () => {
+  it("honours provider minimums and adds bounded positive jitter", () => {
+    const error = new KeygenRequestError({
+      kind: "rate_limited",
+      status: 429,
+      vendorCodes: [],
+      requestId: null,
+      retryable: true,
+      retryAfterSeconds: 600,
+    });
+    expect(deriveKeygenRetryAt(error, { now: () => TEST_NOW, random: () => 0.5 })).toBe(
+      "2026-08-29T12:10:00.125Z",
+    );
+  });
+
+  it("uses the canonical fallback and caps excessive provider delays", () => {
+    expect(
+      deriveKeygenRetryAt(new KeygenAmbiguousWriteError(null), {
+        now: () => TEST_NOW,
+        random: () => 0,
+      }),
+    ).toBe(
+      new Date(TEST_NOW.getTime() + LICENSING_RETRY_DELAY_FALLBACK_SECONDS * 1_000).toISOString(),
+    );
+    expect(
+      deriveKeygenRetryAt(
+        new KeygenRequestError({
+          kind: "rate_limited",
+          status: 429,
+          vendorCodes: [],
+          requestId: null,
+          retryable: true,
+          retryAfterSeconds: 86_400,
+        }),
+        { now: () => TEST_NOW, random: () => 0.999 },
+      ),
+    ).toBe(new Date(TEST_NOW.getTime() + LICENSING_RETRY_DELAY_MAX_SECONDS * 1_000).toISOString());
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "uses the canonical fallback for an invalid provider delay %s",
+    (retryAfterSeconds) => {
+      const retryAt = deriveKeygenRetryAt(
+        new KeygenRequestError({
+          kind: "rate_limited",
+          status: 429,
+          vendorCodes: [],
+          requestId: null,
+          retryable: true,
+          retryAfterSeconds,
+        }),
+        { now: () => TEST_NOW, random: () => 0 },
+      );
+      expect(retryAt).toBe("2026-08-29T12:00:30.000Z");
+    },
+  );
+
+  it("fails closed on invalid scheduling dependencies", () => {
+    expect(() =>
+      deriveKeygenRetryAt(null, {
+        now: () => new Date("invalid"),
+        random: () => 0,
+      }),
+    ).toThrow("clock");
+    for (const random of [Number.NaN, -0.1, 1]) {
+      expect(() =>
+        deriveKeygenRetryAt(null, { now: () => TEST_NOW, random: () => random }),
+      ).toThrow("random");
+    }
+  });
+});
 
 describe("activation lifecycle", () => {
   it("persists only a deterministic pseudonym after successful activation", async () => {
@@ -160,6 +243,33 @@ describe("activation lifecycle", () => {
     expect(dependencies.store.queue).toHaveBeenCalledWith({
       operationId: "operation_00000001",
       reason: "vendor_unavailable",
+      retryAt: "2026-08-29T12:00:30.000Z",
+    });
+  });
+
+  it("preserves a provider Retry-After delay at the durable activation handoff", async () => {
+    const dependencies = activationFakes({
+      gateway: {
+        activateMachine: vi.fn(async () => {
+          throw new KeygenRequestError({
+            kind: "rate_limited",
+            status: 429,
+            vendorCodes: [],
+            requestId: null,
+            retryable: true,
+            retryAfterSeconds: 600,
+          });
+        }),
+      },
+    });
+    await expect(activateDevice(dependencies, request())).resolves.toEqual({
+      status: "queued",
+      reason: "vendor_unavailable",
+    });
+    expect(dependencies.store.queue).toHaveBeenCalledWith({
+      operationId: "operation_00000001",
+      reason: "vendor_unavailable",
+      retryAt: "2026-08-29T12:10:00.000Z",
     });
   });
 
@@ -246,6 +356,11 @@ describe("activation lifecycle", () => {
       reason: "ambiguous_activation",
     });
     expect(activate).toHaveBeenCalledOnce();
+    expect(dependencies.store.queue).toHaveBeenCalledWith({
+      operationId: "operation_00000001",
+      reason: "ambiguous_activation",
+      retryAt: "2026-08-29T12:00:30.000Z",
+    });
   });
 
   it("rejects device tampering before the gateway call", async () => {

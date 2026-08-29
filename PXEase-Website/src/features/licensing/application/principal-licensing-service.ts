@@ -46,6 +46,10 @@ import {
   type LicensingOperationContext,
   type LicensingSecurityDependencies,
 } from "./licensing-security";
+import {
+  deriveKeygenRetryAt,
+  type KeygenRetrySchedulingDependencies,
+} from "./keygen-retry-schedule";
 import type {
   DeviceDeactivationStore,
   DownloadEntitlementProjection,
@@ -90,7 +94,8 @@ export interface PrincipalLicensingApplication {
   getDownloadEntitlement(): Promise<PrincipalDownloadEntitlementResult>;
 }
 
-export interface PrincipalLicensingDependencies extends LicensingSecurityDependencies {
+export interface PrincipalLicensingDependencies
+  extends LicensingSecurityDependencies, KeygenRetrySchedulingDependencies {
   readonly security: LicensingRequestSecurityProvider;
   readonly rateLimits: AtomicRateLimitStore;
   readonly audit: SecurityAuditSink;
@@ -403,6 +408,7 @@ async function rotateLicenceKey(
           await dependencies.rotationStore.queue({
             operationId: claim.operationId,
             reason: "ambiguous_create",
+            retryAt: deriveKeygenRetryAt(error, dependencies),
           });
           await emitDependencyFailure(
             dependencies,
@@ -454,6 +460,7 @@ async function rotateLicenceKey(
       await dependencies.rotationStore.queue({
         operationId: claim.operationId,
         reason: "predecessor_revoke_pending",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       await emitDependencyFailure(
         dependencies,
@@ -503,6 +510,7 @@ async function rotateLicenceKey(
       await dependencies.rotationStore.queue({
         operationId: claim.operationId,
         reason: "vendor_unavailable",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       await emitDependencyFailure(
         dependencies,
@@ -611,6 +619,7 @@ async function revokeLicence(
       await dependencies.revocationStore.queue({
         operationId: claim.operationId,
         reason: "ambiguous_revoke",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       await emitDependencyFailure(
         dependencies,
@@ -624,6 +633,7 @@ async function revokeLicence(
       await dependencies.revocationStore.queue({
         operationId: claim.operationId,
         reason: error.kind === "timeout" ? "ambiguous_revoke" : "vendor_unavailable",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       await emitDependencyFailure(
         dependencies,
@@ -748,6 +758,7 @@ async function deactivateLicenceDevice(
       await dependencies.deactivationStore.queue({
         operationId: claim.operationId,
         reason: "ambiguous_deactivation",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       await emitDependencyFailure(
         dependencies,
@@ -762,6 +773,7 @@ async function deactivateLicenceDevice(
       await dependencies.deactivationStore.queue({
         operationId: claim.operationId,
         reason: error.kind === "timeout" ? "ambiguous_deactivation" : "vendor_unavailable",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       await emitDependencyFailure(
         dependencies,

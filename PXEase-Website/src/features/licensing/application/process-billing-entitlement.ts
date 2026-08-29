@@ -7,12 +7,14 @@ import {
 } from "@/features/billing/public/billing-entitlement-event";
 
 import type { KeygenLicenceProjection } from "../domain/licensing-types";
+import type { IsoDateTime } from "@/contracts/shared";
 import { KeygenAmbiguousWriteError, isKeygenRecoverableFailure } from "../server/keygen/errors";
 import {
   provisionEntitlement,
   type ProvisionEntitlementDependencies,
   type ProvisionEntitlementResult,
 } from "./provision-entitlement";
+import { deriveKeygenRetryAt } from "./keygen-retry-schedule";
 
 export type TerminalBillingEntitlementClaim =
   | Readonly<{
@@ -41,6 +43,7 @@ export interface TerminalBillingEntitlementStore {
       operationId: string;
       event: BillingEntitlementEventV1;
       reason: "vendor_unavailable" | "ambiguous_terminal_action";
+      retryAt: IsoDateTime;
     }>,
   ): Promise<void>;
 }
@@ -153,6 +156,7 @@ async function processTerminalWithoutPlan(
         operationId: claim.operationId,
         event,
         reason: "ambiguous_terminal_action",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       return {
         status: "terminal_queued",
@@ -164,6 +168,7 @@ async function processTerminalWithoutPlan(
         operationId: claim.operationId,
         event,
         reason: "vendor_unavailable",
+        retryAt: deriveKeygenRetryAt(error, dependencies),
       });
       return { status: "terminal_queued", reason: "vendor_unavailable" };
     }
