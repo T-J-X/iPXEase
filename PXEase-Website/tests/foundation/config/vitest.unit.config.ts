@@ -10,6 +10,7 @@ export default defineProject({
   root: repositoryRoot,
   resolve: {
     alias: {
+      "@": resolve(repositoryRoot, "src"),
       "node:test": resolve(repositoryRoot, "tests/foundation/setup/node-test-adapter.ts"),
     },
   },

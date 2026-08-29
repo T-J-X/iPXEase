@@ -8,6 +8,11 @@ const repositoryRoot = resolve(process.cwd());
 
 export default defineProject({
   root: repositoryRoot,
+  resolve: {
+    alias: {
+      "@": resolve(repositoryRoot, "src"),
+    },
+  },
   test: {
     name: "integration",
     environment: "node",
