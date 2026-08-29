@@ -296,6 +296,7 @@ enum BootImageScriptFactory {
         recipe suppliedRecipe: PXECore.BootRecipe? = nil,
         unattended: Bool = false,
         unattendedProfileID: UUID? = nil,
+        windowsSetupProfileID: UUID? = nil,
         windowsSourceMode: PXECore.WindowsSMBProfileMode = .authenticatedSession
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
@@ -392,8 +393,9 @@ enum BootImageScriptFactory {
                     )
                 )
             }
-            if unattended {
-                let unattendedFilename = unattendedProfileID.map {
+            if unattended || windowsSetupProfileID != nil {
+                let answerProfileID = windowsSetupProfileID ?? unattendedProfileID
+                let unattendedFilename = answerProfileID.map {
                     "unattend-\($0.uuidString).xml"
                 } ?? "unattend.xml"
                 files.append(

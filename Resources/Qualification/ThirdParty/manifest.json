@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "scope": "qualification-host-only",
+  "distributedWithPXEase": false,
+  "components": {
+    "swtpm": {
+      "version": "0.10.2",
+      "license": "BSD-3-Clause",
+      "homepage": "https://github.com/stefanberger/swtpm",
+      "installCommand": "brew install swtpm",
+      "defaultExecutablePath": "/opt/homebrew/bin/swtpm",
+      "arm64ExecutableSHA256": "538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a",
+      "licensePath": "licenses/swtpm-LICENSE",
+      "licenseSHA256": "19d27d6e96d07022e5e688f75c974f1ceb9aae9e90e0fccae68666d02099cc4b"
+    },
+    "libtpms": {
+      "version": "0.10.2",
+      "license": "BSD-2-Clause",
+      "homepage": "https://github.com/stefanberger/libtpms",
+      "relationship": "swtpm runtime dependency installed by Homebrew",
+      "licensePath": "licenses/libtpms-LICENSE",
+      "licenseSHA256": "82f1e6bae374bb6a9d4f4596767fd33e499718d560de140fd9f3d402cc5e41fb"
+    },
+    "json-glib": {
+      "version": "1.10.8",
+      "license": "LGPL-2.1-or-later",
+      "homepage": "https://wiki.gnome.org/Projects/JsonGlib",
+      "relationship": "swtpm runtime dependency installed by Homebrew",
+      "licensePath": "licenses/json-glib-LGPL-2.1-or-later.txt",
+      "licenseSHA256": "fa6f36630bb1e0c571d34b2bbdf188d08495c9dbf58f28cac112f303fc1f58fb"
+    }
+  }
+}

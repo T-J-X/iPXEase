@@ -74,6 +74,16 @@ The helper also contains Rust standard-library code from Rust 1.96.1 and MinGW-w
 
 PXE Studio does not include, redistribute, or automatically download Linux or Windows ISO images. Users are responsible for importing media they are entitled to use.
 
+## Windows TPM 2.0 qualification host tools (not distributed)
+
+The Windows QEMU qualification lane requires Homebrew `swtpm` 0.10.2 on the qualification Mac. PXEase does not bundle or redistribute this executable or its libraries, and the installed application does not use them. A physical TPM-capable Windows client does not require this host tool.
+
+- swtpm 0.10.2 — BSD-3-Clause; `swtpm-LICENSE`
+- libtpms 0.10.2 — BSD-2-Clause; `libtpms-LICENSE`
+- json-glib 1.10.8 — LGPL-2.1-or-later; `json-glib-LGPL-2.1-or-later.txt`
+
+Their exact host-qualification versions, provenance, expected arm64 `swtpm` executable hash, and license hashes are recorded separately in `Resources/Qualification/ThirdParty/manifest.json`. These notices document the reproducible test environment; they are deliberately excluded from the application runtime bundle because those tools are not shipped.
+
 ## Corresponding source
 
 A distributor of PXE Studio binaries must make the complete corresponding source and build materials for the exact GPL payloads available in the manner and for the period required by the selected licenses. `Scripts/fetch-source-offer.sh` produces a versioned bundle containing the verified source archives, build/selection scripts, runtime manifest, hashes, licenses, and distribution instructions. Publish that artifact beside the matching binary and retain it as required by the applicable license. This notice is not by itself a source offer or a substitute for legal review.

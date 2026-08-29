@@ -703,7 +703,7 @@ public actor BootScriptPublisher {
                     endpoint: endpoint,
                     sourceMode: windowsSourceMode ?? .authenticatedSession
                 )
-                let resolvedUnattendedPayload = try resolvedUnattendedPayload(
+                let resolvedSetupPayload = try resolvedSetupPayload(
                     for: profile,
                     image: image
                 )
@@ -723,6 +723,9 @@ public actor BootScriptPublisher {
                           recipe: recipe(for: image),
                           unattended: profile.installMode == .automated,
                           unattendedProfileID: profile.installMode == .automated ? profile.id : nil,
+                          windowsSetupProfileID: windowsSourceMode != nil && resolvedSetupPayload != nil
+                              ? profile.id
+                              : nil,
                           windowsSourceMode: windowsSourceMode ?? .authenticatedSession
                       ) else {
                     throw ServiceError.invalidConfiguration(
@@ -737,10 +740,9 @@ public actor BootScriptPublisher {
                         case .notRequired:
                             assets.append(contentsOf: try collectWindowsLocalPublicationAssets(
                                 for: image,
-                                unattendedPayload: resolvedUnattendedPayload,
-                                unattendedProfileID: profile.installMode == .automated
-                                    ? profile.id
-                                    : nil,
+                                unattendedPayload: resolvedSetupPayload,
+                                unattendedProfileID: resolvedSetupPayload == nil ? nil : profile.id,
+                                installMode: profile.installMode,
                                 generationRoot: stagingURL
                             ))
                         case .authenticatedSession:
@@ -752,10 +754,9 @@ public actor BootScriptPublisher {
                             assets.append(contentsOf: try collectWindowsPublicationAssets(
                                 for: image,
                                 context: windowsContext,
-                                unattendedPayload: resolvedUnattendedPayload,
-                                unattendedProfileID: profile.installMode == .automated
-                                    ? profile.id
-                                    : nil,
+                                unattendedPayload: resolvedSetupPayload,
+                                unattendedProfileID: resolvedSetupPayload == nil ? nil : profile.id,
+                                installMode: profile.installMode,
                                 generationRoot: stagingURL
                             ))
                         case .guestLabNonQualifying:
@@ -765,8 +766,7 @@ public actor BootScriptPublisher {
                         }
                     }
                     imageIDs.append(image.id)
-                } else if profile.installMode == .automated,
-                          let unattendedPayload = resolvedUnattendedPayload,
+                } else if let setupPayload = resolvedSetupPayload,
                           let windowsSourceMode {
                     // Base image assets are shared by profiles, but the
                     // answer file is profile-bound. A manual profile can be
@@ -774,10 +774,11 @@ public actor BootScriptPublisher {
                     // ISO; collect the latter's unique asset explicitly.
                     switch windowsSourceMode {
                     case .notRequired, .authenticatedSession:
-                        assets.append(try collectWindowsUnattendAsset(
+                        assets.append(try collectWindowsSetupAnswerAsset(
                             for: image,
                             profileID: profile.id,
-                            payload: unattendedPayload,
+                            payload: setupPayload,
+                            installMode: profile.installMode,
                             generationRoot: stagingURL
                         ))
                     case .guestLabNonQualifying:
@@ -1342,23 +1343,29 @@ public actor BootScriptPublisher {
         return context
     }
 
-    private func resolvedUnattendedPayload(
+    private func resolvedSetupPayload(
         for profile: PXECore.BootProfile,
         image: ManagedBootImage
     ) throws -> PXECore.UnattendedInstallPayload? {
-        guard profile.installMode == .automated else { return nil }
         if let payload = profile.unattendedPayload {
             switch (image.classification.family, payload) {
-            case (.windows10, .windowsUnattend), (.windows11, .windowsUnattend),
-                 (.ubuntu, .ubuntuNoCloud), (.debian, .ubuntuNoCloud),
+            case (.windows10, .windowsUnattend), (.windows11, .windowsUnattend):
+                return payload
+            case (.ubuntu, .ubuntuNoCloud), (.debian, .ubuntuNoCloud),
                  (.fedora, .ubuntuNoCloud), (.archLinux, .ubuntuNoCloud):
+                guard profile.installMode == .automated else {
+                    throw ServiceError.invalidConfiguration(
+                        "A manual non-Windows profile cannot carry an automated setup payload."
+                    )
+                }
                 return payload
             default:
                 throw ServiceError.invalidConfiguration(
-                    "The unattended profile payload does not match the imported image family."
+                    "The setup profile payload does not match its install mode or imported image family."
                 )
             }
         }
+        guard profile.installMode == .automated else { return nil }
 
         // Profiles authored before Windows answer-file payloads were persisted
         // can still carry the exact automation reference without carrying the
@@ -1399,6 +1406,7 @@ public actor BootScriptPublisher {
         context: WindowsBootPublicationContext,
         unattendedPayload: PXECore.UnattendedInstallPayload? = nil,
         unattendedProfileID: UUID? = nil,
+        installMode: PXECore.BootInstallMode = .automated,
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         guard let wimboot = windowsWimbootURL,
@@ -1450,7 +1458,9 @@ public actor BootScriptPublisher {
             maximumByteCount: 4 * 1_024 * 1_024
         ))
         let unattend = unattendedPayload.flatMap {
-            UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
+            installMode == .manual
+                ? UnattendedPayloadSerializer.serializeAttendedWindowsSetup(payload: $0, file: "unattend.xml")
+                : UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
         } ?? context.unattendConfiguration
         if let unattend, !unattend.isEmpty {
             let filename = unattendedProfileID.map {
@@ -1474,6 +1484,7 @@ public actor BootScriptPublisher {
         for image: ManagedBootImage,
         unattendedPayload: PXECore.UnattendedInstallPayload? = nil,
         unattendedProfileID: UUID? = nil,
+        installMode: PXECore.BootInstallMode = .automated,
         generationRoot: URL
     ) throws -> [BootGenerationAsset] {
         guard image.classification.family == .windows10 || image.classification.family == .windows11,
@@ -1520,6 +1531,7 @@ public actor BootScriptPublisher {
             ")",
             "echo PXEase local Windows source: %PXE_SOURCE%",
         ]
+        batch.append(contentsOf: WindowsSetupDiagnosticsBatch.preparationLines)
         if unattendedPayload != nil {
             batch.append(contentsOf: [
                 "set \"PXE_UNATTEND=\"",
@@ -1529,19 +1541,12 @@ public actor BootScriptPublisher {
                 "  pause",
                 "  exit /b 2",
                 ")",
-                "start \"\" /wait \"%PXE_SOURCE%\\setup.exe\" /unattend:%PXE_UNATTEND%",
+                "start \"\" /wait \"%PXE_SOURCE%\\setup.exe\" /unattend:%PXE_UNATTEND% \(WindowsSetupDiagnosticsBatch.copyLogsArgument)",
             ])
         } else {
-            batch.append("start \"\" /wait \"%PXE_SOURCE%\\setup.exe\"")
+            batch.append("start \"\" /wait \"%PXE_SOURCE%\\setup.exe\" \(WindowsSetupDiagnosticsBatch.copyLogsArgument)")
         }
-        batch.append(contentsOf: [
-            "if errorlevel 1 (",
-            "  echo Windows Setup exited with error %errorlevel%.",
-            "  pause",
-            ")",
-            "exit /b %errorlevel%",
-            "",
-        ])
+        batch.append(contentsOf: WindowsSetupDiagnosticsBatch.completionLines)
         let batchScript = batch.joined(separator: "\r\n")
         let winpeshl = "[LaunchApps]\r\ninstall.bat\r\n"
         assets.append(try writeGeneratedAsset(
@@ -1557,7 +1562,9 @@ public actor BootScriptPublisher {
             generationRoot: generationRoot
         ))
         if let unattend = unattendedPayload.flatMap({
-            UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
+            installMode == .manual
+                ? UnattendedPayloadSerializer.serializeAttendedWindowsSetup(payload: $0, file: "unattend.xml")
+                : UnattendedPayloadSerializer.serialize(payload: $0, file: "unattend.xml")
         }) {
             let filename = unattendedProfileID.map {
                 "unattend-\($0.uuidString).xml"
@@ -1572,18 +1579,21 @@ public actor BootScriptPublisher {
         return assets
     }
 
-    private func collectWindowsUnattendAsset(
+    private func collectWindowsSetupAnswerAsset(
         for image: ManagedBootImage,
         profileID: UUID,
         payload: PXECore.UnattendedInstallPayload,
+        installMode: PXECore.BootInstallMode,
         generationRoot: URL
     ) throws -> BootGenerationAsset {
         guard image.classification.family == .windows10 || image.classification.family == .windows11,
               case .windowsUnattend = payload,
-              let data = UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"),
+              let data = installMode == .manual
+                ? UnattendedPayloadSerializer.serializeAttendedWindowsSetup(payload: payload, file: "unattend.xml")
+                : UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"),
               !data.isEmpty else {
             throw ServiceError.invalidConfiguration(
-                "A Windows unattended profile has no serializable answer-file payload."
+                "A Windows setup profile has no serializable answer-file payload."
             )
         }
         let filename = "unattend-\(profileID.uuidString).xml"

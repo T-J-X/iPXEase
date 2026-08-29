@@ -23,6 +23,7 @@ struct ReleaseToolingTests {
             "Scripts/qualify-swift64.sh",
             "Scripts/q0-capture-process-pids.sh",
             "Scripts/run-q0-product-transaction.sh",
+            "Scripts/verify-qualification-third-party-licenses.sh",
             "Scripts/run-windows-existing-server-qemu.sh",
             "Scripts/install-everything.sh",
             "Scripts/run.sh",
@@ -84,6 +85,27 @@ struct ReleaseToolingTests {
         )
 
         #expect(result.status == 0, Comment(rawValue: result.output))
+    }
+
+    @Test("qualification-only TPM notices remain separate and hash bound")
+    func qualificationTPMNoticesContract() throws {
+        let manifest = try scriptSource("Resources/Qualification/ThirdParty/manifest.json")
+        let verifier = repositoryRoot.appendingPathComponent(
+            "Scripts/verify-qualification-third-party-licenses.sh"
+        )
+        let qualificationRoot = repositoryRoot.appendingPathComponent(
+            "Resources/Qualification/ThirdParty"
+        )
+        let result = try run(
+            executable: URL(fileURLWithPath: "/bin/zsh"),
+            arguments: [verifier.path, qualificationRoot.path],
+            environment: [:]
+        )
+
+        #expect(result.status == 0, Comment(rawValue: result.output))
+        #expect(manifest.contains(#""scope": "qualification-host-only""#))
+        #expect(manifest.contains(#""distributedWithPXEase": false"#))
+        #expect(manifest.contains("538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a"))
     }
 
     @Test("Swift 6.4 qualification isolates Xcode beta 6 test hosts")
@@ -420,6 +442,21 @@ struct ReleaseToolingTests {
         #expect(source.contains(#"-qmp "unix:$qmp_socket,server=on,wait=off""#))
         #expect(source.contains("qmp-socket-removed: $qmp_socket_removed"))
         #expect(source.contains("qmp-runtime-directory-removed: $qmp_runtime_directory_removed"))
+        #expect(source.contains(#"swtpm_bin="${PXE_Q0_PRODUCT_SWTPM:-/opt/homebrew/bin/swtpm}""#))
+        #expect(source.contains(#"expected_swtpm_sha256="${PXE_Q0_PRODUCT_SWTPM_SHA256:-538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a}""#))
+        #expect(source.contains("swtpm executable SHA-256 does not match the pinned qualification tool"))
+        #expect(source.contains("tpm-policy: REQUIRED_REAL_TPM2_EMULATOR"))
+        #expect(source.contains(#"/usr/bin/mktemp -d "/private/tmp/pxe-q0-tpm."#))
+        #expect(source.contains(#"--ctrl "type=unixio,path=$tpm_socket,mode=0600,terminate""#))
+        #expect(source.contains(#"-chardev "socket,id=chrtpm,path=$tpm_socket""#))
+        #expect(source.contains(#"-tpmdev "emulator,id=tpm0,chardev=chrtpm""#))
+        #expect(source.contains(#"-device "tpm-crb,tpmdev=tpm0""#))
+        #expect(source.contains("query-tpm"))
+        #expect(source.contains("TPM_EMULATOR_READY_PRE_QEMU"))
+        #expect(source.contains("tpm-cleanup-result: $tpm_cleanup_result"))
+        #expect(source.contains("tpm-socket-removed: $tpm_socket_removed"))
+        #expect(source.contains("tpm-runtime-directory-removed: $tpm_runtime_directory_removed"))
+        #expect(!source.contains("swtpm socket --daemon"))
         #expect(!source.contains(#"-qmp "unix:$evidence_root/qmp.sock"#))
         #expect(source.contains("LIVE_SERVICE_READY_PRE_QEMU"))
         #expect(source.contains("dnsmasq-config-validation.json"))
@@ -470,6 +507,8 @@ struct ReleaseToolingTests {
         let smbEvidence = try #require(source.range(of: #"transaction_event "smb-helper-pre-qemu-log-retained"#)?.lowerBound)
         let preQEMUEvidence = try #require(source.range(of: #"transaction_event "pre-qemu-evidence-retained"#)?.lowerBound)
         let preQEMUFinalBoundary = try #require(source.range(of: #"transaction_event "pre-qemu-final-boundary"#)?.lowerBound)
+        let tpmStart = try #require(source.range(of: #"transaction_event "tpm-emulator-start-begin"#)?.lowerBound)
+        let tpmReady = try #require(source.range(of: #"transaction_event "tpm-emulator-started"#)?.lowerBound)
         let qemuSpawn = try #require(source.range(of: "Starting bounded QEMU client")?.lowerBound)
         let restartToLaunch = source[helperRestart..<appLaunchRange.upperBound]
         #expect(!restartToLaunch.contains("run-phase0-evidence.sh"))
@@ -500,6 +539,9 @@ struct ReleaseToolingTests {
         #expect(serverStabilizationComplete < smbEvidence)
         #expect(smbEvidence < preQEMUEvidence)
         #expect(preQEMUEvidence < preQEMUFinalBoundary)
+        #expect(preQEMUFinalBoundary < tpmStart)
+        #expect(tpmStart < tpmReady)
+        #expect(tpmReady < qemuSpawn)
         #expect(preQEMUFinalBoundary < qemuSpawn)
     }
 
@@ -648,6 +690,9 @@ struct ReleaseToolingTests {
         #expect(source.contains("transaction SMB verification mount cleanup did not pass"))
         #expect(source.contains("transaction QMP socket cleanup did not pass"))
         #expect(source.contains("transaction QMP runtime-directory cleanup did not pass"))
+        #expect(source.contains("transaction TPM emulator cleanup did not pass"))
+        #expect(source.contains("transaction TPM socket cleanup did not pass"))
+        #expect(source.contains("transaction TPM runtime-directory cleanup did not pass"))
         #expect(source.contains("same-run runner ledger"))
         #expect(source.contains(#"expected_pid = services_by_role[role]["pid"]"#))
         #expect(!source.contains(#"runner_pid = services_by_role["TFTP"]["pid"]"#))

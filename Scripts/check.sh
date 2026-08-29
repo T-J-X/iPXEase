@@ -14,6 +14,7 @@ set -euo pipefail
 
 project_root="${0:A:h:h}"
 runtime_root="$project_root/Resources/App/ThirdParty"
+qualification_third_party_root="$project_root/Resources/Qualification/ThirdParty"
 manifest="$runtime_root/manifest.json"
 xcode_derived_data="$project_root/.build/xcode-check"
 architectures="${ARCHS:-arm64 x86_64}"
@@ -150,6 +151,7 @@ require_command xcodegen
 require_file "$manifest"
 require_file "$project_root/Scripts/generate-winpe-third-party-notices.py"
 require_file "$project_root/Scripts/verify-third-party-licenses.sh"
+require_file "$project_root/Scripts/verify-qualification-third-party-licenses.sh"
 
 echo "Validating property lists and runtime manifest"
 for plist in \
@@ -185,6 +187,8 @@ done
 
 /usr/bin/python3 "$project_root/Scripts/generate-winpe-third-party-notices.py" --check
 "$project_root/Scripts/verify-third-party-licenses.sh" "$runtime_root"
+"$project_root/Scripts/verify-qualification-third-party-licenses.sh" \
+  "$qualification_third_party_root"
 verify_architectures "$runtime_root/dnsmasq"
 
 run_swift() {

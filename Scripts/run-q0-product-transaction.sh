@@ -35,6 +35,8 @@ local_source_iso="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO:-}"
 local_source_iso_sha256="${PXE_Q0_PRODUCT_LOCAL_SOURCE_ISO_SHA256:-}"
 evidence_root=""
 qemu_bin="${PXE_Q0_PRODUCT_QEMU:-qemu-system-x86_64}"
+swtpm_bin="${PXE_Q0_PRODUCT_SWTPM:-/opt/homebrew/bin/swtpm}"
+expected_swtpm_sha256="${PXE_Q0_PRODUCT_SWTPM_SHA256:-538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a}"
 nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
 seabios_code="${PXE_Q0_PRODUCT_SEABIOS_CODE:-/opt/homebrew/share/qemu/bios-256k.bin}"
 mini_tftp_root_override="${PXE_Q0_PRODUCT_MINI_TFTP_ROOT:-}"
@@ -104,6 +106,7 @@ Options:
   --local-source-sha256 <sha256> Expected digest for the local Windows ISO
   --root <directory>       Explicit retained evidence root
   --qemu <path>             QEMU executable
+  --swtpm <path>            TPM 2.0 emulator for Windows QEMU lanes
   --nic-rom <path>          Explicit NIC option ROM (SeaBIOS PXE or UEFI NIC firmware)
   --seabios-code <path>     Explicit SeaBIOS firmware image
   --mini-tftp-root <path>   Exact staged root used by the privileged mini-TFTP lane
@@ -181,6 +184,7 @@ while (($#)); do
     --local-source-sha256) local_source_iso_sha256="${2:?missing local source ISO SHA-256}"; shift 2 ;;
     --root) evidence_root="${2:?missing evidence root}"; shift 2 ;;
     --qemu) qemu_bin="${2:?missing QEMU path}"; shift 2 ;;
+    --swtpm) swtpm_bin="${2:?missing swtpm path}"; shift 2 ;;
     --nic-rom) nic_rom_override="${2:?missing NIC option ROM path}"; shift 2 ;;
     --seabios-code) seabios_code="${2:?missing SeaBIOS firmware path}"; shift 2 ;;
     --mini-tftp-root) mini_tftp_root_override="${2:?missing mini-TFTP root}"; shift 2 ;;
@@ -256,6 +260,20 @@ command -v python3 >/dev/null || fail "python3 is required"
 command -v "$qemu_bin" >/dev/null 2>&1 || fail "QEMU executable not found: $qemu_bin"
 qemu_bin="$(command -v "$qemu_bin")"
 qemu_bin="${qemu_bin:A}"
+if (( windows_qemu_lane )); then
+  command -v "$swtpm_bin" >/dev/null 2>&1 || fail "Windows qualification requires a TPM 2.0 emulator: $swtpm_bin"
+  swtpm_bin="$(command -v "$swtpm_bin")"
+  swtpm_bin="${swtpm_bin:A}"
+  [[ -x "$swtpm_bin" && -f "$swtpm_bin" && ! -L "$swtpm_bin" ]] || \
+    fail "resolved swtpm executable is not a regular executable: $swtpm_bin"
+  swtpm_sha256="$(shasum -a 256 "$swtpm_bin" | awk '{print $1}')"
+  [[ "$swtpm_sha256" == "$expected_swtpm_sha256" ]] || \
+    fail "swtpm executable SHA-256 does not match the pinned qualification tool"
+  swtpm_version="$("$swtpm_bin" --version 2>&1 | head -n 1)"
+else
+  swtpm_sha256=""
+  swtpm_version=""
+fi
 if (( EUID != 0 )); then
   fail "vmnet-bridged requires an attended root-authorized Terminal; rerun this launcher with sudo"
 fi
@@ -296,6 +314,8 @@ vars_copy="$evidence_root/OVMF_VARS.fd"
 capture_app_log="$evidence_root/capture-app.log"
 launcher_stderr="$evidence_root/launcher.stderr.log"
 runtime_health_log="$evidence_root/runtime-health.log"
+swtpm_log="$evidence_root/swtpm.log"
+swtpm_launcher_log="$evidence_root/swtpm-launcher.log"
 transaction_event_log="$evidence_root/transaction-events.log"
 helper_restart_log="$evidence_root/helper-restart.log"
 smb_helper_pre_qemu_log="$evidence_root/smb-helper-pre-qemu.log"
@@ -371,6 +391,11 @@ qemu_pid=""
 qmp_pid=""
 qmp_runtime_dir=""
 qmp_socket=""
+swtpm_pid=""
+tpm_runtime_dir=""
+tpm_socket=""
+tpm_state_dir=""
+swtpm_args=()
 cleanup_done=0
 transaction_failure_reason=""
 capture_app_pid=""
@@ -483,6 +508,14 @@ capture_pid_is_owned() {
   [[ "$pid" =~ '^[0-9]+$' ]] || return 1
   "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid" "$capture_http_child_executable" |
     /usr/bin/awk -v expected_pid="$pid" '$1 == expected_pid { found = 1 } END { exit(found ? 0 : 1) }'
+}
+
+swtpm_pid_is_owned() {
+  local pid="$1" observed prefix
+  [[ "$pid" =~ '^[0-9]+$' && -n "$swtpm_bin" ]] || return 1
+  observed="$(/bin/ps -p "$pid" -o ruid= -o uid= -o command= 2>/dev/null | /usr/bin/awk '{$1=$1; print}')"
+  prefix="0 0 $swtpm_bin socket "
+  [[ "$observed" == "$prefix"* ]]
 }
 
 terminate_owned_process_pid() {
@@ -604,6 +637,10 @@ cleanup() {
   local qmp_cleanup_result="PASS"
   local qmp_socket_removed="not-created"
   local qmp_runtime_directory_removed="not-created"
+  local tpm_cleanup_result="PASS"
+  local tpm_process_cleanup="not-started"
+  local tpm_socket_removed="not-created"
+  local tpm_runtime_directory_removed="not-created"
   if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" >/dev/null 2>&1; then
     kill -INT "$qemu_pid" >/dev/null 2>&1 || true
     sleep 2
@@ -619,6 +656,72 @@ cleanup() {
     fi
   else
     cleanup_state="already-exited"
+  fi
+  if [[ -n "$swtpm_pid" ]]; then
+    for _ in {1..20}; do
+      kill -0 "$swtpm_pid" >/dev/null 2>&1 || break
+      /bin/sleep 0.1
+    done
+    if kill -0 "$swtpm_pid" >/dev/null 2>&1; then
+      if swtpm_pid_is_owned "$swtpm_pid"; then
+        kill -TERM "$swtpm_pid" >/dev/null 2>&1 || true
+        for _ in {1..20}; do
+          kill -0 "$swtpm_pid" >/dev/null 2>&1 || break
+          /bin/sleep 0.1
+        done
+        if kill -0 "$swtpm_pid" >/dev/null 2>&1; then
+          if swtpm_pid_is_owned "$swtpm_pid"; then
+            kill -KILL "$swtpm_pid" >/dev/null 2>&1 || true
+            tpm_process_cleanup="forced"
+          else
+            tpm_process_cleanup="refused-reused-pid"
+            tpm_cleanup_result="FAIL"
+          fi
+        else
+          tpm_process_cleanup="terminated"
+        fi
+      else
+        tpm_process_cleanup="refused-unowned-process"
+        tpm_cleanup_result="FAIL"
+      fi
+    else
+      tpm_process_cleanup="already-exited"
+    fi
+    wait "$swtpm_pid" 2>/dev/null || true
+    if kill -0 "$swtpm_pid" >/dev/null 2>&1 && swtpm_pid_is_owned "$swtpm_pid"; then
+      tpm_cleanup_result="FAIL"
+    fi
+  fi
+  if [[ -n "$tpm_runtime_dir" ]]; then
+    tpm_socket_removed="no"
+    tpm_runtime_directory_removed="no"
+    if [[ "${tpm_runtime_dir:h}" != "/private/tmp" || "${tpm_runtime_dir:t}" != pxe-q0-tpm.* ]]; then
+      tpm_cleanup_result="FAIL"
+      tpm_socket_removed="refused-unsafe-path"
+      tpm_runtime_directory_removed="refused-unsafe-path"
+    elif [[ -e "$tpm_runtime_dir" || -L "$tpm_runtime_dir" ]]; then
+      if [[ ! -d "$tpm_runtime_dir" || -L "$tpm_runtime_dir" || "$tpm_socket" != "$tpm_runtime_dir/swtpm.sock" ]]; then
+        tpm_cleanup_result="FAIL"
+        tpm_socket_removed="refused-unsafe-path"
+        tpm_runtime_directory_removed="refused-unsafe-path"
+      else
+        /bin/rm -f -- "$tpm_socket" 2>/dev/null || true
+        if [[ ! -e "$tpm_socket" && ! -L "$tpm_socket" ]]; then
+          tpm_socket_removed="yes"
+        else
+          tpm_cleanup_result="FAIL"
+        fi
+        /bin/rmdir -- "$tpm_runtime_dir" 2>/dev/null || true
+        if [[ ! -e "$tpm_runtime_dir" && ! -L "$tpm_runtime_dir" ]]; then
+          tpm_runtime_directory_removed="yes"
+        else
+          tpm_cleanup_result="FAIL"
+        fi
+      fi
+    else
+      tpm_socket_removed="yes"
+      tpm_runtime_directory_removed="yes"
+    fi
   fi
   if [[ -n "$qmp_runtime_dir" ]]; then
     qmp_socket_removed="no"
@@ -731,7 +834,8 @@ cleanup() {
   if [[ -z "$remaining_listeners" && -z "$remaining_capture_processes" && \
         -z "$remaining_qemu_processes" && -z "$new_smb_role_accounts" && \
         -z "$remaining_smb_verification_mounts" && \
-        "$qmp_cleanup_result" == "PASS" && "$smbd_state_restored" != FAIL ]]; then
+        "$qmp_cleanup_result" == "PASS" && "$tpm_cleanup_result" == "PASS" && \
+        "$smbd_state_restored" != FAIL ]]; then
     transaction_cleanup_result="PASS"
   fi
   if [[ "$windows_source_mode" == authenticated-smb ]]; then
@@ -750,6 +854,15 @@ cleanup() {
     print "qmp-socket-removed: $qmp_socket_removed"
     print "qmp-runtime-directory: ${qmp_runtime_dir:-none}"
     print "qmp-runtime-directory-removed: $qmp_runtime_directory_removed"
+    print "tpm-required: $([[ "$windows_qemu_lane" == 1 ]] && print yes || print no)"
+    print "swtpm-pid: ${swtpm_pid:-none}"
+    print "swtpm-process-cleanup: $tpm_process_cleanup"
+    print "tpm-runtime-socket: ${tpm_socket:-none}"
+    print "tpm-socket-removed: $tpm_socket_removed"
+    print "tpm-runtime-directory: ${tpm_runtime_dir:-none}"
+    print "tpm-runtime-directory-removed: $tpm_runtime_directory_removed"
+    print "tpm-state-directory-retained: ${tpm_state_dir:-none}"
+    print "tpm-cleanup-result: $tpm_cleanup_result"
     print "capture-app-pid: ${capture_app_pid:-none}"
     print "capture-app-ruid: ${capture_app_ruid:-none}"
     print "capture-app-euid: ${capture_app_euid:-none}"
@@ -942,12 +1055,45 @@ if [[ -n "$capture_image_id" ]]; then
   (( qmp_socket_byte_count < 104 )) || \
     fail "QMP runtime socket exceeds the macOS AF_UNIX path bound"
 
+  if (( windows_qemu_lane )); then
+    tpm_state_dir="$evidence_root/tpm-state"
+    /bin/mkdir -m 0700 "$tpm_state_dir" || fail "could not create the retained TPM state directory"
+    [[ -d "$tpm_state_dir" && ! -L "$tpm_state_dir" ]] || \
+      fail "TPM state directory is not a real directory"
+    [[ "$(stat -f '%u:%Lp' "$tpm_state_dir")" == "0:700" ]] || \
+      fail "TPM state directory does not have root-owned mode 0700"
+    tpm_runtime_dir="$(/usr/bin/mktemp -d "/private/tmp/pxe-q0-tpm.${qmp_root_token}.XXXXXXXX")" || \
+      fail "could not create the transaction-bound TPM runtime directory"
+    [[ "${tpm_runtime_dir:h}" == "/private/tmp" && "${tpm_runtime_dir:t}" == pxe-q0-tpm.${qmp_root_token}.* ]] || \
+      fail "TPM runtime directory escaped the bounded private temporary root"
+    [[ -d "$tpm_runtime_dir" && ! -L "$tpm_runtime_dir" ]] || \
+      fail "TPM runtime directory is not a real directory"
+    [[ "$(stat -f '%u:%Lp' "$tpm_runtime_dir")" == "0:700" ]] || \
+      fail "TPM runtime directory does not have root-owned mode 0700"
+    tpm_socket="$tpm_runtime_dir/swtpm.sock"
+    (( ${#tpm_socket} < 104 )) || fail "TPM runtime socket exceeds the macOS AF_UNIX path bound"
+    swtpm_args=(
+      "$swtpm_bin" socket --tpm2
+      --tpmstate "dir=$tpm_state_dir,mode=0600"
+      --ctrl "type=unixio,path=$tpm_socket,mode=0600,terminate"
+      --flags not-need-init
+      --log "file=$swtpm_log,level=5,truncate"
+    )
+  fi
+
   qemu_args=(
     "$qemu_bin" -machine q35,accel=tcg -cpu "$guest_cpu_model" -m "$guest_memory_mb" -smp "$guest_smp_count"
     -netdev "vmnet-bridged,id=net0,ifname=$interface_name"
     -device "$nic_device_arg"
     -qmp "unix:$qmp_socket,server=on,wait=off"
   )
+  if (( windows_qemu_lane )); then
+    qemu_args+=(
+      -chardev "socket,id=chrtpm,path=$tpm_socket"
+      -tpmdev "emulator,id=tpm0,chardev=chrtpm"
+      -device "tpm-crb,tpmdev=tpm0"
+    )
+  fi
   if [[ "$firmware" == seabios ]]; then
     qemu_args+=(-bios "$seabios_code")
   fi
@@ -2016,6 +2162,18 @@ PYEOF
   print "qemu-version: $("$qemu_bin" --version | head -n 1)"
   print "qemu-path: $(command -v "$qemu_bin")"
   print "qemu-sha256: $(shasum -a 256 "$(command -v "$qemu_bin")" | awk '{print $1}')"
+  if (( windows_qemu_lane )); then
+    print "tpm-policy: REQUIRED_REAL_TPM2_EMULATOR"
+    print "swtpm-path: $swtpm_bin"
+    print "swtpm-version: $swtpm_version"
+    print "swtpm-sha256: $swtpm_sha256"
+    print "tpm-model: tpm-crb"
+    print "tpm-runtime-socket: $tpm_socket"
+    print "tpm-state-directory: $tpm_state_dir"
+    print "swtpm-effective-argv: $evidence_root/swtpm-effective-argv.json"
+  else
+    print "tpm-policy: not-required-for-non-Windows-lane"
+  fi
   if [[ "$firmware" == seabios ]]; then
     print "seabios-code-path: $seabios_code"
     print "seabios-code-sha256: $seabios_sha256"
@@ -2167,6 +2325,51 @@ existing_qemu_pids="$(/usr/bin/pgrep -x qemu-system-x86_64 2>/dev/null || true)"
 [[ -z "$existing_qemu_pids" ]] || \
   fail "a QEMU client appeared before the transaction-owned launch: $existing_qemu_pids"
 require_online_boundary "immediate pre-QEMU launch boundary"
+if (( windows_qemu_lane )); then
+  transaction_event "tpm-emulator-start-begin model=tpm2-device-tpm-crb"
+  "${swtpm_args[@]}" > "$swtpm_launcher_log" 2>&1 &
+  swtpm_pid=$!
+  tpm_ready=0
+  for _ in {1..100}; do
+    if kill -0 "$swtpm_pid" >/dev/null 2>&1 && swtpm_pid_is_owned "$swtpm_pid" && \
+       [[ -S "$tpm_socket" ]] && [[ "$(stat -f '%u:%Lp' "$tpm_socket" 2>/dev/null)" == "0:600" ]]; then
+      tpm_ready=1
+      break
+    fi
+    /bin/sleep 0.1
+  done
+  (( tpm_ready )) || fail "the transaction-bound TPM 2.0 emulator did not become ready"
+  /usr/bin/python3 - \
+    "$evidence_root/swtpm-effective-argv.json" "$swtpm_pid" "$transaction_id" \
+    "$tpm_socket" "$tpm_state_dir" "${swtpm_args[@]}" <<'PYEOF'
+import datetime
+import json
+import sys
+
+path, pid, transaction_id, socket_path, state_directory = sys.argv[1:6]
+argv = sys.argv[6:]
+with open(path, "w", encoding="utf-8") as handle:
+    json.dump(
+        {
+            "schema_version": "1.0",
+            "capture_point": "TPM_EMULATOR_READY_PRE_QEMU",
+            "captured_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+            "transaction_id": transaction_id,
+            "pid": int(pid),
+            "executable": argv[0],
+            "argv": argv,
+            "socket_path": socket_path,
+            "state_directory": state_directory,
+        },
+        handle,
+        indent=2,
+        sort_keys=True,
+    )
+    handle.write("\n")
+PYEOF
+  require_online_boundary "TPM emulator ready pre-QEMU boundary"
+  transaction_event "tpm-emulator-started pid=$swtpm_pid socket=$tpm_socket"
+fi
 transaction_event "Starting bounded QEMU client exactly-one-required serial=$serial_log"
 "${qemu_args[@]}" > >(tee "$serial_log") 2>&1 &
 qemu_pid=$!
@@ -2247,7 +2450,7 @@ stream.flush()
 read_response(stream)
 
 queries = {}
-for command in ("query-status", "query-version", "query-block", "query-pci"):
+for command in ("query-status", "query-version", "query-block", "query-pci", "query-tpm"):
     stream.write(json.dumps({"execute": command}).encode("utf-8") + b"\n")
     stream.flush()
     queries[command] = read_response(stream)
@@ -2415,7 +2618,9 @@ fi
   "$qemu_bin" "$interface_name" "$client_mac" "$nic_rom_path" "$seabios_code" "$qmp_socket" \
   "$firmware" "$boot_transient" "$has_install_disk" "$display_mode" \
   "$ovmf_code" "$vars_copy" "$install_disk" "$local_source_iso" \
-  "$guest_cpu_model" "$install_disk_controller" "$windows_source_mode" "$disk_device_arg" <<'PYEOF'
+  "$guest_cpu_model" "$install_disk_controller" "$windows_source_mode" "$disk_device_arg" \
+  "$windows_qemu_lane" "$tpm_socket" "$evidence_root/swtpm-effective-argv.json" \
+  "$swtpm_bin" "$swtpm_pid" "$tpm_state_dir" <<'PYEOF'
 import datetime
 import json
 import pathlib
@@ -2445,10 +2650,17 @@ import sys
     install_disk_controller,
     windows_source_mode,
     expected_install_device,
+    windows_qemu_lane_raw,
+    tpm_socket_path,
+    swtpm_argv_path,
+    swtpm_executable,
+    swtpm_pid_raw,
+    tpm_state_directory,
 ) = sys.argv[1:]
 qemu_pid = int(qemu_pid)
 boot_transient = boot_transient_raw == "1"
 has_install_disk = has_install_disk_raw == "1"
+windows_qemu_lane = windows_qemu_lane_raw == "1"
 qmp = json.loads(pathlib.Path(qmp_path).read_text(encoding="utf-8"))
 effective = json.loads(pathlib.Path(argv_path).read_text(encoding="utf-8"))
 if qmp.get("capture_point") != "QEMU_RUNNING_QMP":
@@ -2468,12 +2680,51 @@ if (
 ):
     raise SystemExit("QMP socket path is outside the bounded macOS runtime contract")
 queries = qmp.get("queries", {})
-for required in ("query-status", "query-version", "query-block", "query-pci", "query-cpu-model-expansion"):
+for required in ("query-status", "query-version", "query-block", "query-pci", "query-tpm", "query-cpu-model-expansion"):
     if required not in queries or "return" not in queries[required]:
         raise SystemExit("QMP artifact is missing a successful " + required)
 status = queries["query-status"]["return"]
 if status.get("status") != "running" or status.get("running") is not True:
     raise SystemExit("QMP query-status was not captured while the guest was running")
+
+tpm_entries = queries["query-tpm"]["return"]
+if windows_qemu_lane:
+    if len(tpm_entries) != 1:
+        raise SystemExit("Windows QMP state does not contain exactly one TPM")
+    tpm = tpm_entries[0]
+    tpm_options = tpm.get("options", {})
+    if (
+        tpm.get("id") != "tpm0"
+        or tpm.get("model") != "tpm-crb"
+        or tpm_options.get("type") != "emulator"
+        or tpm_options.get("data", {}).get("chardev") != "chrtpm"
+    ):
+        raise SystemExit("Windows QMP state does not bind the declared TPM 2.0 CRB emulator")
+    swtpm = json.loads(pathlib.Path(swtpm_argv_path).read_text(encoding="utf-8"))
+    swtpm_pid = int(swtpm_pid_raw)
+    if (
+        swtpm.get("capture_point") != "TPM_EMULATOR_READY_PRE_QEMU"
+        or swtpm.get("transaction_id") != transaction_id
+        or swtpm.get("pid") != swtpm_pid
+        or swtpm.get("executable") != swtpm_executable
+        or swtpm.get("socket_path") != tpm_socket_path
+        or swtpm.get("state_directory") != tpm_state_directory
+    ):
+        raise SystemExit("swtpm spawn evidence is not bound to the QEMU transaction")
+    swtpm_argv = swtpm.get("argv")
+    if not isinstance(swtpm_argv, list) or not swtpm_argv or swtpm_argv[0] != swtpm_executable:
+        raise SystemExit("swtpm spawn evidence has an invalid effective argv")
+    tpm_socket = pathlib.Path(tpm_socket_path)
+    if (
+        tpm_socket.parent.parent != pathlib.Path("/private/tmp")
+        or not tpm_socket.parent.name.startswith("pxe-q0-tpm.")
+        or tpm_socket.name != "swtpm.sock"
+        or len(tpm_socket_path.encode("utf-8")) >= 104
+    ):
+        raise SystemExit("TPM socket path is outside the bounded macOS runtime contract")
+else:
+    if tpm_entries:
+        raise SystemExit("non-Windows QMP state unexpectedly contains a TPM")
 
 argv = effective.get("argv")
 if not isinstance(argv, list) or not argv or argv[0] != qemu_executable:
@@ -2543,6 +2794,16 @@ if display_mode == "cocoa" and "-nographic" in argv:
     raise SystemExit("Cocoa display is mixed with -nographic")
 
 device_values = flag_values("-device")
+if windows_qemu_lane:
+    if flag_values("-chardev") != ["socket,id=chrtpm,path=" + tpm_socket_path]:
+        raise SystemExit("Windows QEMU argv does not bind the private TPM socket")
+    if flag_values("-tpmdev") != ["emulator,id=tpm0,chardev=chrtpm"]:
+        raise SystemExit("Windows QEMU argv does not bind the TPM emulator backend")
+    if device_values.count("tpm-crb,tpmdev=tpm0") != 1:
+        raise SystemExit("Windows QEMU argv does not contain exactly one TPM 2.0 CRB device")
+else:
+    if flag_values("-chardev") or flag_values("-tpmdev") or any(value.startswith("tpm-") for value in device_values):
+        raise SystemExit("non-Windows QEMU argv unexpectedly contains a TPM device")
 nic_devices = [
     value
     for value in device_values
@@ -2676,11 +2937,19 @@ record = {
     "pid": qemu_pid,
     "firmware": firmware,
     "query_status": status,
-    "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", "query-cpu-model-expansion", rom_queries[0]],
+    "required_qmp_queries": ["query-status", "query-version", "query-block", "query-pci", "query-tpm", "query-cpu-model-expansion", rom_queries[0]],
     "cpu": {
         "model": guest_cpu_model,
         "sse4_2": cpu_props.get("sse4.2"),
         "popcnt": cpu_props.get("popcnt"),
+    },
+    "tpm": {
+        "required": windows_qemu_lane,
+        "model": "tpm-crb" if windows_qemu_lane else None,
+        "backend": "swtpm-tpm2" if windows_qemu_lane else None,
+        "qmp_state": tpm_entries[0] if windows_qemu_lane else None,
+        "runtime_socket_path": tpm_socket_path if windows_qemu_lane else None,
+        "state_directory": tpm_state_directory if windows_qemu_lane else None,
     },
     "nic": {
         "model": nic_model,

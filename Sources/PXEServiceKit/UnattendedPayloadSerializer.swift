@@ -13,10 +13,23 @@ public enum UnattendedPayloadSerializer {
             return nil
         case .windowsUnattend(let config):
             if file == "unattend.xml" || file == "AutoUnattend.xml" {
-                return serializeWindows(config)
+                return serializeWindows(config, automateImageSelection: true)
             }
             return nil
         }
+    }
+
+    /// Serializes the same persisted Windows policy without DiskConfiguration,
+    /// ImageInstall, or InstallTo. Windows Setup therefore remains attended at
+    /// edition/destination selection while the owner's compatibility, product
+    /// key, locale, local-account, OOBE, and post-install choices still apply.
+    static func serializeAttendedWindowsSetup(
+        payload: UnattendedInstallPayload,
+        file: String
+    ) -> Data? {
+        guard file == "unattend.xml" || file == "AutoUnattend.xml",
+              case let .windowsUnattend(config) = payload else { return nil }
+        return serializeWindows(config, automateImageSelection: false)
     }
     
     private static func serializeUbuntu(_ config: NoCloudUbuntuAutoinstall) -> Data {
@@ -71,7 +84,10 @@ public enum UnattendedPayloadSerializer {
             .replacingOccurrences(of: "'", with: "&apos;")
     }
 
-    private static func serializeWindows(_ config: WindowsUnattendConfiguration) -> Data {
+    private static func serializeWindows(
+        _ config: WindowsUnattendConfiguration,
+        automateImageSelection: Bool
+    ) -> Data {
         var xml: [String] = []
         xml.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>")
         xml.append("<unattend xmlns=\"urn:schemas-microsoft-com:unattend\">")
@@ -89,7 +105,7 @@ public enum UnattendedPayloadSerializer {
         xml.append("    </component>")
         xml.append("    <component name=\"Microsoft-Windows-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
         
-        if config.storageIntent == .wipeAllAndInstall {
+        if automateImageSelection, config.storageIntent == .wipeAllAndInstall {
             xml.append("      <DiskConfiguration>")
             xml.append("        <Disk wcm:action=\"add\">")
             xml.append("          <DiskID>\(config.targetDiskID)</DiskID>")
@@ -134,21 +150,23 @@ public enum UnattendedPayloadSerializer {
             xml.append("      </DiskConfiguration>")
         }
         
-        xml.append("      <ImageInstall>")
-        xml.append("        <OSImage>")
-        xml.append("          <InstallFrom>")
-        xml.append("            <MetaData wcm:action=\"add\">")
-        xml.append("              <Key>/IMAGE/NAME</Key>")
-        xml.append("              <Value>\(xmlEscaped(config.imageName))</Value>")
-        xml.append("            </MetaData>")
-        xml.append("          </InstallFrom>")
-        xml.append("          <InstallTo>")
-        xml.append("            <DiskID>\(config.targetDiskID)</DiskID>")
-        xml.append("            <PartitionID>\(config.targetPartitionID)</PartitionID>")
-        xml.append("          </InstallTo>")
-        xml.append("          <WillShowUI>OnError</WillShowUI>")
-        xml.append("        </OSImage>")
-        xml.append("      </ImageInstall>")
+        if automateImageSelection {
+            xml.append("      <ImageInstall>")
+            xml.append("        <OSImage>")
+            xml.append("          <InstallFrom>")
+            xml.append("            <MetaData wcm:action=\"add\">")
+            xml.append("              <Key>/IMAGE/NAME</Key>")
+            xml.append("              <Value>\(xmlEscaped(config.imageName))</Value>")
+            xml.append("            </MetaData>")
+            xml.append("          </InstallFrom>")
+            xml.append("          <InstallTo>")
+            xml.append("            <DiskID>\(config.targetDiskID)</DiskID>")
+            xml.append("            <PartitionID>\(config.targetPartitionID)</PartitionID>")
+            xml.append("          </InstallTo>")
+            xml.append("          <WillShowUI>OnError</WillShowUI>")
+            xml.append("        </OSImage>")
+            xml.append("      </ImageInstall>")
+        }
         
         xml.append("      <UserData>")
         if config.hideEULAPage {
@@ -156,7 +174,7 @@ public enum UnattendedPayloadSerializer {
         }
         xml.append("        <FullName>\(xmlEscaped(config.localAccountFullName ?? config.localAccountUsername))</FullName>")
         xml.append("        <Organization>PXEase</Organization>")
-        // A nil product key is the unattended equivalent of selecting
+        // A nil product key is the answer-file equivalent of selecting
         // “I don't have a product key” in Windows Setup. The Windows answer
         // file schema still requires the Key element, so the no-key branch
         // emits an explicitly empty element. WillShowUI=Never prevents the

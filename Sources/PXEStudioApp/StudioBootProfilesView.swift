@@ -2037,9 +2037,17 @@ struct StudioProfileEditor: View {
                             // Windows Setup options are shared by attended and
                             // unattended profiles. Preserve the Windows
                             // answer-file configuration when switching back to
-                            // attended mode; non-Windows manual profiles have
-                            // no unattended payload to retain.
-                            if selectedImageFamily != .windows {
+                            // attended mode. Schema-21 profiles lost this field
+                            // on restart, so saving one also materializes the
+                            // exact defaults currently shown by the editor.
+                            if selectedImageFamily == .windows,
+                               profile.unattendedPayload == nil {
+                                profile.unattendedPayload = .windowsUnattend(
+                                    StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+                                        imageName: selectedImage?.presentationTitle
+                                    )
+                                )
+                            } else if selectedImageFamily != .windows {
                                 profile.unattendedPayload = nil
                             }
                         } else if selectedImageFamily == .windows,

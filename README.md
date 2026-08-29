@@ -207,9 +207,12 @@ Current project baseline:
 - Apple Swift 6.4 (`swiftlang-6.4.0.33.1`, `clang-2100.3.33.1`);
 - Swift tools version 6.4 with Swift language mode 6;
 - XcodeGen for the generated application project;
-- wired Ethernet for real PXE qualification.
+- wired Ethernet for real PXE qualification;
+- QEMU plus Homebrew `swtpm` 0.10.2 for the Windows TPM 2.0 VM qualification lane (`brew install swtpm`).
 
 The current personal R0 lane uses an arm64 ad-hoc app/helper package. Universal and public Developer-ID/notarized release claims are separate qualification work and must not be inferred from a successful local build.
+
+`swtpm` is a qualification-host tool, not an application runtime dependency. It is neither bundled with PXEase nor required when booting a physical TPM-capable Windows client. Its pinned qualification manifest and notices are kept separately under `Resources/Qualification/ThirdParty/`.
 
 ## Build and test
 
@@ -265,6 +268,7 @@ Sources/
 └── PXEHTTPServer/    standalone SwiftNIO HTTP child
 
 Resources/App/ThirdParty/   pinned runtime payload and notices
+Resources/Qualification/    host-only qualification manifests and notices
 Scripts/                    build, packaging, qualification and release tooling
 Tests/                      core, service, app and integration tests
 Tools/WinPEBootstrap/       source for the credential bootstrap helper
@@ -289,7 +293,7 @@ PXEase pins boot/runtime component provenance and hashes under `Resources/App/Th
 
 Binary distribution of GPL components requires the corresponding source/build materials as well as notices. The repository includes tooling for producing that source offer.
 
-See [Third-party notices](THIRD_PARTY_NOTICES.md), the [runtime license bundle](Resources/App/ThirdParty/licenses), and [Corresponding Source](Docs/CorrespondingSource.md).
+See [Third-party notices](THIRD_PARTY_NOTICES.md), the [runtime license bundle](Resources/App/ThirdParty/licenses), the [host-only qualification notices](Resources/Qualification/ThirdParty/licenses), and [Corresponding Source](Docs/CorrespondingSource.md).
 
 ## Documentation
 

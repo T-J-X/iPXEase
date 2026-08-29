@@ -801,6 +801,42 @@ func catalogSchemaTwentySessionInsightMigrationRollbackAndRecovery() async throw
     #expect(roundTripped.failureInsight == verdict)
 }
 
+@Test("schema 22 setup-payload migration is additive, rollback-safe, and reopenable")
+func catalogSchemaTwentyTwoSetupPayloadMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 22, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let versionTwentyOneBuilder = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 22)
+    await #expect(throws: ServiceError.self) { _ = try await versionTwentyOneBuilder.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 21)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('boot_profile') WHERE name = 'unattended_payload_json'"
+    ) == 0)
+
+    let failingMigration = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 22)
+    await #expect(throws: ServiceError.self) { _ = try await failingMigration.listLibrarySources() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 21)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('boot_profile') WHERE name = 'unattended_payload_json'"
+    ) == 0)
+    let backupURL = preMigrationBackupURL(for: databaseURL, fromVersion: 21)
+    #expect(FileManager.default.fileExists(atPath: backupURL.path))
+    #expect(try SQLiteCatalogProbe.int(at: backupURL, sql: "PRAGMA user_version") == 21)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    _ = try await recovered.listLibrarySources()
+    try expectCurrentCatalogSchema(at: databaseURL)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('boot_profile') WHERE name = 'unattended_payload_json'"
+    ) == 1)
+}
+
 @Test("schema 11 rejects malformed identity checks, orphan foreign keys, and duplicate locations")
 func catalogSchemaElevenIdentityConstraintsRejectInvalidRows() async throws {
     let root = try makeCatalogTestDirectory()
@@ -2226,6 +2262,20 @@ func persistentBootProfileContracts() async throws {
     edited.allowedFirmware = [.uefiX64]
     edited.kernelArguments = ["ip=dhcp", "boot=casper", "quiet"]
     edited.windowsSMBMode = .notRequired
+    edited.unattendedPayload = .windowsUnattend(PXECore.WindowsUnattendConfiguration(
+        imageName: "Windows 11 IoT Enterprise LTSC 2024",
+        localAccountUsername: "PXEAdmin",
+        localAccountPassword: "",
+        compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(
+            bypassTPMCheck: false,
+            bypassSecureBootCheck: true,
+            bypassRAMCheck: false,
+            bypassStorageCheck: false,
+            bypassCPUCheck: false,
+            preventDeviceEncryption: true
+        ),
+        firstLogonCommands: []
+    ))
     edited.customization = PXECore.BootInstallCustomizationProfile(
         displayName: "Primary install draft",
         notes: "Owner review required.",
@@ -2253,6 +2303,7 @@ func persistentBootProfileContracts() async throws {
     #expect(afterEdit.allowedFirmware == [.uefiX64])
     #expect(afterEdit.kernelArguments == ["ip=dhcp", "boot=casper", "quiet"])
     #expect(afterEdit.windowsSMBMode == .notRequired)
+    #expect(afterEdit.unattendedPayload == edited.unattendedPayload)
     #expect(afterEdit.customization?.displayName == "Primary install draft")
     #expect(afterEdit.customization?.observedFacts.first?.origin == .observed)
     #expect(afterEdit.revision == initial.revision + 1)
@@ -2306,6 +2357,7 @@ func persistentBootProfileContracts() async throws {
     #expect(survivor.sortOrder == 0)
     #expect(survivor.isDefault)
     #expect(survivor.customization?.notes == "Owner review required.")
+    #expect(survivor.unattendedPayload == edited.unattendedPayload)
     // The survivor both moves to order zero and becomes the replacement default.
     #expect(survivor.revision == persistedFirst.revision + 2)
 }

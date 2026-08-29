@@ -373,6 +373,13 @@ def main() -> int:
         fail("transaction QMP socket cleanup did not pass")
     if cleanup_values.get("qmp-runtime-directory-removed") != "yes":
         fail("transaction QMP runtime-directory cleanup did not pass")
+    if cleanup_values.get("tpm-required") == "yes":
+        if cleanup_values.get("tpm-cleanup-result") != "PASS":
+            fail("transaction TPM emulator cleanup did not pass")
+        if cleanup_values.get("tpm-socket-removed") != "yes":
+            fail("transaction TPM socket cleanup did not pass")
+        if cleanup_values.get("tpm-runtime-directory-removed") != "yes":
+            fail("transaction TPM runtime-directory cleanup did not pass")
     post_stop = required_local["post_stop"].read_text(encoding="utf-8")
     if "result: PASS" not in post_stop or "transaction-listeners:\nnone" not in post_stop:
         fail("post-Stop topology does not prove listener cleanup")

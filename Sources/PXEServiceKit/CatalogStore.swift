@@ -159,7 +159,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 21
+    static let databaseSchemaVersion: Int32 = 22
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -5387,6 +5387,10 @@ public actor CatalogStore {
             try migrateFromVersionTwenty(database, operation: operation)
             migratedVersion = 21
         }
+        if migratedVersion == 21 {
+            try migrateFromVersionTwentyOne(database, operation: operation)
+            migratedVersion = 22
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -7122,6 +7126,34 @@ public actor CatalogStore {
         committed = true
     }
 
+    /// Schema 22: persist the typed Windows/OS setup payload edited on each
+    /// boot profile. The domain model and editor already retained this value
+    /// in memory, but schema 21 silently discarded it at every app restart.
+    private func migrateFromVersionTwentyOne(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let profileColumns = try columnNames("boot_profile", in: database)
+        if !profileColumns.contains("unattended_payload_json") {
+            try execute(
+                "ALTER TABLE boot_profile ADD COLUMN unattended_payload_json TEXT CHECK (unattended_payload_json IS NULL OR length(unattended_payload_json) BETWEEN 1 AND 262144)",
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 22 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 22", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -8540,6 +8572,7 @@ public actor CatalogStore {
                 "sort_order", "timeout_seconds", "revision", "install_mode", "automation_adapter",
                 "automation_pack_id", "automation_pack_version", "automation_pack_manifest_sha256",
                 "automation_bundle_path", "automation_bundle_byte_count", "automation_bundle_sha256", "windows_smb_mode",
+                "unattended_payload_json",
             ],
             "boot_profile_firmware": ["profile_id", "firmware"],
             "boot_profile_kernel_argument": ["profile_id", "ordinal", "argument"],
@@ -8767,6 +8800,7 @@ public actor CatalogStore {
                     OR automation_bundle_sha256 GLOB '*[^0-9a-f]*'
                ))
                OR windows_smb_mode NOT IN ('authenticatedSession', 'notRequired', 'guestLabNonQualifying')
+               OR (unattended_payload_json IS NOT NULL AND length(unattended_payload_json) NOT BETWEEN 1 AND 262144)
                OR automation_bundle_byte_count > 16777216
             """,
             on: database,

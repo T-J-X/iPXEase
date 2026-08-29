@@ -120,6 +120,44 @@ struct UnattendedInstallTests {
         #expect(autoXmlData == xmlData)
     }
 
+    @Test("attended Windows policy preserves operator disk selection while applying saved setup choices")
+    func attendedWindowsSetupPolicyOmitsAutomatedImageSelection() throws {
+        let config = WindowsUnattendConfiguration(
+            storageIntent: .wipeAllAndInstall,
+            targetDiskID: 7,
+            targetPartitionID: 9,
+            imageName: "Windows image selected by operator",
+            localAccountUsername: "PXEAdmin",
+            localAccountPassword: "",
+            compatibilityOverrides: WindowsCompatibilityOverrides(
+                bypassTPMCheck: false,
+                bypassSecureBootCheck: true,
+                bypassRAMCheck: false,
+                bypassStorageCheck: false,
+                bypassCPUCheck: false,
+                preventDeviceEncryption: true
+            ),
+            firstLogonCommands: []
+        )
+        let payload = UnattendedInstallPayload.windowsUnattend(config)
+        let data = try #require(UnattendedPayloadSerializer.serializeAttendedWindowsSetup(
+            payload: payload,
+            file: "unattend.xml"
+        ))
+        let xml = try #require(String(data: data, encoding: .utf8))
+
+        #expect(!xml.contains("<DiskConfiguration>"))
+        #expect(!xml.contains("<ImageInstall>"))
+        #expect(!xml.contains("<InstallTo>"))
+        #expect(!xml.contains("Windows image selected by operator"))
+        #expect(!xml.contains("<DiskID>7</DiskID>"))
+        #expect(xml.contains("BypassSecureBootCheck"))
+        #expect(!xml.contains("BypassTPMCheck"))
+        #expect(xml.contains("PreventDeviceEncryption"))
+        #expect(xml.contains("<Name>PXEAdmin</Name>"))
+        #expect(xml.contains("<HideEULAPage>true</HideEULAPage>"))
+    }
+
     @Test("Windows unattended profile binds Admin, blank password, OOBE switches, and every compatibility override")
     func windowsUnattendProfileOptionsAreSerialized() throws {
         let overrides = WindowsCompatibilityOverrides(

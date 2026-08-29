@@ -612,7 +612,8 @@ struct WindowsInstallTests {
         #expect(batch.contains(#"sources\install.esd"#))
         #expect(batch.contains(#"sources\install.swm"#))
         #expect(!batch.contains("/unattend:"))
-        #expect(!batch.contains(" V W X Y Z"))
+        #expect(batch.contains(#" V W Y Z) do if exist "%%D:\setup.exe""#))
+        #expect(!batch.contains(#" V W X Y Z) do if exist "%%D:\setup.exe""#))
         #expect(!batch.contains(#"set "PXE_SOURCE=%%D""#))
         #expect(assets.contains { $0.route.hasSuffix("/session/install.bat") })
     }
@@ -715,6 +716,9 @@ struct WindowsInstallTests {
         #expect(localBatch.contains("X:\\unattend.xml"))
         #expect(localBatch.contains("X:\\Windows\\System32\\unattend.xml"))
         #expect(localBatch.contains("profile-bound Windows answer file"))
+        #expect(localBatch.contains("/copylogs %PXE_COPY_LOGS%"))
+        #expect(localBatch.contains(#"set "PXE_SETUP_EXIT_CODE=%errorlevel%""#))
+        #expect(localBatch.contains("PXEase Windows Setup exit code:"))
 
         // Check boot entry contains unattend.xml
         let entry = try #require(try BootImageScriptFactory.makeBootEntry(
@@ -730,6 +734,43 @@ struct WindowsInstallTests {
         }
         #expect(files.contains { $0.destinationName == "unattend.xml" })
         #expect(files.contains { $0.source.rawValue.hasSuffix("/session/\(profileFilename)") })
+
+        let attendedProfileID = UUID()
+        let attendedFilename = "unattend-\(attendedProfileID.uuidString).xml"
+        let attendedGeneration = fixture.root.appendingPathComponent(
+            "WindowsAttendedProfilePolicySealing",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: attendedGeneration, withIntermediateDirectories: true)
+        let attendedAssets = try await publisher.collectWindowsPublicationAssets(
+            for: fixture.image,
+            context: context,
+            unattendedPayload: payload,
+            unattendedProfileID: attendedProfileID,
+            installMode: .manual,
+            generationRoot: attendedGeneration
+        )
+        let attendedData = try Data(contentsOf: attendedGeneration.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/\(attendedFilename)"
+        ))
+        let attendedXML = try #require(String(data: attendedData, encoding: .utf8))
+        #expect(attendedAssets.contains { $0.route.hasSuffix("/session/\(attendedFilename)") })
+        #expect(!attendedXML.contains("<DiskConfiguration>"))
+        #expect(!attendedXML.contains("<ImageInstall>"))
+        #expect(attendedXML.contains("<Name>Admin</Name>"))
+
+        let attendedEntry = try #require(try BootImageScriptFactory.makeBootEntry(
+            fixture.image,
+            endpoint: fixture.endpoint,
+            libraryRoot: fixture.root,
+            windowsSetupProfileID: attendedProfileID
+        ))
+        guard case .windows(_, let attendedFiles) = attendedEntry.payload else {
+            Issue.record("Expected attended .windows payload")
+            return
+        }
+        #expect(attendedFiles.contains { $0.destinationName == "unattend.xml" })
+        #expect(attendedFiles.contains { $0.source.rawValue.hasSuffix("/session/\(attendedFilename)") })
     }
 
     @Test("guest SMB admission fails closed before mounting or creating a share")
@@ -917,6 +958,19 @@ struct WindowsInstallTests {
         #expect(!installScript.contains(#"Z:\setup.exe"#))
         #expect(!installScript.contains("SymlinkEvaluation"))
         #expect(!installScript.contains("mklink"))
+        #expect(installScript.contains(#"/copylogs %PXE_COPY_LOGS%"#))
+        #expect(installScript.contains(#"set "PXE_SETUP_EXIT_CODE=%errorlevel%""#))
+        #expect(installScript.contains(#"Windows Setup exited with error %PXE_SETUP_EXIT_CODE%."#))
+        #expect(installScript.contains(#"> COM1 echo PXEase Windows Setup exit code:"#))
+        #expect(installScript.contains(#"\$WINDOWS.~BT\Sources\Panther\setuperr.log"#))
+        #expect(!installScript.contains(#"exit /b %errorlevel%"#))
+        let setupLaunch = try #require(installScript.range(of: #"start "" /wait X:\setup.exe"#)?.lowerBound)
+        let exitCapture = try #require(installScript.range(of: #"set "PXE_SETUP_EXIT_CODE=%errorlevel%""#)?.lowerBound)
+        let failurePause = try #require(
+            installScript.range(of: "  pause", range: exitCapture..<installScript.endIndex)?.lowerBound
+        )
+        #expect(setupLaunch < exitCapture)
+        #expect(exitCapture < failurePause)
         #expect(await provider.admitted.count == 1)
         #expect(await smb.activeShares().count == 1)
 

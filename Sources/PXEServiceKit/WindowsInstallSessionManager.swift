@@ -798,20 +798,16 @@ public actor WindowsInstallSessionManager {
             "exit /b 3",
             ":launch_setup",
             "echo PXEase launching the local Windows Setup engine with the protected SMB install image.",
+        ] + WindowsSetupDiagnosticsBatch.preparationLines + [
             "set \"PXE_UNATTEND=\"",
             "for %%F in (X:\\unattend.xml X:\\Windows\\System32\\unattend.xml) do if exist \"%%F\" set \"PXE_UNATTEND=%%F\"",
             "if defined PXE_UNATTEND (",
-            "  start \"\" /wait X:\\setup.exe /installfrom %PXE_INSTALL_IMAGE% /unattend:%PXE_UNATTEND%",
+            "  start \"\" /wait X:\\setup.exe /installfrom %PXE_INSTALL_IMAGE% /unattend:%PXE_UNATTEND% \(WindowsSetupDiagnosticsBatch.copyLogsArgument)",
             ") else (",
-            "  start \"\" /wait X:\\setup.exe /installfrom %PXE_INSTALL_IMAGE%",
+            "  start \"\" /wait X:\\setup.exe /installfrom %PXE_INSTALL_IMAGE% \(WindowsSetupDiagnosticsBatch.copyLogsArgument)",
             ")",
-            "if errorlevel 1 (",
-            "  echo Windows Setup exited with error %errorlevel%.",
-            "  pause",
-            ")",
-            "exit /b %errorlevel%",
-            "",
-        ].joined(separator: "\r\n")
+        ] + WindowsSetupDiagnosticsBatch.completionLines
+        let batchScript = batch.joined(separator: "\r\n")
         let winpeshl = [
             "[LaunchApps]",
             "install.bat",
@@ -824,7 +820,7 @@ public actor WindowsInstallSessionManager {
             serverAddress: serverAddress,
             createdAt: createdAt,
             expiresAt: expiresAt,
-            installScript: Data(batch.utf8),
+            installScript: Data(batchScript.utf8),
             winpeshlConfiguration: Data(winpeshl.utf8),
             credentialHandoff: credentialHandoff
         )

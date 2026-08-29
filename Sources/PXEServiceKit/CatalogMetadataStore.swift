@@ -511,13 +511,24 @@ extension CatalogStore {
         } else {
             customizationJSON = nil
         }
+        let unattendedPayloadJSON: String?
+        if let unattendedPayload = profile.unattendedPayload {
+            let data = try JSONEncoder().encode(unattendedPayload)
+            guard !data.isEmpty, data.count <= 262_144 else {
+                throw ServiceError.invalidConfiguration("The setup payload exceeds its storage bound.")
+            }
+            unattendedPayloadJSON = String(decoding: data, as: UTF8.self)
+        } else {
+            unattendedPayloadJSON = nil
+        }
         let sql = """
             INSERT INTO boot_profile(
                 id, canonical_image_id, name, enabled, is_default, custom_script, customization_json, created_at, updated_at,
                 sort_order, timeout_seconds, revision, install_mode, automation_adapter,
                 automation_pack_id, automation_pack_version, automation_pack_manifest_sha256,
-                automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256, windows_smb_mode
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256, windows_smb_mode,
+                unattended_payload_json
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 canonical_image_id = excluded.canonical_image_id, name = excluded.name,
                 enabled = excluded.enabled, is_default = excluded.is_default,
@@ -532,7 +543,8 @@ extension CatalogStore {
                 automation_bundle_path = excluded.automation_bundle_path,
                 automation_bundle_byte_count = excluded.automation_bundle_byte_count,
                 automation_bundle_sha256 = excluded.automation_bundle_sha256,
-                windows_smb_mode = excluded.windows_smb_mode
+                windows_smb_mode = excluded.windows_smb_mode,
+                unattended_payload_json = excluded.unattended_payload_json
             """
         let automated = profile.automatedInstall
         try withStatement(sql, database: database, context: "write a boot profile", operation: .write) { statement in
@@ -557,6 +569,7 @@ extension CatalogStore {
                   bind(automated?.bundleAsset.byteCount, at: 19, to: statement) == SQLITE_OK,
                   bind(automated?.bundleAsset.sha256, at: 20, to: statement) == SQLITE_OK,
                   sqlite3_bind_text(statement, 21, profile.windowsSMBMode.rawValue, -1, sqliteTransient) == SQLITE_OK,
+                  bind(unattendedPayloadJSON, at: 22, to: statement) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a boot profile", operation: .write)
             }
@@ -1628,7 +1641,8 @@ extension CatalogStore {
             SELECT id, canonical_image_id, name, enabled, is_default, custom_script, customization_json, created_at, updated_at,
                    sort_order, timeout_seconds, revision, install_mode, automation_adapter,
                    automation_pack_id, automation_pack_version, automation_pack_manifest_sha256,
-                   automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256, windows_smb_mode
+                   automation_bundle_path, automation_bundle_byte_count, automation_bundle_sha256, windows_smb_mode,
+                   unattended_payload_json
             FROM boot_profile ORDER BY sort_order, name COLLATE NOCASE, id
             """
         var result: [PXECore.BootProfile] = []
@@ -1703,6 +1717,22 @@ extension CatalogStore {
                 } else {
                     customization = nil
                 }
+                let unattendedPayload: PXECore.UnattendedInstallPayload?
+                if let unattendedPayloadJSON = text(at: 21, from: statement) {
+                    guard let data = unattendedPayloadJSON.data(using: .utf8) else {
+                        throw corrupt("A boot profile setup payload is not UTF-8.")
+                    }
+                    do {
+                        unattendedPayload = try JSONDecoder().decode(
+                            PXECore.UnattendedInstallPayload.self,
+                            from: data
+                        )
+                    } catch {
+                        throw corrupt("A boot profile setup payload is invalid.")
+                    }
+                } else {
+                    unattendedPayload = nil
+                }
                 let profile = PXECore.BootProfile(
                     id: id,
                     name: name,
@@ -1717,6 +1747,7 @@ extension CatalogStore {
                     installMode: installMode,
                     windowsSMBMode: windowsSMBMode,
                     automatedInstall: automatedInstall,
+                    unattendedPayload: unattendedPayload,
                     customization: customization,
                     revision: revision,
                     createdAt: createdAt,
