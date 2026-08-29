@@ -152,6 +152,39 @@ their exact cleanup have passed, so the route advances directly to Pass 08.
 Build 52-94 failures stay retained as forensic history and are not carried as
 the active operator workflow.
 
+## Post-closeout Build 97 boundary
+
+Build 95 remains the immutable attended/unattended Q2 authority. Subsequent
+source cleanup did not alter that historical package or evidence. The current
+installed post-Q2 baseline is Build 97 from source commit
+`ea59617430ae392c22ecef9e7f3f249de5b08a5c`:
+
+| Dimension | Build 97 value |
+| --- | --- |
+| Package | `/Users/terry/Documents/PXE/dist/post-q2-startup-hardening-build97/PXEStudio-local-helper-0.1.0-97-20260829T150437Z.pkg` |
+| Package SHA-256 | `c5639bffbc3852285bfbeb268286732db4e02d218785b5c1ca974a1cb4ae33c5` |
+| Application CDHash | `085b2be948c30e73cccebf9884e0610231f74294` |
+| Helper CDHash | `b842b4dff4437fab1a335c09dba32e553c0f89f5` |
+| Swift/Xcode evidence | `/Users/terry/Documents/PXE-Evidence/2026-08-29/build97-swift64-ea59617-20260829T150037Z/` |
+| Package evidence | `/Users/terry/Documents/PXE-Evidence/2026-08-29/build97-package-ea59617-20260829T150424Z/` |
+| Installed smoke evidence | `/Users/terry/Documents/PXE-Evidence/2026-08-29/build97-installed-smoke-ea59617-20260829T151242Z/` |
+
+Build 97 adds the completed Swift/Xcode/Rust cleanup plus two installed-startup
+corrections discovered in Build 96 smoke testing: runner-only snapshots no
+longer issue unsupported control-plane enrichment commands, and the current
+`Library/catalog.sqlite3` / `State` layout no longer triggers a false legacy
+data-root migration. Migration itself now preflights every destination and
+rolls back only files created by the failed transaction.
+
+The exact Swift 6.4 run passed 968 tests with zero failures or skips plus one
+known expected macOS-beta mini-TFTP issue. The universal package and installed
+CDHash pair passed independent audit. The installed app retained 2 images and 7
+profiles and ran offline for more than 15 minutes with zero occurrences
+of the former migration or runner-surface errors; QEMU and TCP 445 remained
+stopped. This is post-pass package/install/offline evidence. It neither replaces
+Build 95's live evidence nor requires the already-passed Q2 lanes to be rerun
+unchanged.
+
 ## Work after Pass 07/Q2
 
 Closing Q1/Q2 does not close R0. The remaining dependency-ordered work is:

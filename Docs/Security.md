@@ -26,10 +26,10 @@ PXE is a trusted-LAN bootstrap protocol: firmware cannot perform normal applicat
 
 ## Important limitations
 
-The current qualification now has accepted bridged-QEMU Q1 Linux routes and a
-complete attended Q2 protected-SMB Windows route; the exact unattended Q2 lane
-is running. It still has no representative physical-client or Secure Boot PASS,
-and QEMU evidence cannot substitute for either. See the
+The current qualification has accepted bridged-QEMU Q1 Linux and Q2
+protected-SMB Windows attended and unattended routes. It still has no
+representative physical-client or Secure Boot PASS, and QEMU evidence cannot
+substitute for either. See the
 [known limitations](KNOWN_LIMITATIONS_2026-08-29.md).
 
 Native XPC signing requirements are the primary peer-authentication boundary. The secondary PID-to-`SecCode` validation is deliberately not treated as sufficient on its own because PIDs can be reused. The signed release still needs adversarial connection and process-lifetime testing.
@@ -42,7 +42,7 @@ release artifacts.
 
 Debug and Release UI builds both use the production XPC facade; legacy environment variables cannot select a local fixture service. The production transport is wired to a stateful daemon runtime and coordinator, but it still needs adversarial and signed end-to-end validation before the app is a release-safe PXE controller.
 
-The personal GitHub/Homebrew/manual distribution lane does not require an Apple Developer membership, but it is not allowed to weaken peer authentication. The local lane has a reproducible arm64 builder and a bounded, root-owned pairing contract: an exact application/helper identifier and CDHash pair is required for ad-hoc builds, while signed builds retain the reciprocal Team-ID requirement. The local builder applies a separate ad-hoc-only library-validation exception so the sealed app/helper can load its bundled frameworks; the Developer ID entitlements and release scripts do not receive that exception. The private package also validates an exact root-owned legacy LaunchDaemon plist, bootstraps it only through administrator-approved installation, and makes the app treat its lifecycle as installer-managed. Live installation, replacement, installed-artifact rejection, rollback, uninstall, and protocol negotiation remain open before any ad-hoc build is called helper-capable. Developer ID/notarization remains the stronger optional public-distribution lane.
+The personal GitHub/Homebrew/manual distribution lane does not require an Apple Developer membership, but it is not allowed to weaken peer authentication. The local lane has a reproducible universal `arm64 x86_64` builder and a bounded, root-owned pairing contract: an exact application/helper identifier and CDHash pair is required for ad-hoc builds, while signed builds retain the reciprocal Team-ID requirement. The local builder applies a separate ad-hoc-only library-validation exception so the sealed app/helper can load its bundled frameworks; the Developer ID entitlements and release scripts do not receive that exception. The private package also validates an exact root-owned legacy LaunchDaemon plist, bootstraps it only through administrator-approved installation, and makes the app treat its lifecycle as installer-managed. Build 97 proves one exact whole-package replacement, receipt, installed app/helper pairing, and offline runner/control-plane startup path; the complete lifecycle, rollback, uninstall, adversarial peer-rejection, and signed distribution matrices remain later R0 gates. Developer ID/notarization remains the stronger optional public-distribution lane.
 
 Imports use a security-scoped read-only ISO handle. The privileged helper validates that descriptor as a regular read-only file and never resolves a GUI-supplied source path.
 
@@ -68,4 +68,4 @@ Secure Boot is a complete-chain and firmware-specific property, not a property o
 - Review the app sandbox, temporary Mach-service exception, helper entitlements, Hardened Runtime, library validation, update feed, and Sparkle EdDSA key with release signing enabled.
 - Keep Sparkle automatic checks and automatic installation disabled; validate the production HTTPS appcast, Ed25519 archive signatures, downgrade rejection, interruption recovery, and rollback artifacts.
 - Publish complete corresponding source/build materials for GPL payloads with every binary distribution.
-- Finish the exact unattended Q2 terminal result, then admit only the exact helper-owned qualification records that match the retained evidence. Separately pass the VM/physical Secure Boot chain and representative physical-client matrix before advertising those modes. A Secure Boot result must retain firmware trust state, every loaded payload, the intended entrypoint, network evidence, and cleanup.
+- Admit only exact helper-owned qualification records that match the retained Q1/Q2 evidence; capture success must not silently become durable menu authority. Separately pass the VM/physical Secure Boot chain and representative physical-client matrix before advertising those modes. A Secure Boot result must retain firmware trust state, every loaded payload, the intended entrypoint, network evidence, and cleanup.

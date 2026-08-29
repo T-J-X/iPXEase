@@ -58,6 +58,10 @@ the independent work below.
 - The proven Q2 transaction order is frozen for the current qualification. The
   performance refactor must not be mixed into Q2 closure or assumed safe from a
   stopwatch result alone.
+- Installed Build 97 fixes post-Q2 offline startup composition and data-root
+  migration detection. It deliberately does not shorten the protected server
+  startup path or change the qualified SMB/media transaction; that remains
+  Pass 12 work.
 
 ## Release, lifecycle, and UI work
 

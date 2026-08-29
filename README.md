@@ -200,6 +200,8 @@ For the exact current records, see:
 - [Current R0 execution scope](Docs/validation/R0_EXECUTION_SCOPE_2026-08-29-v5.md)
 - [Current R0 gate audit](Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-29.md)
 - [Current Swift/Xcode test inventory](Docs/validation/TEST_INVENTORY_CURRENT_2026-08-29.md)
+- [Build 97 post-Q2 startup hardening](Docs/validation/BUILD97_POST_Q2_STARTUP_HARDENING_2026-08-29.md)
+- [Current Pass 08 handover](Docs/PXEASE_R0_LIVE_PASS_08_HANDOVER_2026-08-29.md)
 
 ## Supported host / development environment
 
@@ -213,7 +215,10 @@ Current project baseline:
 - wired Ethernet for real PXE qualification;
 - QEMU plus Homebrew `swtpm` 0.10.2 for the Windows TPM 2.0 VM qualification lane (`brew install swtpm`).
 
-The current personal R0 lane uses an arm64 ad-hoc app/helper package. Universal and public Developer-ID/notarized release claims are separate qualification work and must not be inferred from a successful local build.
+The current personal R0 lane uses a universal `arm64 x86_64` ad-hoc app/helper
+package with an exact root-owned CDHash pairing manifest. Public
+Developer-ID/notarized release claims remain separate qualification work and
+must not be inferred from the private package.
 
 `swtpm` is a qualification-host tool, not an application runtime dependency. It is neither bundled with PXEase nor required when booting a physical TPM-capable Windows client. Its pinned qualification manifest and notices are kept separately under `Resources/Qualification/ThirdParty/`.
 

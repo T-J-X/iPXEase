@@ -57,10 +57,16 @@ Pass 07/Q2 is closed. Current tooling adds a capture-only delayed shutdown and
 fail-closed guest-exit contract so later unattended lanes close without the
 post-success operator shutdown.
 
-## Source cleanup candidate
+## Installed post-Q2 hardening baseline
 
-An isolated candidate is modernizing the current Swift/Xcode/Rust code without
-altering the installed Build 95 transaction. Its focused work includes:
+Build 97 is the installed post-Q2 source/tooling baseline. It does not replace
+Build 95's attended or unattended live evidence and does not reopen Q2. Its
+exact source commit is
+`ea59617430ae392c22ecef9e7f3f249de5b08a5c`; its immutable package is
+`PXEStudio-local-helper-0.1.0-97-20260829T150437Z.pkg`, SHA-256
+`c5639bffbc3852285bfbeb268286732db4e02d218785b5c1ca974a1cb4ae33c5`.
+
+The completed post-pass work includes:
 
 - descriptor-anchored `pread` HTTP streaming in place of legacy NIO file APIs,
   preserving the validated descriptor and avoiding a path reopen;
@@ -73,11 +79,31 @@ altering the installed Build 95 transaction. Its focused work includes:
 - an opt-in install-lane guest/QEMU exit contract that cleans up first and then
   fails a runtime-bound timeout instead of allowing it to resemble success;
 - Rust formatting, clippy, and tests.
+- correct runner-only snapshot composition, so the app no longer asks the
+  runner surface for unsupported catalog metadata or service-event commands;
+- current-layout data-root detection and transactional migration rollback, so
+  an initialized `Library/catalog.sqlite3` plus `State` root is not mistaken
+  for legacy data.
 
-This candidate is not release-qualified until full regression, immutable package
-build/install, attended repeat, unattended repeat, and cleanup all pass in that
-order. Public deprecated compatibility shims remain where deleting them would
-break source compatibility; unused production call sites are removed.
+The exact Swift 6.4/Xcode 27 beta 6 qualification passed 968 tests plus one
+known expected macOS-beta mini-TFTP issue, with zero failed or skipped tests.
+The whole package independently passed payload, script, architecture, code-sign,
+peer-pair, permission, and receipt checks. The installed offline app then ran
+for more than 15 minutes with 2 images, 7 profiles, no QEMU or TCP 445
+listener, and zero `migrateDataRoot`, `listCatalogMetadata`,
+`listServiceEvents`, or `runnerOnly` errors.
+
+Build 97 evidence:
+
+- `/Users/terry/Documents/PXE-Evidence/2026-08-29/build97-swift64-ea59617-20260829T150037Z/`
+- `/Users/terry/Documents/PXE-Evidence/2026-08-29/build97-package-ea59617-20260829T150424Z/`
+- `/Users/terry/Documents/PXE-Evidence/2026-08-29/build97-installed-smoke-ea59617-20260829T151242Z/`
+
+This is package/install/offline-startup evidence, not a second Windows client
+qualification and not the final R0 release candidate. Later passes must qualify
+their own affected live dimensions. Public deprecated compatibility shims
+remain where deleting them would break source compatibility; unused production
+call sites are removed.
 
 ## Open gates
 

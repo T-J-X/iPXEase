@@ -102,10 +102,12 @@ Developer ID signing. It retains timestamped archives and preserves the
 previous app as a backup.
 
 For the private no-team helper lane, use `Scripts/build-local-helper-installer.sh`.
-It is intentionally separate from the Developer ID scripts, builds arm64 only,
-pins the exact app/helper CDHashes in a root-owned pairing manifest, and emits
-an unsigned package with installation-time ownership checks that still requires explicit administrator installation and
-`SMAppService` approval.
+It is intentionally separate from the Developer ID scripts, builds a universal
+`arm64 x86_64` app/helper set with the selected supported toolchain, pins the
+exact app/helper CDHashes in a root-owned pairing manifest, and emits an unsigned
+package with installation-time ownership checks that still requires explicit
+administrator installation. The private lane uses the exact root-owned legacy
+LaunchDaemon package contract; the Developer ID lane retains `SMAppService`.
 
 `Scripts/notarize.sh` accepts only a valid Developer ID Application build. It retains the submitted zip so the exact notarization input can be audited.
 
@@ -140,8 +142,8 @@ Real system/network work begins through the authenticated XPC start request and 
 ## Release acceptance still required
 
 Source-level tests are not evidence that firmware will boot. Retained Q1 Linux
-and attended Q2 Windows protected-SMB QEMU routes now exist, with the exact
-unattended Q2 lane in progress. Product acceptance still needs the remaining
+and Q2 Windows protected-SMB attended and unattended QEMU routes now exist.
+Product acceptance still needs the remaining
 firmware dimensions, OVMF/physical Secure Boot, representative real x86-64
 hardware and Ethernet, macOS firewall/lifecycle/address-change/concurrency
 coverage, final-candidate repeats, a 24-hour soak, and the final release audit.

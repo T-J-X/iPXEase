@@ -1,5 +1,14 @@
 # PXE Studio Q2 Protected Windows SMB — Decisive Build 90/91 Handoff
 
+> **Historical handoff, no longer current execution authority.** This document
+> preserves the Build 90/91 failure boundary and non-negotiable transaction
+> order. Q2 later closed as `PASS` on immutable Build 95 in both attended and
+> unattended lanes. Use
+> `Docs/PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md` and
+> `Docs/PXEASE_R0_LIVE_PASS_08_HANDOVER_2026-08-29.md` for current status and
+> next-work routing. Do not rerun Build 90/91 or reinterpret the historical
+> open-state language below as the present project state.
+
 **Prepared:** 2026-08-29 (Europe/London)
 
 **Repository:** `/Users/terry/Documents/PXE`
@@ -12,7 +21,7 @@
 
 **Installed app/package:** PXE Studio `0.1.0` Build `91`
 
-**Q2 status:** Open. Attended failed at Windows Setup media layout. Unattended has not been run.
+**Q2 status at this handoff:** Open. Attended failed at Windows Setup media layout. Unattended had not been run.
 
 ## Start here
 

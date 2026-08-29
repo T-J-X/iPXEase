@@ -24,6 +24,8 @@ old Stage 4/Pass 06 preparation.
 
 The exact result and root-cause record is
 `Docs/PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md`.
+The installed post-closeout source/package record is
+`Docs/validation/BUILD97_POST_Q2_STARTUP_HARDENING_2026-08-29.md`.
 
 ## Current product scope
 
@@ -49,22 +51,23 @@ ISO supplies Windows Setup's media layout through read-only VirtDisk APIs.
 
 1. Retain Build 95's closed Q1/Q2 authority and all historical failed evidence;
    do not rerun either Build 95 lane merely to recreate the same proof.
-2. Finish the focused post-pass Swift/Xcode/Rust cleanup candidate, run the complete
-   applicable regression gate, build one immutable whole package, and repeat
-   attended before unattended. Source cleanliness does not replace live proof.
-3. Update the current runbook, image matrix, limitations, ledger, gate audit,
-   and next-pass handover with immutable hashes and roots.
-4. Pass 08 — exact qualification-campaign/publication admission, recipe-pack,
+2. Use installed Build 97 (`ea59617430ae392c22ecef9e7f3f249de5b08a5c`;
+   package SHA-256
+   `c5639bffbc3852285bfbeb268286732db4e02d218785b5c1ca974a1cb4ae33c5`)
+   as the post-Q2 source/tooling baseline. Its package/install/offline smoke does
+   not replace Build 95 live evidence, and source advancement alone does not
+   reopen a closed gate.
+3. Pass 08 — exact qualification-campaign/publication admission, recipe-pack,
    Secure Boot, and Gemma trust boundary. There is no additional pass between
    the current Pass 07/Q2 closeout and Pass 08.
-5. Pass 09 — representative physical wired-IPv4 client.
-6. Pass 10 — helper/app lifecycle and S35.
-7. Pass 11 — installed UI, Image Library, and accessibility.
-8. Pass 12 — runtime/performance, including server-start latency.
-9. Pass 13 — clean current-tip qualification.
-10. Pass 14 — frozen-candidate qualification.
-11. Pass 15 — uninterrupted 24-hour S39 soak.
-12. Pass 16 — S40-S44, fresh-clone/release checks, Section 19.1, final claims,
+4. Pass 09 — representative physical wired-IPv4 client.
+5. Pass 10 — helper/app lifecycle and S35.
+6. Pass 11 — installed UI, Image Library, and accessibility.
+7. Pass 12 — runtime/performance, including server-start latency.
+8. Pass 13 — clean current-tip qualification.
+9. Pass 14 — frozen-candidate qualification.
+10. Pass 15 — uninterrupted 24-hour S39 soak.
+11. Pass 16 — S40-S44, fresh-clone/release checks, Section 19.1, final claims,
     cleanup, and freeze.
 
 No dependent pass may reuse a previous pass's screenshots, candidate identity,
