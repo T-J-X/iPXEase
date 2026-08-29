@@ -147,7 +147,8 @@ describe("Home composition over canonical content", () => {
 describe("Home composition fail-closed boundaries", () => {
   it("rejects media resolved for a different placement", () => {
     const sources = canonicalSources();
-    if (sources.media.status !== "approved") {
+    const media = sources.media;
+    if (media.status !== "approved") {
       throw new Error("The canonical Home media must be approved for this test.");
     }
 
@@ -155,7 +156,7 @@ describe("Home composition fail-closed boundaries", () => {
       composeHomePageModel({
         ...sources,
         media: {
-          media: { ...sources.media.media, id: "different-media" },
+          media: { ...media.media, id: "different-media" },
           status: "approved",
         },
       }),
@@ -164,7 +165,8 @@ describe("Home composition fail-closed boundaries", () => {
 
   it("rejects a media claim that is absent from the reviewed claim ledger", () => {
     const sources = canonicalSources();
-    if (sources.media.status !== "approved") {
+    const media = sources.media;
+    if (media.status !== "approved") {
       throw new Error("The canonical Home media must be approved for this test.");
     }
 
@@ -172,7 +174,7 @@ describe("Home composition fail-closed boundaries", () => {
       composeHomePageModel({
         ...sources,
         media: {
-          media: { ...sources.media.media, claimIds: ["claim-not-in-ledger"] },
+          media: { ...media.media, claimIds: ["claim-not-in-ledger"] },
           status: "approved",
         },
       }),
@@ -181,7 +183,8 @@ describe("Home composition fail-closed boundaries", () => {
 
   it("rejects a verified-screenshot shape without complete capture provenance", () => {
     const sources = canonicalSources();
-    if (sources.media.status !== "approved") {
+    const media = sources.media;
+    if (media.status !== "approved") {
       throw new Error("The canonical Home media must be approved for this test.");
     }
 
@@ -190,7 +193,7 @@ describe("Home composition fail-closed boundaries", () => {
         ...sources,
         media: {
           media: {
-            ...sources.media.media,
+            ...media.media,
             kind: "verified-screenshot",
             nativeVersion: "1.0.0",
             sourcePath: "/reviewed/product.png",

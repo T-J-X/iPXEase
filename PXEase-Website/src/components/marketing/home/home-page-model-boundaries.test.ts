@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { prelaunchHomePageModelFixture } from "./__fixtures__/home-page-model";
-import { getHomePageModelIssues, type HomePageModel } from "./home-page-model";
+import {
+  getHomePageModelIssues,
+  type HomePageModel,
+  type HomeProductMedia,
+} from "./home-page-model";
 
 describe("Home model boundary diagnostics", () => {
   it("identifies each public action whose destination is not a local route", () => {
@@ -76,10 +80,28 @@ describe("Home model boundary diagnostics", () => {
       nativeVersion: "1.0.0",
       sourcePath: "/reviewed/product.png",
     };
-    const missingPreviews = [
-      { ...completePreview, nativeCommit: undefined },
-      { ...completePreview, nativeVersion: undefined },
-      { ...completePreview, capturedAt: undefined },
+    const missingPreviews: readonly HomeProductMedia[] = [
+      {
+        ...prelaunchHomePageModelFixture.preview,
+        capturedAt: completePreview.capturedAt,
+        kind: "verified-screenshot",
+        nativeVersion: completePreview.nativeVersion,
+        sourcePath: completePreview.sourcePath,
+      },
+      {
+        ...prelaunchHomePageModelFixture.preview,
+        capturedAt: completePreview.capturedAt,
+        kind: "verified-screenshot",
+        nativeCommit: completePreview.nativeCommit,
+        sourcePath: completePreview.sourcePath,
+      },
+      {
+        ...prelaunchHomePageModelFixture.preview,
+        kind: "verified-screenshot",
+        nativeCommit: completePreview.nativeCommit,
+        nativeVersion: completePreview.nativeVersion,
+        sourcePath: completePreview.sourcePath,
+      },
     ];
 
     for (const preview of missingPreviews) {
