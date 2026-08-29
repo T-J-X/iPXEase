@@ -67,9 +67,7 @@ export function toPublicPricingProjection(
   }
 
   const prices: Partial<Record<PriceKey, PriceQuote>> = {};
-  const availability: Partial<
-    Record<PriceKey, PublicPricingOffer["availability"]>
-  > = {};
+  const availability: Partial<Record<PriceKey, PublicPricingOffer["availability"]>> = {};
 
   for (const offer of result.offers) {
     const key = offerPriceKey(offer);

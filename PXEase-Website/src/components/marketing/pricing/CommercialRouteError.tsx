@@ -24,9 +24,7 @@ export function CommercialRouteError({
           <PrimaryButton className={styles.actionControl} onClick={reset}>
             Try again
           </PrimaryButton>
-          <SecondaryLinkButton href="/support">
-            Visit support
-          </SecondaryLinkButton>
+          <SecondaryLinkButton href="/support">Visit support</SecondaryLinkButton>
         </div>
       </div>
     </main>

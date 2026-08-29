@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+// cspell:words anwendbare ausgewiesen einmalig enthält Jahr Monat Steuer Steuern wird
+
 import { pricingContentFixture } from "../__fixtures__/commercial-content";
 import {
   buildPricingPageViewModel,
@@ -59,9 +61,7 @@ describe("buildPricingPageViewModel", () => {
     expect(model.preview.locale).toBe("de-DE");
     expect(model.prices.personal.formattedTotal).toBe("119,00 €");
     expect(model.prices["pro-annual"].formattedTotal).toBe("180,00 €");
-    expect(model.prices.business.taxDisclosure).toBe(
-      "Steuer wird beim Checkout ausgewiesen.",
-    );
+    expect(model.prices.business.taxDisclosure).toBe("Steuer wird beim Checkout ausgewiesen.");
     expect(model.plans.find((plan) => plan.id === "pro")?.price).toEqual(
       model.prices["pro-annual"],
     );
@@ -79,12 +79,8 @@ describe("buildPricingPageViewModel", () => {
       "annual",
     );
 
-    expect(
-      monthly.plans.find((plan) => plan.id === "pro")?.price.formattedTotal,
-    ).toBe("£15");
-    expect(
-      annual.plans.find((plan) => plan.id === "pro")?.price.formattedTotal,
-    ).toBe("£150");
+    expect(monthly.plans.find((plan) => plan.id === "pro")?.price.formattedTotal).toBe("£15");
+    expect(annual.plans.find((plan) => plan.id === "pro")?.price.formattedTotal).toBe("£150");
     expect(annual.content.annualComparison.detail).toContain("£30");
     expect(annual.content.annualComparison.detail).toContain("16.7%");
   });
@@ -101,20 +97,12 @@ describe("buildPricingPageViewModel", () => {
       expect(model.preview.state).toBe(state);
       expect(model.prices.personal.formattedTotal).toBe("£99");
       expect(model.prices.business.formattedTotal).toBe("£749");
-      expect(
-        Object.values(model.prices).every(
-          (price) => price.source === "catalogue",
-        ),
-      ).toBe(true);
+      expect(Object.values(model.prices).every((price) => price.source === "catalogue")).toBe(true);
     },
   );
 
   it("rejects an incomplete authoritative projection as an error", () => {
-    const {
-      business,
-      personal,
-      "pro-monthly": proMonthly,
-    } = completePaddleProjection.prices;
+    const { business, personal, "pro-monthly": proMonthly } = completePaddleProjection.prices;
     const projection = {
       ...completePaddleProjection,
       prices: {
@@ -123,11 +111,7 @@ describe("buildPricingPageViewModel", () => {
         "pro-monthly": proMonthly,
       },
     } satisfies PublicPricingProjection;
-    const model = buildPricingPageViewModel(
-      pricingContentFixture,
-      projection,
-      "annual",
-    );
+    const model = buildPricingPageViewModel(pricingContentFixture, projection, "annual");
 
     expect(model.preview.state).toBe("error");
     expect(model.prices["pro-annual"].formattedTotal).toBe("£150");
@@ -140,12 +124,8 @@ describe("buildPricingPageViewModel", () => {
       "monthly",
     );
 
-    expect(
-      model.plans.find((plan) => plan.id === "personal")?.action.kind,
-    ).toBe("disabled");
-    expect(model.plans.find((plan) => plan.id === "pro")?.action.kind).toBe(
-      "disabled",
-    );
+    expect(model.plans.find((plan) => plan.id === "personal")?.action.kind).toBe("disabled");
+    expect(model.plans.find((plan) => plan.id === "pro")?.action.kind).toBe("disabled");
   });
 
   it("exposes only stable offer and term keys after both producers enable commerce", () => {
@@ -153,11 +133,7 @@ describe("buildPricingPageViewModel", () => {
       ...pricingContentFixture,
       commerceMode: "enabled",
     };
-    const model = buildPricingPageViewModel(
-      enabledContent,
-      completePaddleProjection,
-      "monthly",
-    );
+    const model = buildPricingPageViewModel(enabledContent, completePaddleProjection, "monthly");
     const personal = model.plans.find((plan) => plan.id === "personal")?.action;
     const pro = model.plans.find((plan) => plan.id === "pro")?.action;
 

@@ -8,10 +8,7 @@ interface PlanSelectionProps {
   viewModel: PricingPageViewModel;
 }
 
-export function PlanSelection({
-  approvedCheckoutAction,
-  viewModel,
-}: PlanSelectionProps) {
+export function PlanSelection({ approvedCheckoutAction, viewModel }: PlanSelectionProps) {
   return (
     <ol className={styles.planList} id="plans">
       {viewModel.plans.map((plan) => (
@@ -43,9 +40,7 @@ export function PlanSelection({
           <CheckoutAction
             action={plan.action}
             {...(approvedCheckoutAction ? { approvedCheckoutAction } : {})}
-            integrationUnavailableReason={
-              viewModel.content.commerceUnavailableReason
-            }
+            integrationUnavailableReason={viewModel.content.commerceUnavailableReason}
             planId={plan.id}
           />
         </li>

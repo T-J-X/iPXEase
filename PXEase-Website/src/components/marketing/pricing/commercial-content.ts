@@ -29,10 +29,7 @@ import type {
 type SourcePlan = (typeof pricingPlans)[PlanId];
 type SourceFallbackPrice = SourcePlan["fallbackPrices"][number];
 
-function requireFallbackPrice(
-  plan: SourcePlan,
-  key: string,
-): SourceFallbackPrice {
+function requireFallbackPrice(plan: SourcePlan, key: string): SourceFallbackPrice {
   const price = plan.fallbackPrices.find((candidate) => candidate.key === key);
 
   if (!price) {
@@ -145,8 +142,7 @@ const fallbackPriceSources: Readonly<Record<PriceKey, SourceFallbackPrice>> = {
   business: requireFallbackPrice(pricingPlans.business, "business-annual-base"),
 };
 
-const checkoutEnabled =
-  pricingPlans.personal.checkoutEnabled && pricingPlans.pro.checkoutEnabled;
+const checkoutEnabled = pricingPlans.personal.checkoutEnabled && pricingPlans.pro.checkoutEnabled;
 
 function pageMetadata(routeId: "pricing" | "business") {
   const source = getRouteMetadata(routeId);
@@ -154,9 +150,7 @@ function pageMetadata(routeId: "pricing" | "business") {
   return {
     title: { absolute: source.title },
     description: source.description,
-    ...(source.canonical
-      ? { alternates: { canonical: source.canonical } }
-      : {}),
+    ...(source.canonical ? { alternates: { canonical: source.canonical } } : {}),
     robots: source.robots,
     openGraph: {
       title: source.openGraph.title,
@@ -241,9 +235,7 @@ export const pricingPageContent: PricingPageContent = {
       title: term.heading,
       description: term.body,
       statusLabel:
-        term.status === "owner-approved"
-          ? "Owner-approved direction"
-          : "Pending qualified review",
+        term.status === "owner-approved" ? "Owner-approved direction" : "Pending qualified review",
       href: resolveRoutePath(term.routeId),
       linkLabel: `Open ${getRoute(term.routeId).label}`,
     })),

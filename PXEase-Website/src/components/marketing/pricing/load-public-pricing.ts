@@ -2,10 +2,7 @@ import { headers } from "next/headers";
 
 import { getPublicPricing } from "@/features/billing/public/get-public-pricing";
 
-import type {
-  PricingPageContent,
-  PublicPricingProjection,
-} from "./pricing-view-model";
+import type { PricingPageContent, PublicPricingProjection } from "./pricing-view-model";
 import { toPublicPricingProjection } from "./public-pricing-adapter";
 import { requestedPricingLocale } from "./requested-locale";
 
@@ -14,9 +11,7 @@ export async function loadPublicPricingProjection(
 ): Promise<PublicPricingProjection> {
   try {
     const requestHeaders = await headers();
-    const locale = requestedPricingLocale(
-      requestHeaders.get("accept-language"),
-    );
+    const locale = requestedPricingLocale(requestHeaders.get("accept-language"));
     const result = await getPublicPricing({ locale });
 
     return toPublicPricingProjection(result, content);

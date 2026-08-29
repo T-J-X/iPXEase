@@ -1,8 +1,4 @@
-import type {
-  DisplayPrice,
-  PreviewMessage,
-  PricingPageViewModel,
-} from "./pricing-view-model";
+import type { DisplayPrice, PreviewMessage, PricingPageViewModel } from "./pricing-view-model";
 import styles from "./commercial-experience.module.css";
 
 interface PricePreviewStatusProps {
@@ -59,9 +55,7 @@ export function PricePreviewLoading({
 export function PriceLine({ price }: PriceLineProps) {
   return (
     <p className={styles.priceLine}>
-      {price.qualifier ? (
-        <span className={styles.priceQualifier}>{price.qualifier}</span>
-      ) : null}
+      {price.qualifier ? <span className={styles.priceQualifier}>{price.qualifier}</span> : null}
       <bdi className={styles.priceAmount} translate="no">
         {price.formattedTotal}
       </bdi>

@@ -10,13 +10,9 @@ export function requestedPricingLocale(acceptLanguage: string | null): string {
     return DEFAULT_PRICING_LOCALE;
   }
 
-  let bestCandidate:
-    { locale: string; quality: number; sourceIndex: number } | undefined;
+  let bestCandidate: { locale: string; quality: number; sourceIndex: number } | undefined;
 
-  for (const [sourceIndex, entry] of acceptLanguage
-    .slice(0, 512)
-    .split(",")
-    .entries()) {
+  for (const [sourceIndex, entry] of acceptLanguage.slice(0, 512).split(",").entries()) {
     const [languageRange, ...parameters] = entry.split(";");
     const candidate = languageRange?.trim();
 
@@ -26,15 +22,10 @@ export function requestedPricingLocale(acceptLanguage: string | null): string {
 
     const qualityParameter = parameters
       .map((parameter) => parameter.trim())
-      .find((parameter) =>
-        parameter.toLocaleLowerCase("en-GB").startsWith("q="),
-      );
+      .find((parameter) => parameter.toLocaleLowerCase("en-GB").startsWith("q="));
     const qualityValue = qualityParameter?.slice(2);
 
-    if (
-      qualityValue !== undefined &&
-      !/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(qualityValue)
-    ) {
+    if (qualityValue !== undefined && !/^(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(qualityValue)) {
       continue;
     }
 
@@ -51,8 +42,7 @@ export function requestedPricingLocale(acceptLanguage: string | null): string {
         locale &&
         (!bestCandidate ||
           quality > bestCandidate.quality ||
-          (quality === bestCandidate.quality &&
-            sourceIndex < bestCandidate.sourceIndex))
+          (quality === bestCandidate.quality && sourceIndex < bestCandidate.sourceIndex))
       ) {
         bestCandidate = { locale, quality, sourceIndex };
       }

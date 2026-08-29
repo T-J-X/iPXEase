@@ -14,11 +14,7 @@ export async function BusinessPricingProjection({
   pricingContent: PricingPageContent;
 }) {
   const projection = await loadPublicPricingProjection(pricingContent);
-  const viewModel = buildPricingPageViewModel(
-    pricingContent,
-    projection,
-    "annual",
-  );
+  const viewModel = buildPricingPageViewModel(pricingContent, projection, "annual");
 
   return (
     <BusinessPrice

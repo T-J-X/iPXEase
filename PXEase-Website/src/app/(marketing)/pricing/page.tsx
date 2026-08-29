@@ -27,10 +27,7 @@ export default async function PricingPage({
           />
         }
       >
-        <PricingProjection
-          billingTerm={billingTerm}
-          content={pricingPageContent}
-        />
+        <PricingProjection billingTerm={billingTerm} content={pricingPageContent} />
       </Suspense>
     </PricingPageShell>
   );

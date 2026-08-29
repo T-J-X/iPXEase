@@ -4,9 +4,7 @@ import { PrimaryLinkButton } from "@/components/ui/LinkButton";
 import type { PlanId, ResolvedPlanAction } from "./pricing-view-model";
 import styles from "./commercial-experience.module.css";
 
-export type ApprovedCheckoutAction = (
-  formData: FormData,
-) => Promise<void> | void;
+export type ApprovedCheckoutAction = (formData: FormData) => Promise<void> | void;
 
 interface CheckoutActionProps {
   action: ResolvedPlanAction;
@@ -43,8 +41,7 @@ export function CheckoutAction({
   }
 
   if (action.kind === "disabled" || !approvedCheckoutAction) {
-    const reason =
-      action.kind === "disabled" ? action.reason : integrationUnavailableReason;
+    const reason = action.kind === "disabled" ? action.reason : integrationUnavailableReason;
 
     return (
       <div className={styles.planAction}>

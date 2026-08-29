@@ -26,17 +26,12 @@ export function BusinessPageShell({
           <div className={styles.heroAside}>{children}</div>
         </header>
 
-        <section
-          aria-labelledby="business-values-title"
-          className={styles.section}
-        >
+        <section aria-labelledby="business-values-title" className={styles.section}>
           <div className={styles.sectionHeader}>
             <h2 className={styles.sectionTitle} id="business-values-title">
               {content.values.title}
             </h2>
-            <p className={styles.sectionIntroduction}>
-              {content.values.introduction}
-            </p>
+            <p className={styles.sectionIntroduction}>{content.values.introduction}</p>
           </div>
           <ol className={styles.valueList}>
             {content.values.items.map((item) => (
@@ -49,17 +44,12 @@ export function BusinessPageShell({
           </ol>
         </section>
 
-        <section
-          aria-labelledby="control-ledger-title"
-          className={styles.section}
-        >
+        <section aria-labelledby="control-ledger-title" className={styles.section}>
           <div className={styles.sectionHeader}>
             <h2 className={styles.sectionTitle} id="control-ledger-title">
               {content.controlLedger.title}
             </h2>
-            <p className={styles.sectionIntroduction}>
-              {content.controlLedger.introduction}
-            </p>
+            <p className={styles.sectionIntroduction}>{content.controlLedger.introduction}</p>
           </div>
           <dl className={styles.ledger}>
             {content.controlLedger.rows.map((row) => (
@@ -76,9 +66,7 @@ export function BusinessPageShell({
             <h2 className={styles.sectionTitle} id="procurement-title">
               {content.procurement.title}
             </h2>
-            <p className={styles.sectionIntroduction}>
-              {content.procurement.introduction}
-            </p>
+            <p className={styles.sectionIntroduction}>{content.procurement.introduction}</p>
           </div>
           <ol className={styles.procurementList}>
             {content.procurement.steps.map((step) => (
@@ -93,10 +81,7 @@ export function BusinessPageShell({
           </ol>
         </section>
 
-        <section
-          aria-labelledby="offline-title"
-          className={styles.offlinePanel}
-        >
+        <section aria-labelledby="offline-title" className={styles.offlinePanel}>
           <h2 id="offline-title">{content.offline.title}</h2>
           <div>
             <p>{content.offline.description}</p>
@@ -106,24 +91,16 @@ export function BusinessPageShell({
 
         <CommercialFaq faq={content.faq} headingId="business-faq-title" />
 
-        <section
-          aria-labelledby="business-cta-title"
-          className={styles.ctaPanel}
-        >
+        <section aria-labelledby="business-cta-title" className={styles.ctaPanel}>
           <div>
             <h2 id="business-cta-title">{content.cta.title}</h2>
             <p>{content.cta.description}</p>
           </div>
           <div className={styles.planAction}>
-            <PrimaryLinkButton
-              className={styles.actionControl}
-              href={content.cta.href}
-            >
+            <PrimaryLinkButton className={styles.actionControl} href={content.cta.href}>
               {content.cta.label}
             </PrimaryLinkButton>
-            <p className={styles.supportingText}>
-              {content.cta.supportingText}
-            </p>
+            <p className={styles.supportingText}>{content.cta.supportingText}</p>
           </div>
         </section>
       </Container>

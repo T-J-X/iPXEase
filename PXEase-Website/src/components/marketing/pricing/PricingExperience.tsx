@@ -3,15 +3,9 @@ import { CommercialTerms } from "./CommercialTerms";
 import { PlanComparison } from "./PlanComparison";
 import { PlanSelection } from "./PlanSelection";
 import { PricePreviewStatus } from "./PricePreviewStatus";
-import type {
-  PlanId,
-  PricingPageContent,
-  PricingPageViewModel,
-} from "./pricing-view-model";
+import type { PlanId, PricingPageContent, PricingPageViewModel } from "./pricing-view-model";
 
-function planNames(
-  content: PricingPageContent,
-): Readonly<Record<PlanId, string>> {
+function planNames(content: PricingPageContent): Readonly<Record<PlanId, string>> {
   const names: Record<PlanId, string> = {
     business: "",
     personal: "",
@@ -26,11 +20,7 @@ function planNames(
   return names;
 }
 
-export function PricingExperience({
-  viewModel,
-}: {
-  viewModel: PricingPageViewModel;
-}) {
+export function PricingExperience({ viewModel }: { viewModel: PricingPageViewModel }) {
   return (
     <>
       <PricePreviewStatus preview={viewModel.preview} />
@@ -40,10 +30,7 @@ export function PricingExperience({
         planNames={planNames(viewModel.content)}
       />
       <CommercialTerms terms={viewModel.content.terms} />
-      <CommercialFaq
-        faq={viewModel.content.faq}
-        headingId="pricing-faq-title"
-      />
+      <CommercialFaq faq={viewModel.content.faq} headingId="pricing-faq-title" />
     </>
   );
 }

@@ -34,8 +34,7 @@ export function ProBillingSelector({
             value: "annual",
             description: (
               <span>
-                <strong>{annualComparison.label}</strong>{" "}
-                {annualComparison.detail}
+                <strong>{annualComparison.label}</strong> {annualComparison.detail}
               </span>
             ),
           },

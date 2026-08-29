@@ -1,8 +1,4 @@
-import {
-  PriceLine,
-  PricePreviewLoading,
-  PricePreviewStatus,
-} from "../pricing/PricePreviewStatus";
+import { PriceLine, PricePreviewLoading, PricePreviewStatus } from "../pricing/PricePreviewStatus";
 import type {
   BusinessPageContent,
   PricingPageContent,
@@ -32,9 +28,7 @@ export function BusinessPrice({
       <div className={styles.businessPrice}>
         <p className={styles.dataLabel}>Business annual</p>
         <PriceLine price={price} />
-        <p className={styles.priceSource}>
-          {pricingContent.priceSourceLabels[price.source]}
-        </p>
+        <p className={styles.priceSource}>{pricingContent.priceSourceLabels[price.source]}</p>
         <p>{businessContent.priceContext}</p>
       </div>
     </>
@@ -61,9 +55,7 @@ export function BusinessPriceLoading({
       <div className={styles.businessPrice}>
         <p className={styles.dataLabel}>Business annual</p>
         <PriceLine price={price} />
-        <p className={styles.priceSource}>
-          {pricingContent.priceSourceLabels[price.source]}
-        </p>
+        <p className={styles.priceSource}>{pricingContent.priceSourceLabels[price.source]}</p>
         <p>{businessContent.priceContext}</p>
       </div>
     </>

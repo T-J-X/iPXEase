@@ -2,11 +2,9 @@ export const PLAN_IDS = ["trial", "personal", "pro", "business"] as const;
 
 export type PlanId = (typeof PLAN_IDS)[number];
 export type BillingTerm = "monthly" | "annual";
-export type PriceKey =
-  "trial" | "personal" | "pro-monthly" | "pro-annual" | "business";
+export type PriceKey = "trial" | "personal" | "pro-monthly" | "pro-annual" | "business";
 
-export type PricingProjectionState =
-  "authoritative" | "fallback" | "unsupported-locale" | "error";
+export type PricingProjectionState = "authoritative" | "fallback" | "unsupported-locale" | "error";
 
 export interface PriceQuote {
   formattedTotal: string;
@@ -113,9 +111,7 @@ export interface PricingPageContent {
     label: string;
     detail: string;
   };
-  previewMessages: Readonly<
-    Record<PricingProjectionState | "loading", PreviewMessage>
-  >;
+  previewMessages: Readonly<Record<PricingProjectionState | "loading", PreviewMessage>>;
   fallbackPrices: Readonly<Record<PriceKey, PriceQuote>>;
   fallbackTaxDisclosure: string;
   priceSourceLabels: Readonly<Record<"paddle" | "catalogue", string>>;
@@ -250,17 +246,12 @@ const paidPriceKeys = [
 
 type PaidPriceKey = (typeof paidPriceKeys)[number];
 
-export function parseBillingTerm(
-  value: string | readonly string[] | undefined,
-): BillingTerm {
+export function parseBillingTerm(value: string | readonly string[] | undefined): BillingTerm {
   const candidate = Array.isArray(value) ? value[0] : value;
   return candidate === "monthly" ? "monthly" : "annual";
 }
 
-export function selectedPriceKey(
-  planId: PlanId,
-  billingTerm: BillingTerm,
-): PriceKey {
+export function selectedPriceKey(planId: PlanId, billingTerm: BillingTerm): PriceKey {
   if (planId === "pro") {
     return billingTerm === "monthly" ? "pro-monthly" : "pro-annual";
   }
@@ -281,9 +272,7 @@ function hasCompleteAuthoritativePrices(
   return paidPriceKeys.every((key) => {
     const quote = projection.prices?.[key];
     return Boolean(
-      quote?.formattedTotal.trim() &&
-      quote.cadence.trim() &&
-      quote.taxDisclosure.trim(),
+      quote?.formattedTotal.trim() && quote.cadence.trim() && quote.taxDisclosure.trim(),
     );
   });
 }
@@ -342,10 +331,7 @@ function resolveAction(
     return action;
   }
 
-  if (
-    content.commerceMode !== "enabled" ||
-    projection.checkoutMode !== "enabled"
-  ) {
+  if (content.commerceMode !== "enabled" || projection.checkoutMode !== "enabled") {
     return {
       kind: "disabled",
       label: action.label,
@@ -374,9 +360,7 @@ export function buildPricingPageViewModel(
     preview: {
       ...previewMessage,
       state,
-      ...(state === "authoritative" && projection.locale
-        ? { locale: projection.locale }
-        : {}),
+      ...(state === "authoritative" && projection.locale ? { locale: projection.locale } : {}),
       taxDisclosure:
         state === "authoritative"
           ? paidPriceKeys

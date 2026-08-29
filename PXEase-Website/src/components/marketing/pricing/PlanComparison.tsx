@@ -37,9 +37,7 @@ export function PlanComparison({ comparison, planNames }: PlanComparisonProps) {
                 return (
                   <td key={planId}>
                     {cell.value}
-                    {cell.detail ? (
-                      <span className={styles.cellDetail}>{cell.detail}</span>
-                    ) : null}
+                    {cell.detail ? <span className={styles.cellDetail}>{cell.detail}</span> : null}
                   </td>
                 );
               })}

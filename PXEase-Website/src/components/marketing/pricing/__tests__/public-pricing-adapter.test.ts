@@ -78,9 +78,7 @@ describe("toPublicPricingProjection", () => {
     expect(projection.prices?.personal?.formattedTotal).toBe("¥16,800");
     expect(projection.prices?.personal?.qualifier).toBeUndefined();
     expect(projection.prices?.["pro-annual"]?.formattedTotal).toBe("¥25,900");
-    expect(projection.prices?.business?.taxDisclosure).toBe(
-      "Tax shown at checkout.",
-    );
+    expect(projection.prices?.business?.taxDisclosure).toBe("Tax shown at checkout.");
     expect(projection.prices?.business?.qualifier).toBe("from");
   });
 
@@ -132,17 +130,11 @@ describe("toPublicPricingProjection", () => {
       },
       "unsupported-locale",
     ],
-    [
-      { state: "error", retryable: true, supportReference: "safe-ref" },
-      "error",
-    ],
-  ] as const)(
-    "maps non-authoritative W16 result %# safely",
-    (result, state) => {
-      expect(toPublicPricingProjection(result, pricingContentFixture)).toEqual({
-        checkoutMode: "disabled",
-        state,
-      });
-    },
-  );
+    [{ state: "error", retryable: true, supportReference: "safe-ref" }, "error"],
+  ] as const)("maps non-authoritative W16 result %# safely", (result, state) => {
+    expect(toPublicPricingProjection(result, pricingContentFixture)).toEqual({
+      checkoutMode: "disabled",
+      state,
+    });
+  });
 });

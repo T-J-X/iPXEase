@@ -2,10 +2,7 @@
  * integration-seam: test-only double for W03 `@/content/pricing`.
  * It is never imported by production code and contains no vendor identifier.
  */
-import type {
-  BusinessPageContent,
-  PricingPageContent,
-} from "../pricing-view-model";
+import type { BusinessPageContent, PricingPageContent } from "../pricing-view-model";
 
 export const pricingContentFixture = {
   metadata: {
@@ -24,20 +21,17 @@ export const pricingContentFixture = {
   },
   annualComparison: {
     label: "Annual comparison",
-    detail:
-      "Pay annually and save £30, an explicit 16.7% against 12 monthly payments.",
+    detail: "Pay annually and save £30, an explicit 16.7% against 12 monthly payments.",
   },
   previewMessages: {
     loading: {
       label: "Checking local price",
-      message:
-        "Static catalogue prices are visible while Paddle PricePreview is checked.",
+      message: "Static catalogue prices are visible while Paddle PricePreview is checked.",
       announcement: "Local price preview is loading.",
     },
     authoritative: {
       label: "Local price preview",
-      message:
-        "Paddle PricePreview supplied the formatted totals and tax disclosures below.",
+      message: "Paddle PricePreview supplied the formatted totals and tax disclosures below.",
       announcement: "Local prices are available.",
     },
     fallback: {
@@ -57,8 +51,7 @@ export const pricingContentFixture = {
       label: "Price preview unavailable",
       message:
         "The local price service did not return a complete safe preview. Static catalogue prices are shown and checkout remains unavailable.",
-      announcement:
-        "The local price preview failed; static catalogue prices are shown.",
+      announcement: "The local price preview failed; static catalogue prices are shown.",
     },
   },
   fallbackPrices: {
@@ -123,8 +116,7 @@ export const pricingContentFixture = {
         kind: "link",
         href: "/",
         label: "Join the trial list",
-        supportingText:
-          "IPXEase is prelaunch; no public trial is available yet.",
+        supportingText: "IPXEase is prelaunch; no public trial is available yet.",
       },
     },
     {
@@ -140,8 +132,7 @@ export const pricingContentFixture = {
         { label: "Active Macs", value: "Up to two active Macs." },
         {
           label: "Coverage",
-          value:
-            "Current major version; updates released in the first 12 months.",
+          value: "Current major version; updates released in the first 12 months.",
         },
       ],
       action: {
@@ -156,8 +147,7 @@ export const pricingContentFixture = {
       routeLabel: "03 / Operate",
       name: "Pro",
       bestFor: "One commercial operator working across up to five active Macs.",
-      description:
-        "Commercial use with continuous upgrades while the subscription is active.",
+      description: "Commercial use with continuous upgrades while the subscription is active.",
       entitlements: [
         { label: "Use", value: "Commercial use by one person." },
         { label: "Active Macs", value: "Up to five active Macs." },
@@ -178,8 +168,7 @@ export const pricingContentFixture = {
       id: "business",
       routeLabel: "04 / Organise",
       name: "Business",
-      bestFor:
-        "A team that needs shared ownership, procurement, or offline licensing.",
+      bestFor: "A team that needs shared ownership, procurement, or offline licensing.",
       description:
         "The owner-approved base is five members and ten active Macs. Organisation features remain planned until their gates pass.",
       entitlements: [
@@ -210,8 +199,7 @@ export const pricingContentFixture = {
     title: "The rights, line by line",
     introduction:
       "Compare who owns the licence, where it can be active, what work it permits, and what remains planned.",
-    caption:
-      "Comparison of Trial, Personal Perpetual, Pro, and the planned Business offer.",
+    caption: "Comparison of Trial, Personal Perpetual, Pro, and the planned Business offer.",
     rows: [
       {
         id: "people",
@@ -409,8 +397,7 @@ export const businessContentFixture = {
         id: "organisation",
         label: "01 / Ownership",
         title: "One organisation, not five loose accounts",
-        description:
-          "The planned owner is the organisation, with five members in the base plan.",
+        description: "The planned owner is the organisation, with five members in the base plan.",
       },
       {
         id: "activation",
@@ -530,7 +517,6 @@ export const businessContentFixture = {
       "Tell IPXEase what your team needs. The response will separate planned fit from unresolved terms without promising a sale.",
     href: "/support/contact?topic=business",
     label: "Discuss Business",
-    supportingText:
-      "No response time, availability date, or service level is promised.",
+    supportingText: "No response time, availability date, or service level is promised.",
   },
 } as const satisfies BusinessPageContent;

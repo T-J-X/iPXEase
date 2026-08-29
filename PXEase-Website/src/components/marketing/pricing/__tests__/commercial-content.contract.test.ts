@@ -25,15 +25,12 @@ describe("W03 commercial-content contract", () => {
     });
     expect(pricingPageContent.annualComparison).toEqual({
       label: "Save £30 (16.7%)",
-      detail:
-        "Pay annually and save £30, an explicit 16.7% against 12 monthly payments.",
+      detail: "Pay annually and save £30, an explicit 16.7% against 12 monthly payments.",
     });
   });
 
   it("preserves entitlement boundaries and keeps all commerce unavailable", () => {
-    const plans = Object.fromEntries(
-      pricingPageContent.plans.map((plan) => [plan.id, plan]),
-    );
+    const plans = Object.fromEntries(pricingPageContent.plans.map((plan) => [plan.id, plan]));
 
     expect(plans.personal?.entitlements).toEqual(
       expect.arrayContaining([
@@ -44,9 +41,7 @@ describe("W03 commercial-content contract", () => {
       ]),
     );
     expect(
-      plans.business?.entitlements.every((right) =>
-        right.value.startsWith("Planned — "),
-      ),
+      plans.business?.entitlements.every((right) => right.value.startsWith("Planned — ")),
     ).toBe(true);
     expect(pricingPageContent.commerceMode).toBe("disabled");
     expect(
