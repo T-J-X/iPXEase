@@ -1,7 +1,7 @@
 import { Container } from "@/components/ui/Container";
-import { LinkButton } from "@/components/ui/LinkButton";
 
 import type { HomePageModel } from "./home-page-model";
+import { HomeReleaseAction } from "./HomeReleaseAction";
 import styles from "./home.module.css";
 
 type ProductTruthsProps = Pick<HomePageModel, "productTruths">;
@@ -231,10 +231,6 @@ export function HomeTrustProof({ proof }: ProofProps) {
 type ReleaseCtaProps = Pick<HomePageModel, "finalCta" | "release">;
 
 export function HomeReleaseCta({ finalCta, release }: ReleaseCtaProps) {
-  const primaryActionHref = release.primaryAction.href
-    ? { href: release.primaryAction.href }
-    : {};
-
   return (
     <section
       aria-labelledby="release-cta-title"
@@ -248,13 +244,7 @@ export function HomeReleaseCta({ finalCta, release }: ReleaseCtaProps) {
           </h2>
           <p className={styles.sectionSummary}>{finalCta.summary}</p>
         </div>
-        <LinkButton
-          appearance="primary"
-          disabled={release.primaryAction.disabled}
-          {...primaryActionHref}
-        >
-          {release.primaryAction.label}
-        </LinkButton>
+        <HomeReleaseAction action={release.primaryAction} />
       </Container>
     </section>
   );

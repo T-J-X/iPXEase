@@ -83,12 +83,24 @@ declare module "@/components/ui/Container" {
 }
 
 declare module "@/components/ui/LinkButton" {
-  interface LinkButtonProps {
+  interface LinkButtonBaseProps {
     readonly appearance?: "primary" | "secondary" | "quiet";
     readonly children: import("react").ReactNode;
-    readonly disabled?: boolean;
-    readonly href?: string;
   }
+
+  type LinkButtonProps = LinkButtonBaseProps &
+    (
+      | {
+          readonly disabled: true;
+          readonly href?: string;
+          readonly onClick?: never;
+        }
+      | {
+          readonly disabled?: false;
+          readonly href: string;
+          readonly onClick?: unknown;
+        }
+    );
 
   export function LinkButton(props: LinkButtonProps): JSX.Element;
 }

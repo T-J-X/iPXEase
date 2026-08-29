@@ -15,6 +15,7 @@ const sourcePaths = {
   page: resolve(routeRoot, "page.tsx"),
   presentation: resolve(homeRoot, "HomePage.tsx"),
   preview: resolve(homeRoot, "HomeProductPreview.tsx"),
+  releaseAction: resolve(homeRoot, "HomeReleaseAction.tsx"),
   sections: resolve(homeRoot, "HomeSections.tsx"),
   styles: resolve(homeRoot, "home.module.css"),
 };
@@ -63,7 +64,6 @@ for (const canonicalImport of [
   "@/components/brand/PacketLabel",
   "@/components/brand/TopologyTrace",
   "@/components/ui/Container",
-  "@/components/ui/LinkButton",
   "@/components/ui/StatusLabel",
 ]) {
   requireMatch(
@@ -73,6 +73,19 @@ for (const canonicalImport of [
     `missing direct production import from ${canonicalImport}`,
   );
 }
+
+requireMatch(
+  "release action",
+  sources.releaseAction,
+  /from ["']@\/components\/ui\/LinkButton["']/,
+  "missing the canonical W04 LinkButton import",
+);
+requireMatch(
+  "release action",
+  sources.releaseAction,
+  /action\.disabled \|\| !action\.href[\s\S]*<LinkButton[\s\S]*disabled[\s\S]*<LinkButton[\s\S]*href=\{action\.href\}/,
+  "release actions must render explicit disabled and enabled LinkButton branches",
+);
 
 requireMatch(
   "page",
@@ -152,6 +165,7 @@ const serverProductionTsx = [
   sources.hero,
   sources.presentation,
   sources.preview,
+  sources.releaseAction,
   sources.sections,
 ].join("\n");
 const productionTsx = [serverProductionTsx, sources.error].join("\n");

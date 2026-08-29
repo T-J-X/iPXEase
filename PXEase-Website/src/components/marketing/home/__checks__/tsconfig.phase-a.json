@@ -26,6 +26,7 @@
     "../HomeHero.tsx",
     "../HomePage.tsx",
     "../HomeProductPreview.tsx",
+    "../HomeReleaseAction.tsx",
     "../HomeSections.tsx",
     "../../../../app/(marketing)/(home)/error.tsx",
     "../../../../app/(marketing)/(home)/loading.tsx",

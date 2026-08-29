@@ -2,11 +2,11 @@ import { IPXEaseMark } from "@/components/brand/IPXEaseMark";
 import { PacketLabel } from "@/components/brand/PacketLabel";
 import { TopologyTrace } from "@/components/brand/TopologyTrace";
 import { Container } from "@/components/ui/Container";
-import { LinkButton } from "@/components/ui/LinkButton";
 import { StatusLabel } from "@/components/ui/StatusLabel";
 
 import type { HomePageModel } from "./home-page-model";
 import { HomeProductPreview } from "./HomeProductPreview";
+import { HomeReleaseAction } from "./HomeReleaseAction";
 import styles from "./home.module.css";
 
 interface HomeHeroProps {
@@ -28,10 +28,6 @@ const releaseLabelState: Record<
 };
 
 export function HomeHero({ hero, preview, release }: HomeHeroProps) {
-  const primaryActionHref = release.primaryAction.href
-    ? { href: release.primaryAction.href }
-    : {};
-
   return (
     <section aria-labelledby="home-title" className={styles.hero}>
       <Container className={styles.heroContainer}>
@@ -54,13 +50,7 @@ export function HomeHero({ hero, preview, release }: HomeHeroProps) {
           </div>
 
           <div className={styles.heroActions}>
-            <LinkButton
-              appearance="primary"
-              disabled={release.primaryAction.disabled}
-              {...primaryActionHref}
-            >
-              {release.primaryAction.label}
-            </LinkButton>
+            <HomeReleaseAction action={release.primaryAction} />
             <a className={styles.textLink} href={hero.secondaryAction.href}>
               {hero.secondaryAction.label}
             </a>
