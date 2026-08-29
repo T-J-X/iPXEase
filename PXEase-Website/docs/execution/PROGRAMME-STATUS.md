@@ -1,6 +1,6 @@
 # IPXEase website programme status
 
-<!-- cspell:words IPXEase ipxease tsgolint Turbopack -->
+<!-- cspell:words IPXEase ipxease pxease tsgolint Turbopack -->
 
 ## Snapshot authority
 
