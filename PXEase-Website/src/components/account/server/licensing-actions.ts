@@ -41,7 +41,7 @@ function completedResult<Data, Field extends string>(
   }
 
   refreshAccountPaths(paths);
-  return successActionResult({ completed: true }, result.requestId);
+  return successActionResult({ completed: true, refresh: "required" }, result.requestId);
 }
 
 export const rotateAccountLicenceAction: AccountFormAction = async (_previousState, formData) => {

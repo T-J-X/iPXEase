@@ -93,12 +93,12 @@ describe("account authentication server actions", () => {
     });
 
     await expect(updateAccountProfileAction(null, new FormData())).resolves.toEqual({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       requestId: "profile-update-0001",
       state: "success",
     });
     await expect(requestAccountEmailChangeAction(null, new FormData())).resolves.toEqual({
-      data: { completed: true },
+      data: { completed: true, refresh: "none" },
       requestId: "email-change-0001",
       state: "success",
     });
@@ -170,11 +170,11 @@ describe("account authentication server actions", () => {
     });
 
     await expect(deleteAccountPasskeyAction(null, new FormData())).resolves.toMatchObject({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       state: "success",
     });
     await expect(disableAccountTotpAction(null, new FormData())).resolves.toMatchObject({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       state: "success",
     });
   });
@@ -196,7 +196,7 @@ describe("account authentication server actions", () => {
       "redirect:/login",
     );
     await expect(revokeAccountSessionAction(null, new FormData())).resolves.toMatchObject({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       state: "success",
     });
   });
@@ -220,7 +220,7 @@ describe("account authentication server actions", () => {
       state: "error",
     });
     await expect(revokeOtherAccountSessionsAction(null, new FormData())).resolves.toMatchObject({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       state: "success",
     });
     await expect(revokeOtherAccountSessionsAction(null, new FormData())).resolves.toMatchObject({
@@ -267,7 +267,7 @@ describe("licensing server actions", () => {
     const data = form({ requestKey: "opaque-request-key" });
 
     await expect(rotateAccountLicenceAction(null, data)).resolves.toMatchObject({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       state: "success",
     });
     await expect(rotateAccountLicenceAction(null, data)).resolves.toMatchObject({
@@ -309,7 +309,7 @@ describe("licensing server actions", () => {
     });
 
     await expect(deactivateAccountDeviceAction(null, data)).resolves.toMatchObject({
-      data: { completed: true },
+      data: { completed: true, refresh: "required" },
       state: "success",
     });
     await expect(deactivateAccountDeviceAction(null, data)).resolves.toMatchObject({

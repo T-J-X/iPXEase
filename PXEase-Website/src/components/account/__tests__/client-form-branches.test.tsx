@@ -40,7 +40,7 @@ function containingForm(element: HTMLElement): HTMLFormElement {
 }
 
 const ordinarySuccessAction: AccountFormAction = async () =>
-  successActionResult({ completed: true }, "form-success-0002");
+  successActionResult({ completed: true, refresh: "none" }, "form-success-0002");
 
 const confirmationValidationAction: AccountFormAction = async () =>
   validationActionResult(createSafeProblem("validation_failed", "form-validation-0002"), {
@@ -55,7 +55,7 @@ const pendingBillingAction: AccountFormAction = async () =>
   );
 
 const applySuccessAction: AccountFormAction = async () =>
-  successActionResult({ completed: true }, "plan-apply-0001");
+  successActionResult({ completed: true, refresh: "required" }, "plan-apply-0001");
 
 const nullablePlanPreviewAction: AccountFormAction<PlanChangePreviewViewModel> = async () =>
   successActionResult(
@@ -99,7 +99,7 @@ describe("interactive account action forms", () => {
     "submits the %s variant and refreshes an authoritative success",
     async (variant, label) => {
       const action: AccountFormAction = vi.fn<AccountFormAction>(async () =>
-        successActionResult({ completed: true }, "form-success-0001"),
+        successActionResult({ completed: true, refresh: "required" }, "form-success-0001"),
       );
       render(
         <AccountActionForm
@@ -116,12 +116,11 @@ describe("interactive account action forms", () => {
     },
   );
 
-  it("does not refresh when the caller disables result refresh", async () => {
+  it("does not refresh when a successful action explicitly reports no refresh", async () => {
     render(
       <AccountActionForm
         action={ordinarySuccessAction}
         pendingLabel="Working…"
-        refreshOnResult={false}
         submitLabel="Save without refresh"
       />,
     );
@@ -130,7 +129,7 @@ describe("interactive account action forms", () => {
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
-  it("refreshes conflict and ordinary error outcomes once", async () => {
+  it("retains stable context without refreshing conflict or ordinary error outcomes", async () => {
     const conflict = problemActionResult(createSafeProblem("conflict", "form-conflict-0001"));
     const unavailable = problemActionResult(
       createSafeProblem("temporarily_unavailable", "form-error-0001"),
@@ -146,7 +145,7 @@ describe("interactive account action forms", () => {
     await screen.findByText("form-conflict-0001");
     fireEvent.submit(form);
     await screen.findByText("form-error-0001");
-    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(2));
+    expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
   it("associates, deduplicates and focuses allowlisted field errors", async () => {
@@ -269,7 +268,9 @@ describe("interactive billing preview controls", () => {
   it("renders nullable preview facts and no implicit selection when every option is disabled", async () => {
     render(
       <PlanChangePreviewControl
-        applyAction={async () => successActionResult({ completed: true }, "plan-apply-0002")}
+        applyAction={async () =>
+          successActionResult({ completed: true, refresh: "required" }, "plan-apply-0002")
+        }
         options={[
           {
             description: "Unavailable",
@@ -291,7 +292,9 @@ describe("interactive billing preview controls", () => {
   it("associates plan-selection validation with the radio group", async () => {
     render(
       <PlanChangePreviewControl
-        applyAction={async () => successActionResult({ completed: true }, "plan-apply-0003")}
+        applyAction={async () =>
+          successActionResult({ completed: true, refresh: "required" }, "plan-apply-0003")
+        }
         options={[]}
         previewAction={planValidationAction}
       />,
@@ -303,7 +306,9 @@ describe("interactive billing preview controls", () => {
   it("renders cancellation review facts and confirmation control", async () => {
     render(
       <CancellationPreviewControl
-        applyAction={async () => successActionResult({ completed: true }, "cancel-apply-0001")}
+        applyAction={async () =>
+          successActionResult({ completed: true, refresh: "required" }, "cancel-apply-0001")
+        }
         previewAction={cancellationPreviewSuccessAction}
       />,
     );
@@ -318,7 +323,9 @@ describe("interactive billing preview controls", () => {
       problemActionResult(problem);
     render(
       <CancellationPreviewControl
-        applyAction={async () => successActionResult({ completed: true }, "cancel-apply-0002")}
+        applyAction={async () =>
+          successActionResult({ completed: true, refresh: "required" }, "cancel-apply-0002")
+        }
         previewAction={previewAction}
       />,
     );

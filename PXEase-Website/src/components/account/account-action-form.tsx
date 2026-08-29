@@ -31,7 +31,6 @@ export interface AccountActionFormProps {
   readonly disabled?: boolean;
   readonly successMessage?: string;
   readonly returnPath?: AccountReturnPath;
-  readonly refreshOnResult?: boolean;
 }
 
 function ActionButton({
@@ -76,7 +75,6 @@ export function AccountActionForm({
   disabled = false,
   successMessage = "The action completed.",
   returnPath = "/account",
-  refreshOnResult = true,
 }: AccountActionFormProps) {
   const [result, formAction, isPending] = useActionState(action, null);
   const router = useRouter();
@@ -86,17 +84,17 @@ export function AccountActionForm({
 
   useEffect(() => {
     if (
-      !refreshOnResult ||
       result === null ||
       refreshedRequestId.current === result.requestId ||
-      (result.state !== "success" && result.state !== "conflict" && result.state !== "error")
+      result.state !== "success" ||
+      result.data.refresh !== "required"
     ) {
       return;
     }
 
     refreshedRequestId.current = result.requestId;
     router.refresh();
-  }, [refreshOnResult, result, router]);
+  }, [result, router]);
 
   useEffect(() => {
     if (result?.state !== "validation_error") {

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { AccountCeremonyProvider } from "./account-ceremony-context";
 import { AccountNavigation } from "./account-navigation";
 import styles from "./account.module.css";
 
@@ -18,7 +19,7 @@ export function AccountShell({ children }: AccountShellProps) {
         </div>
       </aside>
       <main className={styles.content} id="main-content" tabIndex={-1}>
-        {children}
+        <AccountCeremonyProvider>{children}</AccountCeremonyProvider>
       </main>
     </div>
   );

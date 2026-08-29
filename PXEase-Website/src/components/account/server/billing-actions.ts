@@ -307,7 +307,7 @@ function cancellationReviewStillMatches(
 
 function completedBillingMutation(): AccountActionResult {
   refreshAccountPaths(BILLING_PROJECTION_PATHS);
-  return successActionResult({ completed: true }, createRequestId());
+  return successActionResult({ completed: true, refresh: "required" }, createRequestId());
 }
 
 export const openAccountCustomerPortalAction: AccountFormAction = async () => {

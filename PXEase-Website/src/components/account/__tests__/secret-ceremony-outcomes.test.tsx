@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // cspell:words Faccount Fsecurity noarchive nosnippet unstub
@@ -179,27 +179,66 @@ describe("recovery-code replacement ceremony outcomes", () => {
     expect(document.body.textContent).not.toContain("raw-recovery-material");
   });
 
-  it("handles uncorrelated and thrown unavailable outcomes without inventing a reference", async () => {
+  it("treats an uncorrelated post-dispatch failure as non-retryable outcome unknown", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockResolvedValueOnce(recoveryHandoff());
     mocks.revealRecoveryCodes.mockResolvedValueOnce({ state: "unavailable" });
-    const { unmount } = render(<RecoveryCodesControl />);
+    render(<RecoveryCodesControl />);
     fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
-    await screen.findByText(/one-time display did not complete safely/u);
-    expect(screen.queryByText(/Request reference:/u)).toBeNull();
-    unmount();
+    expect(await screen.findByText("Recovery-code outcome not confirmed")).toBeTruthy();
+    expect(screen.getByText("recovery-handoff-0001")).toBeTruthy();
+    expect(screen.getByRole("button")).toBeDisabled();
+  });
 
+  it("keeps a pre-dispatch preparation exception retryable", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockRejectedValueOnce(new Error("private detail"));
     render(<RecoveryCodesControl />);
     fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
     expect(await screen.findByText(/one-time display did not complete safely/u)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Generate replacement codes" })).toBeEnabled();
   });
 
-  it("contains a reveal exception after a valid handoff", async () => {
+  it("fences a reveal exception after a valid handoff", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
     mocks.revealRecoveryCodes.mockRejectedValue(new Error("private one-time detail"));
     render(<RecoveryCodesControl />);
     fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
-    expect(await screen.findByText(/one-time display did not complete safely/u)).toBeTruthy();
+    expect(await screen.findByText("Recovery-code outcome not confirmed")).toBeTruthy();
+    expect(screen.getByRole("button")).toBeDisabled();
+  });
+
+  it("bounds a stalled pre-dispatch preparation without consuming the ceremony", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.prepareRecoveryCodeRegeneration.mockReturnValue(new Promise(() => undefined));
+      render(<RecoveryCodesControl />);
+      fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+
+      expect(screen.getByText(/one-time display did not complete safely/u)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Generate replacement codes" })).toBeEnabled();
+      expect(mocks.revealRecoveryCodes).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("applies a caller deadline and fences a reveal that remains unresolved", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
+      mocks.revealRecoveryCodes.mockReturnValue(new Promise(() => undefined));
+      render(<RecoveryCodesControl />);
+      fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+
+      await vi.waitFor(() => expect(mocks.revealRecoveryCodes).toHaveBeenCalledOnce());
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+
+      expect(screen.getByText("Recovery-code outcome not confirmed")).toBeTruthy();
+      expect(screen.getByRole("button")).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows unique replacement codes once, then hides and refreshes after acknowledgement", async () => {

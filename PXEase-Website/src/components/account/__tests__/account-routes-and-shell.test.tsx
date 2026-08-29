@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   listLicenceDevices: vi.fn<() => Promise<unknown>>(),
   listSessions: vi.fn<() => Promise<unknown>>(),
   noOpAction: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({
-    data: { completed: true },
+    data: { completed: true, refresh: "none" },
     requestId: "route-action-0001",
     state: "success",
   })),
@@ -323,7 +323,7 @@ function markup(node: ReactNode): string {
 }
 
 const profileAction: AccountFormAction = async () => ({
-  data: { completed: true },
+  data: { completed: true, refresh: "none" },
   requestId: "profile-action-0001",
   state: "success",
 });

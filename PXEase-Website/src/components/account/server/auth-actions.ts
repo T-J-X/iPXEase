@@ -22,7 +22,7 @@ function completedResult<Data, Field extends string>(
   if (result.state === "success") {
     refreshAccountPaths(paths);
     return {
-      data: { completed: true },
+      data: { completed: true, refresh: paths.length === 0 ? "none" : "required" },
       requestId: result.requestId,
       state: "success",
     };

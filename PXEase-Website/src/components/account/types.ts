@@ -264,6 +264,7 @@ export type StepUpRequirement = "fresh_auth" | "mfa" | "fresh_auth_and_mfa";
 
 export interface AccountActionSuccess {
   readonly completed: true;
+  readonly refresh: "none" | "required";
 }
 
 export type AccountActionResult<T = AccountActionSuccess> = SecurityActionResult<T>;

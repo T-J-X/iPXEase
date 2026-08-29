@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, RefObject } from "react";
 
 import { DangerButton, QuietButton } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
@@ -14,8 +14,12 @@ import { revealRecoveryCodes } from "@/features/auth/public/recovery-codes.clien
 import { prepareRecoveryCodeRegeneration } from "@/features/auth/public/security";
 
 import { ActionFeedback } from "./account-action-form";
+import { useAccountCeremony } from "./account-ceremony-context";
 import { AccountNotice } from "./account-frame";
 import styles from "./account.module.css";
+
+const RECOVERY_PREPARATION_DEADLINE_MS = 15_000;
+const RECOVERY_REVEAL_DEADLINE_MS = 15_000;
 
 type RecoveryCodesState =
   | Readonly<{ state: "idle" }>
@@ -31,13 +35,69 @@ type RecoveryCodesState =
         | "mfa_required"
         | "rate_limited"
         | "unavailable"
-        | "error";
+        | "error"
+        | "outcome_unknown";
       requestId?: string;
     }>;
 
+type RecoveryCeremonyPhase = "idle" | "preparing" | "dispatched" | "revealed" | "outcome_unknown";
+
+type OperationWaitResult<T> =
+  | Readonly<{ state: "resolved"; value: T }>
+  | Readonly<{ state: "cancelled" | "rejected" | "timed_out" }>;
+
+function waitForOperation<T>(
+  operation: Promise<T>,
+  signal: AbortSignal,
+  deadlineMs: number,
+): Promise<OperationWaitResult<T>> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let deadline: number | undefined;
+
+    const finish = (result: OperationWaitResult<T>) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (deadline !== undefined) {
+        window.clearTimeout(deadline);
+      }
+      signal.removeEventListener("abort", cancel);
+      resolve(result);
+    };
+    const cancel = () => finish({ state: "cancelled" });
+
+    if (signal.aborted) {
+      finish({ state: "cancelled" });
+      return;
+    }
+
+    signal.addEventListener("abort", cancel, { once: true });
+    deadline = window.setTimeout(() => finish({ state: "timed_out" }), deadlineMs);
+    operation.then(
+      (value) => finish({ state: "resolved", value }),
+      () => finish({ state: "rejected" }),
+    );
+  });
+}
+
 export function RecoveryCodesControl() {
   const router = useRouter();
-  const [state, setState] = useState<RecoveryCodesState>({ state: "idle" });
+  const {
+    beginRecoveryCodesReveal,
+    clearRecoveryCodesReveal,
+    markRecoveryCodesOutcomeUnknown,
+    recoveryCodes,
+  } = useAccountCeremony();
+  const [state, setState] = useState<RecoveryCodesState>(() =>
+    recoveryCodes.state === "clear"
+      ? { state: "idle" }
+      : {
+          requestId: recoveryCodes.requestId,
+          state: "outcome_unknown",
+        },
+  );
   const [preparation, setPreparation] = useState<PrepareRecoveryCodeRegenerationResult | null>(
     null,
   );
@@ -46,30 +106,77 @@ export function RecoveryCodesControl() {
   const feedbackId = useId();
   const helpId = useId();
   const ceremonyVersion = useRef(0);
-  const ceremonyActive = useRef(false);
+  const ceremonyPhase = useRef<RecoveryCeremonyPhase>(
+    recoveryCodes.state === "clear" ? "idle" : "outcome_unknown",
+  );
+  const ceremonyRequestId = useRef<string | undefined>(
+    recoveryCodes.state === "clear" ? undefined : recoveryCodes.requestId,
+  );
+  const operationController = useRef<AbortController | null>(null);
   const controls = useRef<HTMLDivElement>(null);
   const generateButton = useRef<HTMLButtonElement>(null);
   const revealedControl = useRef<HTMLButtonElement>(null);
+  const unknownOutcomeNotice = useRef<HTMLDivElement>(null);
   const restoreFocusAfterBackground = useRef(false);
 
-  const hide = useCallback((announcement: string, restoreFocus: boolean) => {
+  const hide = useCallback(
+    (announcement: string, restoreFocus: boolean) => {
+      ceremonyVersion.current += 1;
+      operationController.current?.abort();
+      operationController.current = null;
+      ceremonyPhase.current = "idle";
+      ceremonyRequestId.current = undefined;
+      clearRecoveryCodesReveal();
+      setPreparation(null);
+      setState({ state: "idle" });
+      setVisibilityStatus(announcement);
+
+      if (restoreFocus && document.visibilityState === "visible") {
+        window.requestAnimationFrame(() => generateButton.current?.focus());
+      }
+    },
+    [clearRecoveryCodesReveal],
+  );
+
+  const cancelBeforeDispatch = useCallback((announcement: string) => {
     ceremonyVersion.current += 1;
-    ceremonyActive.current = false;
+    operationController.current?.abort();
+    operationController.current = null;
+    ceremonyPhase.current = "idle";
+    ceremonyRequestId.current = undefined;
     setPreparation(null);
     setState({ state: "idle" });
     setVisibilityStatus(announcement);
-
-    if (restoreFocus && document.visibilityState === "visible") {
-      window.requestAnimationFrame(() => generateButton.current?.focus());
-    }
   }, []);
+
+  const markOutcomeUnknown = useCallback(() => {
+    const requestId = ceremonyRequestId.current;
+    ceremonyVersion.current += 1;
+    operationController.current?.abort();
+    operationController.current = null;
+    ceremonyPhase.current = "outcome_unknown";
+    markRecoveryCodesOutcomeUnknown(requestId);
+    setPreparation(null);
+    setState(
+      requestId === undefined
+        ? { state: "outcome_unknown" }
+        : { requestId, state: "outcome_unknown" },
+    );
+    setVisibilityStatus("");
+  }, [markRecoveryCodesOutcomeUnknown]);
 
   useEffect(() => {
     const hideCeremony = () => {
-      if (ceremonyActive.current) {
+      if (ceremonyPhase.current !== "idle" && ceremonyPhase.current !== "outcome_unknown") {
         restoreFocusAfterBackground.current =
           controls.current?.contains(document.activeElement) === true;
-        hide("Recovery codes hidden. Generate replacements if they were not saved.", false);
+        if (ceremonyPhase.current === "dispatched") {
+          markOutcomeUnknown();
+        } else if (ceremonyPhase.current === "preparing") {
+          cancelBeforeDispatch("Recovery-code generation stopped before replacement began.");
+        } else {
+          hide("Recovery codes hidden. Generate replacements if they were not saved.", false);
+        }
       }
     };
     const hideWhenBackgrounded = () => {
@@ -77,7 +184,13 @@ export function RecoveryCodesControl() {
         hideCeremony();
       } else if (restoreFocusAfterBackground.current) {
         restoreFocusAfterBackground.current = false;
-        window.requestAnimationFrame(() => generateButton.current?.focus());
+        window.requestAnimationFrame(() => {
+          if (ceremonyPhase.current === "outcome_unknown") {
+            unknownOutcomeNotice.current?.focus();
+          } else {
+            generateButton.current?.focus();
+          }
+        });
       }
     };
 
@@ -85,13 +198,24 @@ export function RecoveryCodesControl() {
     document.addEventListener("visibilitychange", hideWhenBackgrounded);
 
     return () => {
+      if (ceremonyPhase.current === "dispatched") {
+        markRecoveryCodesOutcomeUnknown(ceremonyRequestId.current);
+      }
       ceremonyVersion.current += 1;
-      ceremonyActive.current = false;
+      operationController.current?.abort();
+      operationController.current = null;
+      ceremonyPhase.current = "idle";
       restoreFocusAfterBackground.current = false;
       window.removeEventListener("pagehide", hideCeremony);
       document.removeEventListener("visibilitychange", hideWhenBackgrounded);
     };
-  }, [hide]);
+  }, [cancelBeforeDispatch, hide, markOutcomeUnknown, markRecoveryCodesOutcomeUnknown]);
+
+  useEffect(() => {
+    if (ceremonyPhase.current === "outcome_unknown" && recoveryCodes.state === "pending") {
+      markRecoveryCodesOutcomeUnknown(recoveryCodes.requestId);
+    }
+  }, [markRecoveryCodesOutcomeUnknown, recoveryCodes]);
 
   useEffect(() => {
     if (state.state !== "revealed") {
@@ -124,53 +248,82 @@ export function RecoveryCodesControl() {
 
   function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (state.state === "outcome_unknown") {
+      return;
+    }
+
     setPreparation(null);
     setVisibilityStatus("");
     const version = ceremonyVersion.current + 1;
     ceremonyVersion.current = version;
-    ceremonyActive.current = true;
+    ceremonyPhase.current = "preparing";
+    ceremonyRequestId.current = undefined;
+    operationController.current?.abort();
+    const controller = new AbortController();
+    operationController.current = controller;
 
     startTransition(async () => {
-      let handoff: PrepareRecoveryCodeRegenerationResult;
-      try {
-        handoff = await prepareRecoveryCodeRegeneration(undefined);
-      } catch {
-        if (ceremonyVersion.current !== version) {
-          return;
-        }
-        ceremonyActive.current = false;
+      const preparationResult = await waitForOperation(
+        Promise.resolve().then(() => prepareRecoveryCodeRegeneration(undefined)),
+        controller.signal,
+        RECOVERY_PREPARATION_DEADLINE_MS,
+      );
+
+      if (ceremonyVersion.current !== version || preparationResult.state === "cancelled") {
+        return;
+      }
+
+      if (preparationResult.state !== "resolved") {
+        operationController.current = null;
+        ceremonyPhase.current = "idle";
         setState({ state: "unavailable" });
         return;
       }
 
-      if (ceremonyVersion.current !== version || document.visibilityState !== "visible") {
+      const handoff: PrepareRecoveryCodeRegenerationResult = preparationResult.value;
+
+      if (document.visibilityState !== "visible") {
+        cancelBeforeDispatch("Recovery-code generation stopped before replacement began.");
         return;
       }
 
       if (handoff.state !== "success") {
-        ceremonyActive.current = false;
+        operationController.current = null;
+        ceremonyPhase.current = "idle";
         setPreparation(handoff);
         setState({ state: "idle" });
         return;
       }
 
-      let result: Awaited<ReturnType<typeof revealRecoveryCodes>>;
-      try {
-        result = await revealRecoveryCodes(handoff.data);
-      } catch {
-        if (ceremonyVersion.current !== version) {
-          return;
-        }
-        ceremonyActive.current = false;
-        setState({ state: "unavailable" });
+      ceremonyPhase.current = "dispatched";
+      ceremonyRequestId.current = handoff.requestId;
+      beginRecoveryCodesReveal(handoff.requestId);
+      const revealResult = await waitForOperation(
+        Promise.resolve().then(() => revealRecoveryCodes(handoff.data)),
+        controller.signal,
+        RECOVERY_REVEAL_DEADLINE_MS,
+      );
+
+      if (ceremonyVersion.current !== version || revealResult.state === "cancelled") {
         return;
       }
 
-      if (ceremonyVersion.current !== version || document.visibilityState !== "visible") {
+      if (
+        revealResult.state !== "resolved" ||
+        document.visibilityState !== "visible" ||
+        ((revealResult.value.state === "unavailable" || revealResult.value.state === "error") &&
+          revealResult.value.requestId === undefined)
+      ) {
+        markOutcomeUnknown();
         return;
       }
+
+      const result = revealResult.value;
+      operationController.current = null;
+      clearRecoveryCodesReveal();
 
       if (result.state === "revealed") {
+        ceremonyPhase.current = "revealed";
         setState({
           recoveryCodes: result.recoveryCodes.map((value, position) => ({
             id: `recovery-code-${version}-${position}`,
@@ -183,7 +336,8 @@ export function RecoveryCodesControl() {
         return;
       }
 
-      ceremonyActive.current = false;
+      ceremonyPhase.current = "idle";
+      ceremonyRequestId.current = undefined;
       setState(
         result.requestId === undefined
           ? { state: result.state }
@@ -251,6 +405,7 @@ export function RecoveryCodesControl() {
         onSubmit={generate}
       >
         <DangerButton
+          disabled={state.state === "outcome_unknown"}
           isPending={isPending}
           pendingLabel="Generating replacements…"
           ref={generateButton}
@@ -260,15 +415,41 @@ export function RecoveryCodesControl() {
         </DangerButton>
       </form>
       <ActionFeedback id={feedbackId} returnPath="/account/security" result={preparationFailure} />
-      <RecoveryRevealFailure state={state} />
+      <RecoveryRevealFailure state={state} unknownOutcomeNotice={unknownOutcomeNotice} />
       <VisibilityAnnouncement value={visibilityStatus} />
     </div>
   );
 }
 
-function RecoveryRevealFailure({ state }: { readonly state: RecoveryCodesState }) {
+function RecoveryRevealFailure({
+  state,
+  unknownOutcomeNotice,
+}: {
+  readonly state: RecoveryCodesState;
+  readonly unknownOutcomeNotice: RefObject<HTMLDivElement | null>;
+}) {
   if (state.state === "idle" || state.state === "revealed") {
     return null;
+  }
+
+  if (state.state === "outcome_unknown") {
+    return (
+      <div ref={unknownOutcomeNotice} tabIndex={-1}>
+        <AccountNotice title="Recovery-code outcome not confirmed" role="alert">
+          <p>
+            The replacement request may have completed after this page stopped waiting. Previous
+            codes may no longer work, and no replacement codes were retained here. Do not generate
+            another set until the operation status is confirmed.
+          </p>
+          <RecoveryRequestReference requestId={state.requestId} />
+          <p>
+            <Link className={styles.textLink} href="/support" prefetch={false}>
+              Contact support
+            </Link>
+          </p>
+        </AccountNotice>
+      </div>
+    );
   }
 
   if (state.state === "fresh_auth_required" || state.state === "mfa_required") {

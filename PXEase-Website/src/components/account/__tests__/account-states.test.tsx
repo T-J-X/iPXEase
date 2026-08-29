@@ -46,7 +46,7 @@ import type {
 const noOpAction: AccountFormAction = async () => ({
   state: "success",
   requestId: "synthetic-request-reference",
-  data: { completed: true },
+  data: { completed: true, refresh: "none" },
 });
 
 const noOpPlanPreviewAction: AccountFormAction<PlanChangePreviewViewModel> = async () => ({
