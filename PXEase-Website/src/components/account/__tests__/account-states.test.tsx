@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/features/auth/public/recovery-codes.client", () => ({
+  readRecoveryCodesRevealStatus: vi.fn<() => Promise<unknown>>(),
   revealRecoveryCodes: vi.fn<() => Promise<unknown>>(),
 }));
 

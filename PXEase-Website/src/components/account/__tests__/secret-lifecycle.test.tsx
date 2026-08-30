@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/features/auth/public/recovery-codes.client", () => ({
+  readRecoveryCodesRevealStatus: vi.fn<() => Promise<unknown>>(),
   revealRecoveryCodes: vi.fn<() => Promise<unknown>>(),
 }));
 
@@ -58,6 +59,25 @@ function revealedResponse(value: string) {
     }),
     { headers: secretHeaders(), status: 200 },
   );
+}
+
+function recoveryHandoff(requestId: string) {
+  return {
+    data: {
+      endpoint: "/api/auth/recovery-codes/reveal",
+      expiresAt: "2030-01-15T10:35:00.000Z",
+      method: "POST",
+      operationHeaderName: "x-ipxease-recovery-operation",
+      operationReference: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      purpose: "rotation",
+      purposeHeaderName: "x-ipxease-recovery-purpose",
+      state: "ready",
+      statusEndpoint: "/api/auth/recovery-codes/reveal/status",
+      statusMethod: "POST",
+    },
+    requestId,
+    state: "success",
+  } as const;
 }
 
 function AccountRoute({ showSecurity }: { readonly showSecurity: boolean }) {
@@ -147,17 +167,9 @@ describe("one-time secret lifecycle", () => {
   it("fences a replacement reveal that resolves after hiding as outcome unknown", async () => {
     let visibility: DocumentVisibilityState = "visible";
     vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
-    vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue({
-      data: {
-        endpoint: "/api/auth/recovery-codes/reveal",
-        method: "POST",
-        purpose: "rotation",
-        purposeHeaderName: "x-ipxease-recovery-purpose",
-        state: "ready",
-      },
-      requestId: "synthetic-recovery-preparation",
-      state: "success",
-    });
+    vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue(
+      recoveryHandoff("synthetic-recovery-preparation"),
+    );
     const reveal = deferred<Awaited<ReturnType<typeof revealRecoveryCodes>>>();
     vi.mocked(revealRecoveryCodes).mockReturnValue(reveal.promise);
 
@@ -184,17 +196,9 @@ describe("one-time secret lifecycle", () => {
 
   it("retains the outcome fence across an account-route unmount and ignores late success", async () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue({
-      data: {
-        endpoint: "/api/auth/recovery-codes/reveal",
-        method: "POST",
-        purpose: "rotation",
-        purposeHeaderName: "x-ipxease-recovery-purpose",
-        state: "ready",
-      },
-      requestId: "synthetic-route-recovery-preparation",
-      state: "success",
-    });
+    vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue(
+      recoveryHandoff("synthetic-route-recovery-preparation"),
+    );
     const reveal = deferred<Awaited<ReturnType<typeof revealRecoveryCodes>>>();
     vi.mocked(revealRecoveryCodes).mockReturnValue(reveal.promise);
     const view = render(<AccountRoute showSecurity />);
@@ -221,17 +225,9 @@ describe("one-time secret lifecycle", () => {
   it("restores recovery-code focus after background hiding", async () => {
     let visibility: DocumentVisibilityState = "visible";
     vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
-    vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue({
-      data: {
-        endpoint: "/api/auth/recovery-codes/reveal",
-        method: "POST",
-        purpose: "rotation",
-        purposeHeaderName: "x-ipxease-recovery-purpose",
-        state: "ready",
-      },
-      requestId: "synthetic-recovery-preparation",
-      state: "success",
-    });
+    vi.mocked(prepareRecoveryCodeRegeneration).mockResolvedValue(
+      recoveryHandoff("synthetic-recovery-preparation"),
+    );
     vi.mocked(revealRecoveryCodes).mockResolvedValue({
       purpose: "rotation",
       recoveryCodes: ["backgrounded-recovery-material"],

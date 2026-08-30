@@ -41,6 +41,7 @@ vi.mock("@/features/auth/public/profile", () => ({
   readProfile: mocks.readProfile,
 }));
 vi.mock("@/features/auth/public/recovery-codes.client", () => ({
+  readRecoveryCodesRevealStatus: vi.fn<() => Promise<unknown>>(),
   revealRecoveryCodes: vi.fn<() => Promise<unknown>>(),
 }));
 vi.mock("@/features/auth/public/security", () => ({

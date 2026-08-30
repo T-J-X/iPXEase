@@ -9,8 +9,17 @@ import type { FormEvent, RefObject } from "react";
 
 import { DangerButton, QuietButton } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
+import type {
+  RecoveryRevealOperationStatusDto,
+  RecoveryRevealPublicStatus,
+} from "@/contracts/gateways/auth-state";
 import type { PrepareRecoveryCodeRegenerationResult } from "@/features/auth/public/contracts";
-import { revealRecoveryCodes } from "@/features/auth/public/recovery-codes.client";
+import {
+  readRecoveryCodesRevealStatus,
+  revealRecoveryCodes,
+  type RecoveryCodesRevealHandoffDto,
+  type RecoveryCodesRevealStatusOutcome,
+} from "@/features/auth/public/recovery-codes.client";
 import { prepareRecoveryCodeRegeneration } from "@/features/auth/public/security";
 
 import { ActionFeedback } from "./account-action-form";
@@ -28,6 +37,11 @@ type RecoveryCodesState =
       recoveryCodes: readonly Readonly<{ id: string; value: string }>[];
     }>
   | Readonly<{
+      state: "outcome_unknown";
+      requestId?: string;
+      statusResult?: RecoveryCodesRevealStatusOutcome;
+    }>
+  | Readonly<{
       state:
         | "authentication_required"
         | "session_expired"
@@ -35,8 +49,7 @@ type RecoveryCodesState =
         | "mfa_required"
         | "rate_limited"
         | "unavailable"
-        | "error"
-        | "outcome_unknown";
+        | "error";
       requestId?: string;
     }>;
 
@@ -45,6 +58,41 @@ type RecoveryCeremonyPhase = "idle" | "preparing" | "dispatched" | "revealed" | 
 type OperationWaitResult<T> =
   | Readonly<{ state: "resolved"; value: T }>
   | Readonly<{ state: "cancelled" | "rejected" | "timed_out" }>;
+
+const RECOVERY_STATUS_PRESENTATION = {
+  not_started: {
+    detail:
+      "The replacement operation has not started. Keep this ceremony closed and contact support before trying again.",
+    title: "Replacement not started",
+  },
+  pending: {
+    detail:
+      "The replacement operation is still being processed. Do not generate another set while it is pending.",
+    title: "Replacement still pending",
+  },
+  completed_secret_lost: {
+    detail:
+      "Replacement codes were generated, but this page cannot reveal them again. Previous recovery codes may no longer work.",
+    title: "Replacement completed without a retained copy",
+  },
+  failed: {
+    detail:
+      "The replacement operation failed. Keep this ceremony closed and contact support before trying again.",
+    title: "Replacement failed",
+  },
+  expired: {
+    detail:
+      "The operation record expired before a definitive result could be shown. Contact support before trying again.",
+    title: "Replacement status expired",
+  },
+  not_found: {
+    detail:
+      "No operation status is available for this secure session. Contact support before trying again.",
+    title: "Replacement status unavailable",
+  },
+} satisfies Readonly<
+  Record<RecoveryRevealPublicStatus, Readonly<{ title: string; detail: string }>>
+>;
 
 function waitForOperation<T>(
   operation: Promise<T>,
@@ -103,6 +151,7 @@ export function RecoveryCodesControl() {
   );
   const [visibilityStatus, setVisibilityStatus] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [isStatusPending, startStatusTransition] = useTransition();
   const feedbackId = useId();
   const helpId = useId();
   const ceremonyVersion = useRef(0);
@@ -112,7 +161,13 @@ export function RecoveryCodesControl() {
   const ceremonyRequestId = useRef<string | undefined>(
     recoveryCodes.state === "clear" ? undefined : recoveryCodes.requestId,
   );
+  const ceremonyHandoff = useRef<RecoveryCodesRevealHandoffDto | undefined>(
+    recoveryCodes.state === "clear" ? undefined : recoveryCodes.handoff,
+  );
+  const revealInterrupted = useRef(false);
   const operationController = useRef<AbortController | null>(null);
+  const statusController = useRef<AbortController | null>(null);
+  const statusVersion = useRef(0);
   const controls = useRef<HTMLDivElement>(null);
   const generateButton = useRef<HTMLButtonElement>(null);
   const revealedControl = useRef<HTMLButtonElement>(null);
@@ -126,6 +181,8 @@ export function RecoveryCodesControl() {
       operationController.current = null;
       ceremonyPhase.current = "idle";
       ceremonyRequestId.current = undefined;
+      ceremonyHandoff.current = undefined;
+      revealInterrupted.current = false;
       clearRecoveryCodesReveal();
       setPreparation(null);
       setState({ state: "idle" });
@@ -138,32 +195,45 @@ export function RecoveryCodesControl() {
     [clearRecoveryCodesReveal],
   );
 
-  const cancelBeforeDispatch = useCallback((announcement: string) => {
-    ceremonyVersion.current += 1;
-    operationController.current?.abort();
-    operationController.current = null;
-    ceremonyPhase.current = "idle";
-    ceremonyRequestId.current = undefined;
-    setPreparation(null);
-    setState({ state: "idle" });
-    setVisibilityStatus(announcement);
-  }, []);
+  const cancelBeforeDispatch = useCallback(
+    (announcement: string) => {
+      ceremonyVersion.current += 1;
+      operationController.current?.abort();
+      operationController.current = null;
+      ceremonyPhase.current = "idle";
+      ceremonyRequestId.current = undefined;
+      ceremonyHandoff.current = undefined;
+      revealInterrupted.current = false;
+      clearRecoveryCodesReveal();
+      setPreparation(null);
+      setState({ state: "idle" });
+      setVisibilityStatus(announcement);
+    },
+    [clearRecoveryCodesReveal],
+  );
 
-  const markOutcomeUnknown = useCallback(() => {
-    const requestId = ceremonyRequestId.current;
-    ceremonyVersion.current += 1;
-    operationController.current?.abort();
-    operationController.current = null;
-    ceremonyPhase.current = "outcome_unknown";
-    markRecoveryCodesOutcomeUnknown(requestId);
-    setPreparation(null);
-    setState(
-      requestId === undefined
-        ? { state: "outcome_unknown" }
-        : { requestId, state: "outcome_unknown" },
-    );
-    setVisibilityStatus("");
-  }, [markRecoveryCodesOutcomeUnknown]);
+  const markOutcomeUnknown = useCallback(
+    (requestId = ceremonyRequestId.current, handoff = ceremonyHandoff.current) => {
+      ceremonyVersion.current += 1;
+      operationController.current?.abort();
+      operationController.current = null;
+      ceremonyPhase.current = "outcome_unknown";
+      revealInterrupted.current = false;
+      markRecoveryCodesOutcomeUnknown(requestId, handoff);
+      setPreparation(null);
+      setState(
+        requestId === undefined
+          ? { state: "outcome_unknown" }
+          : { requestId, state: "outcome_unknown" },
+      );
+      setVisibilityStatus("");
+      if (restoreFocusAfterBackground.current && document.visibilityState === "visible") {
+        restoreFocusAfterBackground.current = false;
+        window.requestAnimationFrame(() => unknownOutcomeNotice.current?.focus());
+      }
+    },
+    [markRecoveryCodesOutcomeUnknown],
+  );
 
   useEffect(() => {
     const hideCeremony = () => {
@@ -171,7 +241,8 @@ export function RecoveryCodesControl() {
         restoreFocusAfterBackground.current =
           controls.current?.contains(document.activeElement) === true;
         if (ceremonyPhase.current === "dispatched") {
-          markOutcomeUnknown();
+          revealInterrupted.current = true;
+          operationController.current?.abort();
         } else if (ceremonyPhase.current === "preparing") {
           cancelBeforeDispatch("Recovery-code generation stopped before replacement began.");
         } else {
@@ -182,7 +253,7 @@ export function RecoveryCodesControl() {
     const hideWhenBackgrounded = () => {
       if (document.visibilityState === "hidden") {
         hideCeremony();
-      } else if (restoreFocusAfterBackground.current) {
+      } else if (restoreFocusAfterBackground.current && ceremonyPhase.current !== "dispatched") {
         restoreFocusAfterBackground.current = false;
         window.requestAnimationFrame(() => {
           if (ceremonyPhase.current === "outcome_unknown") {
@@ -199,21 +270,24 @@ export function RecoveryCodesControl() {
 
     return () => {
       if (ceremonyPhase.current === "dispatched") {
-        markRecoveryCodesOutcomeUnknown(ceremonyRequestId.current);
+        markRecoveryCodesOutcomeUnknown(ceremonyRequestId.current, ceremonyHandoff.current);
       }
       ceremonyVersion.current += 1;
       operationController.current?.abort();
       operationController.current = null;
+      statusVersion.current += 1;
+      statusController.current?.abort();
+      statusController.current = null;
       ceremonyPhase.current = "idle";
       restoreFocusAfterBackground.current = false;
       window.removeEventListener("pagehide", hideCeremony);
       document.removeEventListener("visibilitychange", hideWhenBackgrounded);
     };
-  }, [cancelBeforeDispatch, hide, markOutcomeUnknown, markRecoveryCodesOutcomeUnknown]);
+  }, [cancelBeforeDispatch, hide, markRecoveryCodesOutcomeUnknown]);
 
   useEffect(() => {
     if (ceremonyPhase.current === "outcome_unknown" && recoveryCodes.state === "pending") {
-      markRecoveryCodesOutcomeUnknown(recoveryCodes.requestId);
+      markRecoveryCodesOutcomeUnknown(recoveryCodes.requestId, recoveryCodes.handoff);
     }
   }, [markRecoveryCodesOutcomeUnknown, recoveryCodes]);
 
@@ -258,6 +332,11 @@ export function RecoveryCodesControl() {
     ceremonyVersion.current = version;
     ceremonyPhase.current = "preparing";
     ceremonyRequestId.current = undefined;
+    ceremonyHandoff.current = undefined;
+    revealInterrupted.current = false;
+    statusVersion.current += 1;
+    statusController.current?.abort();
+    statusController.current = null;
     operationController.current?.abort();
     const controller = new AbortController();
     operationController.current = controller;
@@ -295,30 +374,44 @@ export function RecoveryCodesControl() {
         return;
       }
 
+      const revealHandoff = handoff.data;
       ceremonyPhase.current = "dispatched";
       ceremonyRequestId.current = handoff.requestId;
-      beginRecoveryCodesReveal(handoff.requestId);
-      const revealResult = await waitForOperation(
-        Promise.resolve().then(() => revealRecoveryCodes(handoff.data)),
-        controller.signal,
-        RECOVERY_REVEAL_DEADLINE_MS,
-      );
+      ceremonyHandoff.current = revealHandoff;
+      beginRecoveryCodesReveal(handoff.requestId, revealHandoff);
 
-      if (ceremonyVersion.current !== version || revealResult.state === "cancelled") {
+      let result: Awaited<ReturnType<typeof revealRecoveryCodes>>;
+      try {
+        result = await revealRecoveryCodes(revealHandoff, {
+          deadlineMilliseconds: RECOVERY_REVEAL_DEADLINE_MS,
+          signal: controller.signal,
+        });
+      } catch {
+        if (ceremonyVersion.current === version) {
+          markOutcomeUnknown(handoff.requestId, revealHandoff);
+        }
         return;
       }
 
-      if (
-        revealResult.state !== "resolved" ||
-        document.visibilityState !== "visible" ||
-        ((revealResult.value.state === "unavailable" || revealResult.value.state === "error") &&
-          revealResult.value.requestId === undefined)
-      ) {
-        markOutcomeUnknown();
+      if (ceremonyVersion.current !== version) {
         return;
       }
 
-      const result = revealResult.value;
+      if (result.state === "cancelled_before_dispatch") {
+        cancelBeforeDispatch("Recovery-code generation stopped before replacement began.");
+        return;
+      }
+
+      if (result.state === "outcome_unknown") {
+        markOutcomeUnknown(result.requestId ?? handoff.requestId, revealHandoff);
+        return;
+      }
+
+      if (revealInterrupted.current || document.visibilityState !== "visible") {
+        markOutcomeUnknown(handoff.requestId, revealHandoff);
+        return;
+      }
+
       operationController.current = null;
       clearRecoveryCodesReveal();
 
@@ -338,11 +431,45 @@ export function RecoveryCodesControl() {
 
       ceremonyPhase.current = "idle";
       ceremonyRequestId.current = undefined;
+      ceremonyHandoff.current = undefined;
+      revealInterrupted.current = false;
       setState(
         result.requestId === undefined
           ? { state: result.state }
           : { requestId: result.requestId, state: result.state },
       );
+    });
+  }
+
+  function checkStatus() {
+    if (state.state !== "outcome_unknown" || recoveryCodes.state === "clear") {
+      return;
+    }
+
+    const handoff = recoveryCodes.handoff;
+    const version = statusVersion.current + 1;
+    statusVersion.current = version;
+    statusController.current?.abort();
+    const controller = new AbortController();
+    statusController.current = controller;
+
+    startStatusTransition(async () => {
+      const result = await readRecoveryCodesRevealStatus(handoff, {
+        deadlineMilliseconds: RECOVERY_REVEAL_DEADLINE_MS,
+        signal: controller.signal,
+      });
+      if (statusVersion.current !== version) {
+        return;
+      }
+
+      statusController.current = null;
+      const requestId = "requestId" in result ? result.requestId : state.requestId;
+      setState(
+        requestId === undefined
+          ? { state: "outcome_unknown", statusResult: result }
+          : { requestId, state: "outcome_unknown", statusResult: result },
+      );
+      markRecoveryCodesOutcomeUnknown(requestId, handoff);
     });
   }
 
@@ -415,16 +542,25 @@ export function RecoveryCodesControl() {
         </DangerButton>
       </form>
       <ActionFeedback id={feedbackId} returnPath="/account/security" result={preparationFailure} />
-      <RecoveryRevealFailure state={state} unknownOutcomeNotice={unknownOutcomeNotice} />
+      <RecoveryRevealFailure
+        isStatusPending={isStatusPending}
+        onCheckStatus={checkStatus}
+        state={state}
+        unknownOutcomeNotice={unknownOutcomeNotice}
+      />
       <VisibilityAnnouncement value={visibilityStatus} />
     </div>
   );
 }
 
 function RecoveryRevealFailure({
+  isStatusPending,
+  onCheckStatus,
   state,
   unknownOutcomeNotice,
 }: {
+  readonly isStatusPending: boolean;
+  readonly onCheckStatus: () => void;
   readonly state: RecoveryCodesState;
   readonly unknownOutcomeNotice: RefObject<HTMLDivElement | null>;
 }) {
@@ -442,12 +578,23 @@ function RecoveryRevealFailure({
             another set until the operation status is confirmed.
           </p>
           <RecoveryRequestReference requestId={state.requestId} />
+          <div className={styles.actionRow}>
+            <QuietButton
+              isPending={isStatusPending}
+              onClick={onCheckStatus}
+              pendingLabel="Checking status…"
+              type="button"
+            >
+              Check operation status
+            </QuietButton>
+          </div>
           <p>
             <Link className={styles.textLink} href="/support" prefetch={false}>
               Contact support
             </Link>
           </p>
         </AccountNotice>
+        <RecoveryStatusFeedback result={state.statusResult} />
       </div>
     );
   }
@@ -505,6 +652,93 @@ function RecoveryRevealFailure({
     <AccountNotice title="Recovery codes remain hidden" role="alert">
       <p>{detail}</p>
       <RecoveryRequestReference requestId={state.requestId} />
+    </AccountNotice>
+  );
+}
+
+function RecoveryStatusFeedback({
+  result,
+}: {
+  readonly result: RecoveryCodesRevealStatusOutcome | undefined;
+}) {
+  if (result === undefined) {
+    return null;
+  }
+
+  if (result.state === "status") {
+    return <RecoveryOperationStatus operation={result.operation} requestId={result.requestId} />;
+  }
+
+  if (result.state === "authentication_required" || result.state === "session_expired") {
+    return (
+      <AccountNotice title="Your secure session ended" role="alert">
+        <p>Sign in again before checking this operation. Do not start another replacement.</p>
+        <RecoveryRequestReference requestId={result.requestId} />
+        <p>
+          <Link
+            className={styles.textLink}
+            href="/login?returnTo=%2Faccount%2Fsecurity"
+            prefetch={false}
+          >
+            Sign in again
+          </Link>
+        </p>
+      </AccountNotice>
+    );
+  }
+
+  if (result.state === "fresh_auth_required" || result.state === "mfa_required") {
+    return (
+      <AccountNotice title="Confirm your identity" role="alert">
+        <p>
+          Confirm your identity before checking this operation. Do not start another replacement.
+        </p>
+        <RecoveryRequestReference requestId={result.requestId} />
+        <p>
+          <Link
+            className={styles.textLink}
+            href={
+              result.state === "mfa_required"
+                ? "/two-factor?returnTo=%2Faccount%2Fsecurity"
+                : "/login?returnTo=%2Faccount%2Fsecurity"
+            }
+            prefetch={false}
+          >
+            Confirm identity
+          </Link>
+        </p>
+      </AccountNotice>
+    );
+  }
+
+  const detail =
+    result.state === "rate_limited"
+      ? "Too many status checks were made. Wait before checking again. Do not start another replacement."
+      : result.state === "cancelled"
+        ? "The status check stopped without changing the recovery-code operation. Check again when this page is active."
+        : "The operation status could not be checked safely. Keep this ceremony closed and try the status check again later.";
+
+  return (
+    <AccountNotice title="Operation status not available" role="alert">
+      <p>{detail}</p>
+      <RecoveryRequestReference requestId={"requestId" in result ? result.requestId : undefined} />
+    </AccountNotice>
+  );
+}
+
+function RecoveryOperationStatus({
+  operation,
+  requestId,
+}: {
+  readonly operation: RecoveryRevealOperationStatusDto;
+  readonly requestId: string;
+}) {
+  const presentation = RECOVERY_STATUS_PRESENTATION[operation.status];
+
+  return (
+    <AccountNotice title={presentation.title} role="alert">
+      <p>{presentation.detail}</p>
+      <RecoveryRequestReference requestId={requestId} />
     </AccountNotice>
   );
 }

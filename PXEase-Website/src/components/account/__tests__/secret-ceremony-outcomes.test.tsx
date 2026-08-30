@@ -11,6 +11,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   prepareRecoveryCodeRegeneration: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  readRecoveryCodesRevealStatus: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
   refresh: vi.fn<() => void>(),
   revealRecoveryCodes: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }));
@@ -19,6 +20,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
 }));
 vi.mock("@/features/auth/public/recovery-codes.client", () => ({
+  readRecoveryCodesRevealStatus: mocks.readRecoveryCodesRevealStatus,
   revealRecoveryCodes: mocks.revealRecoveryCodes,
 }));
 vi.mock("@/features/auth/public/security", () => ({
@@ -27,6 +29,7 @@ vi.mock("@/features/auth/public/security", () => ({
 
 import { LicenceSecretControls } from "../licence-secret-controls";
 import { RecoveryCodesControl } from "../recovery-codes-control";
+import { AccountCeremonyProvider } from "../account-ceremony-context";
 
 function secretHeaders(): Headers {
   return new Headers({
@@ -60,10 +63,15 @@ function recoveryHandoff() {
   return {
     data: {
       endpoint: "/api/auth/recovery-codes/reveal",
+      expiresAt: "2030-01-15T10:35:00.000Z",
       method: "POST",
+      operationHeaderName: "x-ipxease-recovery-operation",
+      operationReference: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       purpose: "rotation",
       purposeHeaderName: "x-ipxease-recovery-purpose",
       state: "ready",
+      statusEndpoint: "/api/auth/recovery-codes/reveal/status",
+      statusMethod: "POST",
     },
     requestId: "recovery-handoff-0001",
     state: "success",
@@ -117,9 +125,11 @@ describe("licence reveal ceremony outcomes", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<LicenceSecretControls maskedKey="MASK-••••-TAIL" />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reveal full key" }));
+    const revealButton = screen.getByRole("button", { name: "Reveal full key" });
+    fireEvent.click(revealButton);
     await screen.findByText(/Too many reveal requests/u);
-    fireEvent.click(screen.getByRole("button", { name: "Reveal full key" }));
+    await waitFor(() => expect(revealButton).toBeEnabled());
+    fireEvent.click(revealButton);
     await screen.findByText(/unavailable to this account/u);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -179,31 +189,62 @@ describe("recovery-code replacement ceremony outcomes", () => {
     expect(document.body.textContent).not.toContain("raw-recovery-material");
   });
 
-  it("treats an uncorrelated post-dispatch failure as non-retryable outcome unknown", async () => {
+  it("honours a producer-fenced ambiguous outcome without offering another reveal", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockResolvedValueOnce(recoveryHandoff());
-    mocks.revealRecoveryCodes.mockResolvedValueOnce({ state: "unavailable" });
+    mocks.revealRecoveryCodes.mockResolvedValueOnce({
+      operationReference: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      state: "outcome_unknown",
+    });
     render(<RecoveryCodesControl />);
-    fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+    const generateButton = screen.getByRole("button", {
+      name: "Generate replacement codes",
+    });
+    fireEvent.click(generateButton);
     expect(await screen.findByText("Recovery-code outcome not confirmed")).toBeTruthy();
     expect(screen.getByText("recovery-handoff-0001")).toBeTruthy();
-    expect(screen.getByRole("button")).toBeDisabled();
+    expect(generateButton).toBeDisabled();
+  });
+
+  it("allows a fresh ceremony only when W13 confirms cancellation before dispatch", async () => {
+    mocks.prepareRecoveryCodeRegeneration.mockResolvedValueOnce(recoveryHandoff());
+    mocks.revealRecoveryCodes.mockResolvedValueOnce({
+      operationReference: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      state: "cancelled_before_dispatch",
+    });
+    render(<RecoveryCodesControl />);
+    const generateButton = screen.getByRole("button", {
+      name: "Generate replacement codes",
+    });
+    fireEvent.click(generateButton);
+
+    await waitFor(() => expect(generateButton).toBeEnabled());
+    expect(screen.queryByText("Recovery-code outcome not confirmed")).toBeNull();
+    expect(
+      screen.getByText("Recovery-code generation stopped before replacement began."),
+    ).toBeTruthy();
   });
 
   it("keeps a pre-dispatch preparation exception retryable", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockRejectedValueOnce(new Error("private detail"));
     render(<RecoveryCodesControl />);
-    fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+    const generateButton = screen.getByRole("button", {
+      name: "Generate replacement codes",
+    });
+    fireEvent.click(generateButton);
     expect(await screen.findByText(/one-time display did not complete safely/u)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Generate replacement codes" })).toBeEnabled();
+    await waitFor(() => expect(generateButton).toBeEnabled());
   });
 
   it("fences a reveal exception after a valid handoff", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
     mocks.revealRecoveryCodes.mockRejectedValue(new Error("private one-time detail"));
     render(<RecoveryCodesControl />);
-    fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+    const generateButton = screen.getByRole("button", {
+      name: "Generate replacement codes",
+    });
+    fireEvent.click(generateButton);
     expect(await screen.findByText("Recovery-code outcome not confirmed")).toBeTruthy();
-    expect(screen.getByRole("button")).toBeDisabled();
+    expect(generateButton).toBeDisabled();
   });
 
   it("bounds a stalled pre-dispatch preparation without consuming the ceremony", async () => {
@@ -211,35 +252,94 @@ describe("recovery-code replacement ceremony outcomes", () => {
     try {
       mocks.prepareRecoveryCodeRegeneration.mockReturnValue(new Promise(() => undefined));
       render(<RecoveryCodesControl />);
-      fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+      const generateButton = screen.getByRole("button", {
+        name: "Generate replacement codes",
+      });
+      fireEvent.click(generateButton);
 
       await act(async () => vi.advanceTimersByTimeAsync(15_000));
 
       expect(screen.getByText(/one-time display did not complete safely/u)).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Generate replacement codes" })).toBeEnabled();
+      expect(generateButton).toBeEnabled();
       expect(mocks.revealRecoveryCodes).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("applies a caller deadline and fences a reveal that remains unresolved", async () => {
-    vi.useFakeTimers();
-    try {
-      mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
-      mocks.revealRecoveryCodes.mockReturnValue(new Promise(() => undefined));
-      render(<RecoveryCodesControl />);
-      fireEvent.click(screen.getByRole("button", { name: "Generate replacement codes" }));
+  it("passes W13 an abort signal and the bounded reveal deadline", async () => {
+    mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
+    mocks.revealRecoveryCodes.mockResolvedValue({
+      operationReference: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      state: "outcome_unknown",
+    });
+    render(
+      <AccountCeremonyProvider>
+        <RecoveryCodesControl />
+      </AccountCeremonyProvider>,
+    );
+    const generateButton = screen.getByRole("button", {
+      name: "Generate replacement codes",
+    });
+    fireEvent.click(generateButton);
 
-      await vi.waitFor(() => expect(mocks.revealRecoveryCodes).toHaveBeenCalledOnce());
-      await act(async () => vi.advanceTimersByTimeAsync(15_000));
-
-      expect(screen.getByText("Recovery-code outcome not confirmed")).toBeTruthy();
-      expect(screen.getByRole("button")).toBeDisabled();
-    } finally {
-      vi.useRealTimers();
-    }
+    await waitFor(() => expect(mocks.revealRecoveryCodes).toHaveBeenCalledOnce());
+    expect(mocks.revealRecoveryCodes).toHaveBeenCalledWith(
+      recoveryHandoff().data,
+      expect.objectContaining({
+        deadlineMilliseconds: 15_000,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(await screen.findByText("Recovery-code outcome not confirmed")).toBeTruthy();
   });
+
+  it.each([
+    ["not_started", "Replacement not started"],
+    ["pending", "Replacement still pending"],
+    ["completed_secret_lost", "Replacement completed without a retained copy"],
+    ["failed", "Replacement failed"],
+    ["expired", "Replacement status expired"],
+    ["not_found", "Replacement status unavailable"],
+  ] as const)(
+    "shows the manual W05 %s operation status without retrying reveal",
+    async (status, title) => {
+      mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
+      mocks.revealRecoveryCodes.mockResolvedValue({
+        operationReference: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        state: "outcome_unknown",
+      });
+      mocks.readRecoveryCodesRevealStatus.mockResolvedValue({
+        operation: { purpose: "rotation", status },
+        requestId: `recovery-status-${status}`,
+        state: "status",
+      });
+      render(
+        <AccountCeremonyProvider>
+          <RecoveryCodesControl />
+        </AccountCeremonyProvider>,
+      );
+      const generateButton = screen.getByRole("button", {
+        name: "Generate replacement codes",
+      });
+      fireEvent.click(generateButton);
+      await screen.findByText("Recovery-code outcome not confirmed");
+
+      expect(mocks.readRecoveryCodesRevealStatus).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Check operation status" }));
+
+      expect(await screen.findByText(title)).toBeTruthy();
+      expect(mocks.readRecoveryCodesRevealStatus).toHaveBeenCalledWith(
+        recoveryHandoff().data,
+        expect.objectContaining({
+          deadlineMilliseconds: 15_000,
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      expect(mocks.revealRecoveryCodes).toHaveBeenCalledOnce();
+      expect(generateButton).toBeDisabled();
+    },
+  );
 
   it("shows unique replacement codes once, then hides and refreshes after acknowledgement", async () => {
     mocks.prepareRecoveryCodeRegeneration.mockResolvedValue(recoveryHandoff());
