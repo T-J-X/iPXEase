@@ -1,39 +1,10 @@
 import type { HomeProductMedia } from "./home-page-model";
 import styles from "./home.module.css";
 
-interface HomeProductPreviewProps {
-  readonly media: HomeProductMedia;
-}
-
 interface HomeProductPreviewPanelProps {
   readonly headingLevel: "h2" | "h3";
   readonly media: HomeProductMedia;
   readonly titleId: string;
-}
-
-function safeDomId(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]/g, "-");
-}
-
-export function HomeProductPreview({ media }: HomeProductPreviewProps) {
-  const mediaId = safeDomId(media.id);
-  const titleId = `home-hero-${mediaId}-title`;
-  const descriptionId = `home-hero-${mediaId}-description`;
-
-  return (
-    <figure
-      aria-describedby={descriptionId}
-      aria-labelledby={titleId}
-      className={styles.productPreviewFigure}
-      data-media-kind={media.kind}
-    >
-      <HomeProductPreviewPanel headingLevel="h2" media={media} titleId={titleId} />
-
-      <figcaption className={styles.previewDescription} id={descriptionId}>
-        {media.longDescription}
-      </figcaption>
-    </figure>
-  );
 }
 
 export function HomeProductPreviewPanel({

@@ -1,4 +1,4 @@
-export const HOME_RELEASE_STATES = [
+const HOME_RELEASE_STATES = [
   "prelaunch",
   "private_beta",
   "public_trial",
