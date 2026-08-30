@@ -99,6 +99,10 @@ function recoveryHeaders(): Headers {
   for (const [name, value] of Object.entries(RECOVERY_SECRET_RESPONSE_HEADERS)) {
     headers.set(name, value);
   }
+  headers.set(
+    "Vary",
+    "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Cookie, Authorization",
+  );
   return headers;
 }
 

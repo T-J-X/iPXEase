@@ -62,9 +62,30 @@ export const RECOVERY_SECRET_RESPONSE_HEADERS = Object.freeze({
   "X-Content-Type-Options": "nosniff",
 });
 
+const HTTP_FIELD_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u;
+const REQUIRED_VARY_FIELD_NAMES = Object.freeze(["cookie", "authorization"] as const);
+
+function hasRecoverySecretVaryPolicy(value: string | null): boolean {
+  if (value === null) return false;
+  const members = value.split(",");
+  if (members.length === 0) return false;
+  const fieldNames = new Set<string>();
+  // Extra valid field names only increase cache-key separation and allow framework-owned tokens.
+  for (const member of members) {
+    const fieldName = member.trim();
+    if (fieldName.length === 0 || fieldName === "*" || !HTTP_FIELD_NAME_PATTERN.test(fieldName)) {
+      return false;
+    }
+    fieldNames.add(fieldName.toLowerCase());
+  }
+  return REQUIRED_VARY_FIELD_NAMES.every((fieldName) => fieldNames.has(fieldName));
+}
+
 export function hasRecoverySecretResponsePolicy(headers: Headers): boolean {
-  return Object.entries(RECOVERY_SECRET_RESPONSE_HEADERS).every(
-    ([name, expected]) => headers.get(name) === expected,
+  return (
+    Object.entries(RECOVERY_SECRET_RESPONSE_HEADERS).every(
+      ([name, expected]) => name === "Vary" || headers.get(name) === expected,
+    ) && hasRecoverySecretVaryPolicy(headers.get("Vary"))
   );
 }
 

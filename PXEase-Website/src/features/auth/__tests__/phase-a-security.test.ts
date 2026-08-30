@@ -460,11 +460,62 @@ describe("closed validation and secret-response parsing", () => {
     );
   });
 
-  test("requires the complete private secret-response header policy", () => {
-    const headers = new Headers(RECOVERY_SECRET_RESPONSE_HEADERS);
-    assert.equal(hasRecoverySecretResponsePolicy(headers), true);
-    headers.delete("Vercel-CDN-Cache-Control");
-    assert.equal(hasRecoverySecretResponsePolicy(headers), false);
+  test("accepts required Vary fields plus valid Next router cache-key fields", () => {
+    const acceptedVaryValues = [
+      "Cookie, Authorization",
+      "cookie, AUTHORIZATION",
+      "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch, Cookie, Authorization",
+      "Cookie, Authorization, x-valid_cache-key",
+      "Cookie, Cookie, Authorization",
+    ];
+    for (const vary of acceptedVaryValues) {
+      const headers = new Headers({ ...RECOVERY_SECRET_RESPONSE_HEADERS, Vary: vary });
+      assert.equal(hasRecoverySecretResponsePolicy(headers), true, vary);
+    }
+
+    const combined = new Headers(RECOVERY_SECRET_RESPONSE_HEADERS);
+    combined.delete("Vary");
+    combined.append("Vary", "RSC, Next-Router-State-Tree");
+    combined.append("Vary", "Cookie, Authorization");
+    assert.equal(hasRecoverySecretResponsePolicy(combined), true);
+  });
+
+  test("rejects missing, empty, wildcard, incomplete, or malformed Vary fields", () => {
+    const rejectedVaryValues = [
+      "",
+      "   ",
+      "*",
+      "Cookie",
+      "Authorization",
+      "Cookie,",
+      ",Cookie, Authorization",
+      "Cookie,,Authorization",
+      "Cookie, Authorization, *",
+      "Cookie, Authorization, Next Router",
+      "Cookie; Authorization",
+      'Cookie, Authorization, "RSC"',
+    ];
+    for (const vary of rejectedVaryValues) {
+      const headers = new Headers({ ...RECOVERY_SECRET_RESPONSE_HEADERS, Vary: vary });
+      assert.equal(hasRecoverySecretResponsePolicy(headers), false, JSON.stringify(vary));
+    }
+
+    const missing = new Headers(RECOVERY_SECRET_RESPONSE_HEADERS);
+    missing.delete("Vary");
+    assert.equal(hasRecoverySecretResponsePolicy(missing), false);
+  });
+
+  test("keeps every non-Vary recovery-secret response header exact", () => {
+    for (const [name, expected] of Object.entries(RECOVERY_SECRET_RESPONSE_HEADERS)) {
+      if (name === "Vary") continue;
+      const missing = new Headers(RECOVERY_SECRET_RESPONSE_HEADERS);
+      missing.delete(name);
+      assert.equal(hasRecoverySecretResponsePolicy(missing), false, `missing ${name}`);
+
+      const changed = new Headers(RECOVERY_SECRET_RESPONSE_HEADERS);
+      changed.set(name, `${expected}, changed`);
+      assert.equal(hasRecoverySecretResponsePolicy(changed), false, `changed ${name}`);
+    }
   });
 
   test("returns codes only for bounded, unique, purpose-bound, correlated responses", () => {
