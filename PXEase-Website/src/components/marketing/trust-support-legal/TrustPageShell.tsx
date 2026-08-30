@@ -12,6 +12,7 @@ export interface TrustPageShellProps {
   readonly intro: string;
   readonly statusDetail?: string;
   readonly statusLabel?: string;
+  readonly statusRole?: "publication" | "status";
   readonly statusState?: StatusState;
   readonly title: string;
 }
@@ -22,12 +23,13 @@ export function TrustPageShell({
   intro,
   statusDetail,
   statusLabel,
+  statusRole = "status",
   statusState = "neutral",
   title,
 }: TrustPageShellProps) {
   return (
     <main className={styles.page} id="main-content" tabIndex={-1}>
-      <header className={styles.hero}>
+      <header className={styles.hero} data-theme="dark">
         <Container>
           <div className={styles.heroGrid}>
             <Stack gap="content">
@@ -38,6 +40,7 @@ export function TrustPageShell({
             {statusLabel ? (
               <StatusLabel
                 className={styles.heroStatus}
+                data-role={statusRole}
                 detail={statusDetail}
                 label={statusLabel}
                 state={statusState}
@@ -46,7 +49,7 @@ export function TrustPageShell({
           </div>
         </Container>
       </header>
-      <Container className={styles.body}>{children}</Container>
+      <div className={styles.body}>{children}</div>
     </main>
   );
 }

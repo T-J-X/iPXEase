@@ -17,13 +17,16 @@ export interface SupportRouteListProps {
 
 export function SupportRouteList({ destinations }: SupportRouteListProps) {
   return (
-    <ul className={styles.cardGrid}>
+    <ul className={styles.routeDirectory}>
       {destinations.map(({ ctaLabel, description, route, title }) => (
-        <li className={styles.card} key={route.id}>
-          <p className={styles.kicker}>{title ?? route.label}</p>
-          <p>{description ?? route.purpose}</p>
-          <Link className={styles.cardLink} href={route.path}>
-            {ctaLabel ?? `Open ${route.label.toLocaleLowerCase("en-GB")}`}
+        <li className={styles.routeDirectoryRow} key={route.id}>
+          <div className={styles.routeDirectoryCopy}>
+            <p className={styles.routeDirectoryTitle}>{title ?? route.label}</p>
+            <p>{description ?? route.purpose}</p>
+          </div>
+          <Link className={styles.routeDirectoryLink} href={route.path}>
+            <span>{ctaLabel ?? `Open ${route.label.toLocaleLowerCase("en-GB")}`}</span>
+            <span aria-hidden="true">→</span>
           </Link>
         </li>
       ))}

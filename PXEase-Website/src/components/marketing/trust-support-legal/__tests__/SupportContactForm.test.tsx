@@ -75,6 +75,10 @@ describe("SupportContactForm", () => {
       "security-concern",
     );
     expect(screen.getByRole("textbox", { name: "Email address" })).toBeRequired();
+    expect(screen.getByRole("textbox", { name: "Email address" })).toHaveAttribute(
+      "spellcheck",
+      "false",
+    );
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("maxlength", "4000");
     expect(screen.getByRole("checkbox")).toHaveAttribute("value", "support-contact-v1");
     expect(screen.getByRole("link", { name: "privacy notice" })).toHaveAttribute(
@@ -85,6 +89,9 @@ describe("SupportContactForm", () => {
       firstRender.container.querySelector<HTMLInputElement>('input[name="idempotencyKey"]')?.value,
     ).toMatch(/^[A-Za-z0-9_]+$/u);
     expect(screen.getByText(/Attachments are not accepted/iu)).toBeVisible();
+    expect(
+      screen.getByText(/interactive support form is omitted from print/iu),
+    ).toBeInTheDocument();
 
     firstRender.unmount();
     const { rerender } = render(<SupportContactForm enabled />);

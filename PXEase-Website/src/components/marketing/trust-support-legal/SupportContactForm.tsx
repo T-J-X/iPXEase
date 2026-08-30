@@ -219,6 +219,7 @@ function EnabledSupportContactForm({
           maxLength={254}
           name="email"
           required
+          spellCheck={false}
           type="email"
         />
 
@@ -241,6 +242,7 @@ function EnabledSupportContactForm({
           required
         >
           <textarea
+            autoComplete="off"
             className={styles.textarea}
             maxLength={4_000}
             minLength={20}
@@ -257,7 +259,7 @@ function EnabledSupportContactForm({
           hint={
             <>
               This consent version applies only to this reply. Read the{" "}
-              <Link className={styles.inlineLink} href="/legal/privacy">
+              <Link className={styles.textLink} href="/legal/privacy">
                 privacy notice
               </Link>
               .
@@ -289,6 +291,10 @@ function EnabledSupportContactForm({
           and licensing guides remain available without JavaScript.
         </noscript>
       </form>
+      <p className={styles.printFormNotice}>
+        The interactive support form is omitted from print. Use the current online privacy and
+        delivery state before sharing any contact details.
+      </p>
     </div>
   );
 }

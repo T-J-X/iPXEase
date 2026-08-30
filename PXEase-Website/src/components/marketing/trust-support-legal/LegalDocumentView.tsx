@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { WarningNotice } from "@/components/ui/Notice";
+import { Container } from "@/components/ui/Container";
 import type { LegalDocument } from "@/content/legal";
 
 import { resolveLegalPublication, type LegalPublicationDecision } from "./legal-publication";
@@ -18,12 +18,14 @@ const BLOCKED_COPY: Readonly<
     "Approval metadata exists, but matching approved copy is unavailable. Publication remains blocked.",
 };
 
+const LEGAL_DATE_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "long",
+  timeZone: "UTC",
+});
+
 function legalDate(value: string | null): string {
   if (!value) return "Not approved";
-  return new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "long",
-    timeZone: "UTC",
-  }).format(new Date(`${value}T12:00:00Z`));
+  return LEGAL_DATE_FORMATTER.format(new Date(`${value}T12:00:00Z`));
 }
 
 export interface LegalDocumentViewProps {
@@ -45,81 +47,94 @@ export function LegalDocumentView({
 
   if (!publication.publish) {
     return (
-      <article className={styles.legalDocument}>
-        <ul className={styles.legalMeta}>
-          <li>
-            <strong>Record</strong>
-            <span>{document.slug}</span>
-          </li>
-          <li>
-            <strong>Version</strong>
-            <span>{document.version}</span>
-          </li>
-          <li>
-            <strong>Publication state</strong>
-            <span>Unavailable — {document.status}</span>
-          </li>
-          <li>
-            <strong>Effective date</strong>
-            <span>{legalDate(document.effectiveDate)}</span>
-          </li>
-          <li>
-            <strong>Next review</strong>
-            <span>{legalDate(document.nextReviewDate)}</span>
-          </li>
-        </ul>
-        <WarningNotice title="This legal document is not published">
-          <span>{BLOCKED_COPY[publication.reason]}</span>
-        </WarningNotice>
-        <section aria-labelledby="approval-needed">
-          <h2 className={styles.sectionHeading} id="approval-needed">
-            Approval needed
-          </h2>
-          <p>{document.approvalRequirement}</p>
-          <p>
-            Trial, checkout, and production support-data collection stay blocked wherever this
-            approval is a prerequisite.
-          </p>
-        </section>
-      </article>
+      <div className={styles.legalScene}>
+        <Container>
+          <article className={styles.legalDocument}>
+            <dl className={styles.legalMeta}>
+              <div>
+                <dt>Record</dt>
+                <dd>{document.slug}</dd>
+              </div>
+              <div>
+                <dt>Version</dt>
+                <dd>{document.version}</dd>
+              </div>
+              <div>
+                <dt>Publication state</dt>
+                <dd>Unavailable — {document.status}</dd>
+              </div>
+              <div>
+                <dt>Effective date</dt>
+                <dd>{legalDate(document.effectiveDate)}</dd>
+              </div>
+              <div>
+                <dt>Next review</dt>
+                <dd>{legalDate(document.nextReviewDate)}</dd>
+              </div>
+            </dl>
+            <section aria-labelledby="approval-needed" className={styles.publicationGate}>
+              <p className={styles.publicationState}>This legal document is not published</p>
+              <p>{BLOCKED_COPY[publication.reason]}</p>
+              <h2 className={styles.sectionHeading} id="approval-needed">
+                Approval needed
+              </h2>
+              <p>{document.approvalRequirement}</p>
+              <p>
+                Trial, checkout, and production support-data collection stay blocked wherever this
+                approval is a prerequisite.
+              </p>
+            </section>
+          </article>
+        </Container>
+      </div>
     );
   }
 
   const approved = publication.document;
   return (
-    <article className={styles.legalDocument}>
-      <ul className={styles.legalMeta}>
-        <li>
-          <strong>Version</strong>
-          <span>{approved.version}</span>
-        </li>
-        <li>
-          <strong>Effective</strong>
-          <time dateTime={approved.effectiveDate ?? undefined}>
-            {legalDate(approved.effectiveDate)}
-          </time>
-        </li>
-        <li>
-          <strong>Last reviewed</strong>
-          <time dateTime={approved.lastReviewedDate ?? undefined}>
-            {legalDate(approved.lastReviewedDate)}
-          </time>
-        </li>
-        <li>
-          <strong>Next review</strong>
-          <time dateTime={approved.nextReviewDate ?? undefined}>
-            {legalDate(approved.nextReviewDate)}
-          </time>
-        </li>
-        <li>
-          <strong>Approved by</strong>
-          <span>
-            {approved.qualifiedApprover?.name}, {approved.qualifiedApprover?.role} —{" "}
-            {approved.qualifiedApprover?.qualification}
-          </span>
-        </li>
-      </ul>
-      <div className={styles.legalBody}>{children}</div>
-    </article>
+    <div className={styles.legalScene}>
+      <Container>
+        <article className={styles.legalDocument}>
+          <dl className={styles.legalMeta}>
+            <div>
+              <dt>Version</dt>
+              <dd>{approved.version}</dd>
+            </div>
+            <div>
+              <dt>Effective</dt>
+              <dd>
+                <time dateTime={approved.effectiveDate ?? undefined}>
+                  {legalDate(approved.effectiveDate)}
+                </time>
+              </dd>
+            </div>
+            <div>
+              <dt>Last reviewed</dt>
+              <dd>
+                <time dateTime={approved.lastReviewedDate ?? undefined}>
+                  {legalDate(approved.lastReviewedDate)}
+                </time>
+              </dd>
+            </div>
+            <div>
+              <dt>Next review</dt>
+              <dd>
+                <time dateTime={approved.nextReviewDate ?? undefined}>
+                  {legalDate(approved.nextReviewDate)}
+                </time>
+              </dd>
+            </div>
+            <div>
+              <dt>Approved by</dt>
+              <dd>
+                {approved.qualifiedApprover?.name}, {approved.qualifiedApprover?.role} —{" "}
+                {approved.qualifiedApprover?.qualification}
+              </dd>
+            </div>
+          </dl>
+          <div className={styles.legalBody}>{children}</div>
+        </article>
+      </Container>
+    </div>
   );
 }

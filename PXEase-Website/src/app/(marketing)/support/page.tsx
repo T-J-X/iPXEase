@@ -1,12 +1,14 @@
+import Link from "next/link";
+
 import {
   createRouteMetadata,
-  EvidenceLedger,
+  EvidenceFolio,
   SectionIndex,
   SupportRouteList,
   TrustPageShell,
+  TrustSection,
 } from "@/components/marketing/trust-support-legal";
 import { WarningNotice } from "@/components/ui/Notice";
-import { Stack } from "@/components/ui/Stack";
 import { selectClaimDisclosuresForRoute, selectVerifiedClaimsForRoute } from "@/content/claims";
 import { currentReleaseState } from "@/content/releases";
 import { getRoute } from "@/content/routes";
@@ -26,16 +28,25 @@ const CONTENTS = [
   { id: "contact", label: "Contact" },
 ] as const;
 
+const SUPPORT_DESTINATIONS = supportIndexContent.routes.map((destination) => ({
+  route: getRoute(destination.routeId),
+  title: destination.title,
+  description: destination.body,
+  ctaLabel: destination.ctaLabel,
+}));
+const SUPPORT_CLAIM_IDS = new Set([
+  ...supportIndexContent.claimIds,
+  ...supportFaq.flatMap(({ claimIds }) => claimIds),
+]);
+
 export default function SupportPage() {
   const now = new Date();
-  const verified = selectVerifiedClaimsForRoute("support", now);
-  const limitations = selectClaimDisclosuresForRoute("support", now);
-  const destinations = supportIndexContent.routes.map((destination) => ({
-    route: getRoute(destination.routeId),
-    title: destination.title,
-    description: destination.body,
-    ctaLabel: destination.ctaLabel,
-  }));
+  const verified = selectVerifiedClaimsForRoute("support", now).filter(({ id }) =>
+    SUPPORT_CLAIM_IDS.has(id),
+  );
+  const limitations = selectClaimDisclosuresForRoute("support", now).filter(({ id }) =>
+    SUPPORT_CLAIM_IDS.has(id),
+  );
 
   return (
     <TrustPageShell
@@ -43,94 +54,115 @@ export default function SupportPage() {
       intro={supportIndexContent.summary}
       statusDetail="No support response time is approved"
       statusLabel="Self-service first"
-      statusState="signal"
+      statusState="info"
       title={supportIndexContent.headline}
     >
-      <Stack gap="section">
+      <div className={styles.routeBody}>
         <SectionIndex items={CONTENTS} />
 
-        <section className={styles.section} id="choose-a-path">
-          <Stack gap="content">
-            <p className={styles.kicker}>Route by responsibility</p>
-            <h2 className={styles.sectionHeading}>Choose the narrowest path</h2>
-            <SupportRouteList destinations={destinations} />
-          </Stack>
-        </section>
+        <TrustSection
+          id="choose-a-path"
+          kicker="Route by responsibility"
+          purpose="answer"
+          title="Choose the narrowest path"
+          tone="page"
+        >
+          <SupportRouteList destinations={SUPPORT_DESTINATIONS} />
+        </TrustSection>
 
-        <section className={styles.section} id="self-service">
-          <Stack gap="content">
-            <p className={styles.kicker}>Safe recovery</p>
-            <h2 className={styles.sectionHeading}>Keep sensitive actions in the account</h2>
-            <ul className={styles.plainList}>
-              <li>
-                Use password recovery for sign-in trouble; do not post account secrets in a support
-                message.
-              </li>
-              <li>
-                Reveal or rotate a licence only through the authorised account route after its
-                required fresh authentication.
-              </li>
-              <li>
-                Review device labels in the account before requesting a deactivation or recovery
-                action.
-              </li>
-              <li>
-                Check the public release record before treating a local development package as a
-                supported download.
-              </li>
-            </ul>
-            <EvidenceLedger availability="available" claims={verified} />
-          </Stack>
-        </section>
+        <TrustSection
+          id="self-service"
+          kicker="Safe recovery"
+          purpose="operation"
+          title="Keep sensitive actions in the account"
+          tone="page"
+        >
+          <ul className={styles.plainList}>
+            <li>
+              Use password recovery for sign-in trouble; do not post account secrets in a support
+              message.
+            </li>
+            <li>
+              Reveal or rotate a licence only through the authorised account route after its
+              required fresh authentication.
+            </li>
+            <li>
+              Review device labels in the account before requesting a deactivation or recovery
+              action.
+            </li>
+            <li>
+              Check the public release record before treating a local development package as a
+              supported download.
+            </li>
+          </ul>
+          <EvidenceFolio
+            availability="available"
+            claims={verified}
+            summary={`Review ${String(verified.length)} current claim record`}
+          />
+        </TrustSection>
 
-        <section className={styles.section} id="current-state">
-          <Stack gap="content">
-            <p className={styles.kicker}>Evidence state</p>
-            <h2 className={styles.sectionHeading}>Prelaunch means prelaunch</h2>
-            <WarningNotice title={`Current release state: ${currentReleaseState.state}`}>
-              <span>{supportIndexContent.releaseNotice}</span>
-            </WarningNotice>
-            <EvidenceLedger availability="unavailable" claims={limitations} />
-          </Stack>
-        </section>
+        <TrustSection
+          id="current-state"
+          kicker="Evidence state"
+          purpose="decision"
+          title="Prelaunch means prelaunch"
+          tone="atmosphere"
+        >
+          <WarningNotice title={`Current release state: ${currentReleaseState.state}`}>
+            <span>{supportIndexContent.releaseNotice}</span>
+          </WarningNotice>
+          <EvidenceFolio
+            availability="unavailable"
+            claims={limitations}
+            summary={`Review ${String(limitations.length)} unqualified claim records`}
+          />
+        </TrustSection>
 
-        <section className={styles.section} id="questions">
-          <Stack gap="content">
-            <p className={styles.kicker}>Current answers</p>
-            <h2 className={styles.sectionHeading}>Common questions</h2>
-            <ul className={styles.cardGrid}>
-              {supportFaq.map((item) => {
-                const answerRoute = getRoute(item.routeId);
-                return (
-                  <li className={styles.card} key={item.id}>
+        <TrustSection
+          id="questions"
+          kicker="Current answers"
+          purpose="answer"
+          title="Common questions"
+          tone="atmosphere"
+        >
+          <dl className={styles.faqTranscript}>
+            {supportFaq.map((item) => {
+              const answerRoute = getRoute(item.routeId);
+              return (
+                <div className={styles.faqEntry} key={item.id}>
+                  <dt>
                     <h3 className={styles.subheading}>{item.question}</h3>
+                  </dt>
+                  <dd>
                     <p>{item.answer}</p>
-                    <Link className={styles.cardLink} href={answerRoute.path}>
+                    <Link className={styles.textLink} href={answerRoute.path}>
                       Open {answerRoute.label.toLocaleLowerCase("en-GB")}
                     </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </Stack>
-        </section>
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        </TrustSection>
 
-        <section className={styles.section} id="contact">
-          <Stack gap="content">
-            <p className={styles.kicker}>Bounded contact</p>
-            <h2 className={styles.sectionHeading}>Contact only when self-service does not fit</h2>
-            <p className={styles.lede}>
-              The contact page explains what can be collected and stays closed until privacy and
-              delivery prerequisites are approved. It does not expose whether an account,
-              organisation, purchase, licence, or case exists.
-            </p>
-            <Link className={styles.cardLink} href="/support/contact">
-              Review contact support
-            </Link>
-          </Stack>
-        </section>
-      </Stack>
+        <TrustSection
+          id="contact"
+          kicker="Bounded contact"
+          purpose="operation"
+          title="Contact only when self-service does not fit"
+          tone="atmosphere"
+        >
+          <p className={styles.lede}>
+            The contact page explains what can be collected and stays closed until privacy and
+            delivery prerequisites are approved. It does not expose whether an account,
+            organisation, purchase, licence, or case exists.
+          </p>
+          <Link className={styles.textLink} href="/support/contact">
+            Review contact support
+          </Link>
+        </TrustSection>
+      </div>
     </TrustPageShell>
   );
 }
-import Link from "next/link";
