@@ -106,12 +106,11 @@ export async function reconcilePaddle(
       const offers = await dependencies.catalogue.launchOffers(
         dependencies.catalogue.supportedLocales()[0] ?? "en-GB",
       );
+      const observedPriceIds = new Set(
+        vendorSubscription?.vendorPriceIds ?? vendorTransaction?.vendorPriceIds ?? [],
+      );
       const offer =
-        offers.find((candidateOffer) =>
-          (vendorSubscription?.vendorPriceIds ?? vendorTransaction?.vendorPriceIds ?? []).includes(
-            candidateOffer.vendorPriceId,
-          ),
-        ) ?? null;
+        offers.find((candidateOffer) => observedPriceIds.has(candidateOffer.vendorPriceId)) ?? null;
       const checkedAt = dependencies.clock.now().toISOString();
       const target = reconciliationTarget({
         subscription: vendorSubscription,

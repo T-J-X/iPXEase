@@ -141,17 +141,19 @@ async function billingSummaryForContext(
         ? null
         : (offers.find((candidate) => candidate.code === snapshot.offerCode) ?? null);
     const mayMutate = canMutateSubscription(context, snapshot);
-    const allowedPlanChangeOfferCodes = mayMutate
-      ? offers
-          .filter(
-            (candidate) =>
-              candidate.code !== context.activeOfferCode &&
-              candidate.billingTerm !== "one_time" &&
-              candidate.availability === "available" &&
-              offerMatchesOwner(candidate, context),
-          )
-          .map((candidate) => candidate.code)
-      : [];
+    const allowedPlanChangeOfferCodes: LaunchOfferCode[] = [];
+    if (mayMutate) {
+      for (const candidate of offers) {
+        if (
+          candidate.code !== context.activeOfferCode &&
+          candidate.billingTerm !== "one_time" &&
+          candidate.availability === "available" &&
+          offerMatchesOwner(candidate, context)
+        ) {
+          allowedPlanChangeOfferCodes.push(candidate.code);
+        }
+      }
+    }
     let recurringTotal: BillingSummary["recurringTotal"] = null;
     if (
       snapshot.subscriptionStatus !== "manual_review" &&

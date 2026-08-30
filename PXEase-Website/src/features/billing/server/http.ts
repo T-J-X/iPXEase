@@ -140,7 +140,8 @@ export async function readStrictJson(
     });
   }
   const result = parsed;
-  if (Object.keys(result).some((key) => !allowedKeys.includes(key))) {
+  const allowedKeySet = new Set(allowedKeys);
+  if (Object.keys(result).some((key) => !allowedKeySet.has(key))) {
     throw new BillingError("invalid_input", "Unexpected billing action field", {
       httpStatus: 400,
     });
