@@ -1,4 +1,4 @@
-export const PLAN_IDS = ["trial", "personal", "pro", "business"] as const;
+const PLAN_IDS = ["trial", "personal", "pro", "business"] as const;
 
 export type PlanId = (typeof PLAN_IDS)[number];
 export type BillingTerm = "monthly" | "annual";
