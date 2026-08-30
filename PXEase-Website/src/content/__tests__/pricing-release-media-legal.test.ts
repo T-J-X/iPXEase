@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 // cspell:ignore diskimage
 
-import { getApprovedLegalDocument, legalDocumentSchema, legalDocuments } from "../legal";
+import {
+  getApprovedLegalDocument,
+  getApprovedLegalDocumentBodyReference,
+  getLegalDocumentBodyReference,
+  legalDocumentSchema,
+  legalDocuments,
+} from "../legal";
 import {
   getApprovedMediaForRoute,
   getMediaPresentationForRoute,
@@ -419,6 +425,13 @@ describe("legal publication gate", () => {
     expect(legalDocuments.every((document) => document.status === "draft")).toBe(true);
     expect(legalDocuments.every((document) => document.qualifiedApprover === null)).toBe(true);
     expect(getApprovedLegalDocument("privacy", FREEZE_TIME)).toBeNull();
+    expect(getApprovedLegalDocument("third-party-notices", FREEZE_TIME)).toBeNull();
+    expect(getLegalDocumentBodyReference("third-party-notices")).toMatchObject({
+      version: "0.0-draft.1",
+      status: "draft",
+      sourcePath: "content/legal/third-party-notices.draft.md",
+    });
+    expect(getApprovedLegalDocumentBodyReference("third-party-notices", FREEZE_TIME)).toBeNull();
   });
 
   it("rejects approved legal records without a named qualified approver and dates", () => {

@@ -221,6 +221,18 @@ export const routeRecords = z.array(routeRecordSchema).parse([
     sitemapPolicy: "approved-records",
   },
   {
+    id: "legal-third-party-notices",
+    path: "/legal/third-party-notices",
+    family: "public",
+    label: "Third-party Notices",
+    purpose:
+      "Render exact, version-bound website and native third-party notices only after the inventory and legal approval match a sealed release.",
+    primaryAction: null,
+    authentication: "public",
+    indexPolicy: "approved-content-only",
+    sitemapPolicy: "approved-records",
+  },
+  {
     id: "login",
     path: "/login",
     family: "auth",
@@ -581,6 +593,7 @@ export const footerNavigation = z
         { routeId: "legal-terms", label: "Terms" },
         { routeId: "legal-eula", label: "EULA" },
         { routeId: "legal-refunds", label: "Refunds" },
+        { routeId: "legal-third-party-notices", label: "Third-party Notices" },
       ],
     },
   ]);

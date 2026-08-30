@@ -96,6 +96,11 @@ const publicMetadataSources = z
       description:
         "Read approved IPXEase trial, cancellation and refund terms when qualified review is complete. The current source remains a draft.",
     },
+    "legal-third-party-notices": {
+      title: "IPXEase third-party notices",
+      description:
+        "Read exact, version-bound IPXEase third-party notices only after a generated inventory and sealed release receive qualified legal approval.",
+    },
   });
 
 const publicMetadataByRouteId = new Map(Object.entries(publicMetadataSources));

@@ -75,6 +75,15 @@ describe("metadata and structured data", () => {
     expect(urls.some((url) => url.includes("/legal/"))).toBe(false);
     expect(urls.some((url) => url.includes("development-checkpoint"))).toBe(false);
   });
+
+  it("keeps the Third-party Notices draft canonical but not indexed", () => {
+    expect(getRouteMetadata("/legal/third-party-notices")).toMatchObject({
+      routeId: "legal-third-party-notices",
+      title: "IPXEase third-party notices",
+      canonical: "https://pxease.com/legal/third-party-notices",
+      robots: { index: false, follow: false },
+    });
+  });
 });
 
 describe("release-note MDX", () => {

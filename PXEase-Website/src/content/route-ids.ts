@@ -17,6 +17,7 @@ export const ROUTE_IDS = [
   "legal-terms",
   "legal-eula",
   "legal-refunds",
+  "legal-third-party-notices",
   "login",
   "register",
   "verify-email",
@@ -63,6 +64,7 @@ export const DOCUMENTED_PUBLIC_ROUTE_IDS = [
   "legal-terms",
   "legal-eula",
   "legal-refunds",
+  "legal-third-party-notices",
 ] as const satisfies readonly RouteId[];
 
 export const DOCUMENTED_AUTH_ROUTE_IDS = [

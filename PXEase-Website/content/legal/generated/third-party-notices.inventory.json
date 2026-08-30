@@ -1,0 +1,160 @@
+{
+  "schemaVersion": "1",
+  "$comment": "cspell:ignoreRegExp /xcodeproj|xcworkspace|xcshareddata|swiftpm/g",
+  "id": "third-party-notices-inventory-unavailable-2026-08-30",
+  "status": "unavailable",
+  "generatedAt": null,
+  "generator": null,
+  "sourceInputs": [
+    {
+      "id": "website-package-lock",
+      "application": "website",
+      "kind": "package-lock",
+      "sourceRevision": "4bfa6bf81b9617158e22e76dadc34855d8d2a8e1",
+      "path": "package-lock.json",
+      "sha256": "0790d4280a5532b01ba58a66608334b5195e61ea710259bd9a98c83c19e564a1",
+      "status": "verified"
+    },
+    {
+      "id": "website-sbom-generator",
+      "application": "website",
+      "kind": "generator",
+      "sourceRevision": "4bfa6bf81b9617158e22e76dadc34855d8d2a8e1",
+      "path": "scripts/foundation/generate-sbom.mjs",
+      "sha256": "d9fe9d889b28f770d7c23e4dee494929029bcb112f178f66bde8774e308f040d",
+      "status": "verified"
+    },
+    {
+      "id": "website-generated-sbom",
+      "application": "website",
+      "kind": "generated-sbom",
+      "sourceRevision": "4bfa6bf81b9617158e22e76dadc34855d8d2a8e1",
+      "path": ".artifacts/sbom.cdx.json",
+      "sha256": null,
+      "status": "missing"
+    },
+    {
+      "id": "native-third-party-notices",
+      "application": "native",
+      "kind": "notice-source",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "THIRD_PARTY_NOTICES.md",
+      "sha256": "6bc924140da43ccb002d3e4604ebbb4bf53e37634aa04a06ffd54d762b072baf",
+      "status": "verified"
+    },
+    {
+      "id": "native-package-lock",
+      "application": "native",
+      "kind": "package-lock",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "Package.resolved",
+      "sha256": "edcfbf16d659381acee09ab42f19a28954a4b0e78fc4d861d746297a4771a6c3",
+      "status": "verified"
+    },
+    {
+      "id": "native-xcode-package-lock",
+      "application": "native",
+      "kind": "package-lock",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "PXEStudio.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
+      "sha256": "87d3f01c0c26568d078e39f5040e4d0a98b8173d112601a2f9f87eb178678814",
+      "status": "verified"
+    },
+    {
+      "id": "native-licence-verifier",
+      "application": "native",
+      "kind": "verifier",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "Scripts/verify-third-party-licenses.sh",
+      "sha256": "fc34ec3eb58910fee72d637004b6bd96b363a4fae4eecb2c3a566bd57526c9fe",
+      "status": "verified"
+    },
+    {
+      "id": "native-runtime-manifest",
+      "application": "native",
+      "kind": "runtime-manifest",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "Resources/App/ThirdParty/manifest.json",
+      "sha256": "be58993da57aef9c3870d94d104d84a467ea69c1b41c51bd14c64a7f6cccd16e",
+      "status": "verified"
+    },
+    {
+      "id": "native-source-archive-tool",
+      "application": "native",
+      "kind": "source-archive-tool",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "Scripts/fetch-source-offer.sh",
+      "sha256": "4c3302403f9d20a97f28d0250e6245aeddeaec313bf4fee27204396d448950a0",
+      "status": "verified"
+    },
+    {
+      "id": "native-runtime-manifest-validator",
+      "application": "native",
+      "kind": "verifier",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "Scripts/validate-runtime-manifest.swift",
+      "sha256": "9f228b6388e7a686b16994804273288593957a03214cd85a094301ef7c2fff46",
+      "status": "verified"
+    },
+    {
+      "id": "native-licence-directory",
+      "application": "native",
+      "kind": "licence-directory",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "path": "Resources/App/ThirdParty/Licenses",
+      "sha256": null,
+      "status": "digest-pending"
+    }
+  ],
+  "applications": [
+    {
+      "applicationId": "ipxease-website-unsealed-4bfa6bf",
+      "displayName": "IPXEase website",
+      "kind": "website",
+      "sourceRevision": "4bfa6bf81b9617158e22e76dadc34855d8d2a8e1",
+      "version": "0.0.0",
+      "buildVersion": null,
+      "sealStatus": "unsealed",
+      "releaseId": null,
+      "artifactSha256": null,
+      "sbomSha256": null,
+      "embeddedNoticeIndexSha256": null,
+      "runtimeManifestSha256": null,
+      "historicalNames": []
+    },
+    {
+      "applicationId": "ipxease-native-private-build-97",
+      "displayName": "IPXEase",
+      "kind": "native",
+      "sourceRevision": "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      "version": "0.1.0",
+      "buildVersion": "97",
+      "sealStatus": "unsealed",
+      "releaseId": null,
+      "artifactSha256": null,
+      "sbomSha256": null,
+      "embeddedNoticeIndexSha256": null,
+      "runtimeManifestSha256": null,
+      "historicalNames": ["PXEase", "PXE Studio"]
+    }
+  ],
+  "releaseBinding": null,
+  "components": [],
+  "componentCount": 0,
+  "review": {
+    "status": "unreviewed",
+    "reviewedAt": null,
+    "effectiveDate": null,
+    "nextReviewDate": null,
+    "qualifiedApprover": null
+  },
+  "unresolvedRequirements": [
+    "Generate and retain the exact website SBOM.",
+    "Seal the exact website and native application or release identities.",
+    "Bind the embedded notice index and runtime manifest to the sealed native artifact.",
+    "Generate a corresponding-source ZIP where a component licence requires one.",
+    "Bind versioned W05 entitlement and W18 release contract digests.",
+    "Generate a deterministic component inventory from every exact input.",
+    "Obtain effective, current approval from a named qualified software-licensing reviewer."
+  ]
+}
