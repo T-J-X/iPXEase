@@ -1,13 +1,12 @@
 "use client";
 
-import { useActionState, useCallback, useEffect, useRef, useState } from "react";
+import { useActionState, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { PrimaryButton } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { SecondaryLinkButton } from "@/components/ui/LinkButton";
 import {
-  isExactHandoff,
   revealRecoveryCodes,
   type RecoveryCodesRevealHandoffDto,
 } from "@/features/auth/public/recovery-codes.client";
@@ -18,7 +17,6 @@ import { AuthPendingButton } from "./AuthPendingButton";
 import { normaliseAuthActionResult, type AuthActionView } from "./auth-action-view";
 import { readRecoveryCodes } from "./auth-enrolment-material";
 import styles from "./auth-forms.module.css";
-import { readAuthSuccessData } from "./auth-result-data";
 import { useOfflineAwareAuthView } from "./useOfflineAwareAuthView";
 
 type RecoveryRevealState =
@@ -37,11 +35,6 @@ const unknownRevealView: AuthActionView = {
   problem: "unknown",
   fieldErrors: {},
 };
-
-export function readTotpRecoveryHandoff(value: unknown): RecoveryCodesRevealHandoffDto | undefined {
-  const data = readAuthSuccessData(value);
-  return data?.purpose === "totp_enrolment" && isExactHandoff(data) ? data : undefined;
-}
 
 export function RecoveryCodeRevealHandoff({ handoff }: { handoff: RecoveryCodesRevealHandoffDto }) {
   const attemptStarted = useRef(false);
@@ -156,21 +149,26 @@ function RecoveryCodeReveal({
 }) {
   const [result, action, isPending] = useActionState(confirmRecoveryCodesSaved, undefined);
   const { onSubmit, view } = useOfflineAwareAuthView(result);
+  const clearLatestRecoveryCodes = useEffectEvent(onClear);
 
   useEffect(() => {
-    window.addEventListener("pagehide", onClear);
+    function clearOnPageHide() {
+      clearLatestRecoveryCodes();
+    }
+
+    window.addEventListener("pagehide", clearOnPageHide);
 
     return () => {
-      window.removeEventListener("pagehide", onClear);
+      window.removeEventListener("pagehide", clearOnPageHide);
     };
-  }, [onClear]);
+  }, []);
 
   useEffect(() => {
     if (view.status === "success") {
-      onClear();
+      clearLatestRecoveryCodes();
       window.location.replace("/account/security");
     }
-  }, [onClear, view.status]);
+  }, [view.status]);
 
   return (
     <section aria-labelledby="recovery-codes-title" className={styles.formStack}>

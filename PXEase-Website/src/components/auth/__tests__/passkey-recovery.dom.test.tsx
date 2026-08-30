@@ -4,10 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PasskeySetup } from "@/components/auth/PasskeySetup";
 import { PasskeySignIn } from "@/components/auth/PasskeySignIn";
-import {
-  readTotpRecoveryHandoff,
-  RecoveryCodeRevealHandoff,
-} from "@/components/auth/RecoveryCodeReveal";
+import { RecoveryCodeRevealHandoff } from "@/components/auth/RecoveryCodeReveal";
+import { readTotpRecoveryHandoff } from "@/components/auth/recovery-code-handoff";
 import type {
   ConfirmRecoveryCodesSavedResult,
   PasskeyClientOutcome,
@@ -325,6 +323,8 @@ describe("one-time recovery-code lifecycle", () => {
   });
 
   it("reveals once, avoids browser persistence, and clears on pagehide", async () => {
+    const addEventListenerSpy = vi.spyOn(window, "addEventListener");
+    const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
     const outcome: RecoveryCodesClientOutcome = {
       state: "revealed",
       requestId: "123e4567-e89b-42d3-a456-426614174000",
@@ -344,12 +344,22 @@ describe("one-time recovery-code lifecycle", () => {
     expect(localStorageSetItem).not.toHaveBeenCalled();
     expect(sessionStorageSetItem).not.toHaveBeenCalled();
     expect(window.location.href).not.toContain(firstRecoveryCode);
+    const pageHideListeners = addEventListenerSpy.mock.calls.filter(
+      ([eventName]) => eventName === "pagehide",
+    );
+    expect(pageHideListeners).toHaveLength(1);
+    const pageHideListener = pageHideListeners[0]?.[1];
+    if (!pageHideListener) throw new Error("Expected a pagehide listener");
 
     act(() => {
       window.dispatchEvent(new Event("pagehide"));
     });
     expect(screen.queryByText(firstRecoveryCode)).not.toBeInTheDocument();
     expect(screen.getByText("Recovery codes are no longer displayed")).toBeInTheDocument();
+    expect(removeEventListenerSpy).toHaveBeenCalledWith("pagehide", pageHideListener);
+
+    addEventListenerSpy.mockRestore();
+    removeEventListenerSpy.mockRestore();
   });
 
   it("does not retry an in-flight one-time reveal", async () => {

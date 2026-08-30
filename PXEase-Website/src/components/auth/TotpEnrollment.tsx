@@ -12,10 +12,11 @@ import { beginTotpEnrollment, confirmTotpEnrollment } from "@/features/auth/publ
 
 import { AuthActionFeedback } from "./AuthActionFeedback";
 import { AuthPendingButton } from "./AuthPendingButton";
-import { readTotpRecoveryHandoff, RecoveryCodeRevealHandoff } from "./RecoveryCodeReveal";
+import { RecoveryCodeRevealHandoff } from "./RecoveryCodeReveal";
 import { normaliseAuthActionResult, type AuthActionView } from "./auth-action-view";
 import { readTotpSetupMaterial, type TotpSetupMaterial } from "./auth-enrolment-material";
 import styles from "./auth-forms.module.css";
+import { readTotpRecoveryHandoff } from "./recovery-code-handoff";
 import { useOfflineAwareAuthView } from "./useOfflineAwareAuthView";
 
 type TotpEnrollmentProps = {
