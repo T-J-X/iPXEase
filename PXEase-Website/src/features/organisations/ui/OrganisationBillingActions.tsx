@@ -47,7 +47,7 @@ export function OrganisationBillingPortalForm() {
   );
 
   return (
-    <form className={styles.stackForm} action={action}>
+    <form className={`${styles.stackForm} ${styles.billingPortalForm}`} action={action}>
       <button className={styles.primaryButton} type="submit" disabled={pending}>
         {pending ? "Opening…" : "Manage billing"}
       </button>

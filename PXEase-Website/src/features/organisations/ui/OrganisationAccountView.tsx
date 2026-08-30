@@ -1,6 +1,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { AccountPageHeader } from "@/components/account/account-frame";
+import {
+  BoundaryBand,
+  BoundaryBandDetail,
+  BoundaryBandRow,
+  BoundaryBandTerm,
+} from "@/components/ui/editorial/BoundaryBand";
+
 import type {
   OrganisationAccountPageModel,
   OrganisationMemberView,
@@ -16,6 +24,7 @@ import {
   OwnershipTransferForm,
   UpdateOrganisationForm,
 } from "./OrganisationForms";
+import { OrganisationAuthorityBand } from "./OrganisationAuthorityBand";
 import styles from "./organisation-account.module.css";
 
 const dateFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -58,12 +67,18 @@ function MessageState({
 }) {
   return (
     <div className={styles.page}>
-      <div className={styles.pageHeader}>
-        <p className={styles.eyebrow}>Account</p>
-        <h1>{title}</h1>
-        <p className={styles.intro}>{message}</p>
-      </div>
-      {children ? <section className={styles.panel}>{children}</section> : null}
+      <AccountPageHeader eyebrow="Account · Organisation" title={title} description={message} />
+      {children ? (
+        <div className={styles.authorityFlow}>
+          <OrganisationAuthorityBand
+            id="organisation-next-step"
+            label="Next step"
+            title="Continue securely"
+          >
+            {children}
+          </OrganisationAuthorityBand>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -83,7 +98,7 @@ function MemberRecord({
 
   return (
     <li className={styles.recordCard}>
-      <article aria-labelledby={headingId}>
+      <article className={styles.memberRecord} aria-labelledby={headingId}>
         <div className={styles.recordHeader}>
           <div>
             <h3 id={headingId} className={styles.recordTitle}>
@@ -100,24 +115,32 @@ function MemberRecord({
             <dd>{formatDate(member.joinedAt)}</dd>
           </div>
         </dl>
-        {model.capabilities.changeMemberRoles && canMutateMember ? (
-          <MemberRoleForm
-            memberId={memberRef}
-            currentRole={assignableRole}
-            expectedAggregateVersion={model.organisation.aggregateVersion}
-            expectedConsequenceRevision={model.organisation.consequenceRevision}
-          />
-        ) : null}
-        {model.capabilities.removeMembers && canMutateMember && member.removalImpact ? (
-          <MemberRemovalForm
-            memberId={memberRef}
-            memberName={member.displayName}
-            expectedAggregateVersion={model.organisation.aggregateVersion}
-            expectedConsequenceRevision={member.removalImpact.revision}
-            consequence={member.removalImpact.consequence}
-            assignedLicences={member.removalImpact.assignedLicences}
-            assignedDevices={member.removalImpact.assignedDevices}
-          />
+        {(model.capabilities.changeMemberRoles && canMutateMember) ||
+        (model.capabilities.removeMembers && canMutateMember && member.removalImpact) ? (
+          <details className={styles.progressiveDisclosure}>
+            <summary aria-label={`Manage access for ${member.displayName}`}>Manage access</summary>
+            <div className={styles.disclosureBody}>
+              {model.capabilities.changeMemberRoles && canMutateMember ? (
+                <MemberRoleForm
+                  memberId={memberRef}
+                  currentRole={assignableRole}
+                  expectedAggregateVersion={model.organisation.aggregateVersion}
+                  expectedConsequenceRevision={model.organisation.consequenceRevision}
+                />
+              ) : null}
+              {model.capabilities.removeMembers && canMutateMember && member.removalImpact ? (
+                <MemberRemovalForm
+                  memberId={memberRef}
+                  memberName={member.displayName}
+                  expectedAggregateVersion={model.organisation.aggregateVersion}
+                  expectedConsequenceRevision={member.removalImpact.revision}
+                  consequence={member.removalImpact.consequence}
+                  assignedLicences={member.removalImpact.assignedLicences}
+                  assignedDevices={member.removalImpact.assignedDevices}
+                />
+              ) : null}
+            </div>
+          </details>
         ) : null}
       </article>
     </li>
@@ -125,179 +148,242 @@ function MemberRecord({
 }
 
 function ReadyAccount({ model }: { model: OrganisationReadyView }) {
+  const currentMember = model.members.find((member) => member.isCurrentUser);
+  const showsInvitations = model.capabilities.inviteMembers || model.capabilities.viewInvitations;
+
   return (
     <div className={styles.page}>
-      <header className={styles.pageHeader}>
-        <p className={styles.eyebrow}>Account · Organisation</p>
-        <h1>{model.organisation.name}</h1>
-        <p className={styles.intro}>
-          Manage membership and access for this organisation. Permissions are checked again on the
-          server for every action.
-        </p>
-      </header>
+      <AccountPageHeader
+        eyebrow="Account · Organisation"
+        title={model.organisation.name}
+        description="Review the active tenant, membership and authorised destinations. Every action is checked again on the server."
+      />
 
-      <section className={styles.panel} aria-labelledby="active-organisation">
-        <h2 id="active-organisation">Active organisation</h2>
-        <OrganisationSelector organisations={model.organisations} />
-        <p className={styles.secondaryText}>
-          URL name: <span className={styles.breakable}>{model.organisation.slug}</span>
-        </p>
-      </section>
+      <div className={styles.authorityFlow}>
+        <OrganisationAuthorityBand
+          id="organisation-authority-heading"
+          label="Tenant context"
+          title="Organisation authority"
+          description="The current tenant, role and plan limits come from a live server read."
+          layout="feature"
+        >
+          <BoundaryBand
+            className={styles.contextBand}
+            aria-label="Current organisation authority"
+            purpose="authority"
+          >
+            <BoundaryBandRow>
+              <BoundaryBandTerm>Active tenant</BoundaryBandTerm>
+              <BoundaryBandDetail>
+                <span className={styles.breakable}>{model.organisation.slug}</span>
+              </BoundaryBandDetail>
+            </BoundaryBandRow>
+            <BoundaryBandRow>
+              <BoundaryBandTerm>Signed-in role</BoundaryBandTerm>
+              <BoundaryBandDetail>
+                {currentMember ? roleName(currentMember.role) : "Live member record unavailable"}
+              </BoundaryBandDetail>
+            </BoundaryBandRow>
+            <BoundaryBandRow>
+              <BoundaryBandTerm>Members</BoundaryBandTerm>
+              <BoundaryBandDetail>
+                {model.limits.memberCount} / {model.limits.memberLimit}
+              </BoundaryBandDetail>
+            </BoundaryBandRow>
+            <BoundaryBandRow>
+              <BoundaryBandTerm>Active Macs</BoundaryBandTerm>
+              <BoundaryBandDetail>
+                {model.limits.activeMacCount} / {model.limits.activeMacLimit}
+              </BoundaryBandDetail>
+            </BoundaryBandRow>
+            {model.capabilities.viewInvitations ? (
+              <BoundaryBandRow>
+                <BoundaryBandTerm>Pending invitations</BoundaryBandTerm>
+                <BoundaryBandDetail>{model.limits.pendingInvitationCount ?? 0}</BoundaryBandDetail>
+              </BoundaryBandRow>
+            ) : null}
+            <BoundaryBandRow>
+              <BoundaryBandTerm>Enforcement</BoundaryBandTerm>
+              <BoundaryBandDetail>
+                Membership and tenant scope are reloaded for every read and action.
+              </BoundaryBandDetail>
+            </BoundaryBandRow>
+          </BoundaryBand>
 
-      <section className={styles.metricGrid} aria-label="Organisation limits">
-        <div className={styles.metricCard}>
-          <span>Members</span>
-          <strong>
-            {model.limits.memberCount} / {model.limits.memberLimit}
-          </strong>
-        </div>
-        <div className={styles.metricCard}>
-          <span>Active Macs</span>
-          <strong>
-            {model.limits.activeMacCount} / {model.limits.activeMacLimit}
-          </strong>
-        </div>
-        {model.capabilities.viewInvitations ? (
-          <div className={styles.metricCard}>
-            <span>Pending invitations</span>
-            <strong>{model.limits.pendingInvitationCount ?? 0}</strong>
+          <div className={styles.controlGrid}>
+            <div className={styles.subsection}>
+              <h3>Active organisation</h3>
+              <OrganisationSelector organisations={model.organisations} />
+              <p className={styles.secondaryText}>
+                URL name: <span className={styles.breakable}>{model.organisation.slug}</span>
+              </p>
+              {model.capabilities.updateOrganisation ? (
+                <details className={styles.progressiveDisclosure}>
+                  <summary>Organisation details</summary>
+                  <div className={styles.disclosureBody}>
+                    <UpdateOrganisationForm
+                      name={model.organisation.name}
+                      expectedAggregateVersion={model.organisation.aggregateVersion}
+                      idempotencyKey={idempotencyKey()}
+                    />
+                  </div>
+                </details>
+              ) : null}
+            </div>
+
+            <div className={styles.subsection}>
+              <h3 id="business-access-heading">Authorised destinations</h3>
+              <nav className={styles.linkList} aria-label="Organisation business access">
+                {model.links.billing ? (
+                  <Link href={model.links.billing} prefetch={false}>
+                    Billing and invoices
+                  </Link>
+                ) : null}
+                {model.links.licence ? (
+                  <Link href={model.links.licence} prefetch={false}>
+                    Organisation licence
+                  </Link>
+                ) : null}
+                {model.links.devices ? (
+                  <Link href={model.links.devices} prefetch={false}>
+                    Assigned devices
+                  </Link>
+                ) : null}
+              </nav>
+              {!model.links.billing && !model.links.licence && !model.links.devices ? (
+                <p className={styles.emptyState}>
+                  No additional organisation resources are assigned to your role.
+                </p>
+              ) : null}
+            </div>
           </div>
-        ) : null}
-      </section>
+        </OrganisationAuthorityBand>
 
-      {model.capabilities.updateOrganisation ? (
-        <section className={styles.panel} aria-labelledby="organisation-details">
-          <h2 id="organisation-details">Organisation details</h2>
-          <UpdateOrganisationForm
-            name={model.organisation.name}
-            expectedAggregateVersion={model.organisation.aggregateVersion}
-            idempotencyKey={idempotencyKey()}
-          />
-        </section>
-      ) : null}
-
-      <section className={styles.panel} aria-labelledby="members-heading">
-        <div className={styles.sectionHeader}>
-          <div>
-            <h2 id="members-heading">Members</h2>
-            <p>
-              Roles control server-side access. A hidden button never grants or removes permission.
-            </p>
-          </div>
-        </div>
-        {model.members.length > 0 ? (
-          <ul className={styles.recordList}>
-            {model.members.map((member) => (
-              <MemberRecord
-                key={`${member.memberRef ?? member.displayName}:${member.joinedAt}:${member.role}`}
-                member={member}
-                model={model}
-              />
-            ))}
-          </ul>
-        ) : (
-          <p className={styles.emptyState}>No member records are available.</p>
-        )}
-      </section>
-
-      {model.capabilities.inviteMembers ? (
-        <section className={styles.panel} aria-labelledby="invite-heading">
-          <h2 id="invite-heading">Invite a member</h2>
-          <p>Invitations expire after 48 hours and bind to the verified recipient email address.</p>
-          <InviteMemberForm idempotencyKey={idempotencyKey()} />
-        </section>
-      ) : null}
-
-      {model.capabilities.viewInvitations ? (
-        <section className={styles.panel} aria-labelledby="invitations-heading">
-          <h2 id="invitations-heading">Pending invitations</h2>
-          {model.invitations.length > 0 ? (
+        <OrganisationAuthorityBand
+          id="members-heading"
+          label="Role authority"
+          title="Members"
+          description="Roles are enforced on the server. Open a record only when access needs to change."
+          layout={showsInvitations ? "wide" : "feature"}
+        >
+          {model.members.length > 0 ? (
             <ul className={styles.recordList}>
-              {model.invitations.map((invitation) => (
-                <li
-                  className={styles.recordCard}
-                  key={`${invitation.actionRef ?? invitation.email}:${invitation.expiresAt}:${invitation.role}`}
-                >
-                  <article>
-                    <div className={styles.recordHeader}>
-                      <div>
-                        <h3 className={styles.recordTitle}>{invitation.email}</h3>
-                        <p className={styles.secondaryText}>
-                          Expires {formatDate(invitation.expiresAt)}
-                        </p>
-                      </div>
-                      <span className={styles.roleBadge}>{roleName(invitation.role)}</span>
-                    </div>
-                    {invitation.actionRef ? (
-                      <InvitationControls
-                        invitationRef={invitation.actionRef}
-                        resendIdempotencyKey={idempotencyKey()}
-                        revokeIdempotencyKey={idempotencyKey()}
-                      />
-                    ) : null}
-                  </article>
-                </li>
+              {model.members.map((member) => (
+                <MemberRecord
+                  key={`${member.memberRef ?? member.displayName}:${member.joinedAt}:${member.role}`}
+                  member={member}
+                  model={model}
+                />
               ))}
             </ul>
           ) : (
-            <p className={styles.emptyState}>There are no pending invitations.</p>
+            <p className={styles.emptyState}>No member records are available.</p>
           )}
-        </section>
-      ) : null}
+        </OrganisationAuthorityBand>
 
-      <section className={styles.panel} aria-labelledby="business-access-heading">
-        <h2 id="business-access-heading">Business access</h2>
-        <nav className={styles.linkList} aria-label="Organisation business access">
-          {model.links.billing ? (
-            <Link href={model.links.billing} prefetch={false}>
-              Billing and invoices
-            </Link>
-          ) : null}
-          {model.links.licence ? (
-            <Link href={model.links.licence} prefetch={false}>
-              Organisation licence
-            </Link>
-          ) : null}
-          {model.links.devices ? (
-            <Link href={model.links.devices} prefetch={false}>
-              Assigned devices
-            </Link>
-          ) : null}
-        </nav>
-        {!model.links.billing && !model.links.licence && !model.links.devices ? (
-          <p className={styles.emptyState}>
-            No additional organisation resources are assigned to your role.
-          </p>
+        {showsInvitations ? (
+          <OrganisationAuthorityBand
+            id="invitations-heading"
+            label="Invitation authority"
+            title="Invitations"
+            description="Expiry, recipient identity and one-time use are checked again at acceptance."
+            layout="standard"
+          >
+            {model.capabilities.inviteMembers ? (
+              <details className={styles.progressiveDisclosure}>
+                <summary>Invite a member</summary>
+                <div className={styles.disclosureBody}>
+                  <p>
+                    Invitations expire after 48 hours and bind to the verified recipient email
+                    address.
+                  </p>
+                  <InviteMemberForm idempotencyKey={idempotencyKey()} />
+                </div>
+              </details>
+            ) : null}
+            {model.capabilities.viewInvitations ? (
+              <div className={styles.subsection}>
+                <div className={styles.sectionHeader}>
+                  <h3>Pending invitations</h3>
+                  <p className={styles.telemetry}>
+                    {model.limits.pendingInvitationCount ?? 0} awaiting response
+                  </p>
+                </div>
+                {model.invitations.length > 0 ? (
+                  <ul className={styles.recordList}>
+                    {model.invitations.map((invitation) => (
+                      <li
+                        className={styles.recordCard}
+                        key={`${invitation.actionRef ?? invitation.email}:${invitation.expiresAt}:${invitation.role}`}
+                      >
+                        <article className={styles.invitationRecord}>
+                          <div className={styles.recordHeader}>
+                            <div>
+                              <h3 className={styles.recordTitle}>{invitation.email}</h3>
+                              <p className={styles.secondaryText}>
+                                Expires {formatDate(invitation.expiresAt)}
+                              </p>
+                            </div>
+                            <span className={styles.roleBadge}>{roleName(invitation.role)}</span>
+                          </div>
+                          {invitation.actionRef ? (
+                            <InvitationControls
+                              invitationRef={invitation.actionRef}
+                              resendIdempotencyKey={idempotencyKey()}
+                              revokeIdempotencyKey={idempotencyKey()}
+                            />
+                          ) : null}
+                        </article>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className={styles.emptyState}>There are no pending invitations.</p>
+                )}
+              </div>
+            ) : null}
+          </OrganisationAuthorityBand>
         ) : null}
-      </section>
 
-      {model.capabilities.transferOwnership ? (
-        <section className={styles.dangerPanel} aria-labelledby="ownership-heading">
-          <h2 id="ownership-heading">Transfer ownership</h2>
-          {model.ownershipTransfer.enabled ? (
-            <OwnershipTransferForm
-              members={model.ownershipTransfer.eligibleMembers}
-              expectedAggregateVersion={model.organisation.aggregateVersion}
-              expectedConsequenceRevision={model.organisation.consequenceRevision}
-            />
-          ) : (
-            <p>
-              {model.ownershipTransfer.unavailableReason ??
-                "There is no eligible member to receive ownership."}
-            </p>
-          )}
-        </section>
-      ) : null}
-
-      {model.capabilities.transferOwnership ? (
-        <section className={styles.dangerPanel} aria-labelledby="deletion-heading">
-          <h2 id="deletion-heading">Delete organisation</h2>
-          <p>{model.deletion.reason}</p>
-          <button className={styles.dangerButton} type="button" disabled>
-            Delete organisation
-          </button>
-        </section>
-      ) : null}
+        {model.capabilities.transferOwnership ? (
+          <OrganisationAuthorityBand
+            id="ownership-heading"
+            label="Owner only"
+            title="Ownership controls"
+            description="Transfer and deletion remain owner-only and require fresh multi-factor verification."
+            layout="feature"
+            tone="danger"
+          >
+            {model.ownershipTransfer.enabled ? (
+              <details className={styles.progressiveDisclosure}>
+                <summary>Transfer ownership</summary>
+                <div className={styles.disclosureBody}>
+                  <OwnershipTransferForm
+                    members={model.ownershipTransfer.eligibleMembers}
+                    expectedAggregateVersion={model.organisation.aggregateVersion}
+                    expectedConsequenceRevision={model.organisation.consequenceRevision}
+                  />
+                </div>
+              </details>
+            ) : (
+              <div className={styles.subsection}>
+                <h3>Transfer ownership</h3>
+                <p>
+                  {model.ownershipTransfer.unavailableReason ??
+                    "There is no eligible member to receive ownership."}
+                </p>
+              </div>
+            )}
+            <div className={styles.subsection}>
+              <h3 id="deletion-heading">Delete organisation</h3>
+              <p>{model.deletion.reason}</p>
+              <button className={styles.dangerButton} type="button" disabled>
+                Delete organisation
+              </button>
+            </div>
+          </OrganisationAuthorityBand>
+        ) : null}
+      </div>
     </div>
   );
 }

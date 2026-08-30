@@ -158,7 +158,7 @@ export function CreateOrganisationForm({ idempotencyKey }: { idempotencyKey: str
   const slugErrorId = `${slugId}-error`;
 
   return (
-    <form className={styles.stackForm} action={action}>
+    <form className={`${styles.stackForm} ${styles.createForm}`} action={action}>
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <div className={styles.field}>
         <label htmlFor={nameId}>Organisation name</label>
@@ -212,7 +212,7 @@ export function UpdateOrganisationForm({
   const nameErrorId = `${nameId}-error`;
 
   return (
-    <form className={styles.stackForm} action={action}>
+    <form className={`${styles.stackForm} ${styles.identityForm}`} action={action}>
       <input type="hidden" name="expectedAggregateVersion" value={expectedAggregateVersion} />
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <div className={styles.field}>
@@ -244,7 +244,7 @@ export function InviteMemberForm({ idempotencyKey }: { idempotencyKey: string })
   const roleErrorId = `${roleId}-error`;
 
   return (
-    <form className={styles.stackForm} action={action}>
+    <form className={`${styles.stackForm} ${styles.inviteForm}`} action={action}>
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <div className={styles.field}>
         <label htmlFor={emailId}>Email address</label>
@@ -425,7 +425,7 @@ export function OwnershipTransferForm({
   const confirmationId = useId();
 
   return (
-    <form className={styles.dangerForm} action={action}>
+    <form className={`${styles.dangerForm} ${styles.ownershipForm}`} action={action}>
       <input type="hidden" name="expectedAggregateVersion" value={expectedAggregateVersion} />
       <input type="hidden" name="expectedConsequenceRevision" value={expectedConsequenceRevision} />
       <div className={styles.field}>
@@ -464,7 +464,7 @@ export function AcceptInvitationForm({
   const [state, action, pending] = useOrganisationAction(acceptOrganisationInvitationAction);
 
   return (
-    <form className={styles.stackForm} action={action}>
+    <form className={`${styles.stackForm} ${styles.acceptForm}`} action={action}>
       <input type="hidden" name="invitationRef" value={invitationRef} />
       <input type="hidden" name="idempotencyKey" value={idempotencyKey} />
       <SubmitButton pending={pending}>Accept invitation</SubmitButton>

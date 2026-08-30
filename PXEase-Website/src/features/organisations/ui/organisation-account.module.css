@@ -1,123 +1,221 @@
 /* cspell:ignore nums colors */
 
 .page {
-  width: min(100% - 2rem, 72rem);
-  margin-inline: auto;
-  padding-block: clamp(2rem, 6vw, 5rem);
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: clamp(var(--ipx-space-6, 2rem), 5vw, var(--ipx-space-8, 4rem));
   color: var(--ipx-color-text, CanvasText);
-  background: var(--ipx-color-page, Canvas);
 }
 
-.pageHeader {
-  max-width: 52rem;
-  margin-block-end: 2rem;
+.authorityFlow {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(var(--ipx-space-5, 1.5rem), 3vw, var(--ipx-space-7, 3rem));
 }
 
-.page h1,
-.page h2,
-.page h3,
-.page p {
-  margin-block-start: 0;
+.authorityBand {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: clamp(var(--ipx-space-5, 1.5rem), 3vw, var(--ipx-space-7, 3rem));
+  padding: clamp(var(--ipx-space-5, 1.5rem), 4vw, var(--ipx-space-7, 3rem));
+  border: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+  border-radius: var(--ipx-radius-earned-card, 1.5rem);
+  color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-dossier-elevated, Canvas);
+  box-shadow: var(--ipx-shadow-earned-card, none);
 }
 
-.page h1 {
-  max-width: 100%;
-  margin-block-end: 0.75rem;
-  font-size: clamp(2rem, 8vw, 4.5rem);
-  line-height: 0.98;
-  overflow-wrap: anywhere;
+.authorityBand[data-tone="caution"] {
+  border-inline-start-width: var(--ipx-border-emphasis, 2px);
+  border-inline-start-color: var(--ipx-color-status-warning, CanvasText);
 }
 
-.page h2 {
-  margin-block-end: 0.65rem;
-  font-size: clamp(1.3rem, 4vw, 1.85rem);
-  line-height: 1.2;
+.authorityBand[data-tone="danger"] {
+  border-inline-start-width: var(--ipx-border-emphasis, 2px);
+  border-inline-start-color: var(--ipx-color-status-danger, CanvasText);
 }
 
-.eyebrow {
-  margin-block-end: 0.65rem;
-  color: var(--ipx-color-signal, LinkText);
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
+.authorityBand[data-layout="feature"] {
+  border-radius: var(--ipx-radius-earned-feature, 2rem);
+}
+
+.bandHeader,
+.bandContent {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+}
+
+.bandHeader {
+  max-width: var(--ipx-measure-compact, 48ch);
+  gap: var(--ipx-space-3, 0.75rem);
+}
+
+.bandContent {
+  gap: var(--ipx-space-5, 1.5rem);
+}
+
+.bandLabel,
+.telemetry,
+.supportReference {
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums slashed-zero;
+}
+
+.bandLabel {
+  margin: 0;
+  color: var(--ipx-color-text-muted, GrayText);
+  font-size: var(--ipx-type-label-size, 0.8125rem);
+  font-weight: var(--ipx-type-label-weight, 700);
+  letter-spacing: var(--ipx-type-label-tracking, 0.04em);
+  line-height: var(--ipx-type-label-leading, 1.35);
   text-transform: uppercase;
 }
 
-.intro {
-  max-width: 46rem;
-  color: var(--ipx-color-text-muted, CanvasText);
-  font-size: clamp(1rem, 2.5vw, 1.18rem);
-  line-height: 1.65;
+.authorityBand[data-tone="caution"] .bandLabel {
+  color: var(--ipx-color-status-warning, CanvasText);
 }
 
-.panel,
-.dangerPanel {
-  margin-block: 1rem;
-  padding: clamp(1rem, 4vw, 1.75rem);
-  border: 1px solid var(--ipx-color-border, GrayText);
-  border-radius: var(--radius-panel, 1rem);
-  background: var(--ipx-color-surface, Canvas);
+.authorityBand[data-tone="danger"] .bandLabel {
+  color: var(--ipx-color-status-danger, CanvasText);
 }
 
-.dangerPanel {
-  border-color: var(--ipx-color-danger, Mark);
-  background: var(--ipx-color-surface, Canvas);
+.authorityBand h2,
+.authorityBand h3,
+.authorityBand p {
+  margin-block-start: 0;
+}
+
+.authorityBand h2 {
+  max-width: 16ch;
+  margin-block-end: 0;
+  font-family: var(--ipx-font-sans, ui-sans-serif, system-ui, sans-serif);
+  font-size: clamp(1.625rem, 1.25rem + 1.5vw, 2.5rem);
+  font-weight: var(--ipx-type-heading-weight, 650);
+  line-height: var(--ipx-type-heading-leading, 1.08);
+  letter-spacing: var(--ipx-type-heading-tracking, -0.02em);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.authorityBand h3 {
+  margin-block-end: 0;
+  font-size: clamp(1rem, 0.95rem + 0.3vw, 1.25rem);
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.bandDescription,
+.secondaryText,
+.hint,
+.emptyState,
+.consequence {
+  max-width: var(--ipx-reading, 68ch);
+  line-height: var(--ipx-type-body-leading, 1.55);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.bandDescription,
+.secondaryText,
+.hint,
+.emptyState {
+  color: var(--ipx-color-text-muted, GrayText);
+}
+
+.bandDescription,
+.secondaryText,
+.hint,
+.emptyState,
+.consequence,
+.supportReference {
+  margin-block-end: 0;
+}
+
+.contextBand,
+.billingSummary {
+  width: 100%;
+}
+
+.contextBand dd,
+.billingSummary dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.controlGrid {
+  display: grid;
+  min-width: 0;
+  border-block-start: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+}
+
+.subsection {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: var(--ipx-space-4, 1rem);
+}
+
+.controlGrid > .subsection {
+  padding-block: var(--ipx-space-5, 1.5rem);
+}
+
+.bandContent > .subsection + .subsection {
+  padding-block-start: var(--ipx-space-6, 2rem);
+  border-block-start: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
 }
 
 .sectionHeader,
 .recordHeader {
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: var(--ipx-space-3, 0.75rem) var(--ipx-space-4, 1rem);
 }
 
-.metricGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 0.75rem;
-  margin-block: 1rem;
-}
-
-.metricCard {
-  display: grid;
-  gap: 0.35rem;
-  padding: 1rem;
-  border: 1px solid var(--ipx-color-border, GrayText);
-  border-radius: var(--radius-card, 0.75rem);
-  background: var(--ipx-color-surface-raised, Canvas);
-}
-
-.metricCard span,
-.secondaryText,
-.hint {
-  color: var(--ipx-color-text-muted, CanvasText);
-}
-
-.metricCard strong {
-  font-size: 1.35rem;
-  font-variant-numeric: tabular-nums;
+.telemetry {
+  margin-block-end: 0;
+  color: var(--ipx-color-text-muted, GrayText);
+  font-size: var(--ipx-type-telemetry-size, 0.75rem);
+  line-height: var(--ipx-type-telemetry-leading, 1.45);
 }
 
 .recordList {
   display: grid;
-  gap: 0.75rem;
-  margin: 1rem 0 0;
+  min-width: 0;
   padding: 0;
+  margin: 0;
+  border-block: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-boundary, GrayText);
   list-style: none;
 }
 
 .recordCard {
   min-width: 0;
-  padding: 1rem;
-  border: 1px solid var(--ipx-color-border, GrayText);
-  border-radius: var(--radius-card, 0.75rem);
-  background: var(--ipx-color-surface-raised, Canvas);
+  padding-block: var(--ipx-space-5, 1.5rem);
+}
+
+.recordCard + .recordCard {
+  border-block-start: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+}
+
+.memberRecord,
+.invitationRecord,
+.billingRecord {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: var(--ipx-space-4, 1rem);
 }
 
 .recordTitle {
-  margin-block-end: 0.25rem;
-  font-size: 1.05rem;
+  margin-block-end: var(--ipx-space-1, 0.25rem);
+  font-size: var(--ipx-type-body-size, 1rem);
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
@@ -129,91 +227,171 @@
 
 .privateValue {
   margin-block-end: 0;
-  color: var(--ipx-color-text-muted, CanvasText);
+  color: var(--ipx-color-text-muted, GrayText);
 }
 
 .roleBadge,
 .currentBadge {
   display: inline-flex;
-  align-items: center;
   min-height: 1.75rem;
-  padding-inline: 0.65rem;
-  border: 1px solid var(--ipx-color-border-strong, GrayText);
-  border-radius: 999px;
-  color: var(--ipx-color-signal, LinkText);
-  font-size: 0.78rem;
+  align-items: center;
+  padding-inline: var(--ipx-space-3, 0.75rem);
+  border: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-boundary, GrayText);
+  border-radius: var(--ipx-radius-pill, 999px);
+  color: var(--ipx-color-text, CanvasText);
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
   font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
   white-space: nowrap;
 }
 
 .currentBadge {
-  min-height: 1.45rem;
-  margin-inline-start: 0.5rem;
-  padding-inline: 0.5rem;
-  color: var(--ipx-color-text, CanvasText);
-  font-size: 0.7rem;
+  min-height: 1.5rem;
+  margin-inline-start: var(--ipx-space-2, 0.5rem);
+  padding-inline: var(--ipx-space-2, 0.5rem);
+  border-color: var(--ipx-color-active-edge, Highlight);
+  color: var(--ipx-color-active-text, HighlightText);
+  background: var(--ipx-color-active-surface, Highlight);
+  font-size: 0.6875rem;
   vertical-align: middle;
 }
 
 .definitionList {
   display: grid;
-  gap: 0.5rem;
-  margin-block: 1rem;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--ipx-space-3, 0.75rem) var(--ipx-space-5, 1.5rem);
+  margin: 0;
 }
 
 .definitionList div {
   display: grid;
-  grid-template-columns: minmax(5rem, 0.4fr) 1fr;
-  gap: 0.75rem;
+  min-width: 0;
+  gap: var(--ipx-space-1, 0.25rem);
 }
 
 .definitionList dt {
-  color: var(--ipx-color-text-muted, CanvasText);
+  color: var(--ipx-color-text-muted, GrayText);
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
+  font-size: var(--ipx-type-telemetry-size, 0.75rem);
+  letter-spacing: var(--ipx-type-telemetry-tracking, 0.04em);
 }
 
 .definitionList dd {
+  min-width: 0;
   margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.progressiveDisclosure {
+  min-width: 0;
+  border-block: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+}
+
+.progressiveDisclosure > summary {
+  display: flex;
+  width: 100%;
+  min-height: var(--ipx-control-min, 2.75rem);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--ipx-space-3, 0.75rem) var(--ipx-space-2, 0.5rem);
+  color: var(--ipx-color-link, LinkText);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: var(--ipx-color-surface-hover, transparent);
+}
+
+.progressiveDisclosure > summary:hover {
+  background: var(--ipx-color-surface-hover, Highlight);
+}
+
+.progressiveDisclosure > summary::after {
+  margin-inline-start: var(--ipx-space-3, 0.75rem);
+  content: "+";
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
+  font-size: 1.125rem;
+  line-height: 1;
+}
+
+.progressiveDisclosure[open] > summary {
+  border-block-end: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+}
+
+.progressiveDisclosure[open] > summary::after {
+  content: "−";
+}
+
+.disclosureBody {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-4, 1rem);
+  padding: var(--ipx-space-5, 1.5rem);
+  border-radius: var(--ipx-radius-panel, 1rem);
+  background: var(--ipx-color-page-raised, Canvas);
+}
+
+.stackForm,
+.dangerForm,
+.inlineForm,
+.smallActionForm {
+  min-width: 0;
 }
 
 .stackForm,
 .dangerForm {
   display: grid;
-  gap: 1rem;
-  max-width: 38rem;
-  margin-block-start: 1rem;
+  max-width: 42rem;
+  gap: var(--ipx-space-4, 1rem);
+}
+
+.createForm,
+.ownershipForm,
+.acceptForm {
+  width: 100%;
+}
+
+.acceptForm {
+  max-width: 28rem;
 }
 
 .dangerForm {
-  padding-block-start: 1rem;
-  border-block-start: 1px solid var(--ipx-color-danger, Mark);
+  padding: var(--ipx-space-4, 1rem);
+  border: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+  border-inline-start-width: var(--ipx-border-emphasis, 2px);
+  border-inline-start-color: var(--ipx-color-status-danger, CanvasText);
+  border-radius: var(--ipx-radius-group, 0.75rem);
+  background: var(--ipx-color-surface, Canvas);
 }
 
 .inlineForm {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: 0.75rem;
-  max-width: 38rem;
-  margin-block-start: 1rem;
+  gap: var(--ipx-space-3, 0.75rem);
+  max-width: 42rem;
 }
 
 .smallActionForm {
   display: grid;
   align-content: start;
-  gap: 0.4rem;
+  gap: var(--ipx-space-2, 0.5rem);
 }
 
 .field,
 .compactField {
   display: grid;
-  gap: 0.4rem;
   min-width: 0;
+  gap: var(--ipx-space-2, 0.5rem);
 }
 
 .field label,
 .compactField label,
 .checkboxLabel {
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .field input,
@@ -221,25 +399,27 @@
 .compactField input,
 .compactField select {
   width: 100%;
-  min-height: 2.75rem;
-  padding: 0.65rem 0.75rem;
-  border: 1px solid var(--ipx-color-border-strong, GrayText);
-  border-radius: 0.5rem;
-  color: var(--ipx-color-text, CanvasText);
-  background: var(--ipx-color-page-raised, Canvas);
+  min-height: var(--ipx-control-min, 2.75rem);
+  padding: 0.65rem var(--ipx-space-3, 0.75rem);
+  border: var(--ipx-border-hairline, 1px) solid
+    var(--ipx-field-border, var(--ipx-color-border-strong, GrayText));
+  border-radius: var(--ipx-radius-control, 0.5rem);
+  color: var(--ipx-field-text, var(--ipx-color-text, CanvasText));
+  background: var(--ipx-field-bg, var(--ipx-color-surface-raised, Canvas));
   font: inherit;
 }
 
 .field input[aria-invalid="true"],
 .field select[aria-invalid="true"] {
-  border-color: var(--ipx-color-danger, Mark);
+  border-color: var(--ipx-field-error, var(--ipx-color-status-danger, CanvasText));
 }
 
 .checkboxLabel {
   display: grid;
+  min-width: 0;
   grid-template-columns: 1.5rem minmax(0, 1fr);
   align-items: start;
-  gap: 0.65rem;
+  gap: var(--ipx-space-3, 0.75rem);
   line-height: 1.5;
 }
 
@@ -255,43 +435,68 @@
 .textDangerButton,
 .primaryLink {
   display: inline-flex;
+  width: fit-content;
+  min-height: var(--ipx-control-min, 2.75rem);
   align-items: center;
   justify-content: center;
-  width: fit-content;
-  min-height: 2.75rem;
-  padding: 0.65rem 1rem;
-  border: 1px solid transparent;
-  border-radius: 0.5rem;
+  padding: 0.65rem var(--ipx-space-4, 1rem);
+  border: var(--ipx-border-hairline, 1px) solid transparent;
+  border-radius: var(--ipx-radius-control, 0.5rem);
   font: inherit;
   font-weight: 700;
   line-height: 1.2;
+  text-align: center;
   text-decoration: none;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: var(--ipx-color-surface-hover, transparent);
 }
 
 .primaryButton,
 .primaryLink {
-  color: var(--ipx-color-on-signal, Canvas);
-  background: var(--ipx-color-signal, ButtonFace);
+  border-color: var(--ipx-color-action, Highlight);
+  color: var(--ipx-color-on-action, HighlightText);
+  background: var(--ipx-color-action, Highlight);
 }
 
 .dangerButton {
-  color: var(--ipx-color-on-danger, Canvas);
-  background: var(--ipx-color-danger, ButtonFace);
+  border-color: var(--ipx-button-danger-bg, var(--ipx-color-status-danger, CanvasText));
+  color: var(--ipx-button-danger-text, var(--ipx-color-on-danger, Canvas));
+  background: var(--ipx-button-danger-bg, var(--ipx-color-status-danger, CanvasText));
 }
 
 .textButton,
 .textDangerButton {
-  min-height: 2.75rem;
-  padding-inline: 0.75rem;
-  border-color: var(--ipx-color-border-strong, GrayText);
+  border-color: var(--ipx-button-border, var(--ipx-color-border-strong, GrayText));
   color: var(--ipx-color-text, CanvasText);
-  background: transparent;
+  background: var(--ipx-button-quiet-bg, transparent);
 }
 
 .textDangerButton {
-  border-color: var(--ipx-color-danger, Mark);
-  color: var(--ipx-color-danger, MarkText);
+  border-color: var(--ipx-color-status-danger, CanvasText);
+  color: var(--ipx-color-status-danger, CanvasText);
+}
+
+.primaryButton:not(:disabled):hover,
+.primaryLink:hover {
+  border-color: var(--ipx-color-action-hover, Highlight);
+  background: var(--ipx-color-action-hover, Highlight);
+}
+
+.primaryButton:not(:disabled):active,
+.primaryLink:active {
+  border-color: var(--ipx-color-action-pressed, Highlight);
+  background: var(--ipx-color-action-pressed, Highlight);
+}
+
+.textButton:not(:disabled):hover {
+  border-color: currentColor;
+  background: var(--ipx-color-surface-hover, Highlight);
+}
+
+.dangerButton:not(:disabled):hover,
+.textDangerButton:not(:disabled):hover {
+  opacity: 0.88;
 }
 
 .primaryButton:disabled,
@@ -299,7 +504,7 @@
 .textButton:disabled,
 .textDangerButton:disabled {
   cursor: not-allowed;
-  opacity: 0.55;
+  opacity: 0.56;
 }
 
 .primaryButton:focus-visible,
@@ -312,82 +517,187 @@
 .compactField input:focus-visible,
 .compactField select:focus-visible,
 .checkboxLabel input:focus-visible,
-.linkList a:focus-visible {
-  outline: 3px solid var(--ipx-color-focus, Highlight);
-  outline-offset: 3px;
+.linkList a:focus-visible,
+.progressiveDisclosure > summary:focus-visible {
+  outline: 0.1875rem solid var(--ipx-color-focus, Highlight);
+  outline-offset: 0.1875rem;
 }
 
 .recordActions,
 .linkList {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
-  gap: 0.65rem;
-  margin-block-start: 1rem;
+  gap: var(--ipx-space-3, 0.75rem);
+}
+
+.linkList {
+  display: grid;
+  border-block-start: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
 }
 
 .linkList a {
-  display: inline-flex;
+  display: flex;
+  min-height: var(--ipx-control-min, 2.75rem);
   align-items: center;
-  min-height: 2.75rem;
-  color: var(--ipx-color-signal, LinkText);
+  justify-content: space-between;
+  gap: var(--ipx-space-4, 1rem);
+  padding: var(--ipx-space-3, 0.75rem) var(--ipx-space-2, 0.5rem);
+  border-block-end: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+  color: var(--ipx-color-link, LinkText);
+  font-weight: 700;
   text-underline-offset: 0.2em;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: var(--ipx-color-surface-hover, transparent);
+}
+
+.linkList a:hover {
+  background: var(--ipx-color-surface-hover, Highlight);
+  text-decoration-thickness: 0.125rem;
+}
+
+.linkList a::after {
+  content: "→";
+  font-family: var(--ipx-font-mono, ui-monospace, monospace);
 }
 
 .actionStatus,
-.actionError {
+.actionError,
+.statusNotice {
   display: grid;
-  gap: 0.35rem;
+  min-width: 0;
   grid-column: 1 / -1;
-  padding: 0.75rem;
-  border-radius: 0.5rem;
-  background: var(--ipx-color-surface-raised, Canvas);
+  gap: var(--ipx-space-2, 0.5rem);
+  padding: var(--ipx-space-4, 1rem) var(--ipx-space-5, 1.5rem);
+  border: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+  border-inline-start-width: var(--ipx-border-emphasis, 2px);
+  border-radius: var(--ipx-radius-group, 0.75rem);
+  color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-surface, Canvas);
+}
+
+.actionStatus,
+.statusNotice[data-tone="info"] {
+  border-inline-start-color: var(--ipx-color-status-info, CanvasText);
 }
 
 .actionError {
-  color: var(--ipx-color-danger, MarkText);
-  background: var(--ipx-color-surface-raised, Canvas);
+  border-inline-start-color: var(--ipx-color-status-danger, CanvasText);
 }
 
-.actionStatus p,
+.statusNotice[data-tone="caution"] {
+  border-inline-start-color: var(--ipx-color-status-warning, CanvasText);
+}
+
 .actionError p,
-.hint,
-.supportReference,
-.consequence,
-.emptyState,
-.secondaryText {
+.statusNotice p {
   margin-block-end: 0;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 .supportReference {
-  margin-block-start: 0.35rem;
-  font-size: 0.82rem;
+  font-size: var(--ipx-type-telemetry-size, 0.75rem);
+  line-height: var(--ipx-type-telemetry-leading, 1.45);
 }
 
 .fieldErrors {
   margin: 0;
-  padding-inline-start: 1.25rem;
-  color: var(--ipx-color-danger, MarkText);
+  padding-inline-start: var(--ipx-space-5, 1.5rem);
+  color: var(--ipx-color-status-danger, CanvasText);
 }
 
 .consequence {
-  color: var(--ipx-color-danger, MarkText);
+  color: var(--ipx-color-status-danger, CanvasText);
 }
 
 .emptyState {
-  padding-block: 0.75rem;
-  color: var(--ipx-color-text-muted, CanvasText);
+  padding-block: var(--ipx-space-3, 0.75rem);
+}
+
+.billingPortalForm,
+.returnLink {
+  margin-block-start: var(--ipx-space-2, 0.5rem);
+}
+
+@media (min-width: 48rem) {
+  .controlGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .controlGrid > .subsection {
+    padding-inline: var(--ipx-space-5, 1.5rem);
+  }
+
+  .controlGrid > .subsection:first-child {
+    padding-inline-start: 0;
+  }
+
+  .controlGrid > .subsection + .subsection {
+    padding-inline-end: 0;
+    border-block-start: 0;
+    border-inline-start: var(--ipx-border-hairline, 1px) solid var(--ipx-color-rule-data, GrayText);
+  }
+
+  .identityForm {
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+  }
+
+  .inviteForm {
+    max-width: none;
+    grid-template-columns: minmax(13rem, 1.4fr) minmax(9rem, 0.6fr) auto;
+    align-items: end;
+  }
+
+  .identityForm > :is(.actionStatus, .actionError),
+  .inviteForm > :is(.actionStatus, .actionError) {
+    grid-column: 1 / -1;
+  }
+
+  .memberRecord {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .memberRecord > .progressiveDisclosure {
+    grid-column: 1 / -1;
+  }
+
+  .invitationRecord,
+  .billingRecord {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+}
+
+@media (min-width: 64rem) {
+  .authorityFlow {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .authorityBand[data-layout="feature"] {
+    grid-column: 1 / -1;
+    grid-template-columns: minmax(13rem, 4fr) minmax(0, 8fr);
+  }
+
+  .authorityBand[data-layout="wide"] {
+    grid-column: span 7;
+  }
+
+  .authorityBand[data-layout="standard"] {
+    grid-column: span 5;
+  }
 }
 
 @media (max-width: 34rem) {
-  .page {
-    width: min(100% - 1rem, 72rem);
+  .authorityBand {
+    padding: var(--ipx-space-5, 1.5rem);
   }
 
-  .panel,
-  .dangerPanel,
-  .recordCard {
-    border-radius: 0.65rem;
+  .inlineForm,
+  .identityForm,
+  .inviteForm {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .recordHeader,
@@ -396,45 +706,94 @@
     flex-direction: column;
   }
 
-  .inlineForm {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .primaryButton,
   .dangerButton,
   .primaryLink {
     width: 100%;
   }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .page *,
-  .page *::before,
-  .page *::after {
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
+  .disclosureBody {
+    padding: var(--ipx-space-4, 1rem);
   }
 }
 
 @media (forced-colors: active) {
-  .panel,
-  .dangerPanel,
-  .metricCard,
+  .authorityBand,
   .recordCard,
   .roleBadge,
   .currentBadge,
   .actionStatus,
-  .actionError {
-    border: 1px solid CanvasText;
+  .actionError,
+  .statusNotice,
+  .dangerForm,
+  .disclosureBody {
+    border-color: CanvasText;
+    color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+    forced-color-adjust: auto;
   }
 
+  .authorityBand[data-tone="caution"],
+  .authorityBand[data-tone="danger"],
+  .actionStatus,
+  .actionError,
+  .statusNotice,
+  .dangerForm {
+    border-inline-start-color: Highlight;
+  }
+
+  .currentBadge,
+  .primaryButton,
+  .primaryLink {
+    border-color: Highlight;
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .dangerButton,
+  .textButton,
+  .textDangerButton {
+    border-color: ButtonText;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .primaryButton,
   .dangerButton,
   .textButton,
   .textDangerButton,
-  .primaryLink {
-    border-color: ButtonText;
+  .primaryLink,
+  .linkList a,
+  .progressiveDisclosure > summary {
+    scroll-behavior: auto;
+    transition: none;
+  }
+}
+
+@media print {
+  .recordActions,
+  .progressiveDisclosure,
+  .stackForm button,
+  .inlineForm button,
+  .dangerForm,
+  .dangerButton {
+    display: none;
+  }
+
+  .authorityFlow,
+  .authorityBand {
+    display: block;
+  }
+
+  .authorityBand {
+    padding: 1rem 0;
+    border: 0;
+    border-block-start: 1px solid CanvasText;
+    border-radius: 0;
+    box-shadow: none;
+    break-inside: avoid;
   }
 }

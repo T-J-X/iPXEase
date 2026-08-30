@@ -2,6 +2,13 @@
 
 import Link from "next/link";
 
+import { AccountPageHeader } from "@/components/account/account-frame";
+import {
+  BoundaryBand,
+  BoundaryBandDetail,
+  BoundaryBandRow,
+  BoundaryBandTerm,
+} from "@/components/ui/editorial/BoundaryBand";
 import type { BillingSummary } from "@/features/billing/public/get-billing-summary";
 
 import type { OrganisationBillingPageModel } from "../public/types";
@@ -9,6 +16,7 @@ import {
   OrganisationBillingPortalForm,
   OrganisationInvoiceHandoffForm,
 } from "./OrganisationBillingActions";
+import { OrganisationAuthorityBand } from "./OrganisationAuthorityBand";
 import styles from "./organisation-account.module.css";
 
 const dateFormatter = new Intl.DateTimeFormat("en-GB", {
@@ -50,38 +58,42 @@ function subscriptionStatus(status: BillingSummary["subscriptionStatus"]) {
 
 function BillingSummaryView({ summary }: { summary: BillingSummary }) {
   return (
-    <dl className={styles.definitionList}>
-      <div>
-        <dt>Plan</dt>
-        <dd>{summary.plan?.displayName ?? "No active plan"}</dd>
-      </div>
-      <div>
-        <dt>Status</dt>
-        <dd>{subscriptionStatus(summary.subscriptionStatus)}</dd>
-      </div>
-      <div>
-        <dt>Recurring total</dt>
-        <dd>
+    <BoundaryBand
+      className={styles.billingSummary}
+      aria-label="Organisation billing summary"
+      purpose="authority"
+    >
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Plan</BoundaryBandTerm>
+        <BoundaryBandDetail>{summary.plan?.displayName ?? "No active plan"}</BoundaryBandDetail>
+      </BoundaryBandRow>
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Status</BoundaryBandTerm>
+        <BoundaryBandDetail>{subscriptionStatus(summary.subscriptionStatus)}</BoundaryBandDetail>
+      </BoundaryBandRow>
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Recurring total</BoundaryBandTerm>
+        <BoundaryBandDetail>
           {summary.recurringTotal
             ? `${summary.recurringTotal.formattedTotal} per ${summary.recurringTotal.cadence}. ${summary.recurringTotal.taxDisclosure}`
             : "Not available"}
-        </dd>
-      </div>
-      <div>
-        <dt>Next billing date</dt>
-        <dd>{formatDate(summary.nextBilledAt)}</dd>
-      </div>
-      <div>
-        <dt>Current period ends</dt>
-        <dd>{formatDate(summary.currentPeriodEndsAt)}</dd>
-      </div>
+        </BoundaryBandDetail>
+      </BoundaryBandRow>
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Next billing date</BoundaryBandTerm>
+        <BoundaryBandDetail>{formatDate(summary.nextBilledAt)}</BoundaryBandDetail>
+      </BoundaryBandRow>
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Current period ends</BoundaryBandTerm>
+        <BoundaryBandDetail>{formatDate(summary.currentPeriodEndsAt)}</BoundaryBandDetail>
+      </BoundaryBandRow>
       {summary.cancellationEffectiveAt ? (
-        <div>
-          <dt>Cancellation effective</dt>
-          <dd>{formatDate(summary.cancellationEffectiveAt)}</dd>
-        </div>
+        <BoundaryBandRow>
+          <BoundaryBandTerm>Cancellation effective</BoundaryBandTerm>
+          <BoundaryBandDetail>{formatDate(summary.cancellationEffectiveAt)}</BoundaryBandDetail>
+        </BoundaryBandRow>
       ) : null}
-    </dl>
+    </BoundaryBand>
   );
 }
 
@@ -92,48 +104,52 @@ export function OrganisationBillingView({ model }: { model: OrganisationBillingP
 
   return (
     <div className={styles.page}>
-      <header className={styles.pageHeader}>
-        <p className={styles.eyebrow}>Account · Organisation</p>
-        <h1>{title}</h1>
-        <p className={styles.intro}>{model.message}</p>
-      </header>
+      <AccountPageHeader
+        eyebrow="Account · Organisation"
+        title={title}
+        description={model.message}
+      />
 
       {ready ? (
-        <>
-          {model.state === "manual-review" ? (
-            <section className={styles.actionError} aria-labelledby="billing-review-heading">
-              <h2 id="billing-review-heading">Manual review required</h2>
-              <p>Billing changes are paused while support reviews the account.</p>
-              {model.supportReference ? (
-                <p className={styles.supportReference}>
-                  Support reference: <span>{model.supportReference}</span>
-                </p>
-              ) : null}
-            </section>
-          ) : null}
-
-          <section className={styles.panel} aria-labelledby="billing-summary-heading">
-            <div className={styles.sectionHeader}>
-              <div>
-                <p className={styles.eyebrow}>Business</p>
-                <h2 id="billing-summary-heading">Plan and renewal</h2>
-              </div>
-            </div>
+        <div className={styles.authorityFlow}>
+          <OrganisationAuthorityBand
+            id="billing-summary-heading"
+            label="Billing authority"
+            title="Plan and renewal"
+            description="Plan facts and actions are bound to the same live organisation permission check."
+            layout="wide"
+            tone={model.state === "manual-review" ? "caution" : "default"}
+          >
+            {model.state === "manual-review" ? (
+              <section
+                className={styles.statusNotice}
+                data-tone="caution"
+                aria-labelledby="billing-review-heading"
+              >
+                <h3 id="billing-review-heading">Manual review required</h3>
+                <p>Billing changes are paused while support reviews the account.</p>
+                {model.supportReference ? (
+                  <p className={styles.supportReference}>
+                    Support reference: <span>{model.supportReference}</span>
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
             <BillingSummaryView summary={model.summary} />
             {model.summary.capabilities.canOpenCustomerPortal ? (
               <OrganisationBillingPortalForm />
             ) : null}
-          </section>
+          </OrganisationAuthorityBand>
 
-          <section className={styles.panel} aria-labelledby="billing-history-heading">
-            <div className={styles.sectionHeader}>
-              <div>
-                <p className={styles.eyebrow}>Records</p>
-                <h2 id="billing-history-heading">Billing history</h2>
-              </div>
-            </div>
+          <OrganisationAuthorityBand
+            id="billing-history-heading"
+            label="Application records"
+            title="Billing history"
+            description="Only application-owned references enter this view."
+            layout="standard"
+          >
             {model.history.state === "degraded" ? (
-              <div className={styles.actionError} aria-live="polite">
+              <div className={styles.statusNotice} data-tone="info" aria-live="polite">
                 <p>Billing history is temporarily unavailable.</p>
                 <p className={styles.supportReference}>
                   Support reference: <span>{model.history.supportReference}</span>
@@ -144,7 +160,10 @@ export function OrganisationBillingView({ model }: { model: OrganisationBillingP
             ) : (
               <div className={styles.recordList}>
                 {model.history.items.map((item) => (
-                  <article className={styles.recordCard} key={item.reference}>
+                  <article
+                    className={`${styles.recordCard} ${styles.billingRecord}`}
+                    key={item.reference}
+                  >
                     <div className={styles.recordHeader}>
                       <div>
                         <h3 className={styles.recordTitle}>{item.description}</h3>
@@ -162,36 +181,43 @@ export function OrganisationBillingView({ model }: { model: OrganisationBillingP
                 ))}
               </div>
             )}
-          </section>
-        </>
+          </OrganisationAuthorityBand>
+        </div>
       ) : (
-        <section className={styles.panel}>
-          {model.state === "unauthenticated" ? (
-            <Link
-              className={styles.primaryLink}
-              href="/login?next=/account/organisation/billing"
-              prefetch={false}
-            >
-              Sign in
-            </Link>
-          ) : model.state === "degraded" && model.retryable ? (
-            <Link
-              className={styles.primaryLink}
-              href="/account/organisation/billing"
-              prefetch={false}
-            >
-              Try again
-            </Link>
-          ) : (
-            <Link className={styles.primaryLink} href="/account/organisation" prefetch={false}>
-              Back to organisation
-            </Link>
-          )}
-        </section>
+        <div className={styles.authorityFlow}>
+          <OrganisationAuthorityBand
+            id="billing-state-heading"
+            label="Server state"
+            title="No billing change was made"
+            layout="feature"
+          >
+            {model.state === "unauthenticated" ? (
+              <Link
+                className={styles.primaryLink}
+                href="/login?next=/account/organisation/billing"
+                prefetch={false}
+              >
+                Sign in
+              </Link>
+            ) : model.state === "degraded" && model.retryable ? (
+              <Link
+                className={styles.primaryLink}
+                href="/account/organisation/billing"
+                prefetch={false}
+              >
+                Try again
+              </Link>
+            ) : (
+              <Link className={styles.primaryLink} href="/account/organisation" prefetch={false}>
+                Back to organisation
+              </Link>
+            )}
+          </OrganisationAuthorityBand>
+        </div>
       )}
 
       {ready ? (
-        <p>
+        <p className={styles.returnLink}>
           <Link className={styles.primaryLink} href="/account/organisation" prefetch={false}>
             Back to organisation
           </Link>
