@@ -10,6 +10,28 @@ These requests preserve producer ownership. Phase A intentionally imports docume
 - Exact C1 provides W05's outbox contracts and database schema, but no `OutboxRepository` implementation, job dispatcher, or atomic scheduler nonce/lease store. The drain route therefore remains fail-closed with a generic `503` until those producers are composed on an integration baseline.
 - Exact C1 provides W07's `SecurityAuditSink` contract and W05's audit schema, but no protected append-only sink implementation or composition seam. Production audit persistence and its outage policy remain a pre-launch integration gate; W20 does not substitute a process-local or log-only sink.
 
+## Local client cleanup diagnostics
+
+`reportClientDiagnostic` is a browser-local development and test seam for
+allowlisted lifecycle diagnostics. It never reports to Sentry, analytics, a
+network endpoint, browser storage, or the production runtime. The sole accepted
+record is `boot_signal_cleanup_leak`, carrying only bounded counts for active
+animations, client markers, and transient inline styles.
+
+The supported manual workflow uses Chrome DevTools' documented
+[`monitorEvents` utility](https://developer.chrome.com/docs/devtools/console/utilities/#monitorevents-function):
+
+1. Start the local development server and open the Home route.
+2. Before reproducing the mount/unmount cleanup, open DevTools Console and run
+   `monitorEvents(window, "ipxease:client-diagnostic")`.
+3. Reproduce the cleanup. Inspect the emitted `CustomEvent.detail`; it contains
+   the fixed code and three counts, never a DOM identifier or arbitrary text.
+4. Run `unmonitorEvents(window, "ipxease:client-diagnostic")` when finished.
+
+Automated browser tooling must likewise register its listener before triggering
+cleanup. A listener added after unmount cannot recover the intentionally
+transient event.
+
 ## W01: dependency and root configuration
 
 - Add exact runtime dependencies `@sentry/nextjs@10.72.0`, `@vercel/analytics@2.0.1`, and `@vercel/speed-insights@2.0.0` to the shared lock. Keep the owner-mandated Node 26.8.1, npm 12.0.2, Next 16.3.3, React/React DOM 19.2.8, and TypeScript 7.0.2 locks. Lint uses only `oxlint@1.80.0` plus `oxlint-tsgolint@7.0.2001`; do not add ESLint or typescript-eslint packages.
