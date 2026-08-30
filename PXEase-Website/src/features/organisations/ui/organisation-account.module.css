@@ -34,11 +34,6 @@
   border-inline-start-color: var(--ipx-color-status-warning, CanvasText);
 }
 
-.authorityBand[data-tone="danger"] {
-  border-inline-start-width: var(--ipx-border-emphasis, 2px);
-  border-inline-start-color: var(--ipx-color-status-danger, CanvasText);
-}
-
 .authorityBand[data-layout="feature"] {
   border-radius: var(--ipx-radius-earned-feature, 2rem);
 }
@@ -78,10 +73,6 @@
 
 .authorityBand[data-tone="caution"] .bandLabel {
   color: var(--ipx-color-status-warning, CanvasText);
-}
-
-.authorityBand[data-tone="danger"] .bandLabel {
-  color: var(--ipx-color-status-danger, CanvasText);
 }
 
 .authorityBand h2,
@@ -735,7 +726,6 @@
   }
 
   .authorityBand[data-tone="caution"],
-  .authorityBand[data-tone="danger"],
   .actionStatus,
   .actionError,
   .statusNotice,
