@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 
+import type { BootSignalStageId } from "./BootSignalNarrative.contract";
 import styles from "./BootSignalNarrative.module.css";
 
-export const BOOT_SIGNAL_STAGE_IDS = ["discover", "prepare", "publish", "observe"] as const;
-
-export type BootSignalStageId = (typeof BOOT_SIGNAL_STAGE_IDS)[number];
+export { BOOT_SIGNAL_STAGE_IDS } from "./BootSignalNarrative.contract";
+export type { BootSignalStageId } from "./BootSignalNarrative.contract";
 
 export interface BootSignalStage<Id extends BootSignalStageId> {
   id: Id;
