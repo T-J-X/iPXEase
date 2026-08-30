@@ -415,6 +415,10 @@ same long repeated cadence.
   and an honest capability register.
 - Workflow uses one continuous stage transcript from Discover through Recover,
   with input, authority, evidence, blocked state, and next action co-located.
+- Marketing summaries may condense acquisition into Discover, Prepare, Publish,
+  and Observe, but the complete operating path must still terminate in an
+  explicit Stop and Reconcile boundary. A visual sequence must not imply that
+  observation is the final operational state.
 - Raw evidence IDs move behind human-readable labels or a compact disclosure.
 - Repeated generic regions named `Evidence` are prohibited.
 
@@ -480,6 +484,33 @@ These ranges are review targets rather than permission to animate every object.
 Reduced motion and no-JavaScript present the complete final composition
 immediately.
 
+### Interaction honesty for earned cards
+
+Premium depth does not make a static surface interactive.
+
+- A product or evidence figure that contains an ordinary caption link remains
+  visually stable when the pointer enters the rest of the card. It does not lift,
+  press, or acquire a pointer cursor as though the whole surface were one action.
+- Hover, press, and focus translation is reserved for a genuine single-action
+  card or the explicit link or button inside a static figure.
+- `:focus-within` may strengthen the containing edge so that keyboard context is
+  clear, but it must not move focused text or controls by several pixels.
+- Card purpose is expressed in the component API so an evidence surface cannot
+  silently inherit action-card behaviour.
+
+### Motion review evidence
+
+- Performance traces prove frame scheduling and lifecycle cleanup; they do not
+  replace a visual-feel review.
+- A final signature-motion packet includes a capture recorded at at least 60
+  frames per second without frame interpolation, alongside frame-time,
+  long-task, layout-shift, request
+  ordering, reduced-motion, and cleanup evidence.
+- A low-frame-rate review video may document state order but cannot by itself
+  establish that the motion feels smooth.
+- Essential stage and evidence values remain at least 14 CSS pixels; prose and
+  instructions remain at least 16 CSS pixels on compact layouts.
+
 ### Icon and motion libraries
 
 The locked foundation already contains the current registry releases used by
@@ -538,6 +569,28 @@ into a refined pill after meaningful scroll progress.
   scroll.
 - Compact navigation is a real navigation pattern, not a logo plus inaccessible
   hover-only links.
+- Open and closed compact-navigation captures must be independently generated and
+  byte-distinct. A duplicated or stale screenshot does not establish that the
+  no-JavaScript disclosure opens, fits, or exposes every route.
+
+### Conceptual systems media
+
+Generated or exploratory imagery is composition research only until an owner
+rebuilds it as reviewed first-party media.
+
+- The exact conceptual topology contains a separate media or protected-SMB
+  source, one Mac control-plane host, one existing router retaining DHCP lease
+  authority, distinct Windows and Linux x86 clients, and a Stop and Reconcile
+  terminal.
+- Router-to-client paths represent DHCP leases. Mac-to-client paths represent
+  ProxyDHCP metadata, iPXE, managed TFTP or HTTP delivery, and the admitted
+  protected-SMB route. Evidence returns to the Mac.
+- The Mac is not drawn as a PXE client, and the composition does not imply
+  Mac-to-Mac network boot.
+- Hardware silhouettes are original simplified context geometry, not copied
+  manufacturer renders. The image contains no unsupported compatibility claim.
+- Light blue marks only a truth-bearing active path or node. Accessible HTML
+  supplies every label, direction, boundary, and text equivalent.
 
 ## Shared component migration
 
