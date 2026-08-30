@@ -575,6 +575,7 @@
   background: var(--authority-field);
   box-shadow: var(--ipx-shadow-raised, none);
   color: var(--authority-text);
+  container: authority-to-client-map / inline-size;
   isolation: isolate;
 }
 
@@ -1032,7 +1033,7 @@
   line-height: 1.4;
 }
 
-@media (max-width: 56rem) {
+@container authority-to-client-map (max-width: 56rem) {
   .authorityMap {
     min-height: 0;
     overflow: visible;
@@ -1194,7 +1195,7 @@
   }
 }
 
-@media (max-width: 30rem) {
+@container authority-to-client-map (max-width: 30rem) {
   .authorityBandPrepare,
   .authorityBandDeliver {
     grid-template-columns: minmax(0, 1fr);

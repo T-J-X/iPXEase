@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -19,7 +22,20 @@ function renderMap(hostContext: MacHostContext = "laptop") {
   );
 }
 
+const brandStyles = readFileSync(
+  join(process.cwd(), "src/components/brand/brand.module.css"),
+  "utf8",
+);
+
 describe("AuthorityToClientMap", () => {
+  it("recomposes from its own inline container instead of the page viewport", () => {
+    expect(brandStyles).toContain("container: authority-to-client-map / inline-size;");
+    expect(brandStyles).toContain("@container authority-to-client-map (max-width: 56rem)");
+    expect(brandStyles).toContain("@container authority-to-client-map (max-width: 30rem)");
+    expect(brandStyles).not.toContain("@media (max-width: 56rem)");
+    expect(brandStyles).not.toContain("@media (max-width: 30rem)");
+  });
+
   it("keeps exact parties, authority and the non-concurrency boundary in visible HTML", () => {
     renderMap();
 
