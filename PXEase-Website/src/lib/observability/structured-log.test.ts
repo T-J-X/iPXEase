@@ -1,10 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createStructuredLog, emitStructuredLog } from "./structured-log";
 
 const UUID = "018f47a2-9b5d-7cc1-8b6a-4b3c2d1e0f99";
 
 describe("structured logs", () => {
+  it("writes exactly one newline-terminated JSON record to stdout by default", () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    try {
+      const record = emitStructuredLog({
+        component: "health",
+        event: "readiness_checked",
+        outcome: "succeeded",
+      });
+
+      expect(stdout).toHaveBeenCalledOnce();
+      expect(stdout).toHaveBeenCalledWith(`${JSON.stringify(record)}\n`);
+    } finally {
+      stdout.mockRestore();
+    }
+  });
+
   it("emits a one-line allowlisted record", () => {
     const lines: string[] = [];
     const record = emitStructuredLog(
@@ -58,5 +75,23 @@ describe("structured logs", () => {
         },
       ),
     ).not.toThrow();
+  });
+
+  it("contains default stdout transport failures", () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => {
+      throw new Error("stdout unavailable");
+    });
+
+    try {
+      expect(() =>
+        emitStructuredLog({
+          component: "ui",
+          event: "error_reported",
+          outcome: "failed",
+        }),
+      ).not.toThrow();
+    } finally {
+      stdout.mockRestore();
+    }
   });
 });

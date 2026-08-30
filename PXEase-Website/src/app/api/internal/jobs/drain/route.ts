@@ -12,8 +12,9 @@ export async function POST(request: Request): Promise<Response> {
   const dependencies = getSchedulerDependencies();
   if (!dependencies) {
     const requestId = createRequestId();
-    const headers = requestIdResponseHeaders(requestId);
-    headers.set("cache-control", "no-store, max-age=0");
+    const headers = requestIdResponseHeaders(requestId, {
+      "cache-control": "no-store, max-age=0",
+    });
     return Response.json({ status: "unavailable", requestId }, { status: 503, headers });
   }
 

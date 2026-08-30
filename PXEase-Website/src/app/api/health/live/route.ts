@@ -5,8 +5,9 @@ export const revalidate = 0;
 
 function livenessResponse(body: boolean): Response {
   const requestId = createRequestId();
-  const headers = requestIdResponseHeaders(requestId);
-  headers.set("cache-control", "no-store, max-age=0");
+  const headers = requestIdResponseHeaders(requestId, {
+    "cache-control": "no-store, max-age=0",
+  });
 
   return body
     ? Response.json({ status: "alive", requestId }, { status: 200, headers })

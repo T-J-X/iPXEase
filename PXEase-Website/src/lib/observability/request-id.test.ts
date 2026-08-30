@@ -4,6 +4,7 @@ import {
   createRequestId,
   isRequestId,
   parseRequestId,
+  requestIdResponseHeaders,
   resolveRequestId,
   toPublicErrorReference,
 } from "./request-id";
@@ -30,6 +31,17 @@ describe("request IDs", () => {
         randomUUID: () => UUID,
       }),
     ).toEqual({ requestId: UUID, source: "generated" });
+  });
+
+  it("composes response policy without giving up request ID authority", () => {
+    const requestId = createRequestId(() => UUID);
+    const headers = requestIdResponseHeaders(requestId, {
+      "cache-control": "no-store, max-age=0",
+      "x-request-id": "attacker-selected-value",
+    });
+
+    expect(headers.get("cache-control")).toBe("no-store, max-age=0");
+    expect(headers.get("x-request-id")).toBe(UUID);
   });
 
   it("allows only compact opaque public references", () => {

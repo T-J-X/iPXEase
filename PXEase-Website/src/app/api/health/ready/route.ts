@@ -10,8 +10,9 @@ export async function GET(): Promise<Response> {
   const requestId = createRequestId();
   const result = await runReadinessChecks(getReadinessProbes());
   const ready = result.status !== "not-ready";
-  const headers = requestIdResponseHeaders(requestId);
-  headers.set("cache-control", "no-store, max-age=0");
+  const headers = requestIdResponseHeaders(requestId, {
+    "cache-control": "no-store, max-age=0",
+  });
 
   emitStructuredLog({
     component: "health",

@@ -57,8 +57,13 @@ export function resolveRequestId(input: ResolveRequestIdInput = {}): RequestIden
   };
 }
 
-export function requestIdResponseHeaders(requestId: RequestId): Headers {
-  return new Headers({ [REQUEST_ID_HEADER]: requestId });
+export function requestIdResponseHeaders(
+  requestId: RequestId,
+  initialHeaders?: HeadersInit,
+): Headers {
+  const headers = new Headers(initialHeaders);
+  headers.set(REQUEST_ID_HEADER, requestId);
+  return headers;
 }
 
 export function toPublicErrorReference(value: unknown): string | undefined {

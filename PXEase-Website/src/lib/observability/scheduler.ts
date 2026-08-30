@@ -39,8 +39,9 @@ export interface SchedulerDependencies {
 }
 
 function response(status: number, requestId: RequestId, state: string): Response {
-  const headers = requestIdResponseHeaders(requestId);
-  headers.set("cache-control", "no-store, max-age=0");
+  const headers = requestIdResponseHeaders(requestId, {
+    "cache-control": "no-store, max-age=0",
+  });
   return Response.json({ status: state, requestId }, { status, headers });
 }
 

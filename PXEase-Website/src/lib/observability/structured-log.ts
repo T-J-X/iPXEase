@@ -27,6 +27,10 @@ export interface StructuredLogRecord {
 
 export type StructuredLogWriter = (line: string) => void;
 
+function writeJsonLineToStdout(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
 function boundedInteger(value: number | undefined): number | undefined {
   return Number.isSafeInteger(value) && value !== undefined && value >= 0
     ? Math.min(value, Number.MAX_SAFE_INTEGER)
@@ -64,10 +68,7 @@ export function createStructuredLog(
 
 export function emitStructuredLog(
   input: StructuredLogInput,
-  writer: StructuredLogWriter = (line) => {
-    // oxlint-disable-next-line no-console -- The default server transport is one JSON line on stdout.
-    console.log(line);
-  },
+  writer: StructuredLogWriter = writeJsonLineToStdout,
 ): StructuredLogRecord {
   const record = createStructuredLog(input);
   try {
