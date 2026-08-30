@@ -1,7 +1,4 @@
 // cspell:words unstub
-// oxlint-disable-next-line import/no-unassigned-import -- Registers DOM matchers by side effect.
-import "@testing-library/jest-dom/vitest";
-
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
