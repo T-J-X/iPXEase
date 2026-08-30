@@ -1,0 +1,303 @@
+# Gatehouse visual reset
+
+<!-- cspell:words CleanShot Gatehouse Little Snitch Transmit Wireshark -->
+
+## Decision
+
+The current visual system is rejected as a launch design. Passing responsive,
+accessibility, and build checks did not make its repeated cyan rails, giant hero
+circle, small floating product cards, and long four-column ledgers distinctive or
+pleasant to use.
+
+The replacement direction is **Gatehouse**: an editorial network-operations
+experience organised around explicit authority, publication gates, evidence, and
+recovery. It should feel built for a native Mac network-boot product, not adapted
+from a generic software-as-a-service template.
+
+This decision governs the visual-reset implementation. Existing product truth,
+security boundaries, release state, and accessibility requirements remain
+authoritative.
+
+## Experience promise
+
+Every public route should answer three questions quickly:
+
+1. What can IPXEase do here?
+2. Which authority or evidence permits it?
+3. What happens when the evidence is missing, stale, or blocked?
+
+The page should then change scene to explain the answer. It must not repeat the
+same bordered card or column pattern for every kind of information.
+
+## Visual grammar
+
+### Keep
+
+- matte graphite and warm bone as the primary fields;
+- high-contrast editorial typography with an obvious reading order;
+- one restrained amber edge for a publication gate or current decision;
+- semantic status colours only where the state requires them;
+- useful-scale, truth-labelled product evidence;
+- ruled registers, boundary bands, evidence dockets, and technical annotations;
+- deliberate scene changes between answer, evidence, operating model, and next
+  action;
+- Instrument Sans for editorial and interface text and Geist Mono only for
+  compact technical values unless licensed type is approved separately;
+- ordinary HTML reading order, complete server rendering, and progressive
+  enhancement.
+
+### Remove
+
+- cyan or blue lines used as general-purpose structure;
+- the giant aperture circle or any decoration that crosses the reading plane;
+- card carpets, bento layouts, glass panels, gradient blobs, and floating tilted
+  dashboards;
+- repeated four-column ledgers where the content is not genuinely tabular;
+- tiny product-media thumbnails presented as proof;
+- raw evidence identifiers used as visual copy;
+- decorative mono text that carries required instructions or status;
+- generic icon circles, fake metrics, fabricated product states, partner marks,
+  badges, testimonials, or customer data;
+- display text clipped into fixed-height or fixed-aspect-ratio containers;
+- animation that hides content or supplies the only explanation.
+
+## Colour and material
+
+Gatehouse uses two ordinary surfaces: warm paper for explanation and deep
+graphite for decisive product or evidence moments. Nested surfaces should be
+rare. Dividers are neutral graphite or paper tints, not branded neon rails.
+
+Amber marks an active publication boundary, reviewed decision, or current route
+through a real process. The private raw token is `--ipx-gate-amber: #A48635`; its
+public role is `--ipx-color-publication-gate`, with `#0D100F` on-gate text. It is
+not a blanket accent. Success, warning, danger, links, actions, focus, selection,
+and status retain separate semantic roles. Status always includes text or shape,
+not colour alone.
+
+Measured pairings are 5.50:1 on graphite `#0D100F`, 4.85:1 on raised graphite
+`#1A1E1B`, and 3.00:1 on warm bone `#EEEFE8`. On bone, amber is therefore limited
+to a meaningful two-to-four-pixel boundary or filled marker with graphite text;
+it is never normal text. Use at most one restrained publication-gate marker per
+scene. It may not become a heading, card border, generic call to action, hover
+decoration, gradient, glow, or topology decoration.
+
+Cyan and packet blue remain inside the canonical IPXEase mark geometry. A
+truth-labelled evidence figure may additionally use cyan for a current or reached
+signal or active packet marker. Pending links, page rails, dividers, boundaries,
+and decorative traces remain neutral.
+
+The final token values belong to the design-token owner and must pass ordinary
+light, ordinary dark, increased contrast, and forced-colour modes. Every visual
+component must consume the same semantic token API; unresolved system-colour
+fallbacks are prohibited.
+
+### Semantic token migration
+
+The redesign introduces separate roles for action, links, scenes, evidence,
+rules, status, and the publication gate:
+
+- `--ipx-color-action`, `--ipx-color-on-action`, and `--ipx-color-link`;
+- `--ipx-color-scene-graphite`, its text and muted pair;
+- `--ipx-color-scene-bone`, its text and muted pair;
+- `--ipx-color-evidence-plate` and `--ipx-color-evidence-plate-raised`;
+- `--ipx-color-rule-boundary` and `--ipx-color-rule-data`;
+- explicit info, observed, success, warning, and danger status roles;
+- `--ipx-color-publication-gate`, backed by `--ipx-gate-amber`;
+- scene, compact-scene, band-row, and evidence-plate sizing roles.
+
+`--ipx-color-signal`, `--ipx-color-on-signal`, and
+`--ipx-color-atmosphere` may remain for one migration cycle only. No redesigned
+component may consume them. Only the semantic token implementation reads the raw
+amber. The publication-gate role never aliases warning, action, focus, selection,
+status, or a generic call to action.
+
+## Typography
+
+- Required prose, status, and instructional text is at least 16 CSS pixels.
+- Persistent labels and data are at least 14 CSS pixels.
+- Marketing prose targets approximately 45–75 characters per line.
+- Display type may be large and asymmetrical but may not mask, crop, overlap, or
+  reorder a meaningful word.
+- Body text uses comfortable leading; display tracking is optically adjusted,
+  not compressed to preserve a desktop screenshot.
+- Uppercase mono is reserved for short technical labels and never carries the
+  only instruction, price, evidence state, or control label.
+- Prices, versions, dates, hashes, and bounded technical records use tabular
+  figures where useful.
+
+Typography must survive font failure, 30% copy expansion, required text-spacing
+overrides, 200% text resize, and 400% browser zoom.
+
+## Product-evidence contract
+
+A command-scale evidence plate is a real `figure`, not a simulated dashboard.
+It must have:
+
+- a visible `current`, `concept`, or `historical` label;
+- evidence state and date where applicable;
+- a concise caption and adjacent HTML explanation;
+- a structured text equivalent for any meaningful topology or boot trace;
+- a crop that loses no essential state, text, or action.
+
+Concept media must remain visibly labelled `Product preview`. No release state,
+customer data, device identifier, credential, licence key, TOTP seed, or recovery
+code may be invented or exposed. Decorative graphics are hidden from assistive
+technology and contain no exclusive product claim.
+
+## Route grammar
+
+### Home
+
+Home is a concise product introduction, not a second copy of Product or Workflow:
+
+1. compact navigation and truthful release state;
+2. one direct product statement with a command-scale evidence plate;
+3. a short authority-to-evidence explanation;
+4. one optional diagnostic boot trace;
+5. three product truths presented as distinct editorial moments;
+6. a compact route to Workflow, Pricing, Security, and the current release action.
+
+The boot trace is an optional enhancement. Static HTML contains the complete
+explanation. Reduced motion, touch, short-height, no-JavaScript, observer failure,
+and animation failure show the immediate final state without pinning.
+
+### Product and Workflow
+
+Product answers what IPXEase is, where its authority stops, and which claims are
+verified. Workflow explains the ordered operating model. They must not share the
+same long repeated cadence.
+
+- Product uses a short answer, large evidence chapters, a bounded authority map,
+  and an honest capability register.
+- Workflow uses one continuous stage transcript from Discover through Recover,
+  with input, authority, evidence, blocked state, and next action co-located.
+- Raw evidence IDs move behind human-readable labels or a compact disclosure.
+- Repeated generic regions named `Evidence` are prohibited.
+
+### Pricing and Business
+
+Use one commercial register rather than plan cards followed by a duplicate
+comparison table. Desktop may use a semantic row table; compact layouts use the
+same data as readable ruled records. Price, period, owner, boundaries, tax/source
+state, and action stay together. Disabled or prelaunch actions explain why.
+
+Business uses a compact terms sheet, an organisation-ownership model, one
+operating-boundary ledger, and a linear reviewed-procurement path. It does not use
+conversion cards.
+
+### Authentication and account
+
+These routes are calmer workspaces, not marketing scenes. They use one task panel
+and one compact context/evidence area where that area is genuinely useful.
+
+- Conventional forms remain server-capable without JavaScript.
+- Account pages render a stable safe server state, never an indefinite spinner.
+- Secret ceremonies preserve all existing one-time, no-store, outcome-unknown,
+  and route-persistent safety contracts.
+- No marketing motion, product spectacle, or sticky obstruction enters a
+  sensitive flow.
+
+### Trust, support, legal, release, and system states
+
+Long-form trust and legal pages use a readable publication dossier: stable
+contents, restrained anchors, clear review/effective state, and print quality.
+Release pages show availability and evidence without sales framing. Errors and
+unavailable states have one useful recovery path and product-specific language.
+
+## Interaction and motion
+
+- Native scroll only; no scroll hijacking or cursor-following effects.
+- The diagnostic trace is finite, directional, and route-isolated.
+- Reduced motion produces an immediate static final state.
+- Touch and short-height layouts are unpinned.
+- Content does not wait for JavaScript, an observer, animation, or a scroll
+  trigger to become readable.
+- Motion code must remain absent from unrelated, authentication, and account
+  initial bundles.
+- No new runtime or animation dependency is authorised by this reset.
+
+## Shared component migration
+
+- `Section` becomes neutral structural plumbing. Graphite and bone scenes are
+  explicit children-based compositions, not boolean visual flags.
+- `Grid` becomes one-column and unopinionated by default. Equal peer or record
+  grids are explicit and narrative sections do not use automatic card layout.
+- `EvidencePlate` supplies semantic media, caption, label, and explanation
+  composition. The outer plate is open by default; only media needing containment
+  receives a frame.
+- `BoundaryBand` supplies continuous grouped records without vertical cell cages
+  or compact card conversion.
+- Informational and successful notices are open rows. Only genuinely blocking
+  warning or danger messages request bounded containment.
+- Status treatment colours only a compact symbol and state word while detail
+  remains neutral. `Observed` is distinct from success and never uses a
+  checkmark.
+- Responsive tabular data retains its real table, caption, and header semantics;
+  compact rows become open grouped bands rather than rounded cards.
+- Functional controls, dialog shells, masked secrets, fresh-auth gates, and destructive
+  confirmation retain purposeful boundaries and radii.
+
+## Accessibility floor
+
+Every redesigned route/state must retain:
+
+- exactly one active `main` and one `h1`;
+- a first-focus skip link that targets the focusable main;
+- unique, purpose-specific landmark names and logical heading/DOM order;
+- visible `:focus-visible` treatment at least two CSS pixels in perimeter
+  equivalent and 3:1 against adjacent colours;
+- 4.5:1 normal-text, 3:1 large-text, and 3:1 meaningful graphic/control
+  contrast;
+- a persistent non-colour cue for links in prose;
+- targets at least 24 by 24 CSS pixels, with 44 by 44 the primary mobile target;
+- no content or function loss at 320 pixels, 200% text resize, 400% zoom, required
+  text spacing, font failure, or 30% copy expansion;
+- no two-axis page scroll or root minimum-width trap;
+- complete no-JavaScript and reduced-motion paths;
+- no secret in an accessible name, live region, URL, history, log, or retained DOM.
+
+Passing screenshots or Axe alone is insufficient. Keyboard order, accessibility
+tree, computed contrast, text spacing, overflow, no-JavaScript behaviour, and the
+named manual assistive-technology/device gates remain required.
+
+## Performance floor
+
+The frozen mobile Lighthouse target remains less than 1,800 milliseconds LCP.
+The existing Next runtime/profile floor is a known blocker, not permission to
+weaken the target. The visual reset must therefore:
+
+- keep above-the-fold content server-rendered;
+- add no new client dependency or route-global runtime;
+- prefer semantic HTML and CSS over component state;
+- reduce repeated DOM and excessive route CSS;
+- keep lazy motion outside the initial route graph;
+- begin release evidence from an empty build output directory.
+
+Actual F005 acceptance follows implementation and must use the frozen profile.
+
+## Research translation
+
+The reset retains hierarchy and product ownership—not surface styling—from Apple
+macOS guidance, Wireshark, iPXE documentation, Little Snitch, Panic Nova and
+Transmit, Final Cut Pro, Ableton Live, Teenage Engineering, and the reviewed
+Bolder references. It rejects their proprietary imagery, device frames,
+gradients, maps, galleries, neon treatments, red ownership, and section geometry.
+
+CleanShot and generic centred headline-plus-card software sites are negative
+references for this project.
+
+## Coordination and acceptance
+
+- One owner writes each path. Route owners do not invent local palettes or type
+  systems.
+- The W28 C10 compact Home/media regression is retained or superseded only by an
+  equivalent tested contract.
+- Previously fixed account semantic tokens, no-JavaScript authentication,
+  recovery response policy, and robots behaviour are preserved.
+- Visual-path React Doctor diagnostics remain frozen until their owning redesign
+  packet is named. Non-visual diagnostics proceed in producer-before-consumer
+  order.
+- Reviewed visual baselines are created only after the design freezes and the
+  integrated routes pass semantic, accessibility, and performance gates.
+- RC1 is not implied by a visual pass; unresolved database, vendor, origin,
+  legal, device, and assistive-technology gates remain independent.
