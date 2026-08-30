@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
-import { StatusLabel, type StatusState } from "@/components/ui/StatusLabel";
+import type { StatusState } from "@/components/ui/StatusLabel";
 
-type ExperienceStatusProps = Readonly<{
+export type ExperienceStatusProps = Readonly<{
   label: ReactNode;
   tone: string;
 }>;
@@ -21,8 +21,4 @@ export function statusStateForTone(tone: string): StatusState {
     default:
       return "neutral";
   }
-}
-
-export function ExperienceStatus({ label, tone }: ExperienceStatusProps) {
-  return <StatusLabel label={label} state={statusStateForTone(tone)} />;
 }
