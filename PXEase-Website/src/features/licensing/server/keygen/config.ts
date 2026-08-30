@@ -9,7 +9,7 @@ export const KEYGEN_API_ORIGIN = "https://api.keygen.sh" as const;
 export const KEYGEN_API_VERSION = "1.8" as const;
 export const KEYGEN_MEDIA_TYPE = "application/vnd.api+json" as const;
 
-const uuid = z.string().uuid();
+const uuid = z.uuid();
 const policyIdsSchema = z.object({
   trial: uuid,
   personal: uuid,

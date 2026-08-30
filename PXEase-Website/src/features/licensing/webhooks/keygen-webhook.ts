@@ -10,15 +10,15 @@ import type { SecurityAuditContext } from "@/lib/security/audit";
 import type { KeygenConfig } from "../server/keygen/config";
 import { verifyKeygenMessageSignature } from "../server/keygen/signatures";
 
-const isoTimestamp = z.string().datetime({ offset: true });
+const isoTimestamp = z.iso.datetime({ offset: true });
 const resourceIdentifier = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.string().min(1).max(64),
 });
 
 const webhookEnvelopeSchema = z.object({
   data: z.object({
-    id: z.string().uuid(),
+    id: z.uuid(),
     type: z.literal("webhook-events"),
     meta: z.object({
       idempotencyToken: z
@@ -44,16 +44,13 @@ const webhookPayloadSchema = z.object({
   data: z.object({
     id: z.string().min(1).max(255),
     type: z.string().min(1).max(64),
-    attributes: z
-      .object({
-        updated: isoTimestamp.optional(),
-      })
-      .passthrough(),
+    attributes: z.looseObject({
+      updated: isoTimestamp.optional(),
+    }),
     relationships: z
-      .object({
+      .looseObject({
         license: z.object({ data: resourceIdentifier.nullable() }).optional(),
       })
-      .passthrough()
       .optional(),
   }),
 });

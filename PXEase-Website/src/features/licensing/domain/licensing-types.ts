@@ -2,7 +2,7 @@ export const LICENCE_PLANS = ["trial", "personal", "pro", "business"] as const;
 
 export type LicencePlan = (typeof LICENCE_PLANS)[number];
 
-export const LICENCE_STATES = [
+const LICENCE_STATES = [
   "paid_provisioning",
   "active",
   "past_due_grace",

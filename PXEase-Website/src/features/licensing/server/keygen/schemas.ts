@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 const metadataSchema = z.record(z.string(), z.unknown());
-const isoTimestamp = z.string().datetime({ offset: true });
+const isoTimestamp = z.iso.datetime({ offset: true });
 const nullableTimestamp = isoTimestamp.nullable();
 const resourceIdentifierSchema = z.object({
   id: z.string().min(1).max(255),
@@ -30,22 +30,20 @@ export const keygenErrorDocumentSchema = z.object({
     .max(50),
 });
 
-const keygenLicenceAttributesSchema = z
-  .object({
-    name: z.string().max(255).nullable().optional(),
-    expiry: nullableTimestamp,
-    status: z.enum(["ACTIVE", "INACTIVE", "EXPIRING", "EXPIRED", "SUSPENDED", "BANNED"]),
-    protected: z.boolean(),
-    suspended: z.boolean(),
-    scheme: z.string().max(128).nullable(),
-    strict: z.boolean(),
-    floating: z.boolean(),
-    maxMachines: z.number().int().nonnegative().nullable(),
-    metadata: metadataSchema,
-    created: isoTimestamp,
-    updated: isoTimestamp,
-  })
-  .strict();
+const keygenLicenceAttributesSchema = z.strictObject({
+  name: z.string().max(255).nullable().optional(),
+  expiry: nullableTimestamp,
+  status: z.enum(["ACTIVE", "INACTIVE", "EXPIRING", "EXPIRED", "SUSPENDED", "BANNED"]),
+  protected: z.boolean(),
+  suspended: z.boolean(),
+  scheme: z.string().max(128).nullable(),
+  strict: z.boolean(),
+  floating: z.boolean(),
+  maxMachines: z.number().int().nonnegative().nullable(),
+  metadata: metadataSchema,
+  created: isoTimestamp,
+  updated: isoTimestamp,
+});
 
 const keygenLicenceRelationshipsSchema = z.object({
   account: relationshipSchema,
@@ -56,14 +54,14 @@ const keygenLicenceRelationshipsSchema = z.object({
 });
 
 export const keygenLicenceResourceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.literal("licenses"),
   attributes: keygenLicenceAttributesSchema,
   relationships: keygenLicenceRelationshipsSchema,
 });
 
 export const keygenSensitiveLicenceResourceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.literal("licenses"),
   attributes: keygenLicenceAttributesSchema.extend({
     key: z.string().min(6).max(4_096),
@@ -85,7 +83,7 @@ export const keygenLicenceListDocumentSchema = z.object({
 });
 
 export const keygenMachineResourceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.literal("machines"),
   attributes: z.object({
     fingerprint: z.string().min(1).max(4_096),
@@ -112,7 +110,7 @@ export const keygenMachineListDocumentSchema = z.object({
 });
 
 export const keygenPolicyResourceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.literal("policies"),
   attributes: z.object({
     name: z.string().min(1).max(255),
@@ -143,7 +141,7 @@ export const keygenPolicyDocumentSchema = z.object({
 });
 
 export const keygenProductResourceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.literal("products"),
   attributes: z.object({
     name: z.string().min(1).max(255),
@@ -159,7 +157,7 @@ export const keygenProductDocumentSchema = z.object({
 });
 
 export const keygenEnvironmentResourceSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   type: z.literal("environments"),
   attributes: z.object({
     name: z.string().min(1).max(255),
@@ -176,7 +174,7 @@ export const keygenEnvironmentDocumentSchema = z.object({
 
 export const keygenLicenceFileDocumentSchema = z.object({
   data: z.object({
-    id: z.string().uuid(),
+    id: z.uuid(),
     type: z.literal("license-files"),
     attributes: z.object({
       certificate: z.string().min(64).max(2_000_000),
