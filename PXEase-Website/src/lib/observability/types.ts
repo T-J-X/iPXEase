@@ -1,4 +1,4 @@
-export const OBSERVABILITY_COMPONENTS = [
+const OBSERVABILITY_COMPONENTS = [
   "artifact",
   "auth",
   "checkout",
@@ -19,7 +19,7 @@ export const OBSERVABILITY_COMPONENTS = [
 
 export type ObservabilityComponent = (typeof OBSERVABILITY_COMPONENTS)[number];
 
-export const SAFE_ERROR_CODES = [
+const SAFE_ERROR_CODES = [
   "artifact_unavailable",
   "authentication_failed",
   "checkout_unavailable",
@@ -43,7 +43,7 @@ export const SAFE_ERROR_CODES = [
 
 export type SafeErrorCode = (typeof SAFE_ERROR_CODES)[number];
 
-export const SAFE_ROUTE_CLASSES = [
+const SAFE_ROUTE_CLASSES = [
   "account",
   "api",
   "auth",
@@ -59,7 +59,7 @@ export type SafeSeverity = "error" | "fatal" | "warning";
 
 export type SafeOutcome = "accepted" | "degraded" | "failed" | "rejected" | "succeeded";
 
-export const STRUCTURED_EVENTS = [
+const STRUCTURED_EVENTS = [
   "circuit_state_changed",
   "dependency_check_finished",
   "error_reported",
