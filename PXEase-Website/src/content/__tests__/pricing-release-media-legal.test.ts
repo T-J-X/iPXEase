@@ -23,7 +23,10 @@ import {
   getReviewedReleaseLimitation,
   getReviewedReleaseStateNotice,
   listReleaseNotes,
+  prelaunchStripCopy,
   releaseCtas,
+  releaseDownloadCopy,
+  releaseEvidenceLabels,
   releaseNoteEntries,
   releaseNoteEntrySchema,
   reviewedReleaseLimitations,
@@ -34,7 +37,7 @@ import {
   verifyReleaseStateNotice,
 } from "../releases";
 
-const FREEZE_TIME = new Date("2026-08-29T12:00:00+01:00");
+const FREEZE_TIME = new Date("2026-08-30T13:00:00+01:00");
 
 describe("owner-approved pricing", () => {
   it("locks the four plan keys and source amounts", () => {
@@ -114,10 +117,35 @@ describe("release and media fail-closed state", () => {
       ctaOperationalStatus: "pending-double-opt-in-integration",
       downloadAvailable: false,
       approvedRelease: null,
+      prelaunchStripText:
+        "Private R0 · Universal arm64 + x86_64 Mac binaries · Intel-host acceptance and an approved signed and notarised public download remain open.",
+      prelaunchDetail:
+        "The private R0 app and helper package contain arm64 and x86_64 slices. Binary architecture is not Intel-host acceptance, and the private ad-hoc package is not an approved public release.",
     });
     expect(() => resolveReleaseCta("available", null)).toThrow(
       "requires an approved release manifest",
     );
+  });
+
+  it("keeps private Build 97 identity separate from public availability", () => {
+    expect(prelaunchStripCopy.text).toBe(
+      "Private R0 · Universal arm64 + x86_64 Mac binaries · Intel-host acceptance and an approved signed and notarised public download remain open.",
+    );
+    expect(prelaunchStripCopy.detail).toContain("Binary architecture is not Intel-host acceptance");
+    expect(releaseDownloadCopy.summary).toContain("private Build 97 app/helper package");
+    expect(releaseDownloadCopy.limitationBody).toContain(
+      "Physical clients, broader Linux, legacy BIOS, Secure Boot, Intel-host acceptance and public release remain open",
+    );
+    expect(
+      releaseEvidenceLabels.find(
+        (record) => record.evidenceId === "evidence-native-windows-q2-build91",
+      )?.label,
+    ).toBe("Historical Windows qualification evidence");
+    expect(
+      releaseEvidenceLabels.find(
+        (record) => record.evidenceId === "evidence-native-build97-private-package",
+      )?.label,
+    ).toBe("Private universal Build 97 package");
   });
 
   it("freezes the W18-compatible release approval identity shape", () => {
@@ -318,7 +346,10 @@ describe("release and media fail-closed state", () => {
     } as const;
 
     const verified = verifyReleasePublicationContentAgainstLedger(
-      { releaseNotes: [approvedFixture], limitations: reviewedReleaseLimitations },
+      {
+        releaseNotes: [approvedFixture],
+        limitations: reviewedReleaseLimitations,
+      },
       publicationReference,
       FREEZE_TIME,
     );
@@ -329,16 +360,25 @@ describe("release and media fail-closed state", () => {
     );
     expect(() =>
       verifyReleasePublicationContentAgainstLedger(
-        { releaseNotes: [approvedFixture], limitations: reviewedReleaseLimitations },
-        { ...publicationReference, knownLimitationIds: ["release-unknown-limitation"] },
+        {
+          releaseNotes: [approvedFixture],
+          limitations: reviewedReleaseLimitations,
+        },
+        {
+          ...publicationReference,
+          knownLimitationIds: ["release-unknown-limitation"],
+        },
         FREEZE_TIME,
       ),
     ).toThrow("Release limitation release-unknown-limitation was not found");
     expect(() =>
       verifyReleasePublicationContentAgainstLedger(
-        { releaseNotes: [approvedFixture], limitations: reviewedReleaseLimitations },
+        {
+          releaseNotes: [approvedFixture],
+          limitations: reviewedReleaseLimitations,
+        },
         publicationReference,
-        new Date("2026-09-30T00:00:00+01:00"),
+        new Date("2026-10-01T00:00:00+01:00"),
       ),
     ).toThrow(/review expired/);
   });
@@ -350,6 +390,19 @@ describe("release and media fail-closed state", () => {
       approvalScope: "concept-only",
       sourcePath: null,
       reviewStatus: "reviewed",
+      title: "Product preview · conceptual workflow",
+      diagram: {
+        classification: "Product preview · conceptual workflow",
+        nodeLabels: expect.arrayContaining([
+          "Mac host · IPXEase control plane",
+          "Existing router · DHCP lease authority",
+          "x86 PC client · BIOS/UEFI boot request",
+        ]),
+        edgeLabels: expect.arrayContaining([
+          "ProxyDHCP boot metadata",
+          "Admitted Windows session · authenticated SMB 2/3 · read-only",
+        ]),
+      },
     });
     expect(listReviewedScreenshots(FREEZE_TIME)).toEqual([]);
   });

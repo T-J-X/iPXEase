@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { faqRecords, faqStructuredDataPolicy } from "../faq";
+import { homePageContent } from "../home";
 import { validateReleaseNoteMdx } from "../mdx";
 import { productPage, workflowPage } from "../pages";
 import { ROUTE_IDS } from "../route-ids";
@@ -27,7 +28,14 @@ describe("metadata and structured data", () => {
       expect(claimIds).toEqual(expect.arrayContaining(page.release.claimIds));
       expect(claimIds).toHaveLength(new Set(claimIds).size);
     }
-    expect(productPage.structuredData).toMatchObject({ enabled: false, items: [] });
+    expect(productPage.structuredData).toMatchObject({
+      enabled: false,
+      items: [],
+    });
+    expect(productPage.content.featureTruth.map((feature) => feature.label)).toContain(
+      "Protected SMB delivery",
+    );
+    expect(workflowPage.content.ledger.at(-1)?.title).toBe("Stop and reconcile");
     expect(workflowPage.media).toHaveLength(5);
   });
 
@@ -35,6 +43,7 @@ describe("metadata and structured data", () => {
     expect(routeMetadataSources.map((record) => record.routeId)).toEqual([...ROUTE_IDS]);
     expect(getRouteMetadata("/")).toMatchObject({
       routeId: "home",
+      title: "IPXEase | Windows + Linux network boot from macOS",
       canonical: "https://pxease.com/",
       robots: { index: true, follow: true },
     });
@@ -102,5 +111,29 @@ describe("customer terminology", () => {
         expect.objectContaining({ id: "broad-support" }),
       ]),
     );
+    expect(
+      findForbiddenCustomerClaims(
+        "The first GUI supports Intel Macs, all Windows and all Linux clients",
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "novelty-first" }),
+        expect.objectContaining({ id: "intel-host-inference" }),
+        expect.objectContaining({ id: "blanket-windows" }),
+        expect.objectContaining({ id: "blanket-linux" }),
+      ]),
+    );
+  });
+
+  it("keeps the approved hero free of novelty and blanket-support claims", () => {
+    const heroSource = [
+      homePageContent.hero.eyebrow,
+      homePageContent.hero.headline,
+      homePageContent.hero.summary,
+      homePageContent.hero.supportingTruth,
+      homePageContent.hero.releaseNotice,
+    ].join(" ");
+
+    expect(findForbiddenCustomerClaims(heroSource)).toEqual([]);
   });
 });

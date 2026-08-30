@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+// cspell:ignore LTSC PXEASE
+
 import { routeIdSchema, type RouteId } from "./route-ids";
 import { getRouteByPath } from "./routes";
 import {
@@ -90,6 +92,15 @@ const CONTENT_REVIEW = {
     role: "IPXEase product owner",
   },
   expiresAt: "2026-09-29T23:59:59+01:00",
+} as const;
+
+const CURRENT_NATIVE_REVIEW = {
+  reviewedAt: "2026-08-30T12:00:00+01:00",
+  reviewer: {
+    name: "Terry",
+    role: "IPXEase product owner",
+  },
+  expiresAt: "2026-09-30T23:59:59+01:00",
 } as const;
 
 export const evidenceRecords = z.array(evidenceRecordSchema).parse([
@@ -225,34 +236,293 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     summary:
       "Records a real attended Windows Setup path that still failed at the media-layout boundary; Q2 remains open.",
   },
+  {
+    id: "evidence-native-current-readme",
+    title: "Current native product and qualification summary",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "README.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Defines the Mac host and x86 PC client boundary, router DHCP authority, current Q1/Q2 status, and private universal package boundary.",
+  },
+  {
+    id: "evidence-native-current-architecture",
+    title: "Current native architecture and trust boundaries",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/Architecture.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Defines source classification, managed preparation, immutable publication, explicit service lifecycle, and evidence-separated client outcomes.",
+  },
+  {
+    id: "evidence-native-q1-q2-completion",
+    title: "Retained Q1 Linux and Q2 Windows completion record",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-29T23:59:59+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Records retained attended and unattended PASS results for the exact Ubuntu QEMU UEFI and protected-SMB Windows QEMU UEFI routes.",
+  },
+  {
+    id: "evidence-native-supported-image-matrix",
+    title: "Current supported image matrix",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/SUPPORTED_IMAGE_MATRIX_2026-08-29.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-29T23:59:59+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Names the exact qualified Ubuntu and Windows routes and keeps other Linux families, legacy BIOS, and Secure Boot outside those claims.",
+  },
+  {
+    id: "evidence-native-current-known-limitations",
+    title: "Current native known limitations",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/KNOWN_LIMITATIONS_2026-08-29.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-29T23:59:59+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Keeps physical clients, broader client routes, Secure Boot, and public distribution explicitly open.",
+  },
+  {
+    id: "evidence-native-build97-private-package",
+    title: "Build 97 private universal package record",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/validation/BUILD97_POST_Q2_STARTUP_HARDENING_2026-08-29.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-29T23:59:59+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Records arm64 and x86_64 app/helper slices in the private ad-hoc Build 97 package without qualifying Intel hosts or public release gates.",
+  },
+  {
+    id: "evidence-native-recipe-pack-trust",
+    title: "Recipe-pack trust and lifecycle result",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/validation/PASS08_RECIPE_PACK_TRUST_RESULT_2026-08-30.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Passes the signed canonical recipe-pack trust, immutable-version activation, rollback, and fail-closed lifecycle boundary without qualifying a client route.",
+  },
+  {
+    id: "evidence-native-secure-boot-matrix",
+    title: "Secure Boot matrix operation result",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/validation/PASS08_SECURE_BOOT_MATRIX_OPERATION_2026-08-30.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Records staged trust-path controls but leaves Secure Boot OPEN and fail-closed unsupported for production after the positive route missed the required graphical entrypoint.",
+  },
+  {
+    id: "evidence-native-service-control",
+    title: "Native service lifecycle implementation",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEServiceKit/PXEServiceCoordinator.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Implements explicit preflight, Start, Stop, listener cleanup, admitted-session cleanup, and state reconciliation.",
+  },
+  {
+    id: "evidence-native-boot-profile-model",
+    title: "Native boot-profile and client-session model",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXECore/DomainModels.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Defines boot profiles, firmware and install modes, protected media policy, and evidence-separated client-session stages.",
+  },
+  {
+    id: "evidence-native-recipe-pack-model",
+    title: "Native recipe-pack verification model",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXECore/RecipePacks.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Implements signature, canonical-content, signer-trust, immutable-version, activation, and rollback validation for declarative recipe packs.",
+  },
+  {
+    id: "evidence-native-windows-smb-admission",
+    title: "Protected Windows SMB session admission",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEServiceKit/WindowsSMBSessionAdmission.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Requires authenticated SMB 2/3, read-only access, no guest access, one-time credentials, per-session controls, signing, and encryption.",
+  },
+  {
+    id: "evidence-native-windows-unattended-model",
+    title: "Windows unattended configuration model",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXECore/UnattendedInstallModels.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Defines Windows Setup requirement overrides and separate local-account configuration for unattended setup.",
+  },
+  {
+    id: "evidence-native-windows-unattended-serializer",
+    title: "Windows unattended payload serializer",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEServiceKit/UnattendedPayloadSerializer.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Serializes optional TPM, Secure Boot, RAM, storage and CPU eligibility-check bypasses and local Administrators-group account creation.",
+  },
+  {
+    id: "evidence-native-driver-catalog-model",
+    title: "Windows driver-source catalogue model",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXECore/CatalogMetadataModels.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Implements driver-source inventory and profile binding while explicitly withholding extraction, injection, and publication authority.",
+  },
 ]);
 
 export const claimRecords = z.array(productClaimSchema).parse([
   {
     id: "claim-native-macos-app",
-    short: "Native on macOS",
-    detail: "IPXEase is a native SwiftUI and AppKit macOS application, not a browser wrapper.",
+    short: "A native Mac control room",
+    detail:
+      "IPXEase is a native Mac control room for preparing, starting, observing, and stopping network-boot sessions.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: [
       "evidence-owner-brand-name",
-      "evidence-website-product-contract",
-      "evidence-native-consolidated-status",
+      "evidence-native-current-readme",
+      "evidence-native-current-architecture",
     ],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow", "release-notes", "release-note", "security"],
+  },
+  {
+    id: "claim-mac-host-x86-client-boundary",
+    short: "The Mac hosts; x86 PCs boot",
+    detail:
+      "The Mac hosts the IPXEase control plane, while BIOS or UEFI x86 PCs are the network-boot clients. IPXEase does not claim the Mac as a PXE client.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-current-readme", "evidence-native-boot-profile-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-private-universal-host-package",
+    short: "Private R0 binaries contain arm64 and x86_64 slices",
+    detail:
+      "The private R0 app and helper package contain arm64 and x86_64 slices. Binary architecture is not Intel-host acceptance, and the private ad-hoc package is not an approved public release.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-build97-private-package"],
+    nativeVersion: "0.1.0 Build 97 private app/helper package",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+    ],
   },
   {
     id: "claim-proxydhcp-router-authority",
     short: "Your router keeps DHCP authority",
     detail:
-      "IPXEase uses ProxyDHCP for boot discovery while your router remains responsible for address leases.",
+      "Your existing router keeps DHCP lease authority. IPXEase uses ProxyDHCP to supply boot metadata.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-website-product-contract", "evidence-native-architecture"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-native-current-readme", "evidence-native-current-architecture"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -267,12 +537,12 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-explicit-service-control",
     short: "Start and Stop are explicit",
     detail:
-      "Opening IPXEase does not start network listeners. You start and stop services through explicit actions.",
+      "Preflight comes first. Start and Stop are explicit actions, and Stop closes listeners, cleans up admitted sessions, and reconciles service state.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-website-product-contract", "evidence-native-architecture"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-native-current-architecture", "evidence-native-service-control"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -287,12 +557,12 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-state-separation",
     short: "Readiness is not one state",
     detail:
-      "IPXEase keeps desired, prepared, published, observed, and proven client outcomes separate.",
+      "IPXEase keeps desired, prepared, published, discovered, transferred, installed, and reconciled states separate.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-website-product-contract", "evidence-native-consolidated-status"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-native-current-architecture", "evidence-native-boot-profile-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow", "security", "support"],
   },
   {
@@ -302,9 +572,9 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "Folder discovery records observations. Exact media still needs verification, admission, preparation, and qualification.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-native-architecture", "evidence-native-consolidated-status"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-native-current-readme", "evidence-native-current-architecture"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow"],
   },
   {
@@ -314,9 +584,9 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "IPXEase revalidates selected media and creates managed prepared state before any eligible publication path.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-native-architecture", "evidence-native-consolidated-status"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-native-current-readme", "evidence-native-current-architecture"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow"],
   },
   {
@@ -326,9 +596,9 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "The active client menu is an immutable generation and is not reconstructed from mutable desired profiles.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-native-architecture", "evidence-native-known-limitations"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-native-current-architecture", "evidence-native-boot-profile-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow", "security"],
   },
   {
@@ -337,9 +607,9 @@ export const claimRecords = z.array(productClaimSchema).parse([
     detail: "Only current authoritative evidence may appear healthy, online, ready, or successful.",
     status: "verified",
     disclosure: "capability",
-    evidenceIds: ["evidence-website-product-contract", "evidence-native-consolidated-status"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: ["evidence-website-product-contract", "evidence-native-current-architecture"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow", "security", "support"],
   },
   {
@@ -351,11 +621,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
     disclosure: "capability",
     evidenceIds: [
       "evidence-website-routes-pricing-claims",
-      "evidence-native-architecture",
-      "evidence-native-consolidated-status",
+      "evidence-native-current-readme",
+      "evidence-native-current-architecture",
     ],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -370,17 +640,128 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-unqualified-paths-fail-closed",
     short: "Unqualified paths fail closed",
     detail:
-      "Unqualified image families, automation, custom scripts, and unsupported Secure Boot paths stay blocked.",
+      "Unqualified image families, automation outside the named routes, custom scripts, and unsupported Secure Boot paths stay blocked.",
     status: "verified",
     disclosure: "capability",
     evidenceIds: [
       "evidence-website-product-contract",
-      "evidence-native-architecture",
-      "evidence-native-known-limitations",
+      "evidence-native-current-architecture",
+      "evidence-native-current-known-limitations",
     ],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-boot-profile-control",
+    short: "Boot profiles keep each boot plan explicit",
+    detail:
+      "A boot profile keeps the selected source, firmware path, managed material, delivery policy, and attended or unattended setup choices together. A profile is configuration, not proof that an unqualified client will install successfully.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-boot-profile-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow"],
+  },
+  {
+    id: "claim-recipe-pack-trust-boundary",
+    short: "Recipe packs are signed and declarative",
+    detail:
+      "IPXEase verifies canonical recipe content, signer trust, and immutable versions before activation, with rollback to a previously trusted version. A valid pack does not qualify a client route.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-recipe-pack-trust", "evidence-native-recipe-pack-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "security"],
+  },
+  {
+    id: "claim-ubuntu-q1-qualified",
+    short: "Ubuntu 24.04.4 QEMU UEFI route qualified",
+    detail:
+      "Retained qualification covers Ubuntu 24.04.4 Desktop amd64 through the reviewed QEMU UEFI attended and unattended routes.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-native-q1-q2-completion",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "R0 Q1 retained Ubuntu qualification at native source 2770a7b",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "support",
+    ],
+  },
+  {
+    id: "claim-windows-protected-smb-qualified",
+    short: "Protected SMB delivery qualified for the exact Windows route",
+    detail:
+      "For the admitted Windows session, setup media uses authenticated SMB 2/3 with read-only access, no guest access, a one-time credential, per-session access control, signing, and encryption. Retained qualification is limited to the reviewed host-only QEMU topology.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-q1-q2-completion", "evidence-native-windows-smb-admission"],
+    nativeVersion: "R0 Q2 retained Windows qualification at native source 2770a7b",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "security",
+      "support",
+    ],
+  },
+  {
+    id: "claim-windows-setup-overrides",
+    short: "Optional Windows Setup eligibility-check overrides",
+    detail:
+      "Optional Windows Setup overrides can bypass checks for TPM, Secure Boot, RAM, storage, and CPU. Enabling an override weakens a setup guardrail; it does not prove installation success, hardware compatibility, or support. These settings bypass Windows Setup eligibility checks; they do not enable firmware Secure Boot or make Secure Boot supported.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-native-windows-unattended-model",
+      "evidence-native-windows-unattended-serializer",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-windows-local-administrator-account",
+    short: "A separate local administrator can be configured",
+    detail:
+      "Unattended setup can create a named local account in the Administrators group. Those credentials are separate from the temporary SMB delivery credential.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-native-windows-unattended-model",
+      "evidence-native-windows-unattended-serializer",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["product", "workflow", "security", "support"],
+  },
+  {
+    id: "claim-windows-driver-source-inventory",
+    short: "Windows driver sources can be inventoried",
+    detail:
+      "IPXEase can catalogue Windows driver sources and bind that inventory to a boot profile. Automatic extraction, injection, and publication are not a qualified driver-delivery claim.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-driver-catalog-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "support"],
   },
   {
     id: "claim-release-prelaunch",
@@ -391,11 +772,11 @@ export const claimRecords = z.array(productClaimSchema).parse([
     disclosure: "commercial-decision",
     evidenceIds: [
       "evidence-website-product-contract",
-      "evidence-native-release-checkpoint",
-      "evidence-native-windows-q2-build91",
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
     ],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    nativeVersion: "0.1.0 Build 97 private app/helper package",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -499,16 +880,16 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-release-brand-identity",
     short: "No public artifact is approved under the IPXEase identity",
     detail:
-      "The owner has renamed the product and app IPXEase, but no signed public release manifest yet binds that name to an artifact identity.",
+      "The private Build 97 package does not bind the IPXEase name to a signed and notarised public artifact identity.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: [
       "evidence-owner-brand-name",
-      "evidence-native-release-checkpoint",
-      "evidence-native-known-limitations",
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
     ],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    nativeVersion: "0.1.0 Build 97 private app/helper package",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -524,16 +905,15 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-public-download-available",
     short: "No public download is available",
     detail:
-      "No public artifact has passed the release-manifest gates required for download availability.",
+      "The private Build 97 package is not a public artifact. No release has passed the immutable manifest, signing, notarisation, and clean-install gates required for download availability.",
     status: "unavailable",
     disclosure: "limitation",
     evidenceIds: [
-      "evidence-native-release-checkpoint",
-      "evidence-native-known-limitations",
-      "evidence-native-windows-q2-build91",
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
     ],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    nativeVersion: "0.1.0 Build 97 private app/helper package",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -549,12 +929,15 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-signed-notarised-public-release",
     short: "No signed and notarised public release is approved",
     detail:
-      "Local ad-hoc app and package evidence does not prove a signed, notarised, Gatekeeper-ready public release.",
+      "The private R0 package is ad-hoc signed. It does not prove a signed, notarised, Gatekeeper-ready public release.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: ["evidence-native-known-limitations", "evidence-native-release-checkpoint"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: [
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "0.1.0 Build 97 private app/helper package",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -570,12 +953,16 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-broad-client-compatibility",
     short: "Broad client compatibility is not qualified",
     detail:
-      "Local media and workflow tests do not qualify every operating system, firmware, or client path.",
+      "Only the named Ubuntu and Windows QEMU UEFI routes are qualified. That evidence does not qualify every operating system, firmware, physical client, or network path.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: [
+      "evidence-native-q1-q2-completion",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: [
       "home",
       "product",
@@ -588,38 +975,128 @@ export const claimRecords = z.array(productClaimSchema).parse([
   },
   {
     id: "claim-windows-q2-qualified",
-    short: "Windows Q2 remains open",
+    short: "Windows 11 IoT LTSC protected-SMB QEMU UEFI route qualified",
     detail:
-      "Build 91 reached Windows Setup through protected SMB but failed at the media-layout boundary. Attended and unattended Q2 are not qualified.",
-    status: "unavailable",
-    disclosure: "limitation",
-    evidenceIds: ["evidence-native-windows-q2-build91"],
-    nativeVersion: "0.1.0 build 91 local development package",
-    ...CONTENT_REVIEW,
-    allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
+      "Retained qualification covers Windows 11 IoT Enterprise LTSC 2024 x64, build 26100.1742, image index 2, through the reviewed protected-SMB QEMU UEFI attended and unattended routes.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-native-q1-q2-completion",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "R0 Q2 retained Windows qualification at native source 2770a7b",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: [
+      "home",
+      "product",
+      "workflow",
+      "download",
+      "release-notes",
+      "release-note",
+      "support",
+    ],
   },
   {
     id: "claim-secure-boot-qualified",
-    short: "Secure Boot is not qualified",
+    short: "Secure Boot — Staged / Action Required",
     detail:
-      "No accepted Secure Boot first-stage and client outcome exists for a public compatibility claim.",
+      "Trust-path staging and negative controls exist, but the required positive Ubuntu route did not reach the graphical entrypoint. Secure Boot remains unsupported for production.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: [
+      "evidence-native-secure-boot-matrix",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["product", "workflow", "download", "release-notes", "security", "support"],
   },
   {
     id: "claim-automated-install-qualified",
-    short: "Automated installation is not qualified",
+    short: "Broad automated installation is not qualified",
     detail:
-      "Automated profiles remain blocked until secure delivery and retained client outcomes pass their gates.",
+      "Attended and unattended outcomes are retained only for the named Ubuntu and Windows QEMU UEFI routes. No broader automated-installation claim is qualified.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: ["evidence-native-known-limitations", "evidence-native-consolidated-status"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
+    evidenceIds: [
+      "evidence-native-q1-q2-completion",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-broader-linux-qualified",
+    short: "Broader Linux qualification remains open",
+    detail:
+      "Only the named Ubuntu 24.04.4 Desktop amd64 QEMU UEFI route is qualified. Debian, Fedora, Arch, and derivative families are detection-only.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-legacy-bios-qualified",
+    short: "Legacy BIOS qualification remains open",
+    detail:
+      "The current retained Ubuntu and Windows qualifications are UEFI routes. Legacy BIOS remains unqualified.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-windows-driver-delivery-qualified",
+    short: "Automatic Windows driver delivery is not qualified",
+    detail:
+      "Driver-source inventory exists, but automatic extraction, injection, and publication remain unqualified.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-driver-catalog-model"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-physical-client-qualified",
+    short: "Physical-client qualification remains open",
+    detail:
+      "Current retained client qualification is virtual QEMU evidence. Physical-client acceptance remains open.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-native-q1-q2-completion",
+      "evidence-native-current-known-limitations",
+      "evidence-native-secure-boot-matrix",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "download", "release-notes", "support"],
+  },
+  {
+    id: "claim-macos-pxe-client-qualified",
+    short: "macOS is not a claimed PXE client",
+    detail:
+      "IPXEase does not claim macOS as a PXE client, and no reviewed current contract supports Mac-to-Mac network boot.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: ["evidence-native-current-readme", "evidence-native-current-architecture"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["product", "workflow", "download", "release-notes", "support"],
   },
   {
@@ -686,13 +1163,16 @@ export const claimRecords = z.array(productClaimSchema).parse([
     id: "claim-exact-macos-release-support",
     short: "Exact macOS release support is not published",
     detail:
-      "The first public release manifest must name and prove its supported macOS range and architectures.",
+      "The private package contains arm64 and x86_64 binaries, but binary architecture does not establish Intel-host acceptance. A public release manifest must name and prove its supported macOS range and architectures.",
     status: "unavailable",
     disclosure: "limitation",
-    evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
-    nativeVersion: null,
-    ...CONTENT_REVIEW,
-    allowedRoutes: ["product", "download", "release-notes", "release-note", "support"],
+    evidenceIds: [
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "0.1.0 Build 97 private app/helper package",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "download", "release-notes", "release-note", "support"],
   },
 ]);
 

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+// cspell:ignore LTSC
+
 import {
   assertClaimReferencesExist,
   assertClaimsAllowedForRoute,
@@ -16,11 +18,20 @@ import {
   mediaIdSchema,
   nonEmptyStringSchema,
 } from "./schema";
+import { prelaunchStripCopy } from "./releases";
 
 const productSectionSchema = z.strictObject({
   eyebrow: nonEmptyStringSchema,
   title: nonEmptyStringSchema,
   copy: z.array(claimBoundCopySchema).min(1),
+});
+
+export const productFeatureTruthSchema = z.strictObject({
+  id: z.string().regex(/^feature-[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  label: nonEmptyStringSchema,
+  body: nonEmptyStringSchema,
+  boundary: nonEmptyStringSchema.nullable(),
+  claimIds: z.array(claimIdSchema).min(1),
 });
 
 export const productStatement = z
@@ -33,56 +44,61 @@ export const productStatement = z
     claimIds: z.array(claimIdSchema).min(1),
   })
   .parse({
-    eyebrow: "Native network-boot control for macOS",
-    headline: "Make network boot make sense",
+    eyebrow: "Product",
+    headline: "The whole boot path, from one Mac.",
     summary:
-      "IPXEase keeps the path from source media to publication and observed client evidence explicit, while your router keeps DHCP authority.",
-    releaseTruth: "IPXEase is in prelaunch. No public download is approved.",
+      "Prepare source media, publish controlled boot profiles, follow x86 PC sessions and reconcile cleanup without taking DHCP lease authority away from your router.",
+    releaseTruth: prelaunchStripCopy.text,
     mediaId: "media-control-room-preview",
     claimIds: [
       "claim-native-macos-app",
+      "claim-mac-host-x86-client-boundary",
       "claim-proxydhcp-router-authority",
+      "claim-explicit-service-control",
+      "claim-boot-profile-control",
       "claim-state-separation",
       "claim-release-prelaunch",
-      "claim-public-download-available",
+      "claim-private-universal-host-package",
+      "claim-signed-notarised-public-release",
     ],
   });
 
 export const productShortAnswer = productSectionSchema.parse({
   eyebrow: "The short answer",
-  title: "A Mac control room with explicit authority",
+  title: "A Mac host for x86 PC clients",
   copy: [
     {
-      text: "IPXEase is a native macOS application for preparing and publishing bounded network-boot choices.",
-      claimIds: ["claim-native-macos-app", "claim-managed-preparation"],
-    },
-    {
-      text: "It uses ProxyDHCP for boot discovery; your router remains responsible for address leases.",
-      claimIds: ["claim-proxydhcp-router-authority"],
-    },
-    {
-      text: "Opening the app is inert. Network listeners start and stop only through explicit actions.",
-      claimIds: ["claim-explicit-service-control"],
+      text: "IPXEase prepares and serves network-boot workflows from one Mac to BIOS/UEFI x86 PCs. The Mac is the host and control plane, not a claimed PXE client. Your router continues to issue DHCP leases while IPXEase supplies boot metadata and records each operational handoff.",
+      claimIds: [
+        "claim-native-macos-app",
+        "claim-mac-host-x86-client-boundary",
+        "claim-proxydhcp-router-authority",
+        "claim-state-separation",
+      ],
     },
   ],
 });
 
 export const productEvidenceRibbon = z.array(claimBoundCopySchema).parse([
   {
-    text: "Router remains DHCP authority",
-    claimIds: ["claim-proxydhcp-router-authority"],
+    text: "Private R0 build · arm64 + x86_64 binaries",
+    claimIds: ["claim-private-universal-host-package"],
   },
   {
-    text: "Explicit Start and Stop",
-    claimIds: ["claim-explicit-service-control"],
+    text: "Qualified · Ubuntu 24.04.4 Desktop amd64 · QEMU UEFI",
+    claimIds: ["claim-ubuntu-q1-qualified"],
   },
   {
-    text: "Discovery is not admission",
-    claimIds: ["claim-discovery-is-not-admission"],
+    text: "Qualified · Windows 11 IoT Enterprise LTSC 2024 x64 · protected SMB · QEMU UEFI",
+    claimIds: ["claim-windows-q2-qualified", "claim-windows-protected-smb-qualified"],
   },
   {
-    text: "Stale evidence does not stay green",
-    claimIds: ["claim-current-evidence-only"],
+    text: "Open · physical clients · Secure Boot · public release",
+    claimIds: [
+      "claim-physical-client-qualified",
+      "claim-secure-boot-qualified",
+      "claim-signed-notarised-public-release",
+    ],
   },
 ]);
 
@@ -99,39 +115,91 @@ export const productSituations = z
   .parse([
     {
       id: "situation-review-source-media",
-      title: "You need to understand what was found",
+      title: "Turn source media into an explicit boot plan",
       situation:
-        "A folder contains possible source media, but observation alone cannot make it bootable.",
-      productResponse:
-        "IPXEase records discovery separately from verification, admission and preparation.",
-      claimIds: ["claim-discovery-is-not-admission", "claim-state-separation"],
+        "Classify the source, preserve its provenance, prepare managed material and select a boot profile before anything is served.",
+      productResponse: "Discovery alone never publishes a source.",
+      claimIds: [
+        "claim-discovery-is-not-admission",
+        "claim-managed-preparation",
+        "claim-boot-profile-control",
+      ],
     },
     {
       id: "situation-prepare-without-overwrite",
-      title: "You need prepared state without sacrificing the source",
-      situation: "A selected source needs managed preparation before publication.",
+      title: "Keep network authority where it belongs",
+      situation: "The router keeps DHCP lease authority.",
       productResponse:
-        "IPXEase creates separate managed state and preserves user-owned source media.",
-      claimIds: ["claim-managed-preparation", "claim-user-media-preserved"],
+        "IPXEase binds the chosen interface and supplies only the boot metadata and delivery services needed for the session.",
+      claimIds: ["claim-proxydhcp-router-authority", "claim-explicit-service-control"],
     },
     {
       id: "situation-publish-bounded-choice",
-      title: "You need to know what clients can actually see",
-      situation:
-        "Desired profiles have changed while network services may still expose an earlier menu.",
-      productResponse:
-        "IPXEase keeps desired configuration and the immutable active menu generation distinct.",
-      claimIds: ["claim-immutable-active-menu", "claim-state-separation"],
-    },
-    {
-      id: "situation-explain-blocked-path",
-      title: "You need a reason, not a green light",
-      situation: "A client path lacks current evidence or falls outside qualified boundaries.",
-      productResponse:
-        "IPXEase keeps the path blocked and separates observed evidence from a proven outcome.",
+      title: "See what happened at every handoff",
+      situation: "Discovery, iPXE, transfer, setup and outcome remain separate evidence states.",
+      productResponse: "Missing evidence stays unknown; it is never promoted to success.",
       claimIds: ["claim-current-evidence-only", "claim-unqualified-paths-fail-closed"],
     },
   ]);
+
+export type ProductFeatureTruth = z.infer<typeof productFeatureTruthSchema>;
+
+export const productFeatureTruth = z.array(productFeatureTruthSchema).parse([
+  {
+    id: "feature-boot-profiles",
+    label: "Boot profiles",
+    body: "A boot profile keeps the selected source, firmware path, managed material, delivery policy and attended or unattended setup choices together.",
+    boundary:
+      "It is configuration, not proof that an unqualified client will install successfully.",
+    claimIds: ["claim-boot-profile-control"],
+  },
+  {
+    id: "feature-signed-recipe-packs",
+    label: "Signed recipe packs",
+    body: "A recipe pack declares its source and release range, firmware policy, required boot files, typed boot arguments, delivery strategy and bounded preparation rules. Packs are signed, declarative and versioned; IPXEase verifies canonical content, signer trust and immutable versions before activation, with rollback to a previously trusted version.",
+    boundary: "A valid pack does not qualify a client route.",
+    claimIds: ["claim-recipe-pack-trust-boundary"],
+  },
+  {
+    id: "feature-attended-unattended-windows",
+    label: "Attended or unattended Windows setup",
+    body: "For the qualified Windows route, choose attended setup or a generated unattended answer file. Both modes passed the retained protected-SMB QEMU UEFI qualification for the named Windows 11 image.",
+    boundary:
+      "The retained qualification is the exact Windows 11 IoT Enterprise LTSC 2024 QEMU UEFI route.",
+    claimIds: ["claim-windows-q2-qualified"],
+  },
+  {
+    id: "feature-protected-smb-delivery",
+    label: "Protected SMB delivery",
+    body: "For an admitted Windows session, setup media is exposed through authenticated SMB 2/3 with read-only access, no guest access, a one-time credential, per-session access control, signing and encryption.",
+    boundary:
+      "The retained qualification covers the reviewed host-only QEMU topology, not every network.",
+    claimIds: ["claim-windows-protected-smb-qualified"],
+  },
+  {
+    id: "feature-windows-requirement-overrides",
+    label: "Windows Setup requirement overrides",
+    body: "Optional overrides can bypass Windows Setup checks for TPM, Secure Boot, RAM, storage and CPU.",
+    boundary:
+      "Enabling one weakens a setup guardrail; it does not prove installation success, hardware compatibility or support. These settings bypass Windows Setup eligibility checks; they do not enable firmware Secure Boot or make Secure Boot supported.",
+    claimIds: ["claim-windows-setup-overrides", "claim-secure-boot-qualified"],
+  },
+  {
+    id: "feature-local-administrator",
+    label: "Create a local administrator",
+    body: "Unattended setup can create a named local account in the Administrators group.",
+    boundary: "Those credentials are separate from the temporary SMB delivery credential.",
+    claimIds: ["claim-windows-local-administrator-account"],
+  },
+  {
+    id: "feature-windows-driver-sources",
+    label: "Bring your own Windows driver sources",
+    body: "IPXEase can catalogue Windows driver sources and bind that inventory to a boot profile.",
+    boundary:
+      "Automatic extraction, injection and publication are not yet a qualified driver-delivery claim.",
+    claimIds: ["claim-windows-driver-source-inventory", "claim-windows-driver-delivery-qualified"],
+  },
+]);
 
 export const productControlBoundaries = z
   .array(
@@ -147,15 +215,19 @@ export const productControlBoundaries = z
       label: "IPXEase controls",
       facts: [
         {
-          text: "Managed preparation for admitted source media.",
-          claimIds: ["claim-managed-preparation"],
+          text: "Classification, managed preparation and the selected boot profile on the Mac host.",
+          claimIds: [
+            "claim-mac-host-x86-client-boundary",
+            "claim-managed-preparation",
+            "claim-boot-profile-control",
+          ],
         },
         {
-          text: "The immutable active boot-menu generation.",
-          claimIds: ["claim-immutable-active-menu"],
+          text: "ProxyDHCP boot metadata and the admitted delivery services for each session.",
+          claimIds: ["claim-proxydhcp-router-authority", "claim-explicit-service-control"],
         },
         {
-          text: "Explicit listener Start and Stop actions.",
+          text: "Explicit preflight, Start, Stop, cleanup and reconciliation.",
           claimIds: ["claim-explicit-service-control"],
         },
       ],
@@ -172,19 +244,19 @@ export const productControlBoundaries = z
     },
     {
       owner: "silent-never",
-      label: "IPXEase never changes silently",
+      label: "IPXEase does not infer",
       facts: [
         {
-          text: "Opening the app does not start network services.",
-          claimIds: ["claim-explicit-service-control"],
-        },
-        {
-          text: "Discovery does not admit or publish source media.",
+          text: "A detected source is not automatically admitted or published.",
           claimIds: ["claim-discovery-is-not-admission"],
         },
         {
-          text: "Mutable desired profiles do not rewrite the active menu generation.",
-          claimIds: ["claim-immutable-active-menu"],
+          text: "Missing client evidence is not promoted to success.",
+          claimIds: ["claim-current-evidence-only", "claim-state-separation"],
+        },
+        {
+          text: "Universal binary slices are not Intel-host acceptance or public availability.",
+          claimIds: ["claim-private-universal-host-package", "claim-exact-macos-release-support"],
         },
       ],
     },
@@ -194,29 +266,69 @@ export const productCapabilityIndex = z
   .array(
     z.strictObject({
       order: z.number().int().positive(),
+      label: nonEmptyStringSchema,
       claimId: claimIdSchema,
       routeId: routeIdSchema,
     }),
   )
   .parse([
-    { order: 1, claimId: "claim-native-macos-app", routeId: "product" },
+    {
+      order: 1,
+      label: "Native Mac control room",
+      claimId: "claim-native-macos-app",
+      routeId: "product",
+    },
     {
       order: 2,
+      label: "Mac host and x86 PC clients",
+      claimId: "claim-mac-host-x86-client-boundary",
+      routeId: "product",
+    },
+    {
+      order: 3,
+      label: "Router-owned DHCP leases",
       claimId: "claim-proxydhcp-router-authority",
       routeId: "product",
     },
-    { order: 3, claimId: "claim-explicit-service-control", routeId: "product" },
     {
       order: 4,
+      label: "Explicit Start, Stop and cleanup",
+      claimId: "claim-explicit-service-control",
+      routeId: "product",
+    },
+    {
+      order: 5,
+      label: "Discovery separated from admission",
       claimId: "claim-discovery-is-not-admission",
       routeId: "product",
     },
-    { order: 5, claimId: "claim-managed-preparation", routeId: "product" },
-    { order: 6, claimId: "claim-immutable-active-menu", routeId: "product" },
-    { order: 7, claimId: "claim-current-evidence-only", routeId: "product" },
-    { order: 8, claimId: "claim-user-media-preserved", routeId: "product" },
+    {
+      order: 6,
+      label: "Managed preparation",
+      claimId: "claim-managed-preparation",
+      routeId: "product",
+    },
+    {
+      order: 7,
+      label: "Boot profiles",
+      claimId: "claim-boot-profile-control",
+      routeId: "product",
+    },
+    {
+      order: 8,
+      label: "Signed recipe packs",
+      claimId: "claim-recipe-pack-trust-boundary",
+      routeId: "product",
+    },
     {
       order: 9,
+      label: "Current evidence only",
+      claimId: "claim-current-evidence-only",
+      routeId: "product",
+    },
+    {
+      order: 10,
+      label: "Unqualified paths fail closed",
       claimId: "claim-unqualified-paths-fail-closed",
       routeId: "product",
     },
@@ -232,19 +344,27 @@ export const productRequirements = z
     facts: z.array(claimBoundCopySchema).min(1),
   })
   .parse({
-    heading: "Requirements remain release-specific",
+    heading: "What has been proven",
     facts: [
       {
-        text: "IPXEase runs natively on macOS, but the exact supported macOS range and architectures await an approved public release manifest.",
-        claimIds: ["claim-native-macos-app", "claim-exact-macos-release-support"],
+        text: "Current retained client qualification is limited to Ubuntu 24.04.4 Desktop amd64 and Windows 11 IoT Enterprise LTSC 2024 x64, build 26100.1742, image index 2, each through its reviewed QEMU UEFI route.",
+        claimIds: ["claim-ubuntu-q1-qualified", "claim-windows-q2-qualified"],
+      },
+      {
+        text: "Debian, Fedora, Arch and derivatives are detection-only. Physical PCs, broader Linux and legacy BIOS remain unqualified.",
+        claimIds: [
+          "claim-broader-linux-qualified",
+          "claim-physical-client-qualified",
+          "claim-legacy-bios-qualified",
+        ],
+      },
+      {
+        text: "The private app/helper package contains arm64 and x86_64 slices, but that build identity does not establish Intel-host acceptance or an exact public macOS support range.",
+        claimIds: ["claim-private-universal-host-package", "claim-exact-macos-release-support"],
       },
       {
         text: "The network keeps an existing router or equivalent service as DHCP lease authority.",
         claimIds: ["claim-proxydhcp-router-authority"],
-      },
-      {
-        text: "Client, firmware and installation-path compatibility must come from current qualified evidence.",
-        claimIds: ["claim-broad-client-compatibility", "claim-current-evidence-only"],
       },
     ],
   });
@@ -264,10 +384,12 @@ export const productLimitationsAndRecovery = z
     {
       id: "limitation-no-public-release",
       title: "No public release",
-      limitation: "No signed and notarised public artifact is approved for download.",
+      limitation:
+        "The private Build 97 app/helper package is ad-hoc signed. No signed and notarised public artifact is approved for download.",
       nextAction: "Read the current release status and evidence requirements.",
       nextRouteId: "download",
       claimIds: [
+        "claim-private-universal-host-package",
         "claim-release-brand-identity",
         "claim-public-download-available",
         "claim-signed-notarised-public-release",
@@ -275,25 +397,48 @@ export const productLimitationsAndRecovery = z
     },
     {
       id: "limitation-client-qualification",
-      title: "Compatibility is evidence-bounded",
+      title: "Qualification is exact",
       limitation:
-        "Broad client compatibility, Secure Boot and automated installation are not qualified.",
+        "Only the named Ubuntu and Windows QEMU UEFI routes are qualified. Physical clients, broader Linux, legacy BIOS and broad automation remain open.",
       nextAction: "Check approved release notes for current limitations when a release exists.",
       nextRouteId: "release-notes",
       claimIds: [
         "claim-broad-client-compatibility",
-        "claim-secure-boot-qualified",
+        "claim-broader-linux-qualified",
+        "claim-physical-client-qualified",
+        "claim-legacy-bios-qualified",
         "claim-automated-install-qualified",
       ],
     },
     {
-      id: "limitation-windows-q2",
-      title: "The latest Windows path remains open",
+      id: "limitation-secure-boot",
+      title: "Secure Boot — Staged / Action Required",
       limitation:
-        "Build 91 reached attended Windows Setup through protected SMB and failed at the media-layout boundary.",
-      nextAction: "Treat the path as unavailable until retained native evidence closes the gate.",
+        "Trust-path staging and negative controls exist, but the required positive Ubuntu route did not reach the graphical entrypoint. Secure Boot remains unsupported for production.",
+      nextAction: "Keep Secure Boot paths blocked until a reviewed positive qualification passes.",
+      nextRouteId: "security",
+      claimIds: ["claim-secure-boot-qualified"],
+    },
+    {
+      id: "limitation-driver-delivery",
+      title: "Driver inventory is not driver delivery",
+      limitation:
+        "Driver-source inventory and profile binding exist; automatic extraction, injection and publication remain unqualified.",
+      nextAction: "Treat driver sources as inventory until a reviewed delivery path is qualified.",
       nextRouteId: "support",
-      claimIds: ["claim-windows-q2-qualified"],
+      claimIds: [
+        "claim-windows-driver-source-inventory",
+        "claim-windows-driver-delivery-qualified",
+      ],
+    },
+    {
+      id: "limitation-no-mac-client",
+      title: "The Mac is the host, not a PXE client",
+      limitation:
+        "IPXEase does not claim macOS as a PXE client. No reviewed current contract supports Mac-to-Mac network boot.",
+      nextAction: "Use the reviewed Mac-host and x86-PC-client architecture boundary.",
+      nextRouteId: "workflow",
+      claimIds: ["claim-mac-host-x86-client-boundary", "claim-macos-pxe-client-qualified"],
     },
     {
       id: "limitation-safe-recovery",
@@ -336,8 +481,15 @@ export const productFaq = z
       id: "faq-product-client-support",
       question: "Which clients can IPXEase boot?",
       answer:
-        "A public support matrix is not approved. Local foundations do not qualify every operating system, firmware or installation path.",
-      claimIds: ["claim-broad-client-compatibility", "claim-current-evidence-only"],
+        "Retained qualification covers Ubuntu 24.04.4 Desktop amd64 and Windows 11 IoT Enterprise LTSC 2024 x64 through reviewed QEMU UEFI routes. Other Linux families are detection-only; physical clients, legacy BIOS and Secure Boot remain open.",
+      claimIds: [
+        "claim-ubuntu-q1-qualified",
+        "claim-windows-q2-qualified",
+        "claim-broader-linux-qualified",
+        "claim-physical-client-qualified",
+        "claim-legacy-bios-qualified",
+        "claim-secure-boot-qualified",
+      ],
       nextRouteId: "release-notes",
     },
     {
@@ -369,9 +521,13 @@ export function selectProductLimitations(at: Date = new Date()): PublicProductCl
     "claim-public-download-available",
     "claim-signed-notarised-public-release",
     "claim-broad-client-compatibility",
+    "claim-broader-linux-qualified",
+    "claim-legacy-bios-qualified",
+    "claim-windows-driver-delivery-qualified",
+    "claim-physical-client-qualified",
+    "claim-macos-pxe-client-qualified",
     "claim-secure-boot-qualified",
     "claim-automated-install-qualified",
-    "claim-windows-q2-qualified",
   ].map((claimId) => selectClaimDisclosure(claimId, "product", at));
 }
 
@@ -380,6 +536,7 @@ export const productClaimReferences = [
   ...productShortAnswer.copy.flatMap((item) => item.claimIds),
   ...productEvidenceRibbon.flatMap((item) => item.claimIds),
   ...productSituations.flatMap((item) => item.claimIds),
+  ...productFeatureTruth.flatMap((item) => item.claimIds),
   ...productControlBoundaries.flatMap((group) => group.facts.flatMap((item) => item.claimIds)),
   ...productCapabilityIndex.map((item) => item.claimId),
   ...productRequirements.facts.flatMap((item) => item.claimIds),

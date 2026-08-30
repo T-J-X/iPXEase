@@ -1,8 +1,10 @@
 import { z } from "zod";
 
+// cspell:ignore LTSC
+
 import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claims";
 import { productMediaManifest } from "./media";
-import { releaseCtas } from "./releases";
+import { prelaunchStripCopy } from "./releases";
 import { routeIdSchema } from "./route-ids";
 import { claimBoundCopySchema, claimIdSchema, mediaIdSchema, nonEmptyStringSchema } from "./schema";
 
@@ -12,6 +14,7 @@ export const homePageCopy = z
       eyebrow: nonEmptyStringSchema,
       headline: nonEmptyStringSchema,
       summary: nonEmptyStringSchema,
+      supportingTruth: nonEmptyStringSchema,
       releaseNotice: nonEmptyStringSchema,
       mediaId: mediaIdSchema,
       claimIds: z.array(claimIdSchema).min(1),
@@ -36,70 +39,87 @@ export const homePageCopy = z
   })
   .parse({
     hero: {
-      eyebrow: "Native network-boot control for macOS",
-      headline: "Make network boot make sense",
+      eyebrow: "Windows + Linux network boot from macOS",
+      headline: "Turn a Mac into a network-boot control room.",
       summary:
-        "IPXEase is a native Mac control room that keeps preparation, publication and boot evidence explicit.",
-      releaseNotice: "IPXEase is in prelaunch. No public download is approved.",
+        "Prepare Windows and Linux media, define controlled boot profiles, start services deliberately, and follow each x86 PC from firmware discovery to install outcome—while your router keeps DHCP lease authority.",
+      supportingTruth: "Start, Stop and cleanup stay explicit.",
+      releaseNotice: prelaunchStripCopy.text,
       mediaId: "media-control-room-preview",
       claimIds: [
         "claim-native-macos-app",
+        "claim-mac-host-x86-client-boundary",
+        "claim-proxydhcp-router-authority",
+        "claim-explicit-service-control",
+        "claim-managed-preparation",
+        "claim-boot-profile-control",
+        "claim-ubuntu-q1-qualified",
+        "claim-windows-q2-qualified",
         "claim-state-separation",
         "claim-release-prelaunch",
-        "claim-public-download-available",
+        "claim-private-universal-host-package",
+        "claim-signed-notarised-public-release",
       ],
     },
     primaryCta: {
-      label: releaseCtas.prelaunch.label,
-      routeId: releaseCtas.prelaunch.routeId,
-    },
-    secondaryCta: {
-      label: "See how the workflow fits together",
+      label: "See the workflow",
       routeId: "workflow",
     },
+    secondaryCta: {
+      label: "Explore the product",
+      routeId: "product",
+    },
     pointOfView: {
-      heading: "Authority should stay visible",
+      heading: "The boundary stays visible",
       copy: [
         {
-          text: "Your router keeps DHCP lease authority while IPXEase handles boot discovery through ProxyDHCP.",
-          claimIds: ["claim-proxydhcp-router-authority"],
+          text: "The Mac hosts the control plane, x86 PCs are the clients, and your router keeps DHCP lease authority.",
+          claimIds: ["claim-mac-host-x86-client-boundary", "claim-proxydhcp-router-authority"],
         },
         {
-          text: "Opening the app does nothing to the network until you explicitly start services.",
+          text: "Start, Stop, admitted-session cleanup and final reconciliation remain explicit.",
           claimIds: ["claim-explicit-service-control"],
         },
         {
-          text: "Prepared, published, observed and proven states remain separate, so one green badge cannot hide a missing boundary.",
-          claimIds: ["claim-state-separation", "claim-current-evidence-only"],
+          text: "Retained qualification is narrow: Ubuntu 24.04.4 Desktop amd64 and Windows 11 IoT Enterprise LTSC 2024 x64 through their reviewed QEMU UEFI routes.",
+          claimIds: ["claim-ubuntu-q1-qualified", "claim-windows-q2-qualified"],
         },
       ],
     },
     closing: {
-      heading: "Release truth comes before conversion",
-      body: "The trial opens only after a signed, notarised release and its compatibility evidence pass the public gates.",
+      heading: "Private evidence is not public availability",
+      body: prelaunchStripCopy.detail,
       claimIds: [
         "claim-release-prelaunch",
+        "claim-private-universal-host-package",
         "claim-signed-notarised-public-release",
-        "claim-broad-client-compatibility",
       ],
     },
   });
 
 export const homeProofSequence = z.array(claimBoundCopySchema).parse([
   {
+    text: "The Mac hosts the control plane; x86 PCs are the network-boot clients.",
+    claimIds: ["claim-mac-host-x86-client-boundary"],
+  },
+  {
     text: "Your router remains the DHCP lease authority.",
     claimIds: ["claim-proxydhcp-router-authority"],
   },
   {
-    text: "IPXEase starts listeners only through an explicit command.",
+    text: "Source classification, managed material and the selected boot profile remain distinct.",
+    claimIds: [
+      "claim-discovery-is-not-admission",
+      "claim-managed-preparation",
+      "claim-boot-profile-control",
+    ],
+  },
+  {
+    text: "Start, Stop and cleanup stay explicit.",
     claimIds: ["claim-explicit-service-control"],
   },
   {
-    text: "Media readiness and active publication remain separate.",
-    claimIds: ["claim-managed-preparation", "claim-immutable-active-menu"],
-  },
-  {
-    text: "Current evidence distinguishes observed activity from a proven client outcome.",
+    text: "Discovery, iPXE, transfer, setup and outcome remain separate evidence states.",
     claimIds: ["claim-state-separation", "claim-current-evidence-only"],
   },
 ]);
@@ -123,8 +143,13 @@ export const homeObjections = z
     {
       question: "What can it boot?",
       answer:
-        "No broad support matrix is approved. Compatibility will be published only from current release evidence.",
-      claimIds: ["claim-broad-client-compatibility", "claim-current-evidence-only"],
+        "Retained qualification covers Ubuntu 24.04.4 Desktop amd64 and Windows 11 IoT Enterprise LTSC 2024 x64 through their reviewed QEMU UEFI routes. Other Linux families are detection-only, and physical clients remain open.",
+      claimIds: [
+        "claim-ubuntu-q1-qualified",
+        "claim-windows-q2-qualified",
+        "claim-broader-linux-qualified",
+        "claim-physical-client-qualified",
+      ],
       routeId: "release-notes",
     },
     {

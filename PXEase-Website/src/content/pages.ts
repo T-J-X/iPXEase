@@ -11,6 +11,7 @@ import {
   productControlBoundaries,
   productEvidenceRibbon,
   productFaq,
+  productFeatureTruth,
   productLimitationsAndRecovery,
   productRequirements,
   productShortAnswer,
@@ -70,6 +71,7 @@ function assembleProductPage(at: Date): AssembledRouteDocument<{
   shortAnswer: typeof productShortAnswer;
   evidenceRibbon: typeof productEvidenceRibbon;
   situations: typeof productSituations;
+  featureTruth: typeof productFeatureTruth;
   controlBoundaries: typeof productControlBoundaries;
   capabilityIndex: typeof productCapabilityIndex;
   requirements: typeof productRequirements;
@@ -90,6 +92,7 @@ function assembleProductPage(at: Date): AssembledRouteDocument<{
       shortAnswer: productShortAnswer,
       evidenceRibbon: productEvidenceRibbon,
       situations: productSituations,
+      featureTruth: productFeatureTruth,
       controlBoundaries: productControlBoundaries,
       capabilityIndex: productCapabilityIndex,
       requirements: productRequirements,

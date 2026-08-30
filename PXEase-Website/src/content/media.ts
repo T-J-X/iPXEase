@@ -8,6 +8,12 @@ import { claimIdSchema, mediaIdSchema, nonEmptyStringSchema, repositoryPathSchem
 export const mediaKindSchema = z.enum(["product-preview", "verified-screenshot"]);
 export const mediaReviewStatusSchema = z.enum(["placeholder", "reviewed", "expired"]);
 
+export const productPreviewDiagramSchema = z.strictObject({
+  classification: z.literal("Product preview · conceptual workflow"),
+  nodeLabels: z.array(nonEmptyStringSchema).length(9),
+  edgeLabels: z.array(nonEmptyStringSchema).length(6),
+});
+
 export const productMediaSchema = z
   .strictObject({
     id: mediaIdSchema,
@@ -17,6 +23,7 @@ export const productMediaSchema = z
     title: nonEmptyStringSchema,
     alt: nonEmptyStringSchema,
     caption: nonEmptyStringSchema,
+    diagram: productPreviewDiagramSchema.nullable(),
     sourcePath: repositoryPathSchema.nullable(),
     nativeVersion: nonEmptyStringSchema.nullable(),
     uiGeneration: nonEmptyStringSchema,
@@ -37,6 +44,7 @@ export const productMediaSchema = z
     if (item.kind === "verified-screenshot") {
       if (
         item.approvalScope !== "screenshot-and-caption" ||
+        item.diagram !== null ||
         !item.sourcePath ||
         !item.nativeVersion ||
         item.reviewStatus !== "reviewed"
@@ -69,16 +77,48 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     chapterId: "chapter-control-room",
     kind: "product-preview",
     approvalScope: "concept-only",
-    title: "Control room product preview",
-    alt: "Labelled IPXEase preview separating media readiness, publication and network evidence.",
-    caption: "Product preview. Final native UI and exact states may change before release.",
+    title: "Product preview · conceptual workflow",
+    alt: "Conceptual IPXEase workflow showing source media, the Mac control plane, router-owned DHCP leases, an x86 PC client and session evidence.",
+    caption:
+      "Product preview · conceptual workflow. These reviewed labels describe the operating boundary; this is not a verified screenshot.",
+    diagram: {
+      classification: "Product preview · conceptual workflow",
+      nodeLabels: [
+        "Source media",
+        "Classification + provenance",
+        "Managed material",
+        "Boot profile",
+        "Mac host · IPXEase control plane",
+        "Existing router · DHCP lease authority",
+        "x86 PC client · BIOS/UEFI boot request",
+        "Session evidence",
+        "Stop + reconcile",
+      ],
+      edgeLabels: [
+        "DHCP lease",
+        "ProxyDHCP boot metadata",
+        "iPXE bootstrap",
+        "Managed TFTP/HTTP delivery",
+        "Admitted Windows session · authenticated SMB 2/3 · read-only",
+        "Discovery · iPXE · transfer · setup · outcome",
+      ],
+    },
     sourcePath: null,
     nativeVersion: null,
     uiGeneration: "website-preview-2026-08-29-a",
     reviewStatus: "reviewed",
     reviewedAt: "2026-08-29T12:00:00+01:00",
     expiresAt: "2026-09-29T23:59:59+01:00",
-    claimIds: ["claim-state-separation", "claim-current-evidence-only"],
+    claimIds: [
+      "claim-managed-preparation",
+      "claim-boot-profile-control",
+      "claim-mac-host-x86-client-boundary",
+      "claim-proxydhcp-router-authority",
+      "claim-explicit-service-control",
+      "claim-windows-protected-smb-qualified",
+      "claim-state-separation",
+      "claim-current-evidence-only",
+    ],
     allowedRoutes: ["home", "product"],
   },
   {
@@ -89,6 +129,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     title: "Discover chapter preview",
     alt: "Labelled IPXEase preview showing observed media separately from admitted media.",
     caption: "Product preview. Discovery is evidence, not publication authority.",
+    diagram: null,
     sourcePath: null,
     nativeVersion: null,
     uiGeneration: "website-preview-2026-08-29-a",
@@ -106,6 +147,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     title: "Prepare chapter preview",
     alt: "Labelled IPXEase preview showing source media and managed prepared state.",
     caption: "Product preview. Prepared state is separate from user-owned source media.",
+    diagram: null,
     sourcePath: null,
     nativeVersion: null,
     uiGeneration: "website-preview-2026-08-29-a",
@@ -123,6 +165,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     title: "Publish chapter preview",
     alt: "Labelled IPXEase preview showing desired profiles and an immutable active menu generation.",
     caption: "Product preview. Desired configuration and active publication remain distinct.",
+    diagram: null,
     sourcePath: null,
     nativeVersion: null,
     uiGeneration: "website-preview-2026-08-29-a",
@@ -140,6 +183,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     title: "Observe chapter preview",
     alt: "Labelled IPXEase preview showing current network observations with timestamps.",
     caption: "Product preview. Only current evidence may appear healthy or successful.",
+    diagram: null,
     sourcePath: null,
     nativeVersion: null,
     uiGeneration: "website-preview-2026-08-29-a",
@@ -157,6 +201,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     title: "Diagnose and recover chapter preview",
     alt: "Labelled IPXEase preview showing a blocked path, evidence and a bounded next action.",
     caption: "Product preview. An unqualified path stays blocked and names the next safe action.",
+    diagram: null,
     sourcePath: null,
     nativeVersion: null,
     uiGeneration: "website-preview-2026-08-29-a",

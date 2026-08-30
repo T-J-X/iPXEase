@@ -29,6 +29,39 @@ export const terminologyDictionary = z.array(terminologyEntrySchema).parse([
     avoid: ["DHCP replacement", "takes over your router"],
   },
   {
+    term: "Mac host",
+    definition:
+      "The Mac running the native IPXEase control plane and network-boot delivery services.",
+    use: "Pair the Mac host with x86 PC clients and router-owned DHCP leases.",
+    avoid: ["Mac PXE client", "Mac-to-Mac network boot"],
+  },
+  {
+    term: "private universal binaries",
+    definition: "The private Build 97 app and helper contain arm64 and x86_64 slices.",
+    use: "Describe binary identity separately from Intel-host acceptance and public release.",
+    avoid: ["Intel Macs are supported", "public universal release"],
+  },
+  {
+    term: "qualified route",
+    definition:
+      "An exact operating-system, image, firmware, topology and outcome combination backed by retained evidence.",
+    use: "Name the exact Ubuntu or Windows QEMU UEFI route whenever qualification is claimed.",
+    avoid: ["all Windows", "all Linux", "broad compatibility"],
+  },
+  {
+    term: "Secure Boot",
+    definition:
+      "A staged trust path whose current positive qualification remains open and unsupported for production.",
+    use: "Label Secure Boot Staged / Action Required and keep the production boundary explicit.",
+    avoid: ["supports Secure Boot", "Secure Boot ready"],
+  },
+  {
+    term: "product preview",
+    definition: "A reviewed conceptual diagram, not a verified native screenshot.",
+    use: "Label the current diagram Product preview · conceptual workflow.",
+    avoid: ["product screenshot", "current app screen"],
+  },
+  {
     term: "active Mac",
     definition: "A Mac that currently consumes one activation under the reviewed licence policy.",
     use: "Use active Mac only with the exact plan limit.",
@@ -85,7 +118,7 @@ export const forbiddenCustomerClaims = z
     {
       id: "zero-touch",
       pattern: "zero-touch",
-      reason: "Automated installation is not qualified.",
+      reason: "Only the named attended and unattended routes are qualified.",
       historicalCitationAllowed: false,
     },
     {
@@ -104,6 +137,54 @@ export const forbiddenCustomerClaims = z
       id: "fake-social-proof",
       pattern: "trusted by",
       reason: "No adoption or testimonial evidence exists.",
+      historicalCitationAllowed: false,
+    },
+    {
+      id: "novelty-first",
+      pattern: "the first GUI",
+      reason: "Comparative novelty is not supported by primary evidence.",
+      historicalCitationAllowed: true,
+    },
+    {
+      id: "novelty-only",
+      pattern: "the only GUI",
+      reason: "Comparative exclusivity is not supported by primary evidence.",
+      historicalCitationAllowed: true,
+    },
+    {
+      id: "mac-pxe-client",
+      pattern: "Mac PXE client",
+      reason: "The reviewed architecture defines the Mac as host and x86 PCs as clients.",
+      historicalCitationAllowed: false,
+    },
+    {
+      id: "mac-to-mac-boot",
+      pattern: "Mac-to-Mac network boot",
+      reason: "No reviewed current contract supports this route.",
+      historicalCitationAllowed: true,
+    },
+    {
+      id: "blanket-windows",
+      pattern: "all Windows",
+      reason: "Only the named Windows QEMU UEFI route is qualified.",
+      historicalCitationAllowed: false,
+    },
+    {
+      id: "blanket-linux",
+      pattern: "all Linux",
+      reason: "Only the named Ubuntu QEMU UEFI route is qualified.",
+      historicalCitationAllowed: false,
+    },
+    {
+      id: "intel-host-inference",
+      pattern: "supports Intel Macs",
+      reason: "Universal binary slices do not establish Intel-host acceptance.",
+      historicalCitationAllowed: false,
+    },
+    {
+      id: "secure-boot-support",
+      pattern: "supports Secure Boot",
+      reason: "Secure Boot remains staged, open and unsupported for production.",
       historicalCitationAllowed: false,
     },
   ]);

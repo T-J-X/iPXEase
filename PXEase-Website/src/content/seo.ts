@@ -17,19 +17,19 @@ const publicMetadataSources = z
   .record(z.enum(DOCUMENTED_PUBLIC_ROUTE_IDS), publicMetadataSourceSchema)
   .parse({
     home: {
-      title: "IPXEase | Native network-boot control for macOS",
+      title: "IPXEase | Windows + Linux network boot from macOS",
       description:
-        "IPXEase is a native Mac control room that separates media preparation, publication and observed network-boot evidence. Currently in prelaunch.",
+        "Turn a Mac into a network-boot control room for prepared Windows and Linux media, explicit service control, x86 PC evidence and router-owned DHCP leases.",
     },
     product: {
-      title: "IPXEase product | Authority, evidence and boundaries",
+      title: "IPXEase product | The whole boot path, from one Mac",
       description:
-        "See how IPXEase keeps router authority, explicit service control, prepared media, active publication and current client evidence distinct.",
+        "Explore IPXEase boot profiles, signed recipe packs, protected Windows delivery, exact QEMU UEFI qualifications and current open boundaries.",
     },
     workflow: {
-      title: "IPXEase workflow | Discover to diagnose",
+      title: "IPXEase workflow | Source media to reconciled session",
       description:
-        "Follow the evidence-led IPXEase path through Discover, Prepare, Publish, Observe, and Diagnose and recover, including blocked states.",
+        "Follow source classification, managed preparation, preflight, explicit Start, x86 client evidence, Stop, cleanup and reconciliation in IPXEase.",
     },
     pricing: {
       title: "IPXEase pricing | Trial, Personal, Pro and Business",
@@ -44,7 +44,7 @@ const publicMetadataSources = z
     download: {
       title: "Download IPXEase | Release status",
       description:
-        "Check IPXEase release availability, requirements, evidence and known limitations. IPXEase is currently in prelaunch with no public download.",
+        "Review IPXEase prelaunch status, the private Build 97 binary identity, exact retained QEMU UEFI client evidence and open public-release gates.",
     },
     "release-notes": {
       title: "IPXEase release notes",
@@ -274,7 +274,7 @@ export const websiteJsonLd = z
     name: "IPXEase",
     url: canonicalOrigin,
     description:
-      "IPXEase is a native Mac control room for evidence-led network-boot preparation, publication and diagnosis.",
+      "IPXEase is a native Mac control room for prepared boot profiles, explicit service control and evidence-led Windows and Linux network boot.",
   });
 
 export const structuredDataPolicy = z

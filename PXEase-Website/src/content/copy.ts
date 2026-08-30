@@ -17,41 +17,51 @@ export type PageCopyBrief = z.infer<typeof pageCopyBriefSchema>;
 export const pageCopyBriefs = z.array(pageCopyBriefSchema).parse([
   {
     routeId: "home",
-    pageJob: "Explain the product point of view and current release truth in one scan.",
-    audienceQuestion: "What is IPXEase, why should I trust it, and can I use it now?",
+    pageJob:
+      "Identify the native Mac control room, its x86 PC client boundary, and current release truth in one scan.",
+    audienceQuestion:
+      "Can one Mac prepare and control my Windows and Linux network-boot path without taking over DHCP?",
     requiredSections: [
-      "Outcome-led hero",
-      "Authority evidence",
-      "Workflow sequence",
-      "Objections",
-      "Release-state CTA",
+      "Native product statement",
+      "Mac host, x86 PC client and router authority",
+      "Source-to-outcome sequence",
+      "Exact qualified routes",
+      "Private-release boundary",
     ],
-    proofRule: "Use verified capability records and the current release-state selector only.",
+    proofRule:
+      "Use verified current-native claims, exact QEMU UEFI qualification records, and the current release-state selector only.",
     prohibitedContent: [
       "Adoption metrics",
       "Testimonial",
-      "Compatibility summary",
+      "Blanket Windows or Linux support",
+      "Mac PXE-client or Mac-to-Mac boot",
+      "Intel-host support inferred from universal binaries",
       "Available-now language",
     ],
   },
   {
     routeId: "product",
-    pageJob: "Explain what IPXEase controls, what it observes, and where evidence stops.",
-    audienceQuestion: "Where does IPXEase fit in my network-boot workflow?",
+    pageJob:
+      "Explain the complete native boot path, its profile and delivery controls, and where qualification stops.",
+    audienceQuestion:
+      "What does IPXEase control from source media to install outcome, and which exact routes are qualified?",
     requiredSections: [
       "Product statement",
       "Short answer",
       "Evidence ribbon",
       "Situations",
       "Control boundaries",
-      "Capabilities",
-      "Requirements",
-      "Limitations",
+      "Boot profiles and signed recipe packs",
+      "Windows delivery and unattended choices",
+      "Exact qualification",
+      "Open limitations",
       "FAQ",
     ],
     proofRule: "Every factual unit carries a current claim ID or explicit limitation ID.",
     prohibitedContent: [
       "Unqualified client support",
+      "Secure Boot support",
+      "Automatic driver delivery",
       "Decorative metrics",
       "Unlabelled product preview",
       "Roadmap as capability",
@@ -59,17 +69,17 @@ export const pageCopyBriefs = z.array(pageCopyBriefSchema).parse([
   },
   {
     routeId: "workflow",
-    pageJob: "Teach the evidence-led operating sequence and recovery route.",
+    pageJob:
+      "Teach the native source-to-session sequence, explicit service lifecycle, and recovery route.",
     audienceQuestion:
-      "What changes at each stage, who has authority, and what happens when it blocks?",
+      "What changes from source classification to client outcome, who has authority, and what happens when it blocks?",
     requiredSections: [
       "Operational overview",
-      "Discover",
-      "Prepare",
-      "Publish",
-      "Observe",
-      "Diagnose and recover",
-      "Requirements",
+      "Inspect and classify",
+      "Prepare managed material",
+      "Preflight and start",
+      "Follow the session",
+      "Stop and reconcile",
     ],
     proofRule:
       "Each stage names input, authority, action, evidence, blocked/degraded state and next action.",

@@ -214,6 +214,23 @@ export const currentReleaseState = z
     mailingActionStatus: "pending-double-opt-in-integration",
   });
 
+export const prelaunchStripCopy = z
+  .strictObject({
+    text: nonEmptyStringSchema,
+    detail: nonEmptyStringSchema,
+    claimIds: z.array(claimIdSchema).min(1),
+  })
+  .parse({
+    text: "Private R0 · Universal arm64 + x86_64 Mac binaries · Intel-host acceptance and an approved signed and notarised public download remain open.",
+    detail:
+      "The private R0 app and helper package contain arm64 and x86_64 slices. Binary architecture is not Intel-host acceptance, and the private ad-hoc package is not an approved public release.",
+    claimIds: [
+      "claim-release-prelaunch",
+      "claim-private-universal-host-package",
+      "claim-signed-notarised-public-release",
+    ],
+  });
+
 export const releaseDownloadCopy = z
   .strictObject({
     eyebrow: nonEmptyStringSchema,
@@ -231,13 +248,13 @@ export const releaseDownloadCopy = z
     eyebrow: "Release status",
     headline: "IPXEase is not available to download yet",
     summary:
-      "The current native evidence is a development checkpoint, not a signed, notarised public release. Download remains blocked until an immutable manifest passes every release gate.",
+      "A private Build 97 app/helper package contains arm64 and x86_64 binaries. It is ad-hoc signed, does not establish Intel-host acceptance, and is not an approved signed and notarised public release.",
     statusLabel: "Prelaunch",
     requirementLabel:
       "A future release must bind the IPXEase name to its artifact identity and publish its supported macOS range, architectures, hash, signing and notarisation evidence.",
     limitationHeading: "What is still open",
     limitationBody:
-      "Broad client compatibility, Secure Boot, automated installation and the latest Windows path are not qualified for release claims.",
+      "Retained qualification is limited to the named Ubuntu and Windows QEMU UEFI routes. Physical clients, broader Linux, legacy BIOS, Secure Boot, Intel-host acceptance and public release remain open.",
     primaryCta: releaseCtas.prelaunch,
     secondaryRouteId: "release-notes",
     claimIds: [
@@ -245,10 +262,15 @@ export const releaseDownloadCopy = z
       "claim-release-brand-identity",
       "claim-public-download-available",
       "claim-signed-notarised-public-release",
+      "claim-private-universal-host-package",
+      "claim-ubuntu-q1-qualified",
+      "claim-windows-q2-qualified",
       "claim-broad-client-compatibility",
+      "claim-broader-linux-qualified",
+      "claim-legacy-bios-qualified",
+      "claim-physical-client-qualified",
       "claim-secure-boot-qualified",
       "claim-automated-install-qualified",
-      "claim-windows-q2-qualified",
       "claim-exact-macos-release-support",
     ],
   });
@@ -270,30 +292,40 @@ export type ReviewedReleaseLimitation = z.infer<typeof reviewedReleaseLimitation
 export const reviewedReleaseLimitations = z.array(reviewedReleaseLimitationSchema).parse([
   {
     id: "release-public-artifact-unapproved",
-    copy: "No signed, notarised public artifact is approved.",
+    copy: "The private Build 97 package is ad-hoc signed; no signed and notarised public artifact is approved.",
     claimId: "claim-signed-notarised-public-release",
-    evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
+    evidenceIds: [
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
+    ],
     reviewStatus: "reviewed",
-    reviewedAt: "2026-08-29T09:00:00+01:00",
-    expiresAt: "2026-09-29T23:59:59+01:00",
+    reviewedAt: "2026-08-30T12:00:00+01:00",
+    expiresAt: "2026-09-30T23:59:59+01:00",
   },
   {
     id: "release-macos-support-range-unapproved",
-    copy: "No exact macOS support range is approved.",
+    copy: "The private package contains arm64 and x86_64 binaries, but Intel-host acceptance and an exact public macOS support range remain open.",
     claimId: "claim-exact-macos-release-support",
-    evidenceIds: ["evidence-native-release-checkpoint", "evidence-native-known-limitations"],
+    evidenceIds: [
+      "evidence-native-build97-private-package",
+      "evidence-native-current-known-limitations",
+    ],
     reviewStatus: "reviewed",
-    reviewedAt: "2026-08-29T09:00:00+01:00",
-    expiresAt: "2026-09-29T23:59:59+01:00",
+    reviewedAt: "2026-08-30T12:00:00+01:00",
+    expiresAt: "2026-09-30T23:59:59+01:00",
   },
   {
     id: "release-client-paths-evidence-bounded",
-    copy: "Client, firmware and automated-install paths remain evidence-bounded.",
+    copy: "Only the named Ubuntu and Windows QEMU UEFI routes are qualified; physical clients, broader Linux, legacy BIOS and Secure Boot remain open.",
     claimId: "claim-broad-client-compatibility",
-    evidenceIds: ["evidence-native-consolidated-status", "evidence-native-known-limitations"],
+    evidenceIds: [
+      "evidence-native-q1-q2-completion",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
+    ],
     reviewStatus: "reviewed",
-    reviewedAt: "2026-08-29T09:00:00+01:00",
-    expiresAt: "2026-09-29T23:59:59+01:00",
+    reviewedAt: "2026-08-30T12:00:00+01:00",
+    expiresAt: "2026-09-30T23:59:59+01:00",
   },
 ]);
 
@@ -626,7 +658,7 @@ export const releaseNoteEntries = z.array(releaseNoteEntrySchema).parse([
     version: "0.1.0 development checkpoint",
     title: "IPXEase 0.1.0 development checkpoint (draft)",
     summary:
-      "A draft editorial record of local native foundations. It is not a public release or compatibility statement.",
+      "A draft editorial record of retained native evidence through private Build 97. It is not a public release or broad compatibility statement.",
     status: "draft",
     releaseDate: null,
     sourcePath: "content/release-notes/0.1.0-development-checkpoint.draft.mdx",
@@ -635,6 +667,9 @@ export const releaseNoteEntries = z.array(releaseNoteEntrySchema).parse([
       "claim-release-brand-identity",
       "claim-proxydhcp-router-authority",
       "claim-explicit-service-control",
+      "claim-private-universal-host-package",
+      "claim-ubuntu-q1-qualified",
+      "claim-windows-q2-qualified",
       "claim-public-download-available",
       "claim-signed-notarised-public-release",
       "claim-broad-client-compatibility",
@@ -644,6 +679,10 @@ export const releaseNoteEntries = z.array(releaseNoteEntrySchema).parse([
       "evidence-native-consolidated-status",
       "evidence-native-release-checkpoint",
       "evidence-native-known-limitations",
+      "evidence-native-build97-private-package",
+      "evidence-native-q1-q2-completion",
+      "evidence-native-supported-image-matrix",
+      "evidence-native-current-known-limitations",
     ],
     knownLimitationIds: [
       "release-public-artifact-unapproved",
@@ -651,9 +690,9 @@ export const releaseNoteEntries = z.array(releaseNoteEntrySchema).parse([
       "release-client-paths-evidence-bounded",
     ],
     knownLimitations: [
-      "No signed, notarised public artifact is approved.",
-      "No exact macOS support range is approved.",
-      "Client, firmware and automated-install paths remain evidence-bounded.",
+      "The private Build 97 package is ad-hoc signed; no signed and notarised public artifact is approved.",
+      "The private package contains arm64 and x86_64 binaries, but Intel-host acceptance and an exact public macOS support range remain open.",
+      "Only the named Ubuntu and Windows QEMU UEFI routes are qualified; physical clients, broader Linux, legacy BIOS and Secure Boot remain open.",
     ],
     seo: {
       title: "IPXEase 0.1.0 development checkpoint (draft)",
@@ -722,8 +761,33 @@ export const releaseEvidenceLabels = z
     },
     {
       evidenceId: "evidence-native-windows-q2-build91",
-      label: "Open Windows qualification evidence",
+      label: "Historical Windows qualification evidence",
       sourceTitle: "Protected Windows SMB Build 91 handoff",
+    },
+    {
+      evidenceId: "evidence-native-q1-q2-completion",
+      label: "Retained Ubuntu and Windows qualification",
+      sourceTitle: "Retained Q1 Linux and Q2 Windows completion record",
+    },
+    {
+      evidenceId: "evidence-native-supported-image-matrix",
+      label: "Exact qualified client routes",
+      sourceTitle: "Current supported image matrix",
+    },
+    {
+      evidenceId: "evidence-native-current-known-limitations",
+      label: "Current native limitations",
+      sourceTitle: "Current native known limitations",
+    },
+    {
+      evidenceId: "evidence-native-build97-private-package",
+      label: "Private universal Build 97 package",
+      sourceTitle: "Build 97 private universal package record",
+    },
+    {
+      evidenceId: "evidence-native-secure-boot-matrix",
+      label: "Secure Boot — Staged / Action Required",
+      sourceTitle: "Secure Boot matrix operation result",
     },
   ]);
 
@@ -1012,6 +1076,8 @@ export type CurrentReleasePresentation = {
   ctaOperationalStatus: "pending-double-opt-in-integration";
   downloadAvailable: false;
   approvedRelease: null;
+  prelaunchStripText: string;
+  prelaunchDetail: string;
   claimIds: string[];
 };
 
@@ -1026,8 +1092,11 @@ export function getCurrentReleasePresentation(): CurrentReleasePresentation {
     ctaOperationalStatus: currentReleaseState.mailingActionStatus,
     downloadAvailable: false,
     approvedRelease: null,
+    prelaunchStripText: prelaunchStripCopy.text,
+    prelaunchDetail: prelaunchStripCopy.detail,
     claimIds: [
       ...currentReleaseState.claimIds,
+      "claim-private-universal-host-package",
       "claim-release-brand-identity",
       "claim-signed-notarised-public-release",
     ],
@@ -1052,9 +1121,11 @@ export function resolveReleaseCta(
 }
 
 assertClaimReferencesExist(currentReleaseState.claimIds);
+assertClaimReferencesExist(prelaunchStripCopy.claimIds);
 assertClaimReferencesExist(releaseDownloadCopy.claimIds);
 assertClaimsAllowedForRoute(currentReleaseState.claimIds, "home");
 assertClaimsAllowedForRoute(currentReleaseState.claimIds, "download");
+assertClaimsAllowedForRoute(prelaunchStripCopy.claimIds, "home");
 assertClaimsAllowedForRoute(releaseDownloadCopy.claimIds, "download");
 for (const routeId of ["home", "product", "workflow", "download"] as const) {
   assertClaimsAllowedForRoute(getCurrentReleasePresentation().claimIds, routeId);

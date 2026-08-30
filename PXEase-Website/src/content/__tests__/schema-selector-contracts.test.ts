@@ -35,7 +35,13 @@ import {
   getPublishablePlanRights,
   pricingPlans,
 } from "../pricing";
-import { selectProductCapabilities, selectProductLimitations } from "../product";
+import {
+  productFeatureTruth,
+  productRequirements,
+  productStatement,
+  selectProductCapabilities,
+  selectProductLimitations,
+} from "../product";
 import {
   approvedReleaseCompatibilitySchema,
   approvedReleaseManifestSchema,
@@ -60,9 +66,10 @@ import {
 } from "../releases";
 import { getRoute, resolveRoutePath } from "../routes";
 import { getReleaseNoteMetadata, getRouteMetadata } from "../seo";
-import { getWorkflowStage } from "../workflow";
+import { getWorkflowStage, workflowIntroduction, workflowLedger } from "../workflow";
 
-const FREEZE_TIME = new Date("2026-08-29T12:00:00+01:00");
+const FREEZE_TIME = new Date("2026-08-30T13:00:00+01:00");
+const NOTICE_FREEZE_TIME = new Date("2026-08-29T12:00:00+01:00");
 
 function requireFixture<T>(fixture: T | undefined, name: string): T {
   if (!fixture) throw new Error(`Missing ${name} fixture`);
@@ -286,6 +293,7 @@ describe("media schema and selector boundaries", () => {
     chapterId: "chapter-test-screenshot",
     kind: "verified-screenshot",
     approvalScope: "screenshot-and-caption",
+    diagram: null,
     sourcePath: "content/media/test-only.png",
     nativeVersion: "test-only-native-version",
     reviewStatus: "reviewed",
@@ -356,6 +364,37 @@ describe("media schema and selector boundaries", () => {
       media: { id: preview.id },
     });
   });
+
+  it("freezes the conceptual workflow classification and reviewed labels", () => {
+    expect(preview).toMatchObject({
+      title: "Product preview · conceptual workflow",
+      kind: "product-preview",
+      approvalScope: "concept-only",
+      sourcePath: null,
+      diagram: {
+        classification: "Product preview · conceptual workflow",
+        nodeLabels: [
+          "Source media",
+          "Classification + provenance",
+          "Managed material",
+          "Boot profile",
+          "Mac host · IPXEase control plane",
+          "Existing router · DHCP lease authority",
+          "x86 PC client · BIOS/UEFI boot request",
+          "Session evidence",
+          "Stop + reconcile",
+        ],
+        edgeLabels: [
+          "DHCP lease",
+          "ProxyDHCP boot metadata",
+          "iPXE bootstrap",
+          "Managed TFTP/HTTP delivery",
+          "Admitted Windows session · authenticated SMB 2/3 · read-only",
+          "Discovery · iPXE · transfer · setup · outcome",
+        ],
+      },
+    });
+  });
 });
 
 describe("release schema and publication boundaries", () => {
@@ -413,7 +452,7 @@ describe("release schema and publication boundaries", () => {
     } as const satisfies ReleaseStateNoticeReference;
 
     expect(() =>
-      verifyReleaseStateNotice({ ...reference, effectiveAt: "invalid-date" }, FREEZE_TIME),
+      verifyReleaseStateNotice({ ...reference, effectiveAt: "invalid-date" }, NOTICE_FREEZE_TIME),
     ).toThrow(/reference is invalid/);
     expect(() => verifyReleaseStateNotice(reference, new Date("invalid"))).toThrow(
       /reference is invalid/,
@@ -421,13 +460,13 @@ describe("release schema and publication boundaries", () => {
     expect(() =>
       verifyReleaseStateNotice(
         { ...reference, effectiveAt: "2026-08-29T11:59:59+01:00" },
-        FREEZE_TIME,
+        NOTICE_FREEZE_TIME,
       ),
     ).toThrow(/not effective/);
     expect(() =>
       verifyReleaseStateNotice(
         { ...reference, effectiveAt: "2026-08-29T12:00:01+01:00" },
-        FREEZE_TIME,
+        NOTICE_FREEZE_TIME,
       ),
     ).toThrow(/not effective/);
   });
@@ -578,6 +617,39 @@ describe("route, pricing and assembled copy selectors", () => {
     expect(() => Reflect.apply(getWorkflowStage, undefined, ["unknown"])).toThrow(
       "Unknown workflow stage",
     );
+    expect(productStatement.headline).toBe("The whole boot path, from one Mac.");
+    expect(productFeatureTruth.map((feature) => feature.label)).toEqual([
+      "Boot profiles",
+      "Signed recipe packs",
+      "Attended or unattended Windows setup",
+      "Protected SMB delivery",
+      "Windows Setup requirement overrides",
+      "Create a local administrator",
+      "Bring your own Windows driver sources",
+    ]);
+    expect(productFeatureTruth.find((feature) => feature.id.includes("overrides"))?.boundary).toBe(
+      "Enabling one weakens a setup guardrail; it does not prove installation success, hardware compatibility or support. These settings bypass Windows Setup eligibility checks; they do not enable firmware Secure Boot or make Secure Boot supported.",
+    );
+    expect(
+      productFeatureTruth.find((feature) => feature.id.includes("recipe-packs")),
+    ).toMatchObject({
+      body: "A recipe pack declares its source and release range, firmware policy, required boot files, typed boot arguments, delivery strategy and bounded preparation rules. Packs are signed, declarative and versioned; IPXEase verifies canonical content, signer trust and immutable versions before activation, with rollback to a previously trusted version.",
+      boundary: "A valid pack does not qualify a client route.",
+    });
+    expect(
+      productFeatureTruth.find((feature) => feature.id.includes("attended-unattended"))?.body,
+    ).toBe(
+      "For the qualified Windows route, choose attended setup or a generated unattended answer file. Both modes passed the retained protected-SMB QEMU UEFI qualification for the named Windows 11 image.",
+    );
+    expect(productRequirements.heading).toBe("What has been proven");
+    expect(workflowIntroduction.headline).toBe("From source media to a reconciled session.");
+    expect(workflowLedger.map((stage) => stage.title)).toEqual([
+      "Inspect and classify",
+      "Prepare managed material",
+      "Preflight and start",
+      "Follow the session",
+      "Stop and reconcile",
+    ]);
   });
 
   it("keeps page briefs and Home loading and failure copy source-owned", () => {
@@ -585,7 +657,21 @@ describe("route, pricing and assembled copy selectors", () => {
       expect.arrayContaining(["home", "product", "workflow", "pricing", "business"]),
     );
     expect(errorStateCopy.notFound.actions).toContain("home");
-    expect(homePageContent.hero.headline).toBe("Make network boot make sense");
+    expect(homePageContent.hero).toMatchObject({
+      eyebrow: "Windows + Linux network boot from macOS",
+      headline: "Turn a Mac into a network-boot control room.",
+      summary:
+        "Prepare Windows and Linux media, define controlled boot profiles, start services deliberately, and follow each x86 PC from firmware discovery to install outcome—while your router keeps DHCP lease authority.",
+      supportingTruth: "Start, Stop and cleanup stay explicit.",
+    });
+    expect(homePageContent.primaryCta).toEqual({
+      label: "See the workflow",
+      routeId: "workflow",
+    });
+    expect(homePageContent.secondaryCta).toEqual({
+      label: "Explore the product",
+      routeId: "product",
+    });
     expect(homePageLoadingContent.preserveLayout).toBe(true);
     expect(homePageErrorContent.fallbackRouteId).toBe("support");
   });
