@@ -55,36 +55,34 @@ const opaqueReferenceSchema = z.custom<OpaqueReference>(
   "Refresh the form and try again.",
 );
 
-const supportFormSchema = z
-  .object({
-    name: plainTextSchema.trim().max(80, "Use 80 characters or fewer for your name."),
-    email: z
-      .string()
-      .trim()
-      .min(1, "Enter your email address.")
-      .max(254, "Use an email address with 254 characters or fewer.")
-      .email("Enter a valid email address."),
-    topic: z.enum(SUPPORT_TOPICS, {
-      error: "Choose what you need help with.",
-    }),
-    message: plainTextSchema
-      .transform((value) => value.replace(/\r\n?/gu, "\n").trim())
-      .pipe(
-        z
-          .string()
-          .min(20, "Describe the issue in at least 20 characters.")
-          .max(
-            SUPPORT_MESSAGE_MAX_CHARACTERS,
-            `Keep the message to ${SUPPORT_MESSAGE_MAX_CHARACTERS.toLocaleString("en-GB")} characters or fewer.`,
-          ),
-      ),
-    consent: z.literal(SUPPORT_CONSENT_VERSION, {
-      error: "Confirm that IPXEase may use these details to answer this request.",
-    }),
-    company: z.string().max(200),
-    idempotencyKey: opaqueReferenceSchema,
-  })
-  .strict();
+const supportFormSchema = z.strictObject({
+  name: plainTextSchema.trim().max(80, "Use 80 characters or fewer for your name."),
+  email: z
+    .string()
+    .trim()
+    .min(1, "Enter your email address.")
+    .max(254, "Use an email address with 254 characters or fewer.")
+    .email("Enter a valid email address."),
+  topic: z.enum(SUPPORT_TOPICS, {
+    error: "Choose what you need help with.",
+  }),
+  message: plainTextSchema
+    .transform((value) => value.replace(/\r\n?/gu, "\n").trim())
+    .pipe(
+      z
+        .string()
+        .min(20, "Describe the issue in at least 20 characters.")
+        .max(
+          SUPPORT_MESSAGE_MAX_CHARACTERS,
+          `Keep the message to ${SUPPORT_MESSAGE_MAX_CHARACTERS.toLocaleString("en-GB")} characters or fewer.`,
+        ),
+    ),
+  consent: z.literal(SUPPORT_CONSENT_VERSION, {
+    error: "Confirm that IPXEase may use these details to answer this request.",
+  }),
+  company: z.string().max(200),
+  idempotencyKey: opaqueReferenceSchema,
+});
 
 export type SupportFormValidationResult =
   | Readonly<{ success: true; data: SupportSubmissionInput }>
