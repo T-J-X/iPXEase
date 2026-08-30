@@ -96,13 +96,20 @@ function canMutateSubscription(
   );
 }
 
-async function principalContext(
+async function authorizedPrincipal(
   dependencies: BillingDependencies,
   permission: Parameters<BillingDependencies["authorizer"]["requirePermission"]>[1],
   options?: Parameters<BillingDependencies["authorizer"]["requirePermission"]>[2],
-): Promise<{ principal: BillingPrincipal; context: AccountBillingContext }> {
+): Promise<BillingPrincipal> {
   const principal = await dependencies.principals.requirePrincipal();
   await dependencies.authorizer.requirePermission(principal, permission, options);
+  return principal;
+}
+
+async function accountContextForPrincipal(
+  dependencies: BillingDependencies,
+  principal: BillingPrincipal,
+): Promise<AccountBillingContext> {
   const context = await dependencies.store.getAccountContext(principal);
   if (
     context.accountId !== principal.accountId ||
@@ -112,6 +119,16 @@ async function principalContext(
       httpStatus: 403,
     });
   }
+  return context;
+}
+
+async function principalContext(
+  dependencies: BillingDependencies,
+  permission: Parameters<BillingDependencies["authorizer"]["requirePermission"]>[1],
+  options?: Parameters<BillingDependencies["authorizer"]["requirePermission"]>[2],
+): Promise<{ principal: BillingPrincipal; context: AccountBillingContext }> {
+  const principal = await authorizedPrincipal(dependencies, permission, options);
+  const context = await accountContextForPrincipal(dependencies, principal);
   return { principal, context };
 }
 
@@ -506,11 +523,18 @@ export function createBillingApplication(dependencies: BillingDependencies): Bil
           httpStatus: 400,
         });
       }
-      const { context } = await principalContext(dependencies, "billing:manage", {
+      const principal = await authorizedPrincipal(dependencies, "billing:manage", {
         freshAuthentication: true,
         stepUpOperation: "billing.change_subscription",
       });
-      const offers = await offersForDefaultLocale(dependencies);
+      const [contextResult, offersResult] = await Promise.allSettled([
+        accountContextForPrincipal(dependencies, principal),
+        offersForDefaultLocale(dependencies),
+      ]);
+      if (contextResult.status === "rejected") throw contextResult.reason;
+      if (offersResult.status === "rejected") throw offersResult.reason;
+      const context = contextResult.value;
+      const offers = offersResult.value;
       const offer = findLaunchOffer(offers, input.offerKey, input.billingTerm);
       if (offer === null) {
         throw new BillingError("offer_unavailable", "Offer is not configured", {
