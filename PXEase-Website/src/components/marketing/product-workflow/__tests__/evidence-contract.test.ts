@@ -116,7 +116,7 @@ describe("W09 evidence contracts", () => {
     });
   });
 
-  it("reports every empty field in a real evidence record", () => {
+  it("rejects incomplete or identifier-bearing presentation evidence", () => {
     const reference = productRouteDocument.content.hero.evidence[0]!;
     const content = {
       ...productRouteDocument.content,
@@ -125,10 +125,9 @@ describe("W09 evidence contracts", () => {
         evidence: [
           {
             ...reference,
-            claimId: " ",
-            evidenceId: " ",
+            key: "claim-private-record",
             label: " ",
-            source: " ",
+            reviewedAt: "not-a-date",
           },
         ],
       },
@@ -136,10 +135,9 @@ describe("W09 evidence contracts", () => {
 
     expect(inspectProductEvidence(content)).toEqual(
       expect.arrayContaining([
-        { path: "hero.evidence[0]", message: "claim ID is empty" },
-        { path: "hero.evidence[0]", message: "evidence ID is empty" },
         { path: "hero.evidence[0]", message: "evidence label is empty" },
-        { path: "hero.evidence[0]", message: "evidence source is empty" },
+        { path: "hero.evidence[0]", message: "evidence review date is invalid" },
+        { path: "hero.evidence[0]", message: "raw producer ID leaked into presentation" },
       ]),
     );
   });

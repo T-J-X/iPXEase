@@ -27,17 +27,17 @@ function inspectReferences(
   for (const [index, reference] of references.entries()) {
     const referencePath = `${path}.evidence[${index}]`;
 
-    if (!reference.claimId.trim()) {
-      issues.push({ path: referencePath, message: "claim ID is empty" });
-    }
-    if (!reference.evidenceId.trim()) {
-      issues.push({ path: referencePath, message: "evidence ID is empty" });
+    if (!reference.key.trim()) {
+      issues.push({ path: referencePath, message: "presentation key is empty" });
     }
     if (!reference.label.trim()) {
       issues.push({ path: referencePath, message: "evidence label is empty" });
     }
-    if (!reference.source.trim()) {
-      issues.push({ path: referencePath, message: "evidence source is empty" });
+    if (!reference.reviewedAt.trim() || Number.isNaN(Date.parse(reference.reviewedAt))) {
+      issues.push({ path: referencePath, message: "evidence review date is invalid" });
+    }
+    if (/(?:claim|evidence)-[a-z0-9-]+/iu.test(JSON.stringify(reference))) {
+      issues.push({ path: referencePath, message: "raw producer ID leaked into presentation" });
     }
     if (requiredDisposition && reference.disposition !== requiredDisposition) {
       issues.push({
@@ -86,6 +86,9 @@ export function inspectProductEvidence(content: ProductExperienceModel): Evidenc
   content.situations.forEach((item, index) =>
     inspectReferences(item.evidence, `situations[${index}]`, issues),
   );
+  content.features.items.forEach((item, index) =>
+    inspectReferences(item.evidence, `features.items[${index}]`, issues),
+  );
   for (const [owner, boundary] of Object.entries({
     operator: content.boundaries.operator,
     product: content.boundaries.product,
@@ -129,6 +132,10 @@ export function inspectWorkflowEvidence(content: WorkflowExperienceModel): Evide
   content.ledger.stages.forEach((stage, index) =>
     inspectReferences(stage.evidence, `ledger.stages[${index}]`, issues),
   );
+  content.qualification.forEach((claim, index) =>
+    inspectReferences(claim.evidence, `qualification[${index}]`, issues),
+  );
+  inspectReferences(content.clientBoundary.evidence, "clientBoundary", issues);
   content.chapters.forEach((chapter, index) =>
     inspectMedia(chapter.media, `chapters[${index}].media`, issues),
   );

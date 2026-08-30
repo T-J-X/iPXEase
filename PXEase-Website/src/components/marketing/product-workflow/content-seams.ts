@@ -16,11 +16,10 @@ type SourceBoundary = (typeof sourceProductPage)["content"]["controlBoundaries"]
 export type StatusTone = "neutral" | "verified" | "attention" | "blocked" | "unavailable";
 
 export type EvidenceReference = Readonly<{
-  claimId: string;
-  evidenceId: string;
+  key: string;
   disposition: SourceClaimStatus;
   label: string;
-  source: string;
+  reviewedAt: string;
   href?: string;
 }>;
 
@@ -47,12 +46,11 @@ function referencesFor(
         throw new Error(`W09 cannot present ${claim.id} without source ${evidenceId}`);
       }
 
-      const reference = {
-        claimId: claim.id,
-        evidenceId,
+      const reference: EvidenceReference = {
+        key: `${claim.short}:${claim.reviewedAt}:${index}`,
         disposition: claim.status,
         label: claim.short,
-        source,
+        reviewedAt: claim.reviewedAt,
       };
 
       return source.startsWith("https://") ? { ...reference, href: source } : reference;
@@ -63,7 +61,9 @@ function referencesFor(
     (reference, index) =>
       references.findIndex(
         (candidate) =>
-          candidate.claimId === reference.claimId && candidate.evidenceId === reference.evidenceId,
+          candidate.label === reference.label &&
+          candidate.reviewedAt === reference.reviewedAt &&
+          candidate.href === reference.href,
       ) === index,
   );
 }
@@ -132,6 +132,18 @@ function adaptBoundary(boundary: SourceBoundary, claims: readonly SourceClaim[])
       text: fact.text,
       evidence: referencesFor(claims, fact.claimIds),
     })),
+  };
+}
+
+function adaptClaimRecord(claims: readonly SourceClaim[], claimId: string) {
+  const claim = requireClaim(claims, claimId);
+  return {
+    key: `${claim.short}:${claim.reviewedAt}`,
+    title: claim.short,
+    detail: claim.detail,
+    status: claim.status,
+    tone: toneFor(claim.status),
+    evidence: referencesFor(claims, [claim.id]),
   };
 }
 
@@ -220,6 +232,7 @@ function adaptProductPage(page: typeof sourceProductPage) {
       routeLabel: page.route.label,
       routePurpose: page.route.purpose,
       hero: {
+        id: "product-hero-title",
         eyebrow: content.statement.eyebrow,
         title: content.statement.headline,
         summary: content.statement.summary,
@@ -227,6 +240,21 @@ function adaptProductPage(page: typeof sourceProductPage) {
         primaryAction: releaseAction.primaryAction,
         media: heroMedia,
         evidence: referencesFor(page.claims, content.statement.claimIds),
+      },
+      features: {
+        items: content.featureTruth.map((item) => {
+          const claims = claimsFor(page.claims, item.claimIds);
+          const status = statusFor(claims);
+          return {
+            id: item.id,
+            label: item.label,
+            body: item.body,
+            boundary: item.boundary,
+            status,
+            tone: toneFor(status),
+            evidence: referencesFor(page.claims, item.claimIds),
+          };
+        }),
       },
       shortAnswer: {
         id: "product-short-answer",
@@ -282,7 +310,7 @@ function adaptProductPage(page: typeof sourceProductPage) {
             throw new Error(`W09 capability ${claim.id} is not a verified W03 claim`);
           }
           return {
-            id: claim.id,
+            id: `product-capability-${item.order}`,
             order: item.order,
             title: claim.short,
             detail: claim.detail,
@@ -396,6 +424,7 @@ function adaptWorkflowPage(page: typeof sourceWorkflowPage) {
       routeLabel: page.route.label,
       routePurpose: page.route.purpose,
       hero: {
+        id: "workflow-hero-title",
         eyebrow: content.introduction.eyebrow,
         title: content.introduction.headline,
         summary: content.introduction.summary,
@@ -404,6 +433,11 @@ function adaptWorkflowPage(page: typeof sourceWorkflowPage) {
         media: firstChapter.media,
         evidence: referencesFor(page.claims, content.introduction.claimIds),
       },
+      qualification: [
+        adaptClaimRecord(page.claims, "claim-ubuntu-q1-qualified"),
+        adaptClaimRecord(page.claims, "claim-windows-q2-qualified"),
+      ],
+      clientBoundary: adaptClaimRecord(page.claims, "claim-multi-client-qualified"),
       ledger: {
         heading: {
           id: "workflow-operational-ledger",

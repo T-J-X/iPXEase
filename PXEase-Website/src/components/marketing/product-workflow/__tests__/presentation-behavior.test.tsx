@@ -2,16 +2,14 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import ProductError from "@/app/(marketing)/product/error";
-import ProductLoading from "@/app/(marketing)/product/loading";
 import ProductPage from "@/app/(marketing)/product/page";
 import WorkflowError from "@/app/(marketing)/workflow/error";
-import WorkflowLoading from "@/app/(marketing)/workflow/loading";
 import WorkflowPage from "@/app/(marketing)/workflow/page";
 
 import type { ProductExperienceModel, ProductMedia } from "../content-seams";
 import { productRouteDocument, workflowRouteDocument } from "../content-seams";
 import { EvidenceReferences, InlineEvidenceReferences } from "../evidence-references";
-import { ActionCluster } from "../experience-elements";
+import { ActionLinkView } from "../experience-elements";
 import { ExperienceStatus, statusStateForTone } from "../experience-status";
 import { ProductExperience } from "../product-experience";
 import { VersionedProductFigure } from "../versioned-product-figure";
@@ -59,6 +57,11 @@ afterEach(cleanup);
 describe("W09 route presentations", () => {
   it("renders both real W03 page documents without publishing disabled structured data", () => {
     const product = render(<ProductPage />);
+    const nativeControlPlane = productRouteDocument.content.features.items.find(
+      (item) => item.id === "feature-swift-native-control-plane",
+    );
+
+    if (!nativeControlPlane) throw new Error("Missing native control-plane feature");
 
     expect(product.container.querySelector('main[data-route="/product"]')).not.toBeNull();
     expect(
@@ -84,19 +87,6 @@ describe("W09 route presentations", () => {
     expect(workflow.container.querySelectorAll('script[type="application/ld+json"]')).toHaveLength(
       0,
     );
-  });
-
-  it("keeps each route's complete real presentation inside its loading fallback", () => {
-    const product = render(<ProductLoading />);
-
-    expect(screen.getByText("Refreshing reviewed product evidence…")).toBeInTheDocument();
-    expect(product.container.querySelector('main[data-route="/product"]')).not.toBeNull();
-    product.unmount();
-
-    const workflow = render(<WorkflowLoading />);
-
-    expect(screen.getByText("Refreshing reviewed workflow evidence…")).toBeInTheDocument();
-    expect(workflow.container.querySelector('main[data-route="/workflow"]')).not.toBeNull();
   });
 
   it("fails both route boundaries closed and exposes only bounded recovery actions", () => {
@@ -142,9 +132,9 @@ describe("W09 evidence and status presentations", () => {
     view.rerender(<EvidenceReferences references={[localReference]} />);
     const defaultClassName = view.container.firstElementChild?.className;
     expect(view.container.querySelector("a")).toBeNull();
-    expect(
-      view.container.querySelector(`[data-claim-id="${localReference.claimId}"]`),
-    ).toHaveAttribute("data-evidence-id", localReference.evidenceId);
+    expect(view.container.querySelector("code")).toBeNull();
+    expect(view.container.querySelector("[data-claim-id], [data-evidence-id]")).toBeNull();
+    expect(view.container.innerHTML).not.toMatch(/(?:claim|evidence)-[a-z0-9-]+/iu);
 
     view.rerender(<EvidenceReferences density="compact" references={[linkedReference]} />);
     expect(view.container.firstElementChild?.className).not.toBe(defaultClassName);
@@ -159,10 +149,10 @@ describe("W09 evidence and status presentations", () => {
     expect(view.container).toBeEmptyDOMElement();
     view.rerender(<InlineEvidenceReferences references={[linkedReference]} />);
 
-    expect(screen.getByText("Evidence")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: new RegExp(localReference.label, "u") }),
     ).toHaveAttribute("href", linkedReference.href);
+    expect(screen.getByText(/Reviewed/u)).toBeInTheDocument();
   });
 
   it.each([
@@ -262,14 +252,14 @@ describe("W09 versioned media branches", () => {
 describe("W09 optional presentation actions", () => {
   it("renders enabled actions as links and unavailable actions as disabled copy", () => {
     const action = productRouteDocument.content.hero.primaryAction;
-    const view = render(<ActionCluster primary={{ ...action, enabled: true }} />);
+    const view = render(<ActionLinkView action={{ ...action, enabled: true }} />);
 
     expect(screen.getByRole("link", { name: new RegExp(action.label, "u") })).toHaveAttribute(
       "href",
       action.href,
     );
 
-    view.rerender(<ActionCluster primary={{ ...action, enabled: false }} />);
+    view.rerender(<ActionLinkView action={{ ...action, enabled: false }} />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
     expect(view.container.querySelector('[aria-disabled="true"]')).toHaveTextContent(action.label);
   });

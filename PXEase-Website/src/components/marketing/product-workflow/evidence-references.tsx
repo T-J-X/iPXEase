@@ -3,6 +3,13 @@ import Link from "next/link";
 import type { EvidenceReference } from "./content-seams";
 import styles from "./product-workflow.module.css";
 
+const reviewDateFormatter = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "Europe/London",
+});
+
 type EvidenceReferencesProps = Readonly<{
   references: readonly EvidenceReference[];
   density?: "default" | "compact";
@@ -10,10 +17,12 @@ type EvidenceReferencesProps = Readonly<{
 
 function EvidenceReferenceValue({ reference }: { reference: EvidenceReference }) {
   const content = (
-    <>
-      <span>{reference.label}</span>
-      <code translate="no">{reference.evidenceId}</code>
-    </>
+    <span className={styles.evidenceRecordCopy}>
+      <strong>{reference.label}</strong>
+      <time dateTime={reference.reviewedAt}>
+        Reviewed {reviewDateFormatter.format(new Date(reference.reviewedAt))}
+      </time>
+    </span>
   );
 
   return reference.href ? (
@@ -31,24 +40,18 @@ export function EvidenceReferences({ references, density = "default" }: Evidence
   }
 
   return (
-    <div className={density === "compact" ? styles.evidenceCompact : styles.evidenceReferences}>
-      <span className={styles.evidenceHeading}>Evidence</span>
+    <details className={density === "compact" ? styles.evidenceCompact : styles.evidenceReferences}>
+      <summary className={styles.evidenceHeading}>
+        Review evidence <span>{references.length}</span>
+      </summary>
       <ul className={styles.evidenceList}>
         {references.map((reference) => (
-          <li
-            key={`${reference.claimId}:${reference.evidenceId}`}
-            data-claim-id={reference.claimId}
-            data-evidence-id={reference.evidenceId}
-            data-evidence-disposition={reference.disposition}
-          >
+          <li key={reference.key}>
             <EvidenceReferenceValue reference={reference} />
-            <span className={styles.visuallyHidden} translate="no">
-              Claim {reference.claimId}
-            </span>
           </li>
         ))}
       </ul>
-    </div>
+    </details>
   );
 }
 
@@ -61,19 +64,9 @@ export function InlineEvidenceReferences({
 
   return (
     <span className={styles.evidenceInline}>
-      <span className={styles.evidenceHeading}>Evidence</span>
       {references.map((reference) => (
-        <span
-          key={`${reference.claimId}:${reference.evidenceId}`}
-          className={styles.evidenceInlineItem}
-          data-claim-id={reference.claimId}
-          data-evidence-id={reference.evidenceId}
-          data-evidence-disposition={reference.disposition}
-        >
+        <span key={reference.key} className={styles.evidenceInlineItem}>
           <EvidenceReferenceValue reference={reference} />
-          <span className={styles.visuallyHidden} translate="no">
-            Claim {reference.claimId}
-          </span>
         </span>
       ))}
     </span>

@@ -29,6 +29,7 @@ describe("W03 to W09 production content seam", () => {
       "shortAnswer",
       "evidenceRibbon",
       "situations",
+      "featureTruth",
       "controlBoundaries",
       "capabilityIndex",
       "requirements",
@@ -70,6 +71,21 @@ describe("W03 to W09 production content seam", () => {
       ),
     );
     expect(
+      adapted.features.items.map(({ id, label, body, boundary }) => ({
+        id,
+        label,
+        body,
+        boundary,
+      })),
+    ).toEqual(
+      source.featureTruth.map(({ id, label, body, boundary }) => ({
+        id,
+        label,
+        body,
+        boundary,
+      })),
+    );
+    expect(
       adapted.capabilityIndex.items.map(({ id, title, detail }) => ({
         id,
         title,
@@ -79,7 +95,11 @@ describe("W03 to W09 production content seam", () => {
       source.capabilityIndex.map((item) => {
         const claim = sourceProductPage.claims.find((candidate) => candidate.id === item.claimId);
         if (!claim) throw new Error(`Missing source claim ${item.claimId}`);
-        return { id: claim.id, title: claim.short, detail: claim.detail };
+        return {
+          id: `product-capability-${item.order}`,
+          title: claim.short,
+          detail: claim.detail,
+        };
       }),
     );
     expect(adapted.requirements.items.map((item) => item.detail)).toEqual(
@@ -106,6 +126,7 @@ describe("W03 to W09 production content seam", () => {
       sourceMedia.status === "approved" ? sourceMedia.media.id : source.statement.mediaId,
     );
     expect(inspectProductEvidence(adapted)).toEqual([]);
+    expect(JSON.stringify(adapted)).not.toMatch(/(?:claim|evidence)-[a-z0-9-]+/iu);
   });
 
   it("maps the real workflow ledger and media without synthetic sections", () => {
@@ -169,6 +190,13 @@ describe("W03 to W09 production content seam", () => {
     expect(adapted).not.toHaveProperty("readiness");
     expect(adapted).not.toHaveProperty("failureRoute");
     expect(inspectWorkflowEvidence(adapted)).toEqual([]);
+    // cspell:ignore LTSC
+    expect(adapted.qualification.map((claim) => claim.title)).toEqual([
+      "Ubuntu 24.04.4 QEMU UEFI route qualified",
+      "Windows 11 IoT LTSC protected-SMB QEMU UEFI route qualified",
+    ]);
+    expect(adapted.clientBoundary.title).toBe("Multi-client and fleet behaviour is not qualified");
+    expect(JSON.stringify(adapted)).not.toMatch(/(?:claim|evidence)-[a-z0-9-]+/iu);
   });
 
   it("uses only release claims resolved by the same assembled page", () => {
