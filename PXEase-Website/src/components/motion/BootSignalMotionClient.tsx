@@ -176,7 +176,7 @@ export default function BootSignalMotionClient({ rootId }: BootSignalMotionClien
         restoreInlineStyles(initialStyles);
         delete root.dataset.bootMotionClient;
         root.dataset.bootMotionMode = "static";
-        reportBootSignalRuntimeLeaks(rootId, inspectBootSignalRuntime(root, countActiveAnimations));
+        reportBootSignalRuntimeLeaks(inspectBootSignalRuntime(root, countActiveAnimations));
       };
     },
     {

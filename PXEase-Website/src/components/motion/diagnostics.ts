@@ -1,3 +1,5 @@
+import { reportClientDiagnostic } from "@/lib/observability/client-diagnostics";
+
 export interface BootSignalRuntimeSnapshot {
   activeAnimations: number;
   clientMarkers: number;
@@ -28,10 +30,7 @@ export function inspectBootSignalRuntime(
   };
 }
 
-export function reportBootSignalRuntimeLeaks(
-  rootId: string,
-  snapshot: BootSignalRuntimeSnapshot,
-): void {
+export function reportBootSignalRuntimeLeaks(snapshot: BootSignalRuntimeSnapshot): void {
   if (
     process.env.NODE_ENV === "production" ||
     (snapshot.activeAnimations === 0 &&
@@ -41,8 +40,8 @@ export function reportBootSignalRuntimeLeaks(
     return;
   }
 
-  // oxlint-disable-next-line no-console -- Non-production lifecycle diagnostics are required.
-  console.warn(
-    `[BootSignalNarrative] Runtime cleanup retained state for ${rootId}: ${snapshot.activeAnimations} animation(s), ${snapshot.clientMarkers} marker(s), ${snapshot.transientStyles} styled target(s).`,
-  );
+  reportClientDiagnostic({
+    code: "boot_signal_cleanup_leak",
+    counts: snapshot,
+  });
 }

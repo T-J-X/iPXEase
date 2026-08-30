@@ -1,6 +1,24 @@
+// cspell:words unstub
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CLIENT_DIAGNOSTIC_EVENT } from "@/lib/observability/client-diagnostics";
+
 import { inspectBootSignalRuntime, reportBootSignalRuntimeLeaks } from "../diagnostics";
+
+const LEAK_SNAPSHOTS = [
+  {
+    label: "active animation",
+    snapshot: { activeAnimations: 1, clientMarkers: 0, transientStyles: 0 },
+  },
+  {
+    label: "client marker",
+    snapshot: { activeAnimations: 0, clientMarkers: 1, transientStyles: 0 },
+  },
+  {
+    label: "transient style",
+    snapshot: { activeAnimations: 0, clientMarkers: 0, transientStyles: 1 },
+  },
+] as const;
 
 function createRoot(): HTMLElement {
   const root = document.createElement("section");
@@ -14,6 +32,7 @@ function createRoot(): HTMLElement {
 describe("Boot Signal runtime diagnostics", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it("reports a clean static root after lifecycle cleanup", () => {
@@ -44,25 +63,54 @@ describe("Boot Signal runtime diagnostics", () => {
     });
   });
 
-  it("warns synchronously only when non-production cleanup retains state", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it.each(LEAK_SNAPSHOTS)("reports $label residue synchronously", ({ snapshot }) => {
+    const events: CustomEvent[] = [];
+    const listener = (event: Event) => {
+      if (event instanceof CustomEvent) events.push(event);
+    };
+    window.addEventListener(CLIENT_DIAGNOSTIC_EVENT, listener);
 
-    reportBootSignalRuntimeLeaks("boot-signal-review", {
-      activeAnimations: 1,
-      clientMarkers: 0,
-      transientStyles: 2,
-    });
+    try {
+      reportBootSignalRuntimeLeaks(snapshot);
 
-    expect(warn).toHaveBeenCalledWith(
-      "[BootSignalNarrative] Runtime cleanup retained state for boot-signal-review: 1 animation(s), 0 marker(s), 2 styled target(s).",
-    );
+      expect(events).toHaveLength(1);
+      expect(events[0]?.detail).toEqual({
+        schemaVersion: 1,
+        component: "ui",
+        severity: "warning",
+        code: "boot_signal_cleanup_leak",
+        counts: snapshot,
+      });
+      expect(events[0]?.detail).not.toHaveProperty("rootId");
+      expect(JSON.stringify(events[0]?.detail)).not.toContain("boot-signal-review");
+    } finally {
+      window.removeEventListener(CLIENT_DIAGNOSTIC_EVENT, listener);
+    }
+  });
 
-    warn.mockClear();
-    reportBootSignalRuntimeLeaks("boot-signal-review", {
-      activeAnimations: 0,
-      clientMarkers: 0,
-      transientStyles: 0,
-    });
-    expect(warn).not.toHaveBeenCalled();
+  it("keeps clean and production cleanup silent", () => {
+    const events: CustomEvent[] = [];
+    const listener = (event: Event) => {
+      if (event instanceof CustomEvent) events.push(event);
+    };
+    window.addEventListener(CLIENT_DIAGNOSTIC_EVENT, listener);
+
+    try {
+      reportBootSignalRuntimeLeaks({
+        activeAnimations: 0,
+        clientMarkers: 0,
+        transientStyles: 0,
+      });
+      vi.stubEnv("NODE_ENV", "production");
+      reportBootSignalRuntimeLeaks({
+        activeAnimations: 1,
+        clientMarkers: 1,
+        transientStyles: 1,
+      });
+
+      expect(events).toHaveLength(0);
+    } finally {
+      window.removeEventListener(CLIENT_DIAGNOSTIC_EVENT, listener);
+    }
   });
 });
