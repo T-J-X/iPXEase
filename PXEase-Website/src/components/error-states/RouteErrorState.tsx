@@ -27,13 +27,13 @@ export interface RouteErrorStateProps {
 
 export function RouteErrorState({
   component,
-  description = "No sensitive data was included in this report. Retry the operation or continue to support.",
+  description = "This route did not finish. Try it again, or use the reference when contacting support.",
   error,
   errorCode = "internal_failure",
   retry,
   routeClass = "unknown",
   supportHref = "/support",
-  title = "This control path stopped safely",
+  title = "This route stopped before completing",
 }: RouteErrorStateProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const reportedError = useRef<Error | null>(null);
@@ -55,9 +55,11 @@ export function RouteErrorState({
 
   return (
     <ErrorStateShell
+      label="Route interrupted"
       title={title}
       description={description}
       headingRef={headingRef}
+      tone="failure"
       {...(reference ? { reference } : {})}
       actions={
         <>

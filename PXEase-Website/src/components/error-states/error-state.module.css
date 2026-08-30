@@ -1,77 +1,156 @@
-/* cspell:ignore colors */
+/* cspell:ignore colors nums */
 
 .page {
   box-sizing: border-box;
   display: grid;
-  min-block-size: 100vh;
-  min-block-size: 100svh;
+  min-block-size: max(32rem, calc(100svh - 4.25rem));
   place-items: center;
-  padding: clamp(1rem, 3vw, 2.5rem);
+  padding: clamp(2rem, 7vw, 7rem) var(--ipx-gutter, clamp(1rem, 3vw, 2.5rem));
   color: var(--ipx-color-text, CanvasText);
   background: var(--ipx-color-page, Canvas);
   font-family: var(--ipx-font-sans, system-ui, sans-serif);
 }
 
+.fullPage {
+  min-block-size: 100vh;
+  min-block-size: 100svh;
+}
+
+.errorBody {
+  min-inline-size: 20rem;
+  margin: 0;
+  color: var(--ipx-color-text, CanvasText);
+  background: var(--ipx-color-page, Canvas);
+}
+
 .shell {
   box-sizing: border-box;
-  inline-size: min(100%, 44rem);
-  padding: clamp(1.5rem, 5vw, 3.5rem);
-  border: 1px solid var(--ipx-color-border, GrayText);
-  border-radius: var(--ipx-radius-panel, 1rem);
-  background: var(--ipx-color-surface, Canvas);
+  inline-size: min(100%, 72rem);
+  border-block: 1px solid var(--ipx-color-border-strong, CanvasText);
 }
 
-.trace {
+.identity {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  margin-block-end: 2rem;
-  color: var(--ipx-color-signal, LinkText);
-  font-family: var(--ipx-font-mono, ui-monospace, monospace);
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding-block: 1rem;
+  border-block-end: 1px solid var(--ipx-color-border, GrayText);
 }
 
-.trace::after {
-  inline-size: min(8rem, 28vw);
-  block-size: 1px;
+.wordmark {
+  flex: none;
+  font-size: 1.0625rem;
+}
+
+.stateLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0;
+  color: var(--ipx-color-text-muted, GrayText);
+  font-size: 0.875rem;
+  font-weight: 620;
+  letter-spacing: 0.025em;
+  line-height: 1.3;
+  text-align: end;
+}
+
+.stateLabel:not([data-state-tone="neutral"])::before {
+  flex: none;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 0.1875rem;
   background: currentColor;
   content: "";
 }
 
+.stateLabel[data-state-tone="failure"] {
+  color: var(--ipx-color-failure, CanvasText);
+}
+
+.stateLabel[data-state-tone="info"] {
+  color: var(--ipx-color-status-info, CanvasText);
+}
+
+.stateLabel[data-state-tone="process"] {
+  color: var(--ipx-color-process-indigo, CanvasText);
+}
+
+.stateLabel[data-state-tone="warning"] {
+  color: var(--ipx-color-action-required, CanvasText);
+}
+
+.threshold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(25rem, 27rem);
+  align-items: center;
+  gap: clamp(2.5rem, 7vw, 6rem);
+}
+
+.headingPane {
+  min-inline-size: 0;
+  padding-block: clamp(2.5rem, 6vw, 5.75rem);
+  padding-inline-end: clamp(1rem, 3vw, 3rem);
+}
+
+.recoveryPane {
+  box-sizing: border-box;
+  display: flex;
+  min-inline-size: 0;
+  inline-size: min(100%, 27rem);
+  flex-direction: column;
+  justify-content: center;
+  margin-block: clamp(2rem, 4vw, 3rem);
+  padding: clamp(1.75rem, 3vw, 2.5rem);
+  border: var(--ipx-border-hairline, 1px) solid
+    var(--ipx-color-frosted-edge, var(--ipx-color-border, GrayText));
+  border-radius: var(--ipx-radius-earned-card, 1.5rem);
+  background-color: var(--ipx-color-frosted-surface, var(--ipx-color-dossier-elevated, Canvas));
+  box-shadow: var(--ipx-shadow-earned-card, none);
+  backdrop-filter: blur(18px) saturate(108%);
+}
+
 .title {
-  max-inline-size: 18ch;
+  max-inline-size: 15ch;
   margin: 0;
-  font-size: clamp(2rem, 7vw, 4.25rem);
-  font-weight: 600;
-  letter-spacing: -0.045em;
-  line-height: 0.98;
+  font-size: var(--ipx-type-title-size, clamp(2.35rem, 1.7rem + 3.2vw, 4.75rem));
+  font-weight: var(--ipx-type-title-weight, 650);
+  letter-spacing: var(--ipx-type-title-tracking, -0.036em);
+  line-height: var(--ipx-type-title-leading, 0.96);
   text-wrap: balance;
 }
 
 .description {
-  max-inline-size: 62ch;
-  margin-block: 1.5rem 0;
+  max-inline-size: 42ch;
+  margin: 0;
   color: var(--ipx-color-text-muted, CanvasText);
-  font-size: clamp(1rem, 2vw, 1.125rem);
-  line-height: 1.6;
+  font-size: var(--ipx-type-body-size, clamp(1.0625rem, 1.02rem + 0.2vw, 1.1875rem));
+  font-weight: var(--ipx-type-body-weight, 450);
+  letter-spacing: var(--ipx-type-body-tracking, -0.006em);
+  line-height: var(--ipx-type-body-leading, 1.58);
+  text-wrap: pretty;
 }
 
 .reference {
-  margin-block: 1.25rem 0;
+  max-inline-size: 100%;
+  margin-block: 1.5rem 0;
+  padding-block-start: 1rem;
+  border-block-start: 1px solid var(--ipx-color-border, GrayText);
   color: var(--ipx-color-text-muted, CanvasText);
   font-family: var(--ipx-font-mono, ui-monospace, monospace);
   font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-block-start: 2rem;
+  gap: 0.75rem 1rem;
+  margin-block-start: clamp(1.75rem, 4vw, 2.5rem);
 }
 
 .primaryAction,
@@ -81,30 +160,51 @@
   min-block-size: 2.75rem;
   align-items: center;
   justify-content: center;
-  padding: 0.65rem 1rem;
-  border: 1px solid var(--ipx-color-border, ButtonBorder);
+  padding: 0.7rem 1rem;
+  border: 1px solid transparent;
   border-radius: var(--ipx-radius-control, 0.5rem);
   font: inherit;
-  font-weight: 650;
+  font-weight: 620;
+  line-height: 1.25;
   text-decoration: none;
+  touch-action: manipulation;
   cursor: pointer;
+  transition:
+    color var(--ipx-duration-base, 180ms) var(--ipx-ease-standard, ease-out),
+    border-color var(--ipx-duration-base, 180ms) var(--ipx-ease-standard, ease-out),
+    background-color var(--ipx-duration-base, 180ms) var(--ipx-ease-standard, ease-out);
 }
 
 .primaryAction {
-  color: var(--ipx-color-page, Canvas);
-  border-color: var(--ipx-color-text, CanvasText);
-  background: var(--ipx-color-text, CanvasText);
+  color: var(--ipx-color-on-action, Canvas);
+  border-color: var(--ipx-color-action, CanvasText);
+  background: var(--ipx-color-action, CanvasText);
 }
 
 .secondaryAction {
   color: var(--ipx-color-text, CanvasText);
+  border-color: var(--ipx-color-border, GrayText);
   background: transparent;
 }
 
-.primaryAction:hover,
+.primaryAction:hover {
+  border-color: var(--ipx-color-action-hover, Highlight);
+  background: var(--ipx-color-action-hover, Highlight);
+}
+
+.primaryAction:active {
+  border-color: var(--ipx-color-action-pressed, Highlight);
+  background: var(--ipx-color-action-pressed, Highlight);
+}
+
 .secondaryAction:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+  color: var(--ipx-color-active-text, CanvasText);
+  border-color: var(--ipx-color-active-edge, Highlight);
+  background: var(--ipx-color-active-surface, Canvas);
+}
+
+.secondaryAction:active {
+  border-color: var(--ipx-color-action-pressed, Highlight);
 }
 
 .primaryAction:focus-visible,
@@ -121,6 +221,67 @@
   place-items: center;
   padding: 2rem;
   color: var(--ipx-color-text, CanvasText);
+}
+
+@media (max-width: 48rem) {
+  .page {
+    min-block-size: max(30rem, calc(100svh - 4.25rem));
+    place-items: start stretch;
+    padding-block: clamp(2rem, 12vw, 4rem);
+  }
+
+  .fullPage {
+    min-block-size: 100svh;
+  }
+
+  .identity {
+    align-items: baseline;
+  }
+
+  .threshold {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .headingPane {
+    padding-inline: 0;
+  }
+
+  .headingPane {
+    padding-block: clamp(2.25rem, 12vw, 4rem);
+  }
+
+  .recoveryPane {
+    inline-size: 100%;
+    margin-block: 0 clamp(2.5rem, 12vw, 4rem);
+    padding: clamp(1.5rem, 7vw, 2rem);
+  }
+
+  .title {
+    max-inline-size: 13ch;
+  }
+}
+
+@media (max-width: 27rem) {
+  .identity {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  .stateLabel {
+    text-align: start;
+  }
+
+  .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .primaryAction,
+  .secondaryAction {
+    inline-size: 100%;
+  }
 }
 
 .loadingInner {
@@ -146,6 +307,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .primaryAction,
+  .secondaryAction {
+    transition-duration: var(--ipx-duration-instant, 1ms);
+  }
+
   .indicator {
     animation: none;
     border-block-start-color: var(--ipx-color-border, GrayText);
@@ -153,7 +319,32 @@
   }
 }
 
+[data-transparency="reduced"] .recoveryPane {
+  background-color: var(
+    --ipx-color-frosted-surface-opaque,
+    var(--ipx-color-dossier-elevated, Canvas)
+  );
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .recoveryPane {
+    background-color: var(
+      --ipx-color-frosted-surface-opaque,
+      var(--ipx-color-dossier-elevated, Canvas)
+    );
+    backdrop-filter: none;
+  }
+}
+
 @media (forced-colors: active) {
+  .recoveryPane {
+    border-color: CanvasText;
+    background: Canvas;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+
   .primaryAction,
   .secondaryAction {
     border-width: 2px;

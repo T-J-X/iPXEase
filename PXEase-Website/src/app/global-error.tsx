@@ -8,6 +8,8 @@ import styles from "@/components/error-states/error-state.module.css";
 import { reportSafeError } from "@/lib/observability/report-safe-error";
 import { toPublicErrorReference } from "@/lib/observability/request-id";
 
+import "./globals.css";
+
 export default function GlobalError({
   error,
   reset,
@@ -33,16 +35,18 @@ export default function GlobalError({
   }, [error]);
 
   return (
-    <html lang="en">
+    <html lang="en-GB">
       <head>
-        <title>Control path failed | IPXEase</title>
+        <title>Route interrupted | IPXEase</title>
       </head>
-      <body>
-        <main className={styles.page}>
+      <body className={styles.errorBody}>
+        <main className={`${styles.page} ${styles.fullPage}`} id="main-content">
           <ErrorStateShell
-            title="The control path failed safely"
-            description="No completion is being claimed. Try the route again, or use the reference when contacting support."
+            label="Site recovery"
+            title="This route stopped before completing"
+            description="The page did not finish. Try it again, or use the reference when contacting support."
             headingRef={headingRef}
+            tone="failure"
             {...(reference ? { reference } : {})}
             actions={
               <>
@@ -50,7 +54,7 @@ export default function GlobalError({
                   Try again
                 </button>
                 <Link className={styles.secondaryAction} href="/support" prefetch={false}>
-                  Go to support
+                  Contact support
                 </Link>
               </>
             }

@@ -13,22 +13,22 @@ export default function NotFound() {
   return (
     <main className={styles.page} id="main-content" tabIndex={-1}>
       <ErrorStateShell
-        label="IPXEase / 404"
+        label="Error 404"
         title="No boot route for this address"
-        description="The address does not match a published IPXEase route. Choose a known path to continue."
+        description="We could not match this address to a published IPXEase route. Return home or choose a known route."
         actions={
           <>
             <Link className={styles.primaryAction} href="/" prefetch={false}>
-              Home
+              Return home
             </Link>
             <Link className={styles.secondaryAction} href="/product" prefetch={false}>
-              Product
+              View product
             </Link>
             <Link className={styles.secondaryAction} href="/support" prefetch={false}>
-              Support
+              Get support
             </Link>
             <Link className={styles.secondaryAction} href="/account" prefetch={false}>
-              Account
+              Open account
             </Link>
           </>
         }
