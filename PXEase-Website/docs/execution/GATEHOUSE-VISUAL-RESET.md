@@ -1,6 +1,6 @@
 # Gatehouse visual reset
 
-<!-- cspell:words CleanShot Gatehouse Little Snitch pxehost Transmit Wireshark -->
+<!-- cspell:words chainloading CleanShot Gatehouse Little Snitch pxehost Transmit Wireshark -->
 
 ## Decision
 
@@ -91,7 +91,9 @@ those boundaries explicitly.
 
 ### Keep
 
-- matte graphite and warm bone as the primary fields;
+- matte graphite and warm bone as the primary fields, not the entire palette;
+- native-app indigo, cyan, mint, amber, rose, and action violet used through
+  exact semantic roles rather than as decorative accents;
 - high-contrast editorial typography with an obvious reading order;
 - one restrained amber edge for a publication gate or current decision;
 - semantic status colours only where the state requires them;
@@ -133,14 +135,19 @@ scale. It does not ban cards merely to replace them with hairlines.
 - A card may contain a real workflow such as protected SMB source access, a
   boot profile, a recipe pack, driver selection, or one qualified client path.
 - Media leads. Use a useful-scale CAD diagram or approved product capture,
-  generous proportion, confident radius, deep tonal separation, minimal
-  chrome, and an intentional crop.
+  generous proportion, a confident approximately 20-to-32-pixel radius, deep
+  tonal separation, a soft layered shadow, minimal chrome, and an intentional
+  crop.
 - Card groups vary composition or span according to meaning. They do not force
   every item into the same four-column skeleton.
 - Ordinary narrative, definitions, requirements, and evidence prose remain in
   open editorial flow.
 - Do not nest cards, add ornamental top rails, fabricate imagery or metrics, or
   use a border as the only reason content appears contained.
+- Elevation belongs to the card's surface or a dedicated shadow layer. Hover and
+  focus may alter that layer and translate the card by a few pixels; they do not
+  animate layout, repaint a large blurred backdrop, or turn every record into a
+  floating tile.
 - Compact layouts preserve the media and reading order in one deliberate
   column; they never reduce evidence to a tiny dashboard thumbnail.
 
@@ -173,9 +180,63 @@ service, client, and evidence flow.
 
 ## Colour and material
 
-Gatehouse uses two ordinary surfaces: warm paper for explanation and deep
-graphite for decisive product or evidence moments. Nested surfaces should be
-rare. Dividers are neutral graphite or paper tints, not branded neon rails.
+Gatehouse uses warm paper and deep graphite as foundations, not as a finished
+monochrome identity. The native app supplies the product colour logic. Warm
+paper carries explanation; deep graphite, navy, and warm charcoal carry decisive
+product or evidence moments; native semantic colour identifies the exact state
+inside those scenes. Nested surfaces should be rare. Dividers are neutral
+graphite or paper tints, not branded neon rails.
+
+### Native-app palette authority
+
+The web palette derives from the native Swift design system in
+`Sources/PXEStudioApp/StudioDesignSystem.swift`. The active Pass 09 refactor may
+change presentation, but route owners must not invent a parallel web-only colour
+language. The shared token owner translates these source roles into independently
+tested light, dark, increased-contrast, and forced-colour web tokens.
+
+Native dark surfaces currently provide these exact reference values:
+
+- window graphite `#090C14`;
+- workspace charcoal `#11161F`;
+- deep navy `#051222`;
+- raised surface `#202936`;
+- hover surface `#293647`.
+
+Native interaction references are Tiffany cyan `#3DB5FF`, active blue
+`#1672F9`, accessible active fill `#0C66E4`, brand ink `#040B18`, and running
+action green `#137A4A`. They are references for semantic tokens, not permission
+to scatter raw values through route styles.
+
+The five native semantic families retain their meaning across themes:
+
+- indigo: selection, discovery, chainloading, or a bounded authority state;
+- cyan: observed network activity, transfer, running diagnostics, or current
+  evidence that is not yet success;
+- mint: ready, healthy, admitted, reconciled, or successfully complete;
+- amber: warning, stale evidence, preflight not run, or another genuine action
+  requirement;
+- rose: failed, disconnected, unsupported, or destructive/error state.
+
+Standard light references use `rgb(29% 22% 72%)`, `rgb(0% 39% 50%)`,
+`rgb(0% 39% 25%)`, `rgb(48% 29% 0%)`, and `rgb(68% 8% 24%)` respectively.
+Standard dark references use `rgb(58% 56% 100%)`, `rgb(25% 82% 95%)`,
+`rgb(30% 88% 70%)`, `rgb(100% 72% 33%)`, and `rgb(100% 47% 60%)`.
+The native source also defines separate increased-contrast variants; the web
+implementation must preserve that four-mode contract rather than deriving them
+with opacity.
+
+Primary action violet is separate from status: `rgb(34% 24% 68%)` in standard
+light and `rgb(50% 36% 80%)` in standard dark, with native increased-contrast
+variants. It may identify the selected commercial choice or primary control. It
+does not turn status into a call to action.
+
+This role mapping is visible in the current native control room: mint identifies
+healthy service/media authority, cyan identifies network/evidence values, amber
+identifies an unresolved preflight, and neutral surfaces carry the surrounding
+record. A current Pass 09 screenshot is design reference only until its final
+source identity and dirty-state manifest are frozen; it is not approved public
+product evidence.
 
 Amber marks an active publication boundary, reviewed decision, or current route
 through a real process. The private raw token is `--ipx-gate-amber: #A48635`; its
@@ -191,10 +252,29 @@ it is never normal text. Use at most one restrained publication-gate marker per
 scene. It may not become a heading, card border, generic call to action, hover
 decoration, gradient, glow, or topology decoration.
 
-Cyan and packet blue remain inside the canonical IPXEase mark geometry. A
-truth-labelled evidence figure may additionally use cyan for a current or reached
-signal or active packet marker. Pending links, page rails, dividers, boundaries,
-and decorative traces remain neutral.
+Cyan and packet blue remain inside the canonical IPXEase mark geometry or an
+exact native semantic role. A truth-labelled evidence figure may additionally
+use cyan for a current or reached signal, active packet marker, transfer, or
+observed network value. Pending links, page rails, dividers, boundaries, and
+decorative traces remain neutral.
+
+### Card depth and media colour
+
+The reviewed Bolder references contribute composition and confidence, not their
+red-and-black brand identity. A small number of earned product cards may use:
+
+- a large asymmetric span or intentional crop;
+- a 20-to-32-pixel continuous radius at command scale;
+- one restrained key shadow and one softer ambient shadow, authored separately
+  for light and dark;
+- a native-role media field, diagram edge, or state marker whose meaning is
+  written beside it;
+- a clear tonal edge between the page scene, card surface, and media surface.
+
+Shadows never replace a visible control boundary, focus indicator, or
+forced-colour outline. Dark mode uses controlled tonal lift and a tighter shadow,
+not a black blur around a slightly lighter grey rectangle. Flat registers and
+open evidence bands remain flat when elevation adds no meaning.
 
 ### Light, dark, and mixed scenes
 
@@ -371,6 +451,26 @@ unavailable states have one useful recovery path and product-specific language.
 - Motion code must remain absent from unrelated, authentication, and account
   initial bundles.
 - No new runtime or animation dependency is authorised by this reset.
+
+### Motion feel and budgets
+
+Motion should feel precise, interruptible, and expensive in the good sense: a
+small number of carefully timed transitions, not continuous spectacle.
+
+- control and card response targets approximately 180–240 milliseconds;
+- scene or media settlement targets approximately 450–700 milliseconds;
+- a finite CAD path or hardware-outline acquisition may use approximately
+  900–1,400 milliseconds after the LCP-critical path;
+- cards translate by no more than roughly four-to-six pixels for hover/focus or
+  a deliberate reveal, while a separate shadow layer changes opacity;
+- transform and opacity are preferred; layout dimensions, large blur radii,
+  content visibility, and reading order do not animate;
+- every transition is interruptible, leaves a deterministic final state, and
+  has no timer, observer, trigger, or animation-frame growth after navigation.
+
+These ranges are review targets rather than permission to animate every object.
+Reduced motion and no-JavaScript present the complete final composition
+immediately.
 
 ### Icon and motion libraries
 
