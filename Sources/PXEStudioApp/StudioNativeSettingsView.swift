@@ -2,6 +2,145 @@ import AppKit
 import PXECore
 import SwiftUI
 
+enum StudioNativePlanReference: String, CaseIterable, Identifiable, Sendable {
+    case trial
+    case personal
+    case pro
+    case business
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .trial: "Trial"
+        case .personal: "Personal"
+        case .pro: "Pro"
+        case .business: "Business"
+        }
+    }
+
+    var price: String {
+        switch self {
+        case .trial: "14 days · no card"
+        case .personal: "£99 one-time"
+        case .pro: "£15 monthly · £150 annually"
+        case .business: "From £749 annually"
+        }
+    }
+
+    var scope: String {
+        switch self {
+        case .trial:
+            "Begins only after future server authority confirms the first activation; PXEase does not start a local trial timer."
+        case .personal:
+            "Perpetual for the purchased major version, with 12 months of updates; it is not lifetime access to future majors."
+        case .pro:
+            "Subscription access for up to 5 Macs while the verified entitlement remains active."
+        case .business:
+            "Organisation-managed annual access for 10 Macs, with optional offline licensing subject to server authority."
+        }
+    }
+}
+
+enum StudioNativeAccountAction: String, CaseIterable, Identifiable, Sendable {
+    case signInGoogle
+    case signInApple
+    case signInEmail
+    case recognizePurchase
+    case refreshEntitlement
+    case activateLicence
+    case viewPlans
+    case changePlan
+    case manageSubscription
+    case cancelSubscription
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .signInGoogle: "Sign in with Google"
+        case .signInApple: "Sign in with Apple"
+        case .signInEmail: "Sign in with Email"
+        case .recognizePurchase: "Recognize Website Purchase"
+        case .refreshEntitlement: "Refresh Status"
+        case .activateLicence: "Activate Licence"
+        case .viewPlans: "View Plans"
+        case .changePlan: "Change Plan"
+        case .manageSubscription: "Manage Subscription"
+        case .cancelSubscription: "Cancel Subscription"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .signInGoogle: "g.circle"
+        case .signInApple: "apple.logo"
+        case .signInEmail: "envelope"
+        case .recognizePurchase: "checkmark.seal"
+        case .refreshEntitlement: "arrow.clockwise"
+        case .activateLicence: "key"
+        case .viewPlans: "list.bullet.rectangle"
+        case .changePlan: "arrow.left.arrow.right"
+        case .manageSubscription: "person.crop.circle"
+        case .cancelSubscription: "xmark.circle"
+        }
+    }
+
+    var controlID: String {
+        switch self {
+        case .signInGoogle: StudioControlID.Settings.accountSignInGoogle
+        case .signInApple: StudioControlID.Settings.accountSignInApple
+        case .signInEmail: StudioControlID.Settings.accountSignInEmail
+        case .recognizePurchase: StudioControlID.Settings.accountRecognizePurchase
+        case .refreshEntitlement: StudioControlID.Settings.accountRefresh
+        case .activateLicence: StudioControlID.Settings.accountActivate
+        case .viewPlans: StudioControlID.Settings.accountViewPlans
+        case .changePlan: StudioControlID.Settings.accountChangePlan
+        case .manageSubscription: StudioControlID.Settings.accountManageSubscription
+        case .cancelSubscription: StudioControlID.Settings.accountCancelSubscription
+        }
+    }
+
+    var unavailableReason: String {
+        switch self {
+        case .signInGoogle:
+            "Google sign-in is not configured by the website account service."
+        case .signInApple:
+            "Apple sign-in is not configured by the website account service."
+        case .signInEmail:
+            "Native email sign-in requires the reviewed OAuth runtime and redirect registration."
+        case .recognizePurchase:
+            "Website purchases cannot be recognized until an authenticated native entitlement projection is enabled."
+        case .refreshEntitlement:
+            "There is no enabled native account or licence refresh service."
+        case .activateLicence:
+            "Licence activation requires the reviewed native activation service and verification-key contract."
+        case .viewPlans:
+            "No approved website origin is configured for the plans handoff."
+        case .changePlan:
+            "Plan changes require an authoritative server capability and fresh-auth review."
+        case .manageSubscription:
+            "Subscription management requires an authenticated, allowlisted server handoff."
+        case .cancelSubscription:
+            "Cancellation requires the authoritative server preview and confirmation ceremony."
+        }
+    }
+}
+
+struct StudioNativeAccountShellState: Equatable, Sendable {
+    let accountStatus = "Not connected"
+    let serviceStatus = "Account services unavailable"
+    let entitlementStatus = "Not verified"
+    let recognizedPlan: StudioNativePlanReference? = nil
+    let maskedLicenceKey: String? = nil
+
+    static let unavailable = Self()
+
+    func availability(for action: StudioNativeAccountAction) -> StudioControlAvailability {
+        .disabled(action.unavailableReason)
+    }
+}
+
 struct StudioSettingsView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
@@ -19,15 +158,16 @@ struct StudioSettingsView: View {
     @State private var isConfirmingRecipeRollback = false
     private let buildInfo = StudioBuildInfo()
 
-    private enum SettingsSection: String, CaseIterable, Identifiable {
+    enum SettingsSection: String, CaseIterable, Identifiable {
         case general
+        case account
         case storage
+        case appearance
         case network
         case downloads
         case recipes
         case security
         case updates
-        case appearance
         case advanced
         case about
 
@@ -36,6 +176,7 @@ struct StudioSettingsView: View {
         var title: String {
             switch self {
             case .general: "General"
+            case .account: "Account & Licence"
             case .storage: "Storage"
             case .network: "Network"
             case .downloads: "Downloads"
@@ -44,13 +185,14 @@ struct StudioSettingsView: View {
             case .updates: "Updates"
             case .appearance: "Appearance"
             case .advanced: "Advanced"
-            case .about: "About & Licences"
+            case .about: "About & Legal"
             }
         }
 
         var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .account: "person.crop.circle"
             case .storage: "externaldrive"
             case .network: "network"
             case .downloads: "arrow.down.circle"
@@ -62,6 +204,16 @@ struct StudioSettingsView: View {
             case .about: "info.circle"
             }
         }
+
+        static func moved(from section: Self, offset: Int) -> Self {
+            guard let currentIndex = allCases.firstIndex(of: section) else { return section }
+            let proposedIndex = currentIndex + offset
+            let nextIndex = min(
+                max(allCases.startIndex, proposedIndex),
+                allCases.index(before: allCases.endIndex)
+            )
+            return allCases[nextIndex]
+        }
     }
 
     var body: some View {
@@ -69,6 +221,7 @@ struct StudioSettingsView: View {
             List {
                 Section {
                     settingsRow(.general)
+                    settingsRow(.account)
                     settingsRow(.storage)
                     settingsRow(.appearance)
                 } header: {
@@ -105,6 +258,7 @@ struct StudioSettingsView: View {
             Group {
                 switch selection {
                 case .general: generalSettings
+                case .account: accountSettings
                 case .storage: storageSettings
                 case .network: networkSettings
                 case .downloads: StudioDownloadsSettingsView()
@@ -162,6 +316,99 @@ struct StudioSettingsView: View {
             }
             Section("Unavailable capability") {
                 Text("Anonymous crash sharing stays off until a production privacy policy, transport, retention policy, and explicit consent flow exist.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .studioSettingsFormSurface()
+    }
+
+    private var accountSettings: some View {
+        let account = StudioNativeAccountShellState.unavailable
+
+        return Form {
+            Section("Account") {
+                LabeledContent("Connection", value: account.accountStatus)
+                    .accessibilityIdentifier(StudioControlID.Settings.accountConnection)
+                LabeledContent("Service", value: account.serviceStatus)
+                    .accessibilityIdentifier(StudioControlID.Settings.accountService)
+                Text("PXEase has no enabled native sign-in service. It cannot recognize a website purchase or infer account access from a browser return.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    accountActionButton(.signInGoogle, account: account)
+                    accountActionButton(.signInApple, account: account)
+                    accountActionButton(.signInEmail, account: account)
+                }
+            }
+
+            Section("Licence & entitlement") {
+                LabeledContent("Entitlement", value: account.entitlementStatus)
+                    .accessibilityIdentifier(StudioControlID.Settings.accountEntitlement)
+                LabeledContent(
+                    "Recognized plan",
+                    value: account.recognizedPlan?.title ?? "No recognized website entitlement"
+                )
+                .accessibilityIdentifier(StudioControlID.Settings.accountPlan)
+                LabeledContent(
+                    "Licence key",
+                    value: account.maskedLicenceKey ?? "Unavailable"
+                )
+                .accessibilityIdentifier(StudioControlID.Settings.accountLicenceKey)
+
+                Text("No plan is assumed. Trial begins only from future server authority, and PXEase never stores or asks for a full licence key in this unavailable state.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: StudioSpacing.small) {
+                    accountActionButton(.recognizePurchase, account: account)
+                    accountActionButton(.refreshEntitlement, account: account)
+                    accountActionButton(.activateLicence, account: account)
+                }
+            }
+
+            Section("Website plan guide") {
+                ForEach(StudioNativePlanReference.allCases) { plan in
+                    LabeledContent(plan.title) {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(plan.price)
+                            Text(plan.scope)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                                .frame(maxWidth: 390, alignment: .trailing)
+                        }
+                    }
+                }
+
+                Text("Plan information is reference-only. Checkout and account handoff remain unavailable until an approved website origin and authenticated native service are configured.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: StudioSpacing.small) {
+                    accountActionButton(.viewPlans, account: account)
+                    accountActionButton(.changePlan, account: account)
+                }
+            }
+
+            Section("Subscription") {
+                LabeledContent("Management", value: "Unavailable")
+                Text("Business billing is managed by the organisation unless a future verified organisation context grants authority.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: StudioSpacing.small) {
+                    accountActionButton(.manageSubscription, account: account)
+                    accountActionButton(.cancelSubscription, account: account)
+                }
+            }
+
+            Section("Installed app") {
+                LabeledContent("Version", value: buildInfo.version)
+                LabeledContent("Build", value: buildInfo.build)
+                LabeledContent("Release channel", value: buildInfo.releaseChannel)
+                Text("These values describe this local application build only; they do not prove an account, purchase, entitlement, update right, or subscription.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -875,21 +1122,23 @@ struct StudioSettingsView: View {
         }
     }
 
-    private func moveSettingsSelection(_ direction: MoveCommandDirection) {
-        let sections = SettingsSection.allCases
-        guard let currentIndex = sections.firstIndex(of: selection) else { return }
-
-        let nextIndex: Int
-        switch direction {
-        case .up:
-            nextIndex = max(sections.startIndex, currentIndex - 1)
-        case .down:
-            nextIndex = min(sections.index(before: sections.endIndex), currentIndex + 1)
-        default:
-            return
+    private func accountActionButton(
+        _ action: StudioNativeAccountAction,
+        account: StudioNativeAccountShellState
+    ) -> some View {
+        Button(action.title, systemImage: action.symbol) {
+            model.presentedError = action.unavailableReason
         }
+        .studioControlAvailability(account.availability(for: action))
+        .accessibilityIdentifier(action.controlID)
+    }
 
-        let nextSection = sections[nextIndex]
+    private func moveSettingsSelection(_ direction: MoveCommandDirection) {
+        let nextSection = switch direction {
+        case .up: SettingsSection.moved(from: selection, offset: -1)
+        case .down: SettingsSection.moved(from: selection, offset: 1)
+        default: selection
+        }
         guard nextSection != selection else { return }
         selection = nextSection
         focusedSection = nextSection

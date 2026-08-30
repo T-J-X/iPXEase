@@ -1,10 +1,11 @@
 import SwiftUI
 
 enum StudioWorkspaceLayoutPolicy {
-    // The value is compared with the detail-column geometry, not the full
-    // window width. The sidebar has already been removed from that proposal.
-    static let minimumInspectorWidthWithSidebar: CGFloat = 1_020
-    static let minimumInspectorWidthWithoutSidebar: CGFloat = 1_020
+    // Compared with normalized detail-column geometry, never the outer window.
+    // When the inspector is visible, its fixed reservation is added back
+    // so the same underlying proposal is compared before and after presentation.
+    static let minimumInspectorDetailWidth: CGFloat = 1_020
+    static let inspectorColumnWidth: CGFloat = 310
     /// Width margin below the inspector breakpoint before a presented
     /// inspector is dismissed. Prevents the presentation from flipping while
     /// NavigationSplitView negotiates widths around the breakpoint: on
@@ -13,10 +14,15 @@ enum StudioWorkspaceLayoutPolicy {
     /// NSGenericException ("more Update Constraints in Window passes than
     /// there are views in the window").
     static let inspectorHysteresisMargin: CGFloat = 24
-    static func inspectorFits(width: CGFloat, sidebarVisible: Bool) -> Bool {
-        width >= (sidebarVisible
-            ? minimumInspectorWidthWithSidebar
-            : minimumInspectorWidthWithoutSidebar)
+    static func inspectorFits(detailWidth: CGFloat) -> Bool {
+        detailWidth >= minimumInspectorDetailWidth
+    }
+
+    static func normalizedDetailWidth(
+        renderedWidth: CGFloat,
+        inspectorPresented: Bool
+    ) -> CGFloat {
+        max(0, renderedWidth) + (inspectorPresented ? inspectorColumnWidth : 0)
     }
 
     /// Hysteresis-guarded inspector fit. Once presented, the inspector stays
@@ -26,21 +32,20 @@ enum StudioWorkspaceLayoutPolicy {
     /// layout pass.
     static func stableInspectorFit(width: CGFloat, currentlyFits: Bool) -> Bool {
         if currentlyFits {
-            return width >= minimumInspectorWidthWithoutSidebar - inspectorHysteresisMargin
+            return width >= minimumInspectorDetailWidth - inspectorHysteresisMargin
         }
-        return width >= minimumInspectorWidthWithoutSidebar
+        return width >= minimumInspectorDetailWidth
     }
 
     static func shouldRecordGeometryUpdate(
         from currentWidth: CGFloat,
-        to proposedWidth: CGFloat,
-        sidebarVisible: Bool
+        to proposedWidth: CGFloat
     ) -> Bool {
         abs(currentWidth - proposedWidth) >= 0.5
-            || inspectorFits(width: currentWidth, sidebarVisible: sidebarVisible)
-                != inspectorFits(width: proposedWidth, sidebarVisible: sidebarVisible)
-            || inspectorFits(width: currentWidth, sidebarVisible: !sidebarVisible)
-                != inspectorFits(width: proposedWidth, sidebarVisible: !sidebarVisible)
+            || stableInspectorFit(width: currentWidth, currentlyFits: false)
+                != stableInspectorFit(width: proposedWidth, currentlyFits: false)
+            || stableInspectorFit(width: currentWidth, currentlyFits: true)
+                != stableInspectorFit(width: proposedWidth, currentlyFits: true)
     }
 
     /// Keep the Image Library's row topology stable while a wide workspace
@@ -51,78 +56,86 @@ enum StudioWorkspaceLayoutPolicy {
     }
 }
 
+struct StudioDetailGeometrySample: Equatable, Sendable {
+    let renderedWidth: CGFloat
+    let inspectorPresented: Bool
+
+    var normalizedWidth: CGFloat {
+        StudioWorkspaceLayoutPolicy.normalizedDetailWidth(
+            renderedWidth: renderedWidth,
+            inspectorPresented: inspectorPresented
+        )
+    }
+}
+
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(PXEasePreferenceKeys.sidebarVisible) private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var workspaceWidth: CGFloat = 0
+    @State private var detailColumnWidth: CGFloat = 0
     @State private var hasPresentedOnboardingThisLaunch = false
-    /// Deferred mirror of the inspector presentation. macOS 27 beta aborts
-    /// with NSGenericException ("more Update Constraints in Window passes
-    /// than there are views in the window") when the inspector column is
-    /// presented or dismissed while NavigationSplitView is inside a layout
-    /// pass. The mirror is only updated on a deferred MainActor tick, so the
-    /// presentation never changes synchronously with the layout that
-    /// triggered it; the model's live `isInspectorVisibleInWorkspace` stays
-    /// authoritative for buttons and help text.
+    /// Deferred mirror of effective inspector presentation. The column is a
+    /// permanently hosted SwiftUI child whose outer reservation changes
+    /// between zero and a fixed 310 points. Xcode 27 beta's native `.inspector`
+    /// modifier repeatedly crashes in `NSWindow._postWindowNeedsUpdateConstraints`
+    /// during route/presentation cycles; keeping this child in one HStack
+    /// removes that AppKit safe-area topology churn while preserving native
+    /// toolbar commands, inspector semantics, and accessibility visibility.
     @State private var inspectorPresentedInWorkspace = false
     /// Latch the hosted inspector content for the lifetime of the column.
     /// Replacing an image/profile/session view while AppKit is resizing the
     /// split view can trigger a second constraint pass from inside the first,
     /// especially while server heartbeats publish snapshots. The next open
     /// captures the latest selection without mutating the live column.
-    @State private var inspectorContentInWorkspace: StudioInspectorContent?
+    @State private var inspectorContentInWorkspace: StudioInspectorContent = .server
     @State private var layoutReconcileScheduled = false
+    @FocusState private var detailHostFocused: Bool
 
     var body: some View {
         @Bindable var model = model
-        let inspectorPresentation = Binding(
-            get: { inspectorPresentedInWorkspace },
-            set: { isPresented in
-                guard model.canPresentInspector else { return }
-                if model.isInspectorPresented != isPresented {
-                    model.isInspectorPresented = isPresented
-                }
-                scheduleLayoutReconcile()
-            }
-        )
+        let inspectorPresentedForGeometry = inspectorPresentedInWorkspace
 
         ZStack {
             StudioWorkspaceBackground()
 
-            NavigationSplitView(columnVisibility: $columnVisibility) {
-                StudioSidebar(selection: $model.destination)
-                    .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 260)
-            } detail: {
-                destinationView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .toolbar {
-                        StudioPrimaryToolbar()
-                    }
+            HStack(spacing: 0) {
+                NavigationSplitView(columnVisibility: $columnVisibility) {
+                    StudioSidebar(selection: $model.destination)
+                        .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 260)
+                } detail: {
+                    StudioDestinationHost(destination: model.destination)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .focusable()
+                        .focused($detailHostFocused)
+                        .focusEffectDisabled()
+                        .toolbar {
+                            StudioPrimaryToolbar()
+                        }
+                        .onGeometryChange(for: StudioDetailGeometrySample.self) { geometry in
+                            StudioDetailGeometrySample(
+                                renderedWidth: geometry.size.width,
+                                inspectorPresented: inspectorPresentedForGeometry
+                            )
+                        } action: { sample in
+                            let normalizedWidth = sample.normalizedWidth
+                            if StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+                                from: detailColumnWidth,
+                                to: normalizedWidth
+                            ) {
+                                detailColumnWidth = normalizedWidth
+                                scheduleLayoutReconcile()
+                            }
+                        }
+                }
+                .navigationSplitViewStyle(.balanced)
+
+                StudioStableInspectorColumn(
+                    isPresented: inspectorPresentedInWorkspace,
+                    content: inspectorContentInWorkspace
+                )
             }
-            .navigationSplitViewStyle(.balanced)
             .groupBoxStyle(StudioControlRoomGroupBoxStyle())
-            .inspector(isPresented: inspectorPresentation) {
-                // Keep the inspector child topology stable while the model
-                // refreshes helper/library state during launch and server
-                // start. On macOS 27 beta 5, adding/removing the child from
-                // this builder while NavigationSplitView is negotiating its
-                // minimum sizes can re-enter AppKit constraint updates until
-                // the window throws NSGenericException. The presentation
-                // binding still controls whether the column is shown; the
-                // fallback only keeps the hosted view's type/size stable.
-                // The inspector column uses a FIXED width: a min/ideal/max
-                // range makes SplitViewChildController update the child's
-                // min/max size constraints whenever the inspector content
-                // changes on a snapshot tick, and that size update re-enters
-                // the window constraint cycle until AppKit aborts with
-                // NSGenericException ('more Update Constraints in Window
-                // passes than there are views in the window') on macOS 27
-                // beta 5. A fixed width removes the per-tick size re-negotiation.
-                StudioInspectorView(content: inspectorContentInWorkspace ?? .server)
-                    .inspectorColumnWidth(310)
-            }
 
             if let profileID = model.pendingWindowsSMBTokenRegenerationProfileID {
                 StudioWindowsSMBTokenRenewalBanner(profileID: profileID)
@@ -198,18 +211,7 @@ struct StudioRootView: View {
         .onChange(of: model.isInspectorPresented) { _, _ in
             scheduleLayoutReconcile()
         }
-        .onChange(of: model.inspectorContentAvailable) { _, _ in
-            scheduleLayoutReconcile()
-        }
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.size.width
-        } action: { width in
-            guard StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
-                from: workspaceWidth,
-                to: width,
-                sidebarVisible: sidebarVisible
-            ) else { return }
-            workspaceWidth = width
+        .onChange(of: model.inspectorContent) { _, _ in
             scheduleLayoutReconcile()
         }
     }
@@ -232,48 +234,83 @@ struct StudioRootView: View {
 
     private func reconcileInspectorLayout() {
         updateInspectorFit()
-        let canShow = model.canPresentInspector
-        let shouldShow = model.isInspectorPresented && canShow
+        let shouldShow = model.isInspectorPresented && model.canPresentInspector
+        let desiredContent = model.inspectorContent ?? .server
+        if inspectorContentInWorkspace != desiredContent {
+            inspectorContentInWorkspace = desiredContent
+            if !inspectorPresentedInWorkspace, shouldShow {
+                // Prepare the stable child while hidden, then present it on a
+                // separate MainActor turn. Selection changes while presented
+                // update only the fixed-width child, never the outer HStack.
+                scheduleLayoutReconcile()
+                return
+            }
+        }
         if shouldShow {
             if !inspectorPresentedInWorkspace {
-                inspectorContentInWorkspace = model.inspectorContent ?? .server
                 inspectorPresentedInWorkspace = true
             }
         } else if inspectorPresentedInWorkspace {
             inspectorPresentedInWorkspace = false
-            inspectorContentInWorkspace = nil
+            detailHostFocused = true
         }
-        if model.isInspectorPresented, !model.inspectorFitsCurrentWindow {
-            // The inspector was forced closed because the detail column no
-            // longer fits it. Latch the dismissal by clearing the persisted
-            // intent; otherwise the freed width would immediately re-present
-            // and the two states would oscillate across transactions until
-            // the window aborts (the pre-fix crash on ~1280pt windows).
-            model.isInspectorPresented = false
-        }
+        // Width only controls effective presentation. The user's persisted
+        // preference remains intact while the detail column is compact and is
+        // restored when the strict breakpoint is crossed again. Normalizing
+        // the fixed inspector reservation above prevents the old self-induced
+        // present/dismiss width oscillation without erasing that preference.
     }
 
     private func updateInspectorFit() {
         let effectiveFits = StudioWorkspaceLayoutPolicy.stableInspectorFit(
-            width: workspaceWidth,
+            width: detailColumnWidth,
             currentlyFits: model.inspectorFitsCurrentWindow
         )
         guard model.inspectorFitsCurrentWindow != effectiveFits else { return }
         model.inspectorFitsCurrentWindow = effectiveFits
     }
 
-    @ViewBuilder
-    private var destinationView: some View {
-        switch model.destination {
-        case .overview: StudioOverviewView()
-        case .images: StudioImageLibraryView()
-        case .drivers: StudioDriverSourcesView()
-        case .downloads: StudioDownloadsView()
-        case .profiles: StudioBootProfilesView()
-        case .devices: StudioDevicesView()
-        case .network: StudioNetworkServicesView()
-        case .activity: StudioActivityView()
-        case .diagnostics: StudioDiagnosticsView()
+}
+
+private struct StudioStableInspectorColumn: View {
+    let isPresented: Bool
+    let content: StudioInspectorContent
+
+    var body: some View {
+        StudioInspectorView(content: content)
+            .frame(width: StudioWorkspaceLayoutPolicy.inspectorColumnWidth)
+            .overlay(alignment: .leading) {
+                Divider()
+                    .accessibilityHidden(true)
+            }
+            .frame(
+                width: isPresented ? StudioWorkspaceLayoutPolicy.inspectorColumnWidth : 0,
+                alignment: .trailing
+            )
+            .clipped()
+            .opacity(isPresented ? 1 : 0)
+            .disabled(!isPresented)
+            .allowsHitTesting(isPresented)
+            .accessibilityHidden(!isPresented)
+    }
+}
+
+private struct StudioDestinationHost: View {
+    let destination: StudioDestination
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            switch destination {
+            case .overview: StudioOverviewView()
+            case .images: StudioImageLibraryView()
+            case .drivers: StudioDriverSourcesView()
+            case .downloads: StudioDownloadsView()
+            case .profiles: StudioBootProfilesView()
+            case .devices: StudioDevicesView()
+            case .network: StudioNetworkServicesView()
+            case .activity: StudioActivityView()
+            case .diagnostics: StudioDiagnosticsView()
+            }
         }
     }
 }
@@ -632,12 +669,26 @@ struct StudioInspectorView: View {
                 switch content {
                 case .server:
                     StudioServerInspector()
-                case let .image(image):
-                    StudioImageInspector(image: image)
-                case let .imageSelection(images):
-                    StudioImageSelectionInspector(images: images)
-                case let .profile(profile):
-                    StudioProfileInspector(profile: profile)
+                case let .image(imageID):
+                    if let image = model.snapshot.images.first(where: { $0.id == imageID }) {
+                        StudioImageInspector(image: image)
+                    } else {
+                        missingSelection("Image unavailable", symbol: "opticaldisc.slash")
+                    }
+                case let .imageSelection(imageIDs):
+                    let selectedIDs = Set(imageIDs)
+                    let images = model.snapshot.images.filter { selectedIDs.contains($0.id) }
+                    if images.count == imageIDs.count {
+                        StudioImageSelectionInspector(images: images)
+                    } else {
+                        missingSelection("Image selection unavailable", symbol: "opticaldisc.slash")
+                    }
+                case let .profile(profileID):
+                    if let profile = model.snapshot.profiles.first(where: { $0.id == profileID }) {
+                        StudioProfileInspector(profile: profile)
+                    } else {
+                        missingSelection("Profile unavailable", symbol: "doc.badge.ellipsis")
+                    }
                 case let .session(sessionID):
                     if let session = model.snapshot.sessions.first(where: { $0.id == sessionID }) {
                         StudioSessionInspector(session: session)
@@ -650,8 +701,21 @@ struct StudioInspectorView: View {
                     }
                 }
             }
+            // Identify the inspector's actual safe-area-respecting content,
+            // rather than the transparent column reservation that extends
+            // beneath native window chrome. This keeps toolbar controls and
+            // inspector content disjoint in both the visual and AX topology.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("workspace.inspector")
         }
-        .accessibilityIdentifier("workspace.inspector")
+    }
+
+    private func missingSelection(_ title: String, symbol: String) -> some View {
+        ContentUnavailableView(
+            title,
+            systemImage: symbol,
+            description: Text("The selected item is no longer present in the authoritative application snapshot.")
+        )
     }
 }
 

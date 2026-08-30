@@ -5,42 +5,94 @@ import Testing
 @Suite("Inspector presentation", .serialized)
 @MainActor
 struct InspectorPresentationTests {
-    @Test("layout policy has explicit sidebar-aware boundaries")
+    @Test("UI-test window commands require one valid UUID token")
+    func uiTestWindowCommandTokenPolicy() {
+        let token = "123E4567-E89B-12D3-A456-426614174000"
+        #expect(StudioUITestWindowCommandPolicy.token(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+        ]) == token)
+        #expect(StudioUITestWindowCommandPolicy.token(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            "not-a-token",
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.token(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.token(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.token(in: []) == nil)
+    }
+
+    @Test("geometry normalization uses the presentation epoch carried by its sample")
+    func geometrySampleBindsPresentationEpoch() {
+        let hidden = StudioDetailGeometrySample(
+            renderedWidth: 1_020,
+            inspectorPresented: false
+        )
+        let presented = StudioDetailGeometrySample(
+            renderedWidth: 710,
+            inspectorPresented: true
+        )
+
+        #expect(hidden.normalizedWidth == 1_020)
+        #expect(presented.normalizedWidth == 1_020)
+    }
+
+    @Test("detail-width boundaries are exact with either sidebar state")
     func layoutPolicyBoundaries() {
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_019, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_020, sidebarVisible: true))
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_019, sidebarVisible: false))
-        #expect(StudioWorkspaceLayoutPolicy.inspectorFits(width: 1_020, sidebarVisible: false))
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: true))
-        #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: false))
+        for sidebarVisible in [true, false] {
+            let context = sidebarVisible ? "shown" : "hidden"
+            #expect(
+                !StudioWorkspaceLayoutPolicy.inspectorFits(detailWidth: 1_019),
+                "Inspector must remain absent at 1019 with the sidebar \(context)"
+            )
+            #expect(
+                StudioWorkspaceLayoutPolicy.inspectorFits(detailWidth: 1_020),
+                "Inspector must fit at 1020 with the sidebar \(context)"
+            )
+            #expect(
+                !StudioWorkspaceLayoutPolicy.stableInspectorFit(
+                    width: 995,
+                    currentlyFits: true
+                ),
+                "Presented inspector must dismiss below 996 with the sidebar \(context)"
+            )
+            #expect(
+                StudioWorkspaceLayoutPolicy.stableInspectorFit(
+                    width: 996,
+                    currentlyFits: true
+                ),
+                "Presented inspector must hold at 996 with the sidebar \(context)"
+            )
+        }
     }
 
     @Test("fractional geometry noise is ignored without losing inspector boundary changes")
     func geometryUpdatePolicyPreservesBoundaries() {
         #expect(!StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
             from: 1_200.1,
-            to: 1_200.4,
-            sidebarVisible: true
+            to: 1_200.4
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
             from: 1_019.8,
-            to: 1_020.1,
-            sidebarVisible: true
+            to: 1_020.1
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
             from: 1_020.1,
-            to: 1_019.8,
-            sidebarVisible: false
+            to: 1_019.8
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
-            from: 1_019.8,
-            to: 1_020.1,
-            sidebarVisible: true
+            from: 995.8,
+            to: 996.1
         ))
         #expect(StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
-            from: 1_019.8,
-            to: 1_020.1,
-            sidebarVisible: false
+            from: 996.1,
+            to: 995.8
         ))
     }
 
@@ -66,6 +118,7 @@ struct InspectorPresentationTests {
         model.inspectorFitsCurrentWindow = false
         #expect(!model.isInspectorVisibleInWorkspace)
         #expect(model.isInspectorPresented)
+        #expect(store.preferences.inspectorVisible)
 
         model.inspectorFitsCurrentWindow = true
         #expect(model.isInspectorVisibleInWorkspace)
@@ -75,6 +128,13 @@ struct InspectorPresentationTests {
         #expect(model.isInspectorPresented)
 
         model.destination = .overview
+        #expect(model.isInspectorVisibleInWorkspace)
+
+        model.inspectorFitsCurrentWindow = false
+        #expect(!model.isInspectorVisibleInWorkspace)
+        #expect(model.isInspectorPresented)
+        #expect(store.preferences.inspectorVisible)
+        model.inspectorFitsCurrentWindow = true
         #expect(model.isInspectorVisibleInWorkspace)
 
         model.isInspectorPresented = false
@@ -119,27 +179,37 @@ struct InspectorPresentationTests {
         model.snapshot.images = [firstImage, secondImage]
         model.selectedImageIDs = [firstImage.id]
         #expect(model.canPresentInspector)
+        #expect(model.inspectorContent == .image(firstImage.id))
         model.selectedImageIDs = [firstImage.id, secondImage.id]
         #expect(model.canPresentInspector)
+        #expect(model.inspectorContent == .imageSelection([firstImage.id, secondImage.id]))
         model.selectedImageIDs = []
         #expect(!model.canPresentInspector)
 
         model.destination = .profiles
         #expect(!model.canPresentInspector)
-        let profile = inspectorTestProfile(id: UUID())
-        model.snapshot.profiles = [profile]
-        model.selectedProfileID = profile.id
+        let firstProfile = inspectorTestProfile(id: UUID())
+        let secondProfile = inspectorTestProfile(id: UUID())
+        model.snapshot.profiles = [firstProfile, secondProfile]
+        model.selectedProfileID = firstProfile.id
         #expect(model.canPresentInspector)
+        #expect(model.inspectorContent == .profile(firstProfile.id))
+        model.selectedProfileID = secondProfile.id
+        #expect(model.inspectorContent == .profile(secondProfile.id))
         model.selectedProfileID = nil
         #expect(!model.canPresentInspector)
 
         model.destination = .devices
         #expect(!model.canPresentInspector)
-        let session = inspectorTestSession(id: UUID())
-        model.snapshot.sessions = [session]
+        let firstSession = inspectorTestSession(id: UUID())
+        let secondSession = inspectorTestSession(id: UUID())
+        model.snapshot.sessions = [firstSession, secondSession]
         #expect(!model.canPresentInspector)
-        model.selectedSessionID = session.id
+        model.selectedSessionID = firstSession.id
         #expect(model.canPresentInspector)
+        #expect(model.inspectorContent == .session(firstSession.id))
+        model.selectedSessionID = secondSession.id
+        #expect(model.inspectorContent == .session(secondSession.id))
     }
 }
 

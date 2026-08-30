@@ -1,8 +1,14 @@
 import XCTest
 import AppKit
-import Darwin
 
 final class ProductionLaunchUITests: XCTestCase {
+    private struct UIAutomationContractViolation: Error {
+        let message: String
+    }
+
+    private static let uiTestWindowCommandTokenArgument = "-PXEaseUITestWindowCommandToken"
+    private let uiTestWindowCommandToken = UUID().uuidString
+
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
@@ -109,7 +115,7 @@ final class ProductionLaunchUITests: XCTestCase {
             ("drivers", "screen.drivers"),
             ("downloads", "screen.downloads"),
             ("profiles", "screen.profiles"),
-            ("devices", "screen.devices"),
+            ("devices", "screen.deployments"),
             ("network", "screen.network"),
             ("activity", "screen.activity"),
             ("diagnostics", "screen.diagnostics"),
@@ -162,39 +168,152 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testDirectOverviewDevicesTransitionRemainsStable() {
+    func testNavigationSplitViewTransitionResizeInspectorTopologyRemainsStable() throws {
         let app = productionApplication()
-        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEase.sidebarVisible", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+        ]
         app.launch()
 
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(window.frame.width, 900)
-        XCTAssertGreaterThanOrEqual(window.frame.height, 620)
-        let overview = element("sidebar.overview", in: app)
-        let devices = element("sidebar.devices", in: app)
-        XCTAssertTrue(overview.waitForExistence(timeout: 5))
-        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+        let window = try exactMainWindow(in: app)
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        XCTAssertEqual(window.frame.width, 1_420, accuracy: 1)
+        XCTAssertEqual(window.frame.height, 880, accuracy: 1)
+        _ = try requiredUniqueElement("sidebar.overview", in: window)
+        _ = try requiredUniqueElement("sidebar.devices", in: window)
+
+        let inspector = try requiredUniqueElement("toolbar.inspector", in: window)
+        waitForEnabled(true, of: inspector)
+        let initialInspectorValue = inspector.value as? String
+        XCTAssertTrue(
+            ["Collapsed", "Expanded", "Hidden", "Presented"].contains(
+                initialInspectorValue ?? ""
+            )
+        )
+        let initiallyExpanded = ["Expanded", "Presented"].contains(
+            initialInspectorValue ?? ""
+        )
+        if !initiallyExpanded {
+            try performKeyCommand(
+                "i",
+                modifiers: [.command, .option],
+                app: app,
+                window: window,
+                context: "opening the hosted inspector"
+            )
+            waitForValue("Expanded", of: inspector)
+        }
+        let initialHostedInspector = try requiredUniqueElement("workspace.inspector", in: window)
+        XCTAssertEqual(initialHostedInspector.frame.width, 310, accuracy: 2)
 
         for iteration in 0..<50 {
             let expectsDevices = iteration.isMultiple(of: 2)
-            (expectsDevices ? devices : overview).click()
-            XCTAssertTrue(
-                element(expectsDevices ? "screen.devices" : "screen.overview", in: app)
-                    .waitForExistence(timeout: 2),
-                "Destination failed to settle at transition \(iteration + 1)"
+            let destination = try requiredUniqueElement(
+                expectsDevices ? "sidebar.devices" : "sidebar.overview",
+                in: window
+            )
+            XCTAssertTrue(destination.isEnabled)
+            // Xcode 27 beta can publish an off-screen frame for a freshly
+            // queried SwiftUI List row on a negative-coordinate display after
+            // the first route change. Exercise the app's real typed Navigate
+            // commands through the exact bound window instead of guessing a
+            // coordinate or retrying a click against stale AX geometry.
+            try performKeyCommand(
+                expectsDevices ? "6" : "1",
+                modifiers: .command,
+                app: app,
+                window: window,
+                context: "navigating transition \(iteration + 1)"
+            )
+            _ = try requiredUniqueElement(
+                expectsDevices ? "screen.deployments" : "screen.overview",
+                in: window,
+                timeout: 2,
+                message: "Destination failed to settle at transition \(iteration + 1)"
             )
             if expectsDevices {
-                XCTAssertTrue(
-                    element("devices.emptyState", in: app).exists,
-                    "Transition \(iteration + 1) did not exercise the empty Devices branch"
+                _ = try requiredUniqueElement(
+                    "deployments.empty",
+                    in: window,
+                    message: "Transition \(iteration + 1) did not exercise the empty Devices branch"
                 )
+                waitForExistence(false, of: element("workspace.inspector", in: window))
+            } else {
+                let hostedInspector = try requiredUniqueElement(
+                    "workspace.inspector",
+                    in: window,
+                    message: "Inspector preference did not recover at transition \(iteration + 1)"
+                )
+                XCTAssertEqual(hostedInspector.frame.width, 310, accuracy: 2)
             }
+            let selectedDestination = try requiredUniqueElement(
+                expectsDevices ? "sidebar.devices" : "sidebar.overview",
+                in: window
+            )
+            XCTAssertEqual(
+                selectedDestination.value as? String,
+                "Selected",
+                "Sidebar selection did not follow transition \(iteration + 1)"
+            )
             XCTAssertEqual(
                 app.state,
                 .runningForeground,
                 "PXEase terminated at transition \(iteration + 1)"
             )
+
+            if (iteration + 1).isMultiple(of: 10) {
+                // Every tenth transition lands on Overview. Exercise both the
+                // real inspector command and effective presentation changes
+                // across the exact minimum/default resize pair. The persisted
+                // preference must survive compact width and restore itself.
+                try performKeyCommand(
+                    "i",
+                    modifiers: [.command, .option],
+                    app: app,
+                    window: window,
+                    context: "closing the hosted inspector"
+                )
+                waitForExistence(false, of: element("workspace.inspector", in: window))
+                waitForValue("Collapsed", of: inspector)
+
+                try performKeyCommand(
+                    "i",
+                    modifiers: [.command, .option],
+                    app: app,
+                    window: window,
+                    context: "reopening the hosted inspector"
+                )
+                let reopenedInspector = try requiredUniqueElement("workspace.inspector", in: window)
+                waitForValue("Expanded", of: inspector)
+                XCTAssertEqual(reopenedInspector.frame.width, 310, accuracy: 2)
+
+                try resize(app: app, to: CGSize(width: 900, height: 620))
+                waitForEnabled(false, of: inspector)
+                waitForExistence(false, of: element("workspace.inspector", in: window))
+                waitForValue("Collapsed", of: inspector)
+                XCTAssertEqual(app.state, .runningForeground)
+
+                try resize(app: app, to: CGSize(width: 1_420, height: 880))
+                waitForEnabled(true, of: inspector)
+                let restoredInspector = try requiredUniqueElement("workspace.inspector", in: window)
+                waitForValue("Expanded", of: inspector)
+                XCTAssertEqual(restoredInspector.frame.width, 310, accuracy: 2)
+                XCTAssertEqual(app.state, .runningForeground)
+            }
+        }
+
+        if !initiallyExpanded {
+            try performKeyCommand(
+                "i",
+                modifiers: [.command, .option],
+                app: app,
+                window: window,
+                context: "restoring the initial inspector preference"
+            )
+            waitForExistence(false, of: element("workspace.inspector", in: window))
+            waitForValue("Collapsed", of: inspector)
         }
     }
 
@@ -254,7 +373,7 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testWideNetworkWorkspaceKeepsRailAndNativeToolbarStable() {
+    func testAccountAndLicenceSettingsRemainFailClosed() throws {
         let app = productionApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
@@ -262,44 +381,90 @@ final class ProductionLaunchUITests: XCTestCase {
         ]
         app.launch()
 
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        resize(app: app, window: window, to: CGSize(width: 1_420, height: 880))
+        let mainWindow = try exactMainWindow(in: app)
+        let settingsButton = try requiredUniqueElement("sidebar.settings", in: mainWindow)
+        waitForStableHittableFrame(of: settingsButton)
+        settingsButton.click()
+        try requireRunningForeground(app, context: "opening Account & Licence Settings")
+
+        let settingsWindow = try requiredUniqueWindow(
+            "com_apple_SwiftUI_Settings_window",
+            in: app
+        )
+        let accountSection = try requiredUniqueElement(
+            "settings.section.account",
+            in: settingsWindow
+        )
+        waitForStableHittableFrame(of: accountSection)
+        accountSection.click()
+        _ = try requiredUniqueElement("settings.account.connection", in: settingsWindow)
+        _ = try requiredUniqueElement("settings.account.service", in: settingsWindow)
+        _ = try requiredUniqueElement("settings.account.entitlement", in: settingsWindow)
+        _ = try requiredUniqueElement("settings.account.plan", in: settingsWindow)
+        _ = try requiredUniqueElement("settings.account.licenceKey", in: settingsWindow)
+
+        for identifier in [
+            "settings.account.signIn.google",
+            "settings.account.signIn.apple",
+            "settings.account.signIn.email",
+        ] {
+            let action = try requiredUniqueElement(identifier, in: settingsWindow)
+            XCTAssertFalse(action.isEnabled, "\(identifier) must remain fail-closed")
+        }
+        attachUIState("account-licence-fail-closed", app: app, window: settingsWindow)
+    }
+
+    @MainActor
+    func testWideNetworkWorkspaceKeepsRailAndNativeToolbarStable() throws {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+        ]
+        app.launch()
+
+        let window = try exactMainWindow(in: app)
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
         attachUIState("wide-network-resized", app: app, window: window)
         XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
 
-        let overview = element("sidebar.overview", in: app)
-        let network = element("sidebar.network", in: app)
-        XCTAssertTrue(overview.waitForExistence(timeout: 5))
-        XCTAssertTrue(network.waitForExistence(timeout: 5))
+        let overview = try requiredUniqueElement("sidebar.overview", in: window)
+        let network = try requiredUniqueElement("sidebar.network", in: window)
         let overviewRowFrame = overview.frame
         let networkRowFrame = network.frame
-        network.click()
-        let networkHeader = element("screen.network", in: app)
-        XCTAssertTrue(networkHeader.waitForExistence(timeout: 5))
-        assertFrame(of: overview, matches: overviewRowFrame, accuracy: 2)
-        assertFrame(of: network, matches: networkRowFrame, accuracy: 2)
+        try performKeyCommand(
+            "7",
+            modifiers: .command,
+            app: app,
+            window: window,
+            context: "opening Network"
+        )
+        let networkHeader = try requiredUniqueElement("screen.network", in: window)
+        assertFrame(
+            of: try requiredUniqueElement("sidebar.overview", in: window),
+            matches: overviewRowFrame,
+            accuracy: 2
+        )
+        assertFrame(
+            of: try requiredUniqueElement("sidebar.network", in: window),
+            matches: networkRowFrame,
+            accuracy: 2
+        )
 
-        let wideLayout = element("network.layout.wide", in: app)
-        let primary = element("network.primary", in: app)
-        let rail = element("network.rail", in: app)
-        XCTAssertTrue(wideLayout.waitForExistence(timeout: 5))
-        XCTAssertTrue(primary.waitForExistence(timeout: 5))
-        XCTAssertTrue(rail.waitForExistence(timeout: 5))
-        XCTAssertFalse(element("network.layout.compact", in: app).exists)
-        XCTAssertFalse(element("workspace.inspector", in: app).exists)
+        _ = try requiredUniqueElement("network.layout.wide", in: window)
+        let primary = try requiredUniqueElement("network.primary", in: window)
+        let rail = try requiredUniqueElement("network.rail", in: window)
+        XCTAssertFalse(element("network.layout.compact", in: window).exists)
+        XCTAssertFalse(element("workspace.inspector", in: window).exists)
         XCTAssertLessThan(primary.frame.minX, rail.frame.minX)
         XCTAssertLessThanOrEqual(primary.frame.maxX, rail.frame.minX + 2)
         XCTAssertLessThanOrEqual(abs(primary.frame.minY - rail.frame.minY), 4)
         XCTAssertGreaterThan(primary.frame.width, rail.frame.width)
 
-        let inspector = element("toolbar.inspector", in: app)
-        let operations = element("toolbar.operations", in: app)
-        let server = element("toolbar.server", in: app)
-        for control in [operations, server, inspector] {
-            XCTAssertTrue(control.waitForExistence(timeout: 5))
-        }
+        let inspector = try requiredUniqueElement("toolbar.inspector", in: window)
+        let operations = try requiredUniqueElement("toolbar.operations", in: window)
+        let server = try requiredUniqueElement("toolbar.server", in: window)
         waitForEnabled(true, of: inspector)
         XCTAssertTrue(inspector.isEnabled)
         attachUIState("wide-network-expanded", app: app, window: window)
@@ -318,21 +483,28 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertFalse(control.frame.intersects(rail.frame))
         }
         XCTAssertFalse(primary.frame.intersects(rail.frame))
-        let runChecks = element("network.runPreflight", in: app)
-        XCTAssertTrue(runChecks.waitForExistence(timeout: 5))
+        let runChecks = try requiredUniqueElement("network.runPreflight", in: window)
+        XCTAssertEqual(window.toolbars.count, 1)
         XCTAssertFalse(
-            window.toolbars.firstMatch.frame.insetBy(dx: -2, dy: -2).contains(runChecks.frame),
+            window.toolbars.element(boundBy: 0).frame
+                .insetBy(dx: -2, dy: -2)
+                .contains(runChecks.frame),
             "The in-page preflight command must not be grouped into native window chrome"
         )
 
         XCTAssertTrue(["Expanded", "Presented"].contains(inspector.value as? String ?? ""))
-        inspector.click()
-        waitForExistence(false, of: rail)
-        XCTAssertFalse(rail.exists)
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "hiding the Network rail"
+        )
+        waitForExistence(false, of: element("network.rail", in: window))
         attachUIState("wide-network-collapsed", app: app, window: window)
         XCTAssertTrue(["Collapsed", "Hidden"].contains(inspector.value as? String ?? ""))
-        XCTAssertTrue(element("network.layout.wide", in: app).exists)
-        XCTAssertFalse(element("workspace.inspector", in: app).exists)
+        XCTAssertTrue(element("network.layout.wide", in: window).exists)
+        XCTAssertFalse(element("workspace.inspector", in: window).exists)
         assertNativeToolbarControlsAreInline(
             [operations, server, inspector],
             in: window
@@ -341,50 +513,104 @@ final class ProductionLaunchUITests: XCTestCase {
         // the nested primary group in the accessibility tree. The stable
         // wide-layout container still represents the complete rendered
         // workspace and is the correct boundary for the toolbar-overlap check.
-        XCTAssertTrue(element("network.layout.wide", in: app).exists)
+        XCTAssertTrue(element("network.layout.wide", in: window).exists)
 
-        inspector.click()
-        let restoredRail = element("network.rail", in: app)
-        XCTAssertTrue(restoredRail.waitForExistence(timeout: 5))
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "restoring the Network rail"
+        )
+        _ = try requiredUniqueElement("network.rail", in: window)
         attachUIState("wide-network-restored", app: app, window: window)
         XCTAssertTrue(["Expanded", "Presented"].contains(inspector.value as? String ?? ""))
-        let restoredWideLayout = element("network.layout.wide", in: app)
+        let restoredWideLayout = try requiredUniqueElement("network.layout.wide", in: window)
         XCTAssertTrue(restoredWideLayout.exists)
         assertNativeToolbarControlsAreInline([operations, server, inspector], in: window)
 
         for roundTrip in 1...3 {
-            overview.click()
-            XCTAssertTrue(
-                element("screen.overview", in: app).waitForExistence(timeout: 3),
-                "Overview failed to settle on round trip \(roundTrip)"
+            try performKeyCommand(
+                "1",
+                modifiers: .command,
+                app: app,
+                window: window,
+                context: "opening Overview round trip \(roundTrip)"
             )
-            assertFrame(of: overview, matches: overviewRowFrame, accuracy: 2)
-            assertFrame(of: network, matches: networkRowFrame, accuracy: 2)
-            network.click()
-            XCTAssertTrue(
-                element("screen.network", in: app).waitForExistence(timeout: 3),
-                "Network failed to settle on round trip \(roundTrip)"
+            _ = try requiredUniqueElement(
+                "screen.overview",
+                in: window,
+                timeout: 3,
+                message: "Overview failed to settle on round trip \(roundTrip)"
             )
-            assertFrame(of: overview, matches: overviewRowFrame, accuracy: 2)
-            assertFrame(of: network, matches: networkRowFrame, accuracy: 2)
-            XCTAssertTrue(element("network.layout.wide", in: app).waitForExistence(timeout: 3))
-            XCTAssertTrue(element("network.rail", in: app).exists)
-            XCTAssertFalse(element("network.layout.compact", in: app).exists)
-            XCTAssertFalse(element("workspace.inspector", in: app).exists)
+            assertFrame(
+                of: try requiredUniqueElement("sidebar.overview", in: window),
+                matches: overviewRowFrame,
+                accuracy: 2
+            )
+            assertFrame(
+                of: try requiredUniqueElement("sidebar.network", in: window),
+                matches: networkRowFrame,
+                accuracy: 2
+            )
+
+            try performKeyCommand(
+                "7",
+                modifiers: .command,
+                app: app,
+                window: window,
+                context: "opening Network round trip \(roundTrip)"
+            )
+            _ = try requiredUniqueElement(
+                "screen.network",
+                in: window,
+                timeout: 3,
+                message: "Network failed to settle on round trip \(roundTrip)"
+            )
+            assertFrame(
+                of: try requiredUniqueElement("sidebar.overview", in: window),
+                matches: overviewRowFrame,
+                accuracy: 2
+            )
+            assertFrame(
+                of: try requiredUniqueElement("sidebar.network", in: window),
+                matches: networkRowFrame,
+                accuracy: 2
+            )
+            _ = try requiredUniqueElement("network.layout.wide", in: window, timeout: 3)
+            _ = try requiredUniqueElement("network.rail", in: window)
+            XCTAssertFalse(element("network.layout.compact", in: window).exists)
+            XCTAssertFalse(element("workspace.inspector", in: window).exists)
             XCTAssertEqual(app.state, .runningForeground)
         }
 
-        overview.click()
-        let overviewHeader = element("screen.overview", in: app)
-        XCTAssertTrue(overviewHeader.waitForExistence(timeout: 5))
+        try performKeyCommand(
+            "1",
+            modifiers: .command,
+            app: app,
+            window: window,
+            context: "opening Overview for inspector geometry"
+        )
+        let overviewHeader = try requiredUniqueElement("screen.overview", in: window)
         waitForEnabled(true, of: inspector)
         if ["Expanded", "Presented"].contains(inspector.value as? String ?? "") {
-            inspector.click()
-            waitForExistence(false, of: element("workspace.inspector", in: app))
+            try performKeyCommand(
+                "i",
+                modifiers: [.command, .option],
+                app: app,
+                window: window,
+                context: "resetting the Overview inspector"
+            )
+            waitForExistence(false, of: element("workspace.inspector", in: window))
         }
-        inspector.click()
-        let globalInspector = element("workspace.inspector", in: app)
-        XCTAssertTrue(globalInspector.waitForExistence(timeout: 5))
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "opening the Overview inspector"
+        )
+        let globalInspector = try requiredUniqueElement("workspace.inspector", in: window)
         attachUIState("wide-overview-inspector", app: app, window: window)
         assertNativeToolbarControlsAreInline(
             [operations, server, inspector],
@@ -395,15 +621,25 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertFalse(control.frame.intersects(globalInspector.frame))
         }
         XCTAssertFalse(overviewHeader.frame.intersects(globalInspector.frame))
-        inspector.click()
-        waitForExistence(false, of: globalInspector)
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "closing the Overview inspector"
+        )
+        waitForExistence(false, of: element("workspace.inspector", in: window))
 
-        let images = element("sidebar.images", in: app)
-        XCTAssertTrue(images.waitForExistence(timeout: 5))
-        images.click()
-        XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
-        let imageSearch = element("images.searchControl", in: app)
-        XCTAssertTrue(imageSearch.waitForExistence(timeout: 5))
+        _ = try requiredUniqueElement("sidebar.images", in: window)
+        try performKeyCommand(
+            "2",
+            modifiers: .command,
+            app: app,
+            window: window,
+            context: "opening Image Library"
+        )
+        _ = try requiredUniqueElement("screen.images", in: window)
+        let imageSearch = try requiredUniqueElement("images.searchControl", in: window)
         for control in [operations, server, inspector] {
             XCTAssertFalse(
                 control.frame.intersects(imageSearch.frame),
@@ -413,7 +649,7 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testCollapsedNetworkRailCannotRetainWideLayoutAtMinimumWidth() {
+    func testCollapsedNetworkRailCannotRetainWideLayoutAtMinimumWidth() throws {
         let app = productionApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
@@ -421,33 +657,43 @@ final class ProductionLaunchUITests: XCTestCase {
         ]
         app.launch()
 
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        resize(app: app, window: window, to: CGSize(width: 1_420, height: 880))
+        let window = try exactMainWindow(in: app)
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
         XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
 
-        let network = element("sidebar.network", in: window)
-        XCTAssertTrue(network.waitForExistence(timeout: 5))
-        network.click()
-        XCTAssertTrue(element("screen.network", in: window).waitForExistence(timeout: 5))
+        let network = try requiredUniqueElement("sidebar.network", in: window)
+        XCTAssertTrue(network.isEnabled)
+        try performKeyCommand(
+            "7",
+            modifiers: .command,
+            app: app,
+            window: window,
+            context: "opening Network for compact-layout proof"
+        )
+        _ = try requiredUniqueElement("screen.network", in: window)
 
-        let inspector = element("toolbar.inspector", in: window)
-        XCTAssertTrue(inspector.waitForExistence(timeout: 5))
+        let inspector = try requiredUniqueElement("toolbar.inspector", in: window)
         waitForEnabled(true, of: inspector)
-        XCTAssertTrue(element("network.layout.wide", in: window).waitForExistence(timeout: 5))
-        XCTAssertTrue(element("network.rail", in: window).waitForExistence(timeout: 5))
+        _ = try requiredUniqueElement("network.layout.wide", in: window)
+        _ = try requiredUniqueElement("network.rail", in: window)
         XCTAssertFalse(element("network.layout.compact", in: window).exists)
 
-        inspector.click()
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "hiding the Network rail before compact resize"
+        )
         waitForExistence(false, of: element("network.rail", in: window))
         waitForValue("Collapsed", of: inspector)
         XCTAssertTrue(element("network.layout.wide", in: window).exists)
 
-        resize(app: app, window: window, to: CGSize(width: 900, height: 620))
+        try resize(app: app, to: CGSize(width: 900, height: 620))
         XCTAssertLessThanOrEqual(abs(window.frame.width - 900), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
-        let compactLayout = assertCompactNetworkLayout(in: window)
+        let compactLayout = try assertCompactNetworkLayout(in: window)
         waitForExistence(false, of: element("network.layout.wide", in: window))
         waitForExistence(false, of: element("network.primary", in: window))
         XCTAssertFalse(element("network.rail", in: window).exists)
@@ -455,7 +701,7 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertFalse(inspector.isEnabled)
         XCTAssertTrue(element("sidebar.overview", in: window).exists)
 
-        resize(app: app, window: window, to: CGSize(width: 1_420, height: 880))
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
         XCTAssertLessThanOrEqual(abs(window.frame.width - 1_420), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
         XCTAssertTrue(element("network.layout.wide", in: window).waitForExistence(timeout: 5))
@@ -464,13 +710,19 @@ final class ProductionLaunchUITests: XCTestCase {
         waitForEnabled(true, of: inspector)
         waitForValue("Collapsed", of: inspector)
 
-        inspector.click()
-        XCTAssertTrue(element("network.rail", in: window).waitForExistence(timeout: 5))
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "restoring the Network rail after compact resize"
+        )
+        _ = try requiredUniqueElement("network.rail", in: window)
         waitForValue("Expanded", of: inspector)
     }
 
     @MainActor
-    func testSettingsUsesOneNativeSidebarToggleInTheNavigationPane() {
+    func testSettingsUsesOneNativeSidebarToggleInTheNavigationPane() throws {
         let app = productionApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
@@ -480,9 +732,8 @@ final class ProductionLaunchUITests: XCTestCase {
         ]
         app.launch()
 
-        let mainWindow = app.windows.firstMatch
-        XCTAssertTrue(mainWindow.waitForExistence(timeout: 10))
-        resize(app: app, window: mainWindow, to: CGSize(width: 1_420, height: 880))
+        _ = try exactMainWindow(in: app)
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
         let rightPanelToggle = element("toolbar.inspector", in: app)
         XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
         waitForEnabled(true, of: rightPanelToggle)
@@ -524,6 +775,7 @@ final class ProductionLaunchUITests: XCTestCase {
 
         let sections = [
             (title: "General", id: "general"),
+            (title: "Account & Licence", id: "account"),
             (title: "Storage", id: "storage"),
             (title: "Appearance", id: "appearance"),
             (title: "Network", id: "network"),
@@ -532,7 +784,7 @@ final class ProductionLaunchUITests: XCTestCase {
             (title: "Security", id: "security"),
             (title: "Updates", id: "updates"),
             (title: "Advanced", id: "advanced"),
-            (title: "About & Licences", id: "about"),
+            (title: "About & Legal", id: "about"),
         ]
         let sidebarRoundTripSections: Set<String> = ["general", "recipes", "about"]
         for sectionDescriptor in sections {
@@ -655,8 +907,7 @@ final class ProductionLaunchUITests: XCTestCase {
         ]
         app.launch()
 
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
+        let window = try exactMainWindow(in: app)
         XCTAssertLessThanOrEqual(abs(window.frame.width - 900), 24)
         XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
         XCTAssertEqual(app.tabGroups.count, 0, "The main window must not expose a native tab strip")
@@ -672,7 +923,7 @@ final class ProductionLaunchUITests: XCTestCase {
             ("drivers", "screen.drivers"),
             ("downloads", "screen.downloads"),
             ("profiles", "screen.profiles"),
-            ("devices", "screen.devices"),
+            ("devices", "screen.deployments"),
             ("network", "screen.network"),
             ("activity", "screen.activity"),
             ("diagnostics", "screen.diagnostics"),
@@ -712,7 +963,7 @@ final class ProductionLaunchUITests: XCTestCase {
             assertNativeToolbarIsAbove(pageHeader, in: window)
 
             if destination == "network" {
-                _ = assertCompactNetworkLayout(in: window)
+                _ = try assertCompactNetworkLayout(in: window)
                 let interface = element("network.interface", in: app)
                 let proxySafety = element("network.proxySafety", in: app)
                 let dependencies = element("network.dependencies", in: app)
@@ -832,9 +1083,8 @@ final class ProductionLaunchUITests: XCTestCase {
         let app = productionApplication()
         app.launch()
 
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 10))
-        resize(app: app, window: window, to: CGSize(width: 900, height: 620))
+        _ = try exactMainWindow(in: app)
+        try resize(app: app, to: CGSize(width: 900, height: 620))
 
         element("sidebar.images", in: app).click()
         XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
@@ -889,6 +1139,8 @@ final class ProductionLaunchUITests: XCTestCase {
         app.launchArguments += [
             "-PXEase.hasCompletedOnboarding",
             hasCompletedOnboarding ? "YES" : "NO",
+            Self.uiTestWindowCommandTokenArgument,
+            uiTestWindowCommandToken,
         ]
         if let onboardingStep {
             app.launchArguments += [
@@ -897,6 +1149,155 @@ final class ProductionLaunchUITests: XCTestCase {
             ]
         }
         return app
+    }
+
+    @MainActor
+    private func exactMainWindow(in app: XCUIApplication) throws -> XCUIElement {
+        // Xcode 27 beta 6 does not surface NSWindow.accessibilityIdentifier on
+        // the XCUI window element. Bind through the public app-scoped window
+        // query instead, and fail closed unless exactly one window exists.
+        try requireRunningForeground(app, context: "binding the launched main window")
+        let query = app.windows
+        let deadline = Date(timeIntervalSinceNow: 10)
+        var count = query.count
+        while count == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for the launched main window")
+            count = query.count
+        }
+        guard count == 1 else {
+            throw contractViolation(
+                "The launched PXEase app must expose exactly one unambiguous main window; found \(count)"
+            )
+        }
+        let window = query.element(boundBy: 0)
+        guard window.exists else {
+            throw contractViolation("The launched PXEase app did not expose its main window")
+        }
+
+        let windowMidpoint = CGPoint(x: window.frame.midX, y: window.frame.midY)
+        let containingScreens = NSScreen.screens.filter {
+            $0.frame.contains(windowMidpoint)
+        }
+        guard containingScreens.count == 1, let screen = containingScreens.first else {
+            throw contractViolation(
+                "The exact PXEase window must resolve to one unambiguous display; found \(containingScreens.count)"
+            )
+        }
+        guard window.frame.minX >= screen.visibleFrame.minX - 1,
+              window.frame.maxX <= screen.visibleFrame.maxX + 1,
+              window.frame.minY >= screen.visibleFrame.minY - 1,
+              window.frame.maxY <= screen.visibleFrame.maxY + 1 else {
+            throw contractViolation("The exact PXEase window is outside its containing display's visible frame")
+        }
+        return window
+    }
+
+    @MainActor
+    private func requiredUniqueWindow(
+        _ identifier: String,
+        in app: XCUIApplication,
+        timeout: TimeInterval = 5
+    ) throws -> XCUIElement {
+        try requireRunningForeground(app, context: "binding window \(identifier)")
+        let query = app.windows.matching(identifier: identifier)
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var count = query.count
+        while count == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for window \(identifier)")
+            count = query.count
+        }
+        guard count == 1 else {
+            throw contractViolation(
+                "Expected exactly one \(identifier) window in the original app; found \(count)"
+            )
+        }
+        let window = query.element(boundBy: 0)
+        guard window.exists else {
+            throw contractViolation("The unique \(identifier) window does not exist")
+        }
+        return window
+    }
+
+    @MainActor
+    private func requiredUniqueElement(
+        _ identifier: String,
+        in root: XCUIElement,
+        timeout: TimeInterval = 5,
+        message: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> XCUIElement {
+        let query = root.descendants(matching: .any).matching(identifier: identifier)
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var count = query.count
+        while count == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            count = query.count
+        }
+        guard count == 1 else {
+            throw contractViolation(
+                message ?? "Expected exactly one \(identifier) inside the identified main window; found \(count)",
+                file: file,
+                line: line
+            )
+        }
+        let candidate = query.element(boundBy: 0)
+        guard candidate.exists else {
+            throw contractViolation(
+                message ?? "Missing required element \(identifier)",
+                file: file,
+                line: line
+            )
+        }
+        return candidate
+    }
+
+    @MainActor
+    private func performKeyCommand(
+        _ key: String,
+        modifiers: XCUIElement.KeyModifierFlags,
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws {
+        try requireRunningForeground(app, context: context)
+        window.typeKey(key, modifierFlags: modifiers)
+        try requireRunningForeground(app, context: "after \(context)")
+    }
+
+    @MainActor
+    private func performKeyCommand(
+        _ key: XCUIKeyboardKey,
+        modifiers: XCUIElement.KeyModifierFlags,
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws {
+        try requireRunningForeground(app, context: context)
+        window.typeKey(key, modifierFlags: modifiers)
+        try requireRunningForeground(app, context: "after \(context)")
+    }
+
+    @MainActor
+    private func requireRunningForeground(
+        _ app: XCUIApplication,
+        context: String
+    ) throws {
+        guard app.state == .runningForeground else {
+            throw contractViolation(
+                "PXEase must remain the original running foreground application while \(context); state was \(app.state.rawValue)"
+            )
+        }
+    }
+
+    private func contractViolation(
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> UIAutomationContractViolation {
+        UIAutomationContractViolation(message: "\(message) [\(file):\(line)]")
     }
 
     @MainActor
@@ -930,11 +1331,11 @@ final class ProductionLaunchUITests: XCTestCase {
         in root: XCUIElement,
         file: StaticString = #filePath,
         line: UInt = #line
-    ) -> XCUIElement {
-        let compactLayout = element("network.layout.compact", in: root)
-        XCTAssertTrue(
-            compactLayout.waitForExistence(timeout: 5),
-            "Compact Network layout did not appear",
+    ) throws -> XCUIElement {
+        let compactLayout = try requiredUniqueElement(
+            "network.layout.compact",
+            in: root,
+            message: "Compact Network layout did not appear",
             file: file,
             line: line
         )
@@ -944,9 +1345,10 @@ final class ProductionLaunchUITests: XCTestCase {
             "network.dependencies",
             "network.dependency.detail",
         ] {
-            XCTAssertTrue(
-                element(identifier, in: root).exists,
-                "Compact Network layout is missing \(identifier)",
+            _ = try requiredUniqueElement(
+                identifier,
+                in: root,
+                message: "Compact Network layout is missing \(identifier)",
                 file: file,
                 line: line
             )
@@ -958,6 +1360,7 @@ final class ProductionLaunchUITests: XCTestCase {
     private func settingsSectionIdentifier(for title: String) -> String {
         let id = switch title {
         case "General": "general"
+        case "Account & Licence": "account"
         case "Storage": "storage"
         case "Appearance": "appearance"
         case "Network": "network"
@@ -966,7 +1369,7 @@ final class ProductionLaunchUITests: XCTestCase {
         case "Security": "security"
         case "Updates": "updates"
         case "Advanced": "advanced"
-        case "About & Licences": "about"
+        case "About & Legal": "about"
         default: "unknown"
         }
         return "settings.section.\(id)"
@@ -1196,93 +1599,51 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    private func resize(app: XCUIApplication, window: XCUIElement, to size: CGSize) {
-        // macOS 27 beta's XCTest edge/corner gestures do not reliably resize a
-        // native window. A retained external System Events controller can be
-        // enabled for the baseline campaign; the normal test path still uses
-        // the same user-facing System Events route with a native gesture
-        // fallback.
+    private func resize(app: XCUIApplication, to size: CGSize) throws {
+        let window = try exactMainWindow(in: app)
         let initial = window.frame
         guard abs(initial.width - size.width) > 8
             || abs(initial.height - size.height) > 8 else { return }
 
-        // An external, user-authorized System Events controller can service
-        // this marker when beta-5 XCTest's native drag is unavailable. Keep a
-        // short cooperative wait so the accepted path does not enter the
-        // blocking gesture; ordinary runs fall through to the local path.
-        print("PXE_UI_RESIZE_REQUEST \(Int(size.width))x\(Int(size.height))")
-        let externalDeadline = Date(timeIntervalSinceNow: 5)
-        while Date() < externalDeadline {
-            if abs(window.frame.width - size.width) <= 24,
-               abs(window.frame.height - size.height) <= 24 {
-                return
-            }
+        let tokenIndices = app.launchArguments.indices.filter {
+            app.launchArguments[$0] == Self.uiTestWindowCommandTokenArgument
+        }
+        guard tokenIndices.count == 1,
+              let tokenIndex = tokenIndices.first,
+              tokenIndex + 1 < app.launchArguments.count else {
+            throw contractViolation("The exact launched app must have one UI-test window command token")
+        }
+        let token = app.launchArguments[tokenIndex + 1]
+        guard UUID(uuidString: token) != nil else {
+            throw contractViolation("The exact launched app has an invalid UI-test window command token")
+        }
+
+        let key: String
+        switch (size.width, size.height) {
+        case (900, 620):
+            key = "9"
+        case (1_420, 880):
+            key = "0"
+        default:
+            throw contractViolation("Unsupported exact UI-test window size \(size)")
+        }
+        try performKeyCommand(
+            key,
+            modifiers: [.command, .option, .control],
+            app: app,
+            window: window,
+            context: "resizing the exact launched window"
+        )
+
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while Date() < deadline,
+              abs(window.frame.width - size.width) > 1
+                || abs(window.frame.height - size.height) > 1 {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
-
-        let runningApplications = NSRunningApplication
-            .runningApplications(withBundleIdentifier: "dev.pxestudio.app")
-            .filter { !$0.isTerminated }
-        XCTAssertEqual(
-            runningApplications.count,
-            1,
-            "Window resizing requires exactly one running PXEase app identity"
-        )
-        if runningApplications.count == 1 {
-            let targetProcessID = runningApplications[0].processIdentifier
-            let script = "tell application \"System Events\" to tell (first application process whose unix id is \(targetProcessID)) to set size of window 1 to {\(Int(size.width)), \(Int(size.height))}"
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            process.arguments = ["-e", script]
-            do {
-                try process.run()
-                let deadline = Date(timeIntervalSinceNow: 3)
-                while process.isRunning, Date() < deadline {
-                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-                }
-                if process.isRunning {
-                    process.terminate()
-                    let terminationDeadline = Date(timeIntervalSinceNow: 0.5)
-                    while process.isRunning, Date() < terminationDeadline {
-                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-                    }
-                    if process.isRunning {
-                        _ = Darwin.kill(process.processIdentifier, SIGKILL)
-                    }
-                }
-                if !process.isRunning, process.terminationStatus == 0 {
-                    let resizeDeadline = Date(timeIntervalSinceNow: 1)
-                    while Date() < resizeDeadline {
-                        if abs(window.frame.width - size.width) <= 24,
-                           abs(window.frame.height - size.height) <= 24 {
-                            return
-                        }
-                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-                    }
-                }
-            } catch {
-                // Fall through to the native gesture path below.
-            }
-        }
-
-        let target = CGVector(
-            dx: max(0.1, size.width / initial.width),
-            dy: max(0.1, size.height / initial.height)
-        )
-        window.coordinate(withNormalizedOffset: CGVector(dx: 1.0, dy: 1.0))
-            .press(
-                forDuration: 0.2,
-                thenDragTo: window.coordinate(withNormalizedOffset: target)
-            )
-
-        let fallbackDeadline = Date(timeIntervalSinceNow: 2)
-        while Date() < fallbackDeadline {
-            if abs(window.frame.width - size.width) <= 24,
-               abs(window.frame.height - size.height) <= 24 {
-                return
-            }
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
-        }
+        XCTAssertEqual(window.frame.width, size.width, accuracy: 1)
+        XCTAssertEqual(window.frame.height, size.height, accuracy: 1)
+        try requireRunningForeground(app, context: "completing the exact window resize")
     }
 
     @MainActor
@@ -1304,20 +1665,32 @@ final class ProductionLaunchUITests: XCTestCase {
         let deadline = Date(timeIntervalSinceNow: timeout)
         var previousFrame = element.frame
         var stableSamples = 0
+        var sampleCount = 0
+        var everHittable = element.isHittable
 
         while Date() < deadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             let currentFrame = element.frame
+            let isHittable = element.isHittable
+            sampleCount += 1
+            everHittable = everHittable || isHittable
             let frameIsStable = abs(currentFrame.minX - previousFrame.minX) <= 0.5
                 && abs(currentFrame.minY - previousFrame.minY) <= 0.5
                 && abs(currentFrame.width - previousFrame.width) <= 0.5
                 && abs(currentFrame.height - previousFrame.height) <= 0.5
-            stableSamples = frameIsStable && element.isHittable ? stableSamples + 1 : 0
+            stableSamples = frameIsStable && isHittable ? stableSamples + 1 : 0
             if stableSamples >= 3 { return }
             previousFrame = currentFrame
         }
 
-        XCTFail("Element did not reach a stable hittable frame", file: file, line: line)
+        XCTFail(
+            "Element did not reach a stable hittable frame after \(sampleCount) samples "
+                + "(exists: \(element.exists), enabled: \(element.isEnabled), "
+                + "hittable: \(element.isHittable), ever hittable: \(everHittable), "
+                + "frame: \(NSStringFromRect(previousFrame)))",
+            file: file,
+            line: line
+        )
     }
 
     @MainActor

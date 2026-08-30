@@ -197,14 +197,14 @@ enum QualificationCaptureLaunchPolicy {
     }
 }
 
-enum StudioInspectorContent {
+enum StudioInspectorContent: Equatable, Sendable {
     case server
-    case image(StudioBootImage)
-    case imageSelection([StudioBootImage])
-    case profile(StudioBootProfile)
-    /// Latch only the immutable session ID while the inspector column is open.
-    /// The inspector resolves current telemetry from the model without changing
-    /// its hosted view topology during heartbeat-driven snapshots.
+    /// Hosted inspector identity is selection-only. The inspector resolves
+    /// current objects from the model so heartbeat and mutation updates cannot
+    /// leave truthful-looking actions bound to stale captured values.
+    case image(UUID)
+    case imageSelection([UUID])
+    case profile(UUID)
     case session(UUID)
 }
 
@@ -813,11 +813,11 @@ final class StudioAppModel {
         switch destination {
         case .images:
             let images = selectedImages
-            if images.count > 1 { return .imageSelection(images) }
-            if let image = images.first { return .image(image) }
+            if images.count > 1 { return .imageSelection(images.map(\.id)) }
+            if let imageID = images.first?.id { return .image(imageID) }
             return nil
         case .profiles:
-            return selectedProfile.map(StudioInspectorContent.profile)
+            return selectedProfileID.map(StudioInspectorContent.profile)
         case .devices:
             return selectedSessionID.map(StudioInspectorContent.session)
         case .overview, .drivers, .downloads, .activity, .diagnostics:

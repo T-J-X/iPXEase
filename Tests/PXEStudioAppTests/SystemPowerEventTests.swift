@@ -22,7 +22,8 @@ struct SystemPowerEventTests {
 
         #expect(model.snapshot.connectionState == .unavailable)
         #expect(model.snapshot.phase == .degraded)
-        #expect(model.presentedError?.contains("sleeping") == true)
+        #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice?.contains("Mac sleeps") == true)
         #expect(service.heartbeatCalls == 0)
     }
 

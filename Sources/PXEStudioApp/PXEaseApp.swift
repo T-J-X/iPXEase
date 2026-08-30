@@ -5,6 +5,39 @@ enum StudioWindowIdentity {
     static let main = NSUserInterfaceItemIdentifier("dev.pxestudio.main")
 }
 
+enum StudioUITestWindowCommandPolicy {
+    static let tokenArgument = "-PXEaseUITestWindowCommandToken"
+    private static let notificationPrefix = "dev.pxestudio.ui-test.set-window-size."
+
+    static func token(in arguments: [String]) -> String? {
+        let argumentIndices = arguments.indices.filter {
+            arguments[$0] == tokenArgument
+        }
+        guard argumentIndices.count == 1,
+              let argumentIndex = argumentIndices.first,
+              argumentIndex + 1 < arguments.count else {
+            return nil
+        }
+        let token = arguments[argumentIndex + 1]
+        return UUID(uuidString: token) == nil ? nil : token
+    }
+
+    static func notificationName(for token: String) -> Notification.Name {
+        Notification.Name(notificationPrefix + token)
+    }
+
+    static func requestWindowSize(_ size: CGSize, token: String) {
+        NotificationCenter.default.post(
+            name: notificationName(for: token),
+            object: nil,
+            userInfo: [
+                "width": NSNumber(value: Double(size.width)),
+                "height": NSNumber(value: Double(size.height)),
+            ]
+        )
+    }
+}
+
 @main
 @MainActor
 struct PXEaseApp: App {
@@ -88,6 +121,28 @@ struct PXEaseApp: App {
                 }
             }
 
+            if let token = StudioUITestWindowCommandPolicy.token(
+                in: ProcessInfo.processInfo.arguments
+            ) {
+                CommandMenu("UI Test") {
+                    Button("Set Minimum Window Size") {
+                        StudioUITestWindowCommandPolicy.requestWindowSize(
+                            CGSize(width: 900, height: 620),
+                            token: token
+                        )
+                    }
+                    .keyboardShortcut("9", modifiers: [.command, .option, .control])
+
+                    Button("Set Default Window Size") {
+                        StudioUITestWindowCommandPolicy.requestWindowSize(
+                            CGSize(width: 1_420, height: 880),
+                            token: token
+                        )
+                    }
+                    .keyboardShortcut("0", modifiers: [.command, .option, .control])
+                }
+            }
+
             CommandGroup(after: .sidebar) {
                 Button(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel") {
                     model.toggleRightPanel()
@@ -151,6 +206,7 @@ private extension StudioAppearancePreference {
         case .dark: .dark
         }
     }
+
 }
 
 private struct StudioQualificationCaptureWindowOpener: View {
@@ -174,6 +230,11 @@ private struct StudioQualificationCaptureWindowOpener: View {
 private final class StudioWindowConfigurationView: NSView {
     private var didApplyUITestWindowSize = false
     private var isApplyingUITestWindowSize = false
+    private var uiTestWindowCommandName: Notification.Name?
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -188,7 +249,41 @@ private final class StudioWindowConfigurationView: NSView {
         if window.identifier != StudioWindowIdentity.main {
             window.identifier = StudioWindowIdentity.main
         }
+        registerUITestWindowCommandIfRequested()
         applyUITestWindowSizeIfRequested(to: window)
+    }
+
+    private func registerUITestWindowCommandIfRequested() {
+        guard uiTestWindowCommandName == nil,
+              let token = StudioUITestWindowCommandPolicy.token(
+                in: ProcessInfo.processInfo.arguments
+              ) else {
+            return
+        }
+
+        let name = StudioUITestWindowCommandPolicy.notificationName(for: token)
+        uiTestWindowCommandName = name
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyUITestWindowSizeCommand(_:)),
+            name: name,
+            object: nil
+        )
+    }
+
+    @objc private func applyUITestWindowSizeCommand(_ notification: Notification) {
+        guard notification.name == uiTestWindowCommandName,
+              let window,
+              let width = (notification.userInfo?["width"] as? NSNumber)?.doubleValue,
+              let height = (notification.userInfo?["height"] as? NSNumber)?.doubleValue,
+              width >= 900,
+              height >= 620 else {
+            return
+        }
+
+        var frame = window.frame
+        frame.size = NSSize(width: width, height: height)
+        window.setFrame(frame, display: true, animate: false)
     }
 
     private func applyUITestWindowSizeIfRequested(to window: NSWindow) {

@@ -3,7 +3,7 @@ import PXECore
 import SwiftUI
 
 struct StudioOverviewView: View {
-    static let offlineStatusDetail = "Review current preflight evidence, then advertise only boot entries backed by the immutable Active publication. PXEase never replaces router DHCP."
+    static let offlineStatusDetail = "Review current readiness evidence, then advertise only boot entries backed by the immutable Active publication. PXEase never replaces router DHCP."
 
     @Environment(StudioAppModel.self) private var model
     @State private var testBootFirmware: PXECore.FirmwareMode = .uefiX64

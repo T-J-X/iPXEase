@@ -1,5 +1,27 @@
 import SwiftUI
 
+enum StudioNetworkWorkspaceLayoutPolicy {
+    static let railWidth: CGFloat = 360
+    static let columnSpacing = StudioSpacing.large
+    static let horizontalPageInsets = StudioSpacing.xLarge * 2
+
+    // The candidate's natural child width is the held (hysteresis) width.
+    // While fit is false, an extra 24 points makes ViewThatFits require the
+    // strict 1,020-point detail threshold. Hiding the rail never shrinks this
+    // footprint, so rendered layout and toolbar availability cannot disagree.
+    static let primaryColumnWidth = StudioWorkspaceLayoutPolicy.minimumInspectorDetailWidth
+        - StudioWorkspaceLayoutPolicy.inspectorHysteresisMargin
+        - horizontalPageInsets
+        - columnSpacing
+        - railWidth
+
+    static func wideContentMinimumWidth(inspectorFits: Bool) -> CGFloat {
+        let detailThreshold = StudioWorkspaceLayoutPolicy.minimumInspectorDetailWidth
+            - (inspectorFits ? StudioWorkspaceLayoutPolicy.inspectorHysteresisMargin : 0)
+        return detailThreshold - horizontalPageInsets
+    }
+}
+
 struct StudioNetworkServicesView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var selectedDependencyID = "ProxyDHCP"
@@ -35,21 +57,36 @@ struct StudioNetworkServicesView: View {
             // fit at the policy's wide breakpoint. ViewThatFits still needs
             // to be able to select compactWorkspace while the window is
             // resized through the compact breakpoint.
-            .frame(width: 620, alignment: .topLeading)
+            .frame(
+                minWidth: StudioNetworkWorkspaceLayoutPolicy.primaryColumnWidth,
+                maxWidth: model.isRightPanelVisibleInWorkspace
+                    ? StudioNetworkWorkspaceLayoutPolicy.primaryColumnWidth
+                    : .infinity,
+                alignment: .topLeading
+            )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("network.primary")
 
-            if model.isNetworkDetailsPresented {
+            if model.isRightPanelVisibleInWorkspace {
                 VStack(alignment: .leading, spacing: StudioSpacing.large) {
                     proxySafety
                     dependencyDetail
                         .frame(minHeight: 500, alignment: .topLeading)
                 }
-                .frame(width: 360, alignment: .topLeading)
+                .frame(
+                    width: StudioNetworkWorkspaceLayoutPolicy.railWidth,
+                    alignment: .topLeading
+                )
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("network.rail")
             }
         }
+        .frame(
+            minWidth: StudioNetworkWorkspaceLayoutPolicy.wideContentMinimumWidth(
+                inspectorFits: model.inspectorFitsCurrentWindow
+            ),
+            alignment: .topLeading
+        )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("network.layout.wide")
     }
@@ -364,6 +401,7 @@ struct StudioNetworkServicesView: View {
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("network.dependencies")
     }
 

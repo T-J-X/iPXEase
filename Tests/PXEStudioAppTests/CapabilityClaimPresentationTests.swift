@@ -12,6 +12,51 @@ struct CapabilityClaimPresentationTests {
         #expect(StudioOverviewView.offlineStatusDetail.localizedCaseInsensitiveContains("readiness evidence"))
     }
 
+    @Test("native account and licence settings remain fail-closed without website authority")
+    func nativeAccountShellDoesNotInferEntitlement() {
+        let state = StudioNativeAccountShellState.unavailable
+
+        #expect(state.accountStatus == "Not connected")
+        #expect(state.serviceStatus == "Account services unavailable")
+        #expect(state.entitlementStatus == "Not verified")
+        #expect(state.recognizedPlan == nil)
+        #expect(state.maskedLicenceKey == nil)
+        #expect(StudioNativeAccountAction.allCases.allSatisfy {
+            !state.availability(for: $0).isEnabled
+        })
+        #expect(Set(StudioNativeAccountAction.allCases.map(\.controlID)).count == StudioNativeAccountAction.allCases.count)
+    }
+
+    @Test("native plan reference does not overstate Personal or local Trial authority")
+    func nativePlanReferenceStaysBounded() {
+        #expect(StudioNativePlanReference.trial.scope.localizedCaseInsensitiveContains("server authority"))
+        #expect(StudioNativePlanReference.personal.scope.localizedCaseInsensitiveContains("purchased major"))
+        #expect(StudioNativePlanReference.personal.scope.localizedCaseInsensitiveContains("not lifetime"))
+        #expect(StudioNativePlanReference.business.scope.localizedCaseInsensitiveContains("organisation-managed"))
+    }
+
+    @Test("Settings keyboard order follows the visible sidebar including Account")
+    func settingsKeyboardOrderMatchesVisualOrder() {
+        let sections = StudioSettingsView.SettingsSection.allCases
+        #expect(sections == [
+            .general,
+            .account,
+            .storage,
+            .appearance,
+            .network,
+            .downloads,
+            .recipes,
+            .security,
+            .updates,
+            .advanced,
+            .about,
+        ])
+        #expect(StudioSettingsView.SettingsSection.moved(from: .general, offset: 1) == .account)
+        #expect(StudioSettingsView.SettingsSection.moved(from: .account, offset: 1) == .storage)
+        #expect(StudioSettingsView.SettingsSection.moved(from: .storage, offset: 1) == .appearance)
+        #expect(StudioSettingsView.SettingsSection.moved(from: .appearance, offset: -1) == .storage)
+    }
+
     @Test("in-process image presentation retains exact recipe and advisory Gemma provenance")
     func inProcessPresentationRetainsRecipeAndAssessment() throws {
         let assessment = GemmaAssessmentSummary(
