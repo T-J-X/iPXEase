@@ -29,6 +29,42 @@ Every public route should answer three questions quickly:
 The page should then change scene to explain the answer. It must not repeat the
 same bordered card or column pattern for every kind of information.
 
+### Product logic before layout
+
+The website derives its information architecture from the native product and
+runner contracts, not from a generic software marketing sequence. The primary
+operating story is:
+
+1. add or reference installation media;
+2. inspect and classify it without changing the original source;
+3. prepare verified managed boot material when required;
+4. create or enable a boot profile;
+5. select a wired interface and pass preflight diagnostics;
+6. start PXE explicitly while the router remains the DHCP address authority;
+7. let a BIOS or UEFI PC discover the boot path and continue through iPXE;
+8. observe the client, session, transfer, and bounded outcome in the Mac app;
+9. stop the service and reconcile listeners, mounts, child processes, and
+   temporary shares.
+
+Pages do not need to repeat all nine steps. Each scene must nevertheless answer
+one recognisable user question with one real product object, state, authority
+boundary, or evidence record. A scene ends with the next useful action or the
+truthful reason that action is unavailable. Decorative metrics, invented
+telemetry, vague capability slogans, and repeated evidence IDs do not satisfy
+this contract.
+
+The most important distinctions remain visible in language and structure:
+
+- source media is not managed boot material;
+- recognised media is not automatically ready or qualified;
+- prepared is not published, observed, or proven;
+- proxyDHCP supplies boot information while the existing router keeps address
+  authority;
+- opening the app does not start the data plane;
+- local validation is not a public compatibility claim;
+- stopping is an owned cleanup and reconciliation operation, not merely a
+  button state.
+
 ## Visual grammar
 
 ### Keep
@@ -170,6 +206,11 @@ Mac silhouettes are an art-direction frame, not compatibility evidence. They may
 identify the desktop hardware context but cannot imply that every model, year,
 architecture, firmware, or operating-system version is qualified.
 
+The outline always represents the Mac host running the native PXEase control
+plane. It is not the BIOS or UEFI PC being network-booted. Interchanging a
+desktop display/iMac, Mac mini, Mac Studio, or laptop-scale outline communicates
+host context only and never broadens the supported-client matrix.
+
 - Use original, simplified line geometry rather than copied product renders,
   marketing photography, or Apple interface chrome.
 - Alternate desktop display/iMac, Mac mini, Mac Studio, and laptop-scale forms
@@ -259,6 +300,28 @@ unavailable states have one useful recovery path and product-specific language.
 - Motion code must remain absent from unrelated, authentication, and account
   initial bundles.
 - No new runtime or animation dependency is authorised by this reset.
+
+### Icon and motion libraries
+
+The locked foundation already contains the current registry releases used by
+this design: `@phosphor-icons/react` 2.1.10, `gsap` 3.15.0, and
+`@gsap/react` 2.1.2. The redesign uses those existing packages rather than
+adding a second icon family, motion runtime, or smooth-scroll layer.
+
+- Phosphor is the sole general interface-icon family. Icons support a written
+  action, state, or object label; they do not replace one.
+- Functional icons use a consistent optical size and weight. Decorative icons
+  are hidden from assistive technology, while an icon-only control has an exact
+  accessible name and visible tooltip or equivalent explanation.
+- Route owners import only the icons they use and do not create local SVG icon
+  sets that compete with Phosphor or the W02 brand/topology grammar.
+- GSAP remains a route-isolated, lazy W11 enhancement for the finite publication
+  trace. It does not become a global transition framework.
+- Native browser scrolling remains authoritative. Lenis, Motion, scroll
+  hijacking, and duplicated animation stacks are not introduced.
+- Tap- or scroll-state transitions are critically damped and do not bounce.
+  Momentum-like overshoot is reserved for a real direct-manipulation gesture;
+  the Gatehouse trace does not require it.
 
 ### Hardware-outline motion
 
