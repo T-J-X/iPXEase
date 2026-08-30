@@ -20,11 +20,18 @@ authoritative.
 
 ## Experience promise
 
-Every public route should answer three questions quickly:
+Every public route should answer four questions quickly:
 
-1. What can IPXEase do here?
-2. Which authority or evidence permits it?
-3. What happens when the evidence is missing, stale, or blocked?
+1. What is IPXEase, in plain language?
+2. What can it do here?
+3. Which authority or evidence permits it?
+4. What happens when the evidence is missing, stale, or blocked?
+
+The first answer is not deferred to a technical ledger: IPXEase is a
+Swift-native Mac GUI and control plane for preparing, publishing, observing,
+stopping, and reconciling network-boot sessions. The Mac hosts the control
+plane, the existing router retains DHCP lease authority, and separate x86 PCs
+follow the admitted Windows or Linux boot route.
 
 The page should then change scene to explain the answer. It must not repeat the
 same bordered card or column pattern for every kind of information.
@@ -91,8 +98,9 @@ those boundaries explicitly.
 
 ### Keep
 
-- high-contrast black/near-black and clean white/warm-white as the primary
-  fields, with graphite and bone retained as supporting neutrals;
+- high-contrast black/near-black and true white or restrained cool-white as the
+  primary fields; legacy `bone` API names may survive migration, but redesigned
+  computed page surfaces must not look cream, beige, ivory, or parchment-like;
 - native-app light blue and active blue used through shared interaction roles,
   with indigo, cyan, mint, amber, and rose reserved for exact semantic state;
 - high-contrast editorial typography with an obvious reading order;
@@ -126,6 +134,11 @@ those boundaries explicitly.
 - phone mock-ups or mobile-device frames;
 - display text clipped into fixed-height or fixed-aspect-ratio containers;
 - animation that hides content or supplies the only explanation.
+- long walls of undifferentiated marketing prose when a short statement,
+  useful-scale visual, and two-to-four easy-to-scan facts communicate the same
+  product truth;
+- cream, beige, ivory, or warm-bone page backgrounds in the redesigned light
+  theme.
 
 ### Earned cards, not a card carpet
 
@@ -137,18 +150,21 @@ scale. It does not ban cards merely to replace them with hairlines.
   boot profile, a recipe pack, driver selection, or one qualified client path.
 - Media leads. Use a useful-scale CAD diagram or approved product capture,
   generous proportion, a confident approximately 20-to-32-pixel radius, deep
-  tonal separation, a soft layered shadow, minimal chrome, and an intentional
-  crop.
+  tonal separation, a cool hairline, a restrained key shadow plus softer ambient
+  shadow, minimal chrome, and an intentional crop.
+- Use fewer, larger cards. A route should normally establish one dominant
+  media-led composition before adding another contained object.
 - Card groups vary composition or span according to meaning. They do not force
   every item into the same four-column skeleton.
 - Ordinary narrative, definitions, requirements, and evidence prose remain in
   open editorial flow.
 - Do not nest cards, add ornamental top rails, fabricate imagery or metrics, or
   use a border as the only reason content appears contained.
-- Elevation belongs to the card's surface or a dedicated shadow layer. Hover and
-  focus may alter that layer and translate the card by a few pixels; they do not
-  animate layout, repaint a large blurred backdrop, or turn every record into a
-  floating tile.
+- Elevation belongs to the card's surface or a dedicated shadow layer. Static
+  product and evidence cards remain motionless on hover. Only a genuine
+  single-action card or the explicit control inside it may gain press, hover, or
+  focus motion; those effects never animate layout or repaint a large blurred
+  backdrop.
 - Compact layouts preserve the media and reading order in one deliberate
   column; they never reduce evidence to a tiny dashboard thumbnail.
 
@@ -181,12 +197,15 @@ service, client, and evidence flow.
 
 ## Colour and material
 
-Gatehouse uses clean white or warm-white and black or near-black as its principal
-scene contrast. Graphite and bone are supporting neutrals, not a finished grey
-identity. The native app supplies product colour and material logic: selective
-frosted glass, light-blue atmosphere, blue active state, and semantic colour for
-the exact status inside a scene. Nested surfaces should be rare. Dividers are
-neutral ink or paper tints, not branded neon rails.
+Gatehouse uses true white or restrained cool-white and black or near-black as its
+principal scene contrast. Cream, beige, ivory, and parchment-like fields are not
+part of the redesigned light theme. Graphite remains a supporting dark neutral;
+`bone` may persist temporarily as a compatibility token name, but its redesigned
+computed surface must read neutral white rather than warm paper. The native app
+supplies product colour and material logic: selective frosted glass, light-blue
+atmosphere, blue active state, and semantic colour for the exact status inside a
+scene. Nested surfaces should be rare. Dividers are neutral ink or cool paper
+tints, not branded neon rails.
 
 ### Native-app palette authority
 
@@ -251,10 +270,12 @@ and status retain separate semantic roles. Status always includes text or shape,
 not colour alone.
 
 Measured pairings are 5.50:1 on graphite `#0D100F`, 4.85:1 on raised graphite
-`#1A1E1B`, and 3.00:1 on warm bone `#EEEFE8`. On bone, amber is therefore limited
-to a meaningful two-to-four-pixel boundary or filled marker with graphite text;
-it is never normal text. Use at most one restrained publication-gate marker per
-scene. It may not become a heading, card border, generic call to action, hover
+`#1A1E1B`, and 3.00:1 on the legacy warm-bone reference `#EEEFE8`. That legacy
+measurement does not authorise a cream page field. On a redesigned neutral-white
+surface, the final token pair is measured again; amber remains limited to a
+meaningful two-to-four-pixel boundary or filled marker with graphite text and is
+never normal text. Use at most one restrained publication-gate marker per scene.
+It may not become a heading, card border, generic call to action, hover
 decoration, gradient, glow, or topology decoration.
 
 Cyan and packet blue remain inside the canonical IPXEase mark geometry or an
@@ -286,9 +307,9 @@ open evidence bands remain flat when elevation adds no meaning.
 The page deliberately alternates explanation and product/evidence scenes; it is
 not one continuous pale page or one continuous black page.
 
-- In light mode, clean white and restrained warm-white carry editorial
+- In light mode, true white and restrained cool-white carry editorial
   explanation; black and light-blue product scenes create deliberate chapter
-  contrast.
+  contrast. No principal field reads cream.
 - In dark mode, the page canvas remains near-black with frost-white typography,
   selectively raised glass or deep-blue product surfaces, and bounded light
   dossier surfaces only where their contrast is intentional and not glare-heavy.
@@ -313,7 +334,8 @@ rules, status, and the publication gate:
 
 - `--ipx-color-action`, `--ipx-color-on-action`, and `--ipx-color-link`;
 - `--ipx-color-scene-graphite`, its text and muted pair;
-- `--ipx-color-scene-bone`, its text and muted pair;
+- `--ipx-color-scene-bone`, its text and muted pair, retained as a migration
+  name only while its redesigned light value reads true or cool white;
 - `--ipx-color-evidence-plate` and `--ipx-color-evidence-plate-raised`;
 - `--ipx-color-rule-boundary` and `--ipx-color-rule-data`;
 - explicit info, observed, success, warning, and danger status roles;
@@ -390,11 +412,15 @@ host context only and never broadens the supported-client matrix.
 Home is a concise product introduction, not a second copy of Product or Workflow:
 
 1. compact navigation and truthful release state;
-2. one direct product statement with a command-scale evidence plate;
-3. a short authority-to-evidence explanation;
-4. one optional diagnostic boot trace;
-5. three product truths presented as distinct editorial moments;
-6. a compact route to Workflow, Pricing, Security, and the current release action.
+2. one direct statement that this is a Swift-native Mac GUI/control plane for
+   network boot, with a command-scale evidence plate;
+3. one compact systems band showing Mac host, router authority, and separate
+   Windows/Linux x86 clients;
+4. one concise comparison between reusable network-boot preparation and repeated
+   USB-write/carry/boot work, without an unproved speed multiplier;
+5. one optional diagnostic publication/evidence trace;
+6. a compact route to Product, Workflow, Pricing, Security, and the current
+   release action.
 
 The primary evidence scene may interchange the approved Mac-context outlines to
 show preparation, publication, and observation in a desktop environment. The
@@ -411,10 +437,14 @@ Product answers what IPXEase is, where its authority stops, and which claims are
 verified. Workflow explains the ordered operating model. They must not share the
 same long repeated cadence.
 
-- Product uses a short answer, large evidence chapters, a bounded authority map,
-  and an honest capability register.
+- Product uses a short answer, a small number of large media-led capability
+  scenes, a bounded authority map, and an honest compact capability register.
 - Workflow uses one continuous stage transcript from Discover through Recover,
   with input, authority, evidence, blocked state, and next action co-located.
+- Neither route repeats the other's introduction, systems diagram, complete
+  capability copy, or limitations prose. Deep evidence and exact qualification
+  remain available through labelled native disclosures or dedicated detail
+  routes rather than forcing every visitor through a long text wall.
 - Marketing summaries may condense acquisition into Discover, Prepare, Publish,
   and Observe, but the complete operating path must still terminate in an
   explicit Stop and Reconcile boundary. A visual sequence must not imply that
@@ -451,6 +481,9 @@ Long-form trust and legal pages use a readable publication dossier: stable
 contents, restrained anchors, clear review/effective state, and print quality.
 Release pages show availability and evidence without sales framing. Errors and
 unavailable states have one useful recovery path and product-specific language.
+Support and trust summaries remain easy to scan; native disclosure and stable
+contents expose depth without hiding required legal text or turning each passage
+into a card.
 
 ## Interaction and motion
 
@@ -469,12 +502,14 @@ unavailable states have one useful recovery path and product-specific language.
 Motion should feel precise, interruptible, and expensive in the good sense: a
 small number of carefully timed transitions, not continuous spectacle.
 
-- control and card response targets approximately 180–240 milliseconds;
+- control and genuine action-card response targets approximately 180–240
+  milliseconds;
 - scene or media settlement targets approximately 450–700 milliseconds;
 - a finite CAD path or hardware-outline acquisition may use approximately
   900–1,400 milliseconds after the LCP-critical path;
-- cards translate by no more than roughly four-to-six pixels for hover/focus or
-  a deliberate reveal, while a separate shadow layer changes opacity;
+- genuine action cards translate by no more than roughly four-to-six pixels for
+  hover/focus or a deliberate reveal, while static product/evidence cards remain
+  still and a separate shadow layer supplies their depth;
 - transform and opacity are preferred; layout dimensions, large blur radii,
   content visibility, and reading order do not animate;
 - every transition is interruptible, leaves a deterministic final state, and
@@ -594,8 +629,10 @@ rebuilds it as reviewed first-party media.
 
 ## Shared component migration
 
-- `Section` becomes neutral structural plumbing. Graphite and bone scenes are
-  explicit children-based compositions, not boolean visual flags.
+- `Section` becomes neutral structural plumbing. Dark and neutral-white scenes
+  are explicit children-based compositions, not boolean visual flags; any
+  `bone` export is a temporary compatibility name rather than permission for a
+  cream surface.
 - `Grid` becomes one-column and unopinionated by default. Equal peer or record
   grids are explicit and narrative sections do not use automatic card layout.
 - `EvidencePlate` supplies semantic media, caption, label, and explanation
