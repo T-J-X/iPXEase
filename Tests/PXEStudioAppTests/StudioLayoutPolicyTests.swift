@@ -4,6 +4,12 @@ import Testing
 
 @Suite("Workspace layout policy", .serialized)
 struct StudioLayoutPolicyTests {
+    @Test("Reduce Motion removes app-authored spatial motion")
+    func reduceMotionPolicy() {
+        #expect(StudioMotionPolicy.usesSpatialMotion(reduceMotion: false))
+        #expect(!StudioMotionPolicy.usesSpatialMotion(reduceMotion: true))
+    }
+
     @Test("presented inspector stays presented inside the hysteresis margin")
     func presentedInspectorHoldsInsideMargin() {
         let breakpoint = StudioWorkspaceLayoutPolicy.minimumInspectorDetailWidth

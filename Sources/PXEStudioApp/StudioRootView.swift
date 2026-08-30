@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum StudioWorkspaceLayoutPolicy {
@@ -68,8 +69,16 @@ struct StudioDetailGeometrySample: Equatable, Sendable {
     }
 }
 
+enum StudioMotionPolicy {
+    static func usesSpatialMotion(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
+}
+
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(PXEasePreferenceKeys.sidebarVisible) private var sidebarVisible = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -90,7 +99,18 @@ struct StudioRootView: View {
     /// captures the latest selection without mutating the live column.
     @State private var inspectorContentInWorkspace: StudioInspectorContent = .server
     @State private var layoutReconcileScheduled = false
+    @State private var didStartUITestPerformanceScenario = false
     @FocusState private var detailHostFocused: Bool
+    private let uiTestWindowCommandToken = StudioUITestWindowCommandPolicy.token(
+        in: ProcessInfo.processInfo.arguments
+    )
+    private let uiTestPerformanceScenario = StudioUITestPresentationPolicy.performanceScenario(
+        in: ProcessInfo.processInfo.arguments
+    )
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityOverrides.reduceMotion ?? reduceMotion
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -106,6 +126,7 @@ struct StudioRootView: View {
                 } detail: {
                     StudioDestinationHost(destination: model.destination)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .accessibilityIdentifier("workspace.detailHost")
                         .focusable()
                         .focused($detailHostFocused)
                         .focusEffectDisabled()
@@ -141,12 +162,18 @@ struct StudioRootView: View {
                 StudioWindowsSMBTokenRenewalBanner(profileID: profileID)
                     .padding(StudioSpacing.xLarge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(
+                        StudioMotionPolicy.usesSpatialMotion(reduceMotion: effectiveReduceMotion)
+                            ? .move(edge: .bottom).combined(with: .opacity)
+                            : .opacity
+                    )
                     .zIndex(20)
             }
         }
         .animation(
-            .snappy(duration: 0.24, extraBounce: 0.04),
+            StudioMotionPolicy.usesSpatialMotion(reduceMotion: effectiveReduceMotion)
+                ? .snappy(duration: 0.24, extraBounce: 0.04)
+                : nil,
             value: model.pendingWindowsSMBTokenRegenerationProfileID
         )
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -200,6 +227,7 @@ struct StudioRootView: View {
                 model.isShowingOnboarding = true
             }
             scheduleLayoutReconcile()
+            startUITestPerformanceScenarioIfRequested()
         }
         .onChange(of: columnVisibility) { _, visibility in
             sidebarVisible = visibility != .detailOnly
@@ -213,6 +241,9 @@ struct StudioRootView: View {
         }
         .onChange(of: model.inspectorContent) { _, _ in
             scheduleLayoutReconcile()
+        }
+        .onReceive(uiTestWindowCommandPublisher) { notification in
+            applyUITestWindowCommand(notification)
         }
     }
 
@@ -268,6 +299,85 @@ struct StudioRootView: View {
         )
         guard model.inspectorFitsCurrentWindow != effectiveFits else { return }
         model.inspectorFitsCurrentWindow = effectiveFits
+    }
+
+    private var uiTestWindowCommandPublisher: NotificationCenter.Publisher {
+        let name = uiTestWindowCommandToken.map(
+            StudioUITestWindowCommandPolicy.notificationName(for:)
+        ) ?? Notification.Name("dev.pxestudio.ui-test.disabled")
+        return NotificationCenter.default.publisher(for: name)
+    }
+
+    private func applyUITestWindowCommand(_ notification: Notification) {
+        guard let token = uiTestWindowCommandToken,
+              notification.name == StudioUITestWindowCommandPolicy.notificationName(for: token)
+        else {
+            return
+        }
+
+        let matchingWindows = NSApp.windows.filter {
+            $0.identifier == StudioWindowIdentity.main && $0.isVisible
+        }
+        guard matchingWindows.count == 1, let window = matchingWindows.first else { return }
+
+        if let sidebarIsVisible = StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(
+            from: notification
+        ) {
+            columnVisibility = sidebarIsVisible ? .all : .detailOnly
+            return
+        }
+
+        guard let targetWidth = StudioUITestWindowCommandPolicy.detailWidthTarget(
+            from: notification
+        ), detailColumnWidth > 0 else {
+            return
+        }
+
+        let widthDelta = targetWidth - detailColumnWidth
+        guard abs(widthDelta) >= 0.5 else { return }
+        var frame = window.frame
+        frame.size.width = max(900, frame.width + widthDelta)
+        window.setFrame(frame, display: true, animate: false)
+    }
+
+    private func startUITestPerformanceScenarioIfRequested() {
+        guard !didStartUITestPerformanceScenario,
+              uiTestPerformanceScenario == .navigationAndLayout,
+              let token = uiTestWindowCommandToken else {
+            return
+        }
+        didStartUITestPerformanceScenario = true
+
+        Task { @MainActor in
+            // Give a process-scoped Instruments attachment time to bind and
+            // finish its own SwiftUI tracing registration before the
+            // deterministic, read-only presentation workload begins.
+            try? await Task.sleep(for: .seconds(20))
+            for _ in 0..<2 {
+                for destination in StudioDestination.allCases {
+                    model.navigate(to: destination)
+                    try? await Task.sleep(for: .milliseconds(300))
+                }
+
+                StudioUITestWindowCommandPolicy.requestSidebarVisibility(false, token: token)
+                try? await Task.sleep(for: .milliseconds(250))
+                StudioUITestWindowCommandPolicy.requestSidebarVisibility(true, token: token)
+                try? await Task.sleep(for: .milliseconds(250))
+
+                model.navigate(to: .overview)
+                model.isInspectorPresented = true
+                for width in [996, 995, 1_019, 1_020] {
+                    StudioUITestWindowCommandPolicy.requestDetailWidth(width, token: token)
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+
+                model.presentOperations()
+                try? await Task.sleep(for: .milliseconds(300))
+                model.isShowingOperations = false
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            model.navigate(to: .overview)
+        }
     }
 
 }
@@ -345,6 +455,8 @@ private struct StudioPrioritizedPrimaryToolbar: ToolbarContent {
         }
         .visibilityPriority(.high)
 
+        ToolbarSpacer(.fixed)
+
         ToolbarItem {
             StudioInspectorToolbarButton()
         }
@@ -367,6 +479,8 @@ private struct StudioFallbackPrimaryToolbar: ToolbarContent {
             StudioServerToggle(minimumWidth: 104)
                 .accessibilityIdentifier(StudioControlID.Toolbar.server)
         }
+
+        ToolbarSpacer(.fixed)
 
         ToolbarItem {
             StudioInspectorToolbarButton()

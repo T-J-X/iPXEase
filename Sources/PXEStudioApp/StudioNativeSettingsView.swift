@@ -147,6 +147,7 @@ struct StudioSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(PXEasePreferenceKeys.onboardingStep) private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
@@ -157,6 +158,18 @@ struct StudioSettingsView: View {
     @State private var recipePackPendingRemoval: PXECore.RecipePackRecord?
     @State private var isConfirmingRecipeRollback = false
     private let buildInfo = StudioBuildInfo()
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityOverrides.reduceMotion ?? reduceMotion
+    }
+
+    private var effectiveReduceTransparency: Bool {
+        accessibilityOverrides.reduceTransparency ?? reduceTransparency
+    }
+
+    private var increasedContrast: Bool {
+        accessibilityOverrides.increasedContrast ?? (contrast == .increased)
+    }
 
     enum SettingsSection: String, CaseIterable, Identifiable {
         case general
@@ -965,9 +978,9 @@ struct StudioSettingsView: View {
                 LabeledContent("Policy", value: model.appearancePreference.title)
             }
             Section("Accessibility") {
-                LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
-                LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
-                LabeledContent("Increase Contrast", value: contrast == .increased ? "On" : "Off")
+                LabeledContent("Reduce Motion", value: effectiveReduceMotion ? "On" : "Off")
+                LabeledContent("Reduce Transparency", value: effectiveReduceTransparency ? "On" : "Off")
+                LabeledContent("Increase Contrast", value: increasedContrast ? "On" : "Off")
             }
             Section {
                 Text("System follows the current macOS appearance. Light and Dark apply only to PXEase; accessibility settings always continue to follow macOS.")

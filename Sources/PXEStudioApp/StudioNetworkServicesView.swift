@@ -27,6 +27,8 @@ struct StudioNetworkServicesView: View {
     @State private var selectedDependencyID = "ProxyDHCP"
 
     var body: some View {
+        let dependencySnapshot = dependencies
+
         ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 StudioPageHeader(
@@ -37,8 +39,8 @@ struct StudioNetworkServicesView: View {
                 )
 
                 ViewThatFits(in: .horizontal) {
-                    wideWorkspace
-                    compactWorkspace
+                    wideWorkspace(dependencies: dependencySnapshot)
+                    compactWorkspace(dependencies: dependencySnapshot)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -46,11 +48,11 @@ struct StudioNetworkServicesView: View {
         }
     }
 
-    private var wideWorkspace: some View {
+    private func wideWorkspace(dependencies: [ServiceDependency]) -> some View {
         HStack(alignment: .top, spacing: StudioSpacing.large) {
-            VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
+            LazyVStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 interfaceGroup
-                serviceDependencyGroup
+                serviceDependencyGroup(dependencies: dependencies)
                 preflightGroup
             }
             // Keep the primary column's ideal width bounded so the rail can
@@ -70,7 +72,7 @@ struct StudioNetworkServicesView: View {
             if model.isRightPanelVisibleInWorkspace {
                 VStack(alignment: .leading, spacing: StudioSpacing.large) {
                     proxySafety
-                    dependencyDetail
+                    dependencyDetail(dependencies: dependencies)
                         .frame(minHeight: 500, alignment: .topLeading)
                 }
                 .frame(
@@ -91,12 +93,12 @@ struct StudioNetworkServicesView: View {
         .accessibilityIdentifier("network.layout.wide")
     }
 
-    private var compactWorkspace: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
+    private func compactWorkspace(dependencies: [ServiceDependency]) -> some View {
+        LazyVStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
             interfaceGroup
             proxySafety
-            serviceDependencyGroup
-            dependencyDetail
+            serviceDependencyGroup(dependencies: dependencies)
+            dependencyDetail(dependencies: dependencies)
             preflightGroup
         }
         .accessibilityElement(children: .contain)
@@ -253,8 +255,8 @@ struct StudioNetworkServicesView: View {
         .accessibilityIdentifier("network.proxySafety")
     }
 
-    private var dependencyDetail: some View {
-        let dependency = selectedDependency
+    private func dependencyDetail(dependencies: [ServiceDependency]) -> some View {
+        let dependency = selectedDependency(in: dependencies)
         let index = dependencies.firstIndex(where: { $0.id == dependency.id }) ?? 0
         let tint = dependencyTint(dependency, index: index)
 
@@ -351,7 +353,7 @@ struct StudioNetworkServicesView: View {
         }
     }
 
-    private var selectedDependency: ServiceDependency {
+    private func selectedDependency(in dependencies: [ServiceDependency]) -> ServiceDependency {
         dependencies.first(where: { $0.id == selectedDependencyID }) ?? dependencies[0]
     }
 
@@ -365,7 +367,7 @@ struct StudioNetworkServicesView: View {
         return "This stage is ready. Select the next dependency to inspect its current evidence."
     }
 
-    private var serviceDependencyGroup: some View {
+    private func serviceDependencyGroup(dependencies: [ServiceDependency]) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             StudioSectionHeader("Boot dependency chain", subtitle: "A client can progress only when every earlier dependency is available")
             GroupBox {
@@ -455,15 +457,16 @@ struct StudioNetworkServicesView: View {
 
     private func dependencyContent(_ dependency: ServiceDependency, statusTint: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.small) {
-                    Text(dependency.name).font(StudioTypography.groupTitle)
-                    StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: statusTint)
-                }
-                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                    Text(dependency.name).font(StudioTypography.groupTitle)
-                    StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: statusTint)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.small) {
+                Text(dependency.name)
+                    .font(StudioTypography.groupTitle)
+                    .layoutPriority(1)
+                Spacer(minLength: StudioSpacing.xSmall)
+                StudioStatusPill(
+                    text: dependency.status,
+                    symbol: dependency.statusSymbol,
+                    color: statusTint
+                )
             }
             Text(dependency.endpoint).font(StudioTypography.log).foregroundStyle(.secondary)
             Text(dependency.evidence).font(StudioTypography.caption).foregroundStyle(.secondary)

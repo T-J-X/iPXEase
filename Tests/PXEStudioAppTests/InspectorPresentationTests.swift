@@ -28,6 +28,123 @@ struct InspectorPresentationTests {
         #expect(StudioUITestWindowCommandPolicy.token(in: []) == nil)
     }
 
+    @Test("UI-test display placement requires one token-gated nonempty display name")
+    func uiTestDisplayPlacementPolicy() {
+        let token = "123E4567-E89B-12D3-A456-426614174000"
+        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.displayNameArgument,
+            "LG TV SSCR2",
+        ]) == "LG TV SSCR2")
+        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+            StudioUITestWindowCommandPolicy.displayNameArgument,
+            "LG TV SSCR2",
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.displayNameArgument,
+            "LG TV SSCR2",
+            StudioUITestWindowCommandPolicy.displayNameArgument,
+            "Color LCD",
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.displayNameArgument,
+            "   ",
+        ]) == nil)
+    }
+
+    @Test("UI-test presentation overrides require one valid token and one known value")
+    func uiTestPresentationPolicy() {
+        let token = "123E4567-E89B-12D3-A456-426614174000"
+        let configured = StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.appearanceArgument,
+            "dark",
+            StudioUITestPresentationPolicy.accessibilityArgument,
+            "reduce-motion",
+        ])
+        #expect(configured.appearance == .dark)
+        #expect(configured.accessibilityProfile == .reduceMotion)
+
+        #expect(StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestPresentationPolicy.appearanceArgument,
+            "light",
+        ]).appearance == nil)
+        #expect(StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.appearanceArgument,
+            "light",
+            StudioUITestPresentationPolicy.appearanceArgument,
+            "dark",
+        ]).appearance == nil)
+        #expect(StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.accessibilityArgument,
+            "unknown",
+        ]).accessibilityProfile == nil)
+
+        #expect(StudioUITestPresentationPolicy.performanceScenario(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.performanceScenarioArgument,
+            "navigation-and-layout",
+        ]) == .navigationAndLayout)
+        #expect(StudioUITestPresentationPolicy.performanceScenario(in: [
+            StudioUITestPresentationPolicy.performanceScenarioArgument,
+            "navigation-and-layout",
+        ]) == nil)
+        #expect(StudioUITestPresentationPolicy.performanceScenario(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.performanceScenarioArgument,
+            "navigation-and-layout",
+            StudioUITestPresentationPolicy.performanceScenarioArgument,
+            "navigation-and-layout",
+        ]) == nil)
+    }
+
+    @Test("detail-width UI-test commands accept only reviewed boundary values")
+    func uiTestDetailWidthPolicy() {
+        let valid = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["detailWidth": NSNumber(value: 1_020)]
+        )
+        let invalid = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["detailWidth": NSNumber(value: 1_018)]
+        )
+        #expect(StudioUITestWindowCommandPolicy.detailWidthTarget(from: valid) == 1_020)
+        #expect(StudioUITestWindowCommandPolicy.detailWidthTarget(from: invalid) == nil)
+        #expect(StudioUITestWindowCommandPolicy.supportedDetailWidths == [995, 996, 1_019, 1_020])
+    }
+
+    @Test("sidebar UI-test commands accept only an explicit Boolean target")
+    func uiTestSidebarVisibilityPolicy() {
+        let visible = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["sidebarVisible": true]
+        )
+        let hidden = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["sidebarVisible": false]
+        )
+        let malformed = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["sidebarVisible": "false"]
+        )
+
+        #expect(StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(from: visible) == true)
+        #expect(StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(from: hidden) == false)
+        #expect(StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(from: malformed) == nil)
+    }
+
     @Test("geometry normalization uses the presentation epoch carried by its sample")
     func geometrySampleBindsPresentationEpoch() {
         let hidden = StudioDetailGeometrySample(

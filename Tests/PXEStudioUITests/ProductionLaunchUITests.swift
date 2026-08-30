@@ -7,6 +7,9 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     private static let uiTestWindowCommandTokenArgument = "-PXEaseUITestWindowCommandToken"
+    private static let uiTestDisplayNameArgument = "-PXEaseUITestDisplayName"
+    private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
+    private static let uiTestAccessibilityArgument = "-PXEaseUITestAccessibility"
     private let uiTestWindowCommandToken = UUID().uuidString
 
     override func setUpWithError() throws {
@@ -722,6 +725,110 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testInspectorBreakpointAndHysteresisUseActualDetailWidthWithEitherSidebarState() throws {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEase.sidebarVisible", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+        ]
+        app.launch()
+
+        let window = try exactMainWindow(in: app)
+        _ = try requiredUniqueElement("workspace.detailHost", in: window)
+        _ = try requiredUniqueElement("sidebar.overview", in: window)
+
+        for sidebarVisible in [true, false] {
+            try resize(app: app, to: CGSize(width: 1_420, height: 880))
+            let inspector = try requiredUniqueElement("toolbar.inspector", in: window)
+            waitForEnabled(true, of: inspector)
+            if !isExpanded(inspector) {
+                try performKeyCommand(
+                    "i",
+                    modifiers: [.command, .option],
+                    app: app,
+                    window: window,
+                    context: "opening the inspector before boundary checks"
+                )
+                waitForValue("Expanded", of: inspector)
+            }
+
+            try setDetailWidth(
+                996,
+                app: app,
+                window: window,
+                context: sidebarVisible ? "sidebar shown" : "sidebar hidden"
+            )
+            XCTAssertTrue(isExpanded(try requiredUniqueElement("toolbar.inspector", in: window)))
+            XCTAssertEqual(
+                try requiredUniqueElement("workspace.inspector", in: window).frame.width,
+                310,
+                accuracy: 2
+            )
+
+            try setDetailWidth(
+                995,
+                app: app,
+                window: window,
+                context: sidebarVisible ? "sidebar shown" : "sidebar hidden"
+            )
+            try waitForUniqueElementToDisappear(
+                "workspace.inspector",
+                in: window,
+                app: app,
+                context: "dismissing the inspector below the held boundary"
+            )
+            waitForValue(
+                "Collapsed",
+                of: try requiredUniqueElement("toolbar.inspector", in: window)
+            )
+
+            try setDetailWidth(
+                1_019,
+                app: app,
+                window: window,
+                context: sidebarVisible ? "sidebar shown" : "sidebar hidden"
+            )
+            try waitForUniqueElementToDisappear(
+                "workspace.inspector",
+                in: window,
+                app: app,
+                context: "keeping the inspector absent below the strict boundary"
+            )
+
+            try setDetailWidth(
+                1_020,
+                app: app,
+                window: window,
+                context: sidebarVisible ? "sidebar shown" : "sidebar hidden"
+            )
+            waitForValue(
+                "Expanded",
+                of: try requiredUniqueElement("toolbar.inspector", in: window)
+            )
+            XCTAssertEqual(
+                try requiredUniqueElement("workspace.inspector", in: window).frame.width,
+                310,
+                accuracy: 2
+            )
+            attachUIState(
+                sidebarVisible ? "inspector-boundaries-sidebar-shown" : "inspector-boundaries-sidebar-hidden",
+                app: app,
+                window: window
+            )
+
+            if sidebarVisible {
+                try setMainSidebarVisible(
+                    false,
+                    app: app,
+                    window: window,
+                    context: "preparing hidden-sidebar boundary checks"
+                )
+            }
+        }
+    }
+
+    @MainActor
     func testSettingsUsesOneNativeSidebarToggleInTheNavigationPane() throws {
         let app = productionApplication()
         app.launchArguments += [
@@ -1035,6 +1142,13 @@ final class ProductionLaunchUITests: XCTestCase {
                 file: file,
                 line: line
             )
+            XCTAssertGreaterThanOrEqual(
+                pair.1.frame.minX - pair.0.frame.maxX,
+                4,
+                "Adjacent native toolbar controls must keep a visible spacing boundary",
+                file: file,
+                line: line
+            )
             XCTAssertLessThanOrEqual(
                 abs(pair.0.frame.midY - pair.1.frame.midY),
                 4,
@@ -1105,6 +1219,346 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testAppearanceSizeFullscreenAndAccessibilityPresentationMatrix() throws {
+        let appearances = ["system", "light", "dark"]
+        let windowCases = [
+            (name: "minimum", size: "900x620", expectsCompactNetwork: true),
+            (name: "default", size: "1420x880", expectsCompactNetwork: false),
+            (name: "large", size: "1728x1117", expectsCompactNetwork: false),
+        ]
+
+        for appearance in appearances {
+            for windowCase in windowCases {
+                try runPresentationMatrixCase(
+                    appearance: appearance,
+                    accessibilityProfile: nil,
+                    windowSize: windowCase.size,
+                    caseName: "\(appearance)-\(windowCase.name)",
+                    expectsCompactNetwork: windowCase.expectsCompactNetwork,
+                    entersFullScreen: false
+                )
+            }
+
+            try runPresentationMatrixCase(
+                appearance: appearance,
+                accessibilityProfile: nil,
+                windowSize: "1420x880",
+                caseName: "\(appearance)-full-screen",
+                expectsCompactNetwork: false,
+                entersFullScreen: true
+            )
+        }
+
+        for profile in [
+            "reduce-motion",
+            "reduce-transparency",
+            "increased-contrast",
+            "differentiate-without-color",
+        ] {
+            try runPresentationMatrixCase(
+                appearance: "system",
+                accessibilityProfile: profile,
+                windowSize: "1420x880",
+                caseName: "system-\(profile)",
+                expectsCompactNetwork: false,
+                entersFullScreen: false
+            )
+        }
+    }
+
+    @MainActor
+    func testHostedInspectorHandsKeyboardFocusToVisibleDetailWhenHidden() throws {
+        let app = productionApplication(
+            appearance: "system",
+            windowSize: "1420x880"
+        )
+        app.launchArguments += [
+            "-PXEase.sidebarVisible", "YES",
+            "-PXEase.isInspectorPresented", "YES",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = try exactMainWindow(in: app)
+        bringWindowToFront(window)
+        _ = try requiredUniqueElement("screen.overview", in: window)
+        _ = try requiredUniqueElement("workspace.inspector", in: window)
+        let inspectorAction = try requiredUniqueElement(
+            "shell.status.runPreflight",
+            in: window,
+            message: "The server inspector must expose its keyboard-test action"
+        )
+
+        var actionHasFocus = try elementHasKeyboardFocus(inspectorAction)
+        for _ in 0..<80 where !actionHasFocus {
+            try performKeyCommand(
+                .tab,
+                modifiers: [],
+                app: app,
+                window: window,
+                context: "moving keyboard focus to the inspector action"
+            )
+            let currentAction = try requiredUniqueElement(
+                "shell.status.runPreflight",
+                in: window
+            )
+            actionHasFocus = try elementHasKeyboardFocus(currentAction)
+        }
+        XCTAssertTrue(
+            actionHasFocus,
+            "Full Keyboard Access must be able to reach the visible inspector action"
+        )
+
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "hiding the keyboard-focused inspector"
+        )
+        try waitForUniqueElementToDisappear(
+            "workspace.inspector",
+            in: window,
+            app: app,
+            context: "removing the hidden inspector from accessibility"
+        )
+        let detailHost = try requiredUniqueElement("workspace.detailHost", in: window)
+        XCTAssertTrue(
+            try elementHasKeyboardFocus(detailHost),
+            "Hiding the inspector must move keyboard focus to visible detail content"
+        )
+        try performKeyCommand(
+            .space,
+            modifiers: [],
+            app: app,
+            window: window,
+            context: "proving Space cannot invoke the hidden inspector action"
+        )
+        try performKeyCommand(
+            .return,
+            modifiers: [],
+            app: app,
+            window: window,
+            context: "proving Return cannot invoke the hidden inspector action"
+        )
+        _ = try requiredUniqueElement("screen.overview", in: window)
+        XCTAssertFalse(element("screen.diagnostics", in: window).exists)
+
+        try performKeyCommand(
+            "i",
+            modifiers: [.command, .option],
+            app: app,
+            window: window,
+            context: "reopening the inspector before compact focus proof"
+        )
+        _ = try requiredUniqueElement("workspace.inspector", in: window)
+        try resize(app: app, to: CGSize(width: 900, height: 620))
+        try waitForUniqueElementToDisappear(
+            "workspace.inspector",
+            in: window,
+            app: app,
+            context: "hiding the inspector at compact width"
+        )
+        XCTAssertTrue(
+            try elementHasKeyboardFocus(
+                try requiredUniqueElement("workspace.detailHost", in: window)
+            ),
+            "Compact layout must hand focus to visible detail content"
+        )
+        try performKeyCommand(
+            .space,
+            modifiers: [],
+            app: app,
+            window: window,
+            context: "proving compact-hidden Space is inert"
+        )
+        try performKeyCommand(
+            .return,
+            modifiers: [],
+            app: app,
+            window: window,
+            context: "proving compact-hidden Return is inert"
+        )
+        _ = try requiredUniqueElement("screen.overview", in: window)
+        XCTAssertFalse(element("screen.diagnostics", in: window).exists)
+        attachUIState("keyboard-inspector-focus-handoff", app: app, window: window)
+    }
+
+    @MainActor
+    func testVoiceOverTraversesTheExactMainWindow() throws {
+        guard #available(macOS 27.0, *) else {
+            throw XCTSkip("The supported XCUI VoiceOver service requires macOS 27 or later.")
+        }
+
+        let voiceOver = XCUIDevice.shared.voiceOverService
+        let voiceOverWasEnabled = voiceOver.isEnabled
+        defer {
+            if voiceOver.isEnabled != voiceOverWasEnabled {
+                if voiceOverWasEnabled {
+                    try? voiceOver.enable()
+                } else {
+                    try? voiceOver.disable()
+                }
+            }
+        }
+        if !voiceOverWasEnabled {
+            try voiceOver.enable()
+        }
+
+        let app = productionApplication(
+            appearance: "system",
+            windowSize: "1420x880"
+        )
+        app.launchArguments += [
+            "-PXEase.sidebarVisible", "YES",
+            "-PXEase.isInspectorPresented", "NO",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = try exactMainWindow(in: app)
+        bringWindowToFront(window)
+        _ = try requiredUniqueElement("screen.overview", in: window)
+
+        var utterances = [try voiceOver.currentSpeech().utterance]
+        for _ in 0..<48 {
+            try requireRunningForeground(app, context: "traversing PXEase with VoiceOver")
+            utterances.append(try voiceOver.moveForward().utterance)
+        }
+        let nonemptyUtterances = utterances.filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let transcript = XCTAttachment(string: nonemptyUtterances.joined(separator: "\n"))
+        transcript.name = "voiceover-main-window-transcript"
+        transcript.lifetime = .keepAlways
+        add(transcript)
+
+        XCTAssertFalse(nonemptyUtterances.isEmpty, "VoiceOver must speak the PXEase window")
+        XCTAssertTrue(
+            nonemptyUtterances.contains { utterance in
+                ["PXEase", "Overview", "Server", "Prepare", "Deploy", "Observe"].contains {
+                    utterance.localizedCaseInsensitiveContains($0)
+                }
+            },
+            "VoiceOver traversal must reach identifiable PXEase content"
+        )
+        try requireRunningForeground(app, context: "finishing VoiceOver traversal")
+        attachUIState("voiceover-main-window", app: app, window: window)
+    }
+
+    @MainActor
+    private func runPresentationMatrixCase(
+        appearance: String,
+        accessibilityProfile: String?,
+        windowSize: String,
+        caseName: String,
+        expectsCompactNetwork: Bool,
+        entersFullScreen: Bool
+    ) throws {
+        let app = productionApplication(
+            appearance: appearance,
+            accessibilityProfile: accessibilityProfile,
+            windowSize: windowSize
+        )
+        app.launchArguments += [
+            "-PXEase.sidebarVisible", "YES",
+            "-PXEase.isInspectorPresented", "NO",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = try exactMainWindow(in: app)
+        bringWindowToFront(window)
+        let requestedComponents = windowSize.split(separator: "x")
+        if requestedComponents.count == 2,
+           let requestedWidth = Double(requestedComponents[0]),
+           let requestedHeight = Double(requestedComponents[1]) {
+            XCTAssertLessThanOrEqual(abs(window.frame.width - requestedWidth), 24)
+            XCTAssertLessThanOrEqual(abs(window.frame.height - requestedHeight), 24)
+        }
+
+        if entersFullScreen {
+            let initialFrame = window.frame
+            try performKeyCommand(
+                "f",
+                modifiers: [.command, .control],
+                app: app,
+                window: window,
+                context: "entering full screen for \(caseName)"
+            )
+            try waitForWindowFrame(
+                window,
+                app: app,
+                context: "entering full screen for \(caseName)"
+            ) { frame in
+                frame.width > initialFrame.width + 100
+                    && frame.height > initialFrame.height + 100
+            }
+        }
+
+        let destinations = [
+            (key: "1", id: "overview", screen: "screen.overview"),
+            (key: "2", id: "images", screen: "screen.images"),
+            (key: "3", id: "drivers", screen: "screen.drivers"),
+            (key: "4", id: "downloads", screen: "screen.downloads"),
+            (key: "5", id: "profiles", screen: "screen.profiles"),
+            (key: "6", id: "deployments", screen: "screen.deployments"),
+            (key: "7", id: "network", screen: "screen.network"),
+            (key: "8", id: "activity", screen: "screen.activity"),
+            (key: "9", id: "diagnostics", screen: "screen.diagnostics"),
+        ]
+
+        for destination in destinations {
+            try performKeyCommand(
+                destination.key,
+                modifiers: .command,
+                app: app,
+                window: window,
+                context: "opening \(destination.id) in \(caseName)"
+            )
+            let screen = try requiredUniqueElement(destination.screen, in: window)
+            XCTAssertTrue(window.frame.intersects(screen.frame))
+            _ = try requiredUniqueElement("toolbar.server", in: window)
+            _ = try requiredUniqueElement("toolbar.inspector", in: window)
+
+            if destination.id == "network" {
+                if expectsCompactNetwork {
+                    _ = try assertCompactNetworkLayout(in: window)
+                    XCTAssertFalse(element("network.layout.wide", in: window).exists)
+                } else {
+                    _ = try requiredUniqueElement("network.layout.wide", in: window)
+                    _ = try requiredUniqueElement("network.rail", in: window)
+                    XCTAssertFalse(element("network.layout.compact", in: window).exists)
+                }
+            }
+            attachUIState(
+                "presentation-\(caseName)-\(destination.id)",
+                app: app,
+                window: window
+            )
+        }
+
+        if entersFullScreen {
+            let fullScreenFrame = window.frame
+            try performKeyCommand(
+                "f",
+                modifiers: [.command, .control],
+                app: app,
+                window: window,
+                context: "leaving full screen for \(caseName)"
+            )
+            try waitForWindowFrame(
+                window,
+                app: app,
+                context: "leaving full screen for \(caseName)"
+            ) { frame in
+                frame.width < fullScreenFrame.width - 100
+                    && frame.height < fullScreenFrame.height - 100
+            }
+        }
+    }
+
+    @MainActor
     private func performAudit(on app: XCUIApplication) throws {
         try app.performAccessibilityAudit(for: .all) { issue in
             let elementDescription = issue.element?.debugDescription ?? "No element reported"
@@ -1142,10 +1596,40 @@ final class ProductionLaunchUITests: XCTestCase {
             Self.uiTestWindowCommandTokenArgument,
             uiTestWindowCommandToken,
         ]
+        if let targetDisplay = NSScreen.screens.max(by: {
+            $0.visibleFrame.width * $0.visibleFrame.height
+                < $1.visibleFrame.width * $1.visibleFrame.height
+        }) {
+            app.launchArguments += [
+                Self.uiTestDisplayNameArgument,
+                targetDisplay.localizedName,
+            ]
+        }
         if let onboardingStep {
             app.launchArguments += [
                 "-PXEase.onboardingStep",
                 String(onboardingStep),
+            ]
+        }
+        return app
+    }
+
+    @MainActor
+    private func productionApplication(
+        appearance: String,
+        accessibilityProfile: String? = nil,
+        windowSize: String
+    ) -> XCUIApplication {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            Self.uiTestAppearanceArgument, appearance,
+            "-PXEaseUITestWindowSize", windowSize,
+        ]
+        if let accessibilityProfile {
+            app.launchArguments += [
+                Self.uiTestAccessibilityArgument,
+                accessibilityProfile,
             ]
         }
         return app
@@ -1175,13 +1659,39 @@ final class ProductionLaunchUITests: XCTestCase {
             throw contractViolation("The launched PXEase app did not expose its main window")
         }
 
-        let windowMidpoint = CGPoint(x: window.frame.midX, y: window.frame.midY)
-        let containingScreens = NSScreen.screens.filter {
-            $0.frame.contains(windowMidpoint)
+        let displayArgumentIndices = app.launchArguments.indices.filter {
+            app.launchArguments[$0] == Self.uiTestDisplayNameArgument
+        }
+        guard displayArgumentIndices.count == 1,
+              let displayArgumentIndex = displayArgumentIndices.first,
+              displayArgumentIndex + 1 < app.launchArguments.count else {
+            throw contractViolation("The exact launched app must name one target display")
+        }
+        let expectedDisplayName = app.launchArguments[displayArgumentIndex + 1]
+        let placementDeadline = Date(timeIntervalSinceNow: 5)
+        var containingScreens = NSScreen.screens.filter {
+            $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
+        }
+        while Date() < placementDeadline,
+              containingScreens.count != 1
+                || containingScreens.first?.localizedName != expectedDisplayName
+                || !containingScreens[0].visibleFrame
+                    .insetBy(dx: -1, dy: -1)
+                    .contains(window.frame) {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for exact display placement")
+            containingScreens = NSScreen.screens.filter {
+                $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
+            }
         }
         guard containingScreens.count == 1, let screen = containingScreens.first else {
             throw contractViolation(
                 "The exact PXEase window must resolve to one unambiguous display; found \(containingScreens.count)"
+            )
+        }
+        guard screen.localizedName == expectedDisplayName else {
+            throw contractViolation(
+                "The exact PXEase window opened on \(screen.localizedName), not the requested \(expectedDisplayName)"
             )
         }
         guard window.frame.minX >= screen.visibleFrame.minX - 1,
@@ -1576,13 +2086,13 @@ final class ProductionLaunchUITests: XCTestCase {
         if capturesXCTestScreenshots {
             let screenshot = XCTAttachment(screenshot: window.screenshot())
             screenshot.name = "\(name)-screenshot"
-            screenshot.lifetime = .deleteOnSuccess
+            screenshot.lifetime = .keepAlways
             add(screenshot)
         }
 
         let hierarchy = XCTAttachment(string: app.debugDescription)
         hierarchy.name = "\(name)-hierarchy"
-        hierarchy.lifetime = .deleteOnSuccess
+        hierarchy.lifetime = capturesXCTestScreenshots ? .keepAlways : .deleteOnSuccess
         add(hierarchy)
     }
 
@@ -1596,6 +2106,32 @@ final class ProductionLaunchUITests: XCTestCase {
         // Focus the exact window through a neutral point in its titlebar.
         // This avoids Window-menu title coupling after serial app launches.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).click()
+    }
+
+    @MainActor
+    private func elementHasKeyboardFocus(_ element: XCUIElement) throws -> Bool {
+        let snapshot = try element.snapshot()
+        return snapshot.dictionaryRepresentation[XCUIElement.AttributeName.hasFocus] as? Bool
+            == true
+    }
+
+    @MainActor
+    private func waitForWindowFrame(
+        _ window: XCUIElement,
+        app: XCUIApplication,
+        context: String,
+        timeout: TimeInterval = 12,
+        predicate: (CGRect) -> Bool
+    ) throws {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            try requireRunningForeground(app, context: context)
+            if predicate(window.frame) { return }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        throw contractViolation(
+            "The exact PXEase window did not reach the expected frame while \(context); frame was \(NSStringFromRect(window.frame))"
+        )
     }
 
     @MainActor
@@ -1644,6 +2180,122 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertEqual(window.frame.width, size.width, accuracy: 1)
         XCTAssertEqual(window.frame.height, size.height, accuracy: 1)
         try requireRunningForeground(app, context: "completing the exact window resize")
+    }
+
+    @MainActor
+    private func setDetailWidth(
+        _ width: Int,
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws {
+        let key = switch width {
+        case 995: "5"
+        case 996: "6"
+        case 1_019: "7"
+        case 1_020: "8"
+        default: throw contractViolation("Unsupported detail-width target \(width)")
+        }
+        try performKeyCommand(
+            key,
+            modifiers: [.command, .option, .control],
+            app: app,
+            window: window,
+            context: "setting detail width \(width) with \(context)"
+        )
+
+        let deadline = Date(timeIntervalSinceNow: 5)
+        var actualWidth = try normalizedDetailWidth(in: window, app: app)
+        while Date() < deadline, abs(actualWidth - CGFloat(width)) > 1 {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for detail-width target \(width)")
+            actualWidth = try normalizedDetailWidth(in: window, app: app)
+        }
+        XCTAssertEqual(
+            actualWidth,
+            CGFloat(width),
+            accuracy: 1,
+            "The measured NavigationSplitView detail region must reach \(width) points with \(context)"
+        )
+        try requireRunningForeground(app, context: "completing detail-width target \(width)")
+    }
+
+    @MainActor
+    private func normalizedDetailWidth(
+        in window: XCUIElement,
+        app: XCUIApplication
+    ) throws -> CGFloat {
+        try requireRunningForeground(app, context: "measuring the detail region")
+        let detail = try requiredUniqueElement("workspace.detailHost", in: window)
+        let inspectorQuery = window.descendants(matching: .any)
+            .matching(identifier: "workspace.inspector")
+        guard inspectorQuery.count <= 1 else {
+            throw contractViolation(
+                "The exact main window exposed ambiguous workspace inspector elements"
+            )
+        }
+        let inspectorWidth = inspectorQuery.count == 1
+            ? inspectorQuery.element(boundBy: 0).frame.width
+            : 0
+        return detail.frame.width + inspectorWidth
+    }
+
+    @MainActor
+    private func setMainSidebarVisible(
+        _ isVisible: Bool,
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws {
+        try performKeyCommand(
+            "s",
+            modifiers: isVisible
+                ? [.command, .option, .control, .shift]
+                : [.command, .option, .control],
+            app: app,
+            window: window,
+            context: context
+        )
+
+        if isVisible {
+            _ = try requiredUniqueElement("sidebar.overview", in: window)
+        } else {
+            try waitForUniqueElementToDisappear(
+                "sidebar.overview",
+                in: window,
+                app: app,
+                context: context
+            )
+        }
+    }
+
+    @MainActor
+    private func waitForUniqueElementToDisappear(
+        _ identifier: String,
+        in root: XCUIElement,
+        app: XCUIApplication,
+        context: String,
+        timeout: TimeInterval = 5
+    ) throws {
+        let query = root.descendants(matching: .any).matching(identifier: identifier)
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            try requireRunningForeground(app, context: context)
+            let count = query.count
+            if count == 0 { return }
+            guard count == 1 else {
+                throw contractViolation(
+                    "Expected at most one \(identifier) while \(context); found \(count)"
+                )
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        throw contractViolation("\(identifier) remained present while \(context)")
+    }
+
+    @MainActor
+    private func isExpanded(_ element: XCUIElement) -> Bool {
+        ["Expanded", "Presented"].contains(element.value as? String ?? "")
     }
 
     @MainActor

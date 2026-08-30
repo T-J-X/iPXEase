@@ -7,7 +7,11 @@ enum StudioWindowIdentity {
 
 enum StudioUITestWindowCommandPolicy {
     static let tokenArgument = "-PXEaseUITestWindowCommandToken"
+    static let displayNameArgument = "-PXEaseUITestDisplayName"
     private static let notificationPrefix = "dev.pxestudio.ui-test.set-window-size."
+    private static let detailWidthKey = "detailWidth"
+    private static let sidebarVisibleKey = "sidebarVisible"
+    static let supportedDetailWidths: Set<Int> = [995, 996, 1_019, 1_020]
 
     static func token(in arguments: [String]) -> String? {
         let argumentIndices = arguments.indices.filter {
@@ -20,6 +24,21 @@ enum StudioUITestWindowCommandPolicy {
         }
         let token = arguments[argumentIndex + 1]
         return UUID(uuidString: token) == nil ? nil : token
+    }
+
+    static func displayName(in arguments: [String]) -> String? {
+        guard token(in: arguments) != nil else { return nil }
+        let argumentIndices = arguments.indices.filter {
+            arguments[$0] == displayNameArgument
+        }
+        guard argumentIndices.count == 1,
+              let argumentIndex = argumentIndices.first,
+              argumentIndex + 1 < arguments.count else {
+            return nil
+        }
+        let name = arguments[argumentIndex + 1]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 
     static func notificationName(for token: String) -> Notification.Name {
@@ -36,6 +55,90 @@ enum StudioUITestWindowCommandPolicy {
             ]
         )
     }
+
+    static func requestDetailWidth(_ width: Int, token: String) {
+        guard supportedDetailWidths.contains(width) else { return }
+        NotificationCenter.default.post(
+            name: notificationName(for: token),
+            object: nil,
+            userInfo: [detailWidthKey: NSNumber(value: width)]
+        )
+    }
+
+    static func requestSidebarVisibility(_ isVisible: Bool, token: String) {
+        NotificationCenter.default.post(
+            name: notificationName(for: token),
+            object: nil,
+            userInfo: [sidebarVisibleKey: isVisible]
+        )
+    }
+
+    static func detailWidthTarget(from notification: Notification) -> CGFloat? {
+        guard let number = notification.userInfo?[detailWidthKey] as? NSNumber else {
+            return nil
+        }
+        let width = number.intValue
+        guard supportedDetailWidths.contains(width) else { return nil }
+        return CGFloat(width)
+    }
+
+    static func sidebarVisibilityTarget(from notification: Notification) -> Bool? {
+        notification.userInfo?[sidebarVisibleKey] as? Bool
+    }
+}
+
+enum StudioUITestAccessibilityProfile: String, CaseIterable, Sendable {
+    case reduceMotion = "reduce-motion"
+    case reduceTransparency = "reduce-transparency"
+    case increasedContrast = "increased-contrast"
+    case differentiateWithoutColor = "differentiate-without-color"
+    case voiceOver = "voice-over"
+}
+
+enum StudioUITestPerformanceScenario: String, CaseIterable, Sendable {
+    case navigationAndLayout = "navigation-and-layout"
+}
+
+struct StudioUITestPresentationConfiguration: Equatable, Sendable {
+    let appearance: StudioAppearancePreference?
+    let accessibilityProfile: StudioUITestAccessibilityProfile?
+}
+
+enum StudioUITestPresentationPolicy {
+    static let appearanceArgument = "-PXEaseUITestAppearance"
+    static let accessibilityArgument = "-PXEaseUITestAccessibility"
+    static let performanceScenarioArgument = "-PXEaseUITestPerformanceScenario"
+
+    static func configuration(in arguments: [String]) -> StudioUITestPresentationConfiguration {
+        guard StudioUITestWindowCommandPolicy.token(in: arguments) != nil else {
+            return StudioUITestPresentationConfiguration(
+                appearance: nil,
+                accessibilityProfile: nil
+            )
+        }
+        return StudioUITestPresentationConfiguration(
+            appearance: uniqueValue(after: appearanceArgument, in: arguments)
+                .flatMap(StudioAppearancePreference.init(rawValue:)),
+            accessibilityProfile: uniqueValue(after: accessibilityArgument, in: arguments)
+                .flatMap(StudioUITestAccessibilityProfile.init(rawValue:))
+        )
+    }
+
+    private static func uniqueValue(after argument: String, in arguments: [String]) -> String? {
+        let indices = arguments.indices.filter { arguments[$0] == argument }
+        guard indices.count == 1,
+              let index = indices.first,
+              index + 1 < arguments.count else {
+            return nil
+        }
+        return arguments[index + 1]
+    }
+
+    static func performanceScenario(in arguments: [String]) -> StudioUITestPerformanceScenario? {
+        guard StudioUITestWindowCommandPolicy.token(in: arguments) != nil else { return nil }
+        return uniqueValue(after: performanceScenarioArgument, in: arguments)
+            .flatMap(StudioUITestPerformanceScenario.init(rawValue:))
+    }
 }
 
 @main
@@ -43,10 +146,14 @@ enum StudioUITestWindowCommandPolicy {
 struct PXEaseApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
     @State private var model: StudioAppModel
+    private let uiTestPresentationConfiguration: StudioUITestPresentationConfiguration
 
     init() {
         NSWindow.allowsAutomaticWindowTabbing = false
         PXEaseLegacyIdentity.migrateUserDefaults()
+        uiTestPresentationConfiguration = StudioUITestPresentationPolicy.configuration(
+            in: ProcessInfo.processInfo.arguments
+        )
         _model = State(initialValue: StudioAppModel(
             catalogPresentationCache: StudioCatalogPresentationCache()
         ))
@@ -56,7 +163,13 @@ struct PXEaseApp: App {
         WindowGroup(StudioBrand.displayName, id: "main") {
             StudioRootView()
                 .environment(model)
-                .preferredColorScheme(model.appearancePreference.colorScheme)
+                .modifier(StudioUITestAccessibilityEnvironmentModifier(
+                    profile: uiTestPresentationConfiguration.accessibilityProfile
+                ))
+                .preferredColorScheme(
+                    uiTestPresentationConfiguration.appearance?.colorScheme
+                        ?? model.appearancePreference.colorScheme
+                )
                 // SwiftUI applies this to the content rectangle, while the
                 // UI-test and user-visible window frame includes the unified
                 // title/toolbar chrome (52 pt on macOS 27 beta 5). Keep the
@@ -140,6 +253,47 @@ struct PXEaseApp: App {
                         )
                     }
                     .keyboardShortcut("0", modifiers: [.command, .option, .control])
+
+                    Button("Set Inspector Detail Width 995") {
+                        StudioUITestWindowCommandPolicy.requestDetailWidth(995, token: token)
+                    }
+                    .keyboardShortcut("5", modifiers: [.command, .option, .control])
+
+                    Button("Set Inspector Detail Width 996") {
+                        StudioUITestWindowCommandPolicy.requestDetailWidth(996, token: token)
+                    }
+                    .keyboardShortcut("6", modifiers: [.command, .option, .control])
+
+                    Button("Set Inspector Detail Width 1019") {
+                        StudioUITestWindowCommandPolicy.requestDetailWidth(1_019, token: token)
+                    }
+                    .keyboardShortcut("7", modifiers: [.command, .option, .control])
+
+                    Button("Set Inspector Detail Width 1020") {
+                        StudioUITestWindowCommandPolicy.requestDetailWidth(1_020, token: token)
+                    }
+                    .keyboardShortcut("8", modifiers: [.command, .option, .control])
+
+                    Divider()
+
+                    Button("Set Main Sidebar Hidden") {
+                        StudioUITestWindowCommandPolicy.requestSidebarVisibility(
+                            false,
+                            token: token
+                        )
+                    }
+                    .keyboardShortcut("s", modifiers: [.command, .option, .control])
+
+                    Button("Set Main Sidebar Visible") {
+                        StudioUITestWindowCommandPolicy.requestSidebarVisibility(
+                            true,
+                            token: token
+                        )
+                    }
+                    .keyboardShortcut(
+                        "s",
+                        modifiers: [.command, .option, .control, .shift]
+                    )
                 }
             }
 
@@ -161,7 +315,13 @@ struct PXEaseApp: App {
         ) {
             StudioMenuBarView()
                 .environment(model)
-                .preferredColorScheme(model.appearancePreference.colorScheme)
+                .modifier(StudioUITestAccessibilityEnvironmentModifier(
+                    profile: uiTestPresentationConfiguration.accessibilityProfile
+                ))
+                .preferredColorScheme(
+                    uiTestPresentationConfiguration.appearance?.colorScheme
+                        ?? model.appearancePreference.colorScheme
+                )
                 .onAppear { appDelegate.model = model }
         } label: {
             StudioMenuBarItemLabel(status: model.shellStatus)
@@ -181,13 +341,25 @@ struct PXEaseApp: App {
         Window("Image Locations", id: "image-locations") {
             StudioImageLocationsWindowContent()
                 .environment(model)
-                .preferredColorScheme(model.appearancePreference.colorScheme)
+                .modifier(StudioUITestAccessibilityEnvironmentModifier(
+                    profile: uiTestPresentationConfiguration.accessibilityProfile
+                ))
+                .preferredColorScheme(
+                    uiTestPresentationConfiguration.appearance?.colorScheme
+                        ?? model.appearancePreference.colorScheme
+                )
         }
 
         Settings {
             StudioSettingsView()
                 .environment(model)
-                .preferredColorScheme(model.appearancePreference.colorScheme)
+                .modifier(StudioUITestAccessibilityEnvironmentModifier(
+                    profile: uiTestPresentationConfiguration.accessibilityProfile
+                ))
+                .preferredColorScheme(
+                    uiTestPresentationConfiguration.appearance?.colorScheme
+                        ?? model.appearancePreference.colorScheme
+                )
                 .frame(minWidth: 720, minHeight: 520)
                 .windowDismissBehavior(.enabled)
                 .windowMinimizeBehavior(.disabled)
@@ -195,6 +367,34 @@ struct PXEaseApp: App {
                 .windowFullScreenBehavior(.disabled)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
+    }
+}
+
+private struct StudioUITestAccessibilityEnvironmentModifier: ViewModifier {
+    let profile: StudioUITestAccessibilityProfile?
+
+    func body(content: Content) -> some View {
+        content.environment(
+            \.studioAccessibilityOverrides,
+            profile?.studioOverrides ?? .none
+        )
+    }
+}
+
+private extension StudioUITestAccessibilityProfile {
+    var studioOverrides: StudioAccessibilityOverrides {
+        switch self {
+        case .reduceMotion:
+            StudioAccessibilityOverrides(reduceMotion: true)
+        case .reduceTransparency:
+            StudioAccessibilityOverrides(reduceTransparency: true)
+        case .increasedContrast:
+            StudioAccessibilityOverrides(increasedContrast: true)
+        case .differentiateWithoutColor:
+            StudioAccessibilityOverrides(differentiateWithoutColor: true)
+        case .voiceOver:
+            StudioAccessibilityOverrides(voiceOver: true)
+        }
     }
 }
 
@@ -228,8 +428,8 @@ private struct StudioQualificationCaptureWindowOpener: View {
 }
 
 private final class StudioWindowConfigurationView: NSView {
-    private var didApplyUITestWindowSize = false
-    private var isApplyingUITestWindowSize = false
+    private var didApplyUITestWindowConfiguration = false
+    private var isApplyingUITestWindowConfiguration = false
     private var uiTestWindowCommandName: Notification.Name?
 
     deinit {
@@ -250,7 +450,7 @@ private final class StudioWindowConfigurationView: NSView {
             window.identifier = StudioWindowIdentity.main
         }
         registerUITestWindowCommandIfRequested()
-        applyUITestWindowSizeIfRequested(to: window)
+        applyUITestWindowConfigurationIfRequested(to: window)
     }
 
     private func registerUITestWindowCommandIfRequested() {
@@ -286,39 +486,51 @@ private final class StudioWindowConfigurationView: NSView {
         window.setFrame(frame, display: true, animate: false)
     }
 
-    private func applyUITestWindowSizeIfRequested(to window: NSWindow) {
-        guard !didApplyUITestWindowSize,
-              let argumentIndex = ProcessInfo.processInfo.arguments.firstIndex(
-                of: "-PXEaseUITestWindowSize"
-              ),
-              argumentIndex + 1 < ProcessInfo.processInfo.arguments.count else {
-            return
-        }
-
-        let sizeText = ProcessInfo.processInfo.arguments[argumentIndex + 1]
-        let components = sizeText.split(separator: "x", omittingEmptySubsequences: true)
-        guard components.count == 2,
-              let width = Double(components[0]),
-              let height = Double(components[1]),
-              width >= 900,
-              height >= 620 else {
-            return
-        }
-
-        guard !isApplyingUITestWindowSize else { return }
-        isApplyingUITestWindowSize = true
+    private func applyUITestWindowConfigurationIfRequested(to window: NSWindow) {
+        guard !didApplyUITestWindowConfiguration,
+              !isApplyingUITestWindowConfiguration else { return }
+        let arguments = ProcessInfo.processInfo.arguments
+        let requestedSize: NSSize? = {
+            guard let argumentIndex = arguments.firstIndex(of: "-PXEaseUITestWindowSize"),
+                  argumentIndex + 1 < arguments.count else { return nil }
+            let components = arguments[argumentIndex + 1]
+                .split(separator: "x", omittingEmptySubsequences: true)
+            guard components.count == 2,
+                  let width = Double(components[0]),
+                  let height = Double(components[1]),
+                  width >= 900,
+                  height >= 620 else { return nil }
+            return NSSize(width: width, height: height)
+        }()
+        let requestedDisplayName = StudioUITestWindowCommandPolicy.displayName(in: arguments)
+        guard requestedSize != nil || requestedDisplayName != nil else { return }
+        isApplyingUITestWindowConfiguration = true
 
         // WindowGroup applies its default size after the content view first
-        // attaches. Defer the test-only override one main-queue turn so it
-        // wins that initial sizing pass instead of being immediately
-        // replaced by the default window frame.
+        // attaches. Defer the UUID-gated test-only size/placement override one
+        // main-queue turn so it wins that initial sizing pass. Display lookup
+        // must be unique and uses public NSScreen identity; ambiguous topology
+        // performs no placement and the XCTest binding fails closed.
         DispatchQueue.main.async { [weak self, weak window] in
             guard let self, let window else { return }
             var frame = window.frame
-            frame.size = NSSize(width: width, height: height)
+            if let requestedSize {
+                frame.size = requestedSize
+            }
+            if let requestedDisplayName {
+                let matchingScreens = NSScreen.screens.filter {
+                    $0.localizedName == requestedDisplayName
+                }
+                if matchingScreens.count == 1, let screen = matchingScreens.first {
+                    frame.origin = NSPoint(
+                        x: screen.visibleFrame.midX - frame.width / 2,
+                        y: screen.visibleFrame.midY - frame.height / 2
+                    )
+                }
+            }
             window.setFrame(frame, display: true, animate: false)
-            self.didApplyUITestWindowSize = true
-            self.isApplyingUITestWindowSize = false
+            self.didApplyUITestWindowConfiguration = true
+            self.isApplyingUITestWindowConfiguration = false
         }
     }
 }

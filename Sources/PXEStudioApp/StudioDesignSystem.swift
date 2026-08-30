@@ -348,6 +348,27 @@ enum StudioSurface {
     case inspector
 }
 
+struct StudioAccessibilityOverrides: Equatable, Sendable {
+    var reduceMotion: Bool?
+    var reduceTransparency: Bool?
+    var increasedContrast: Bool?
+    var differentiateWithoutColor: Bool?
+    var voiceOver: Bool?
+
+    static let none = Self()
+}
+
+private struct StudioAccessibilityOverridesKey: EnvironmentKey {
+    static let defaultValue = StudioAccessibilityOverrides.none
+}
+
+extension EnvironmentValues {
+    var studioAccessibilityOverrides: StudioAccessibilityOverrides {
+        get { self[StudioAccessibilityOverridesKey.self] }
+        set { self[StudioAccessibilityOverridesKey.self] = newValue }
+    }
+}
+
 struct StudioWorkspaceBackground: View {
     var body: some View {
         StudioPalette.canvas
@@ -362,13 +383,14 @@ struct StudioSurfaceBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
 
     private var reduceTransparency: Bool {
-        systemReduceTransparency
+        accessibilityOverrides.reduceTransparency ?? systemReduceTransparency
     }
 
     private var increasedContrast: Bool {
-        systemContrast == .increased
+        accessibilityOverrides.increasedContrast ?? (systemContrast == .increased)
     }
 
     private var fill: AnyShapeStyle {
@@ -412,10 +434,15 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
     let interactive: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var reduceTransparency: Bool {
+        accessibilityOverrides.reduceTransparency ?? systemReduceTransparency
+    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if systemReduceTransparency {
+        if reduceTransparency {
             content
                 .background(StudioPalette.groupedSurface, in: shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(0.22), lineWidth: 1) }
@@ -432,7 +459,12 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
 
 struct StudioControlRoomGroupBoxStyle: GroupBoxStyle {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var increasedContrast: Bool {
+        accessibilityOverrides.increasedContrast ?? (systemContrast == .increased)
+    }
 
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -450,9 +482,9 @@ struct StudioControlRoomGroupBoxStyle: GroupBoxStyle {
             RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
                 .strokeBorder(
                     colorScheme == .dark
-                        ? Color.white.opacity(contrast == .increased ? 0.58 : 0.24)
-                        : Color.black.opacity(contrast == .increased ? 0.32 : 0.11),
-                    lineWidth: contrast == .increased ? 1.5 : 1
+                        ? Color.white.opacity(increasedContrast ? 0.58 : 0.24)
+                        : Color.black.opacity(increasedContrast ? 0.32 : 0.11),
+                    lineWidth: increasedContrast ? 1.5 : 1
                 )
         }
     }
@@ -467,6 +499,19 @@ struct StudioPorcelainCommandButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityOverrides.reduceMotion ?? reduceMotion
+    }
+
+    private var effectiveReduceTransparency: Bool {
+        accessibilityOverrides.reduceTransparency ?? reduceTransparency
+    }
+
+    private var increasedContrast: Bool {
+        accessibilityOverrides.increasedContrast ?? (contrast == .increased)
+    }
 
     private let shape = Capsule(style: .continuous)
 
@@ -475,7 +520,7 @@ struct StudioPorcelainCommandButtonStyle: ButtonStyle {
             .padding(.horizontal, StudioSpacing.medium)
             .frame(minHeight: 30)
             .background {
-                if reduceTransparency {
+                if effectiveReduceTransparency {
                     shape.fill(Color.white.opacity(isEnabled ? 1 : 0.90))
                 } else {
                     shape
@@ -489,8 +534,8 @@ struct StudioPorcelainCommandButtonStyle: ButtonStyle {
             }
             .overlay {
                 shape.strokeBorder(
-                    Color.white.opacity(contrast == .increased ? 1 : 0.76),
-                    lineWidth: contrast == .increased ? 2 : 1
+                    Color.white.opacity(increasedContrast ? 1 : 0.76),
+                    lineWidth: increasedContrast ? 2 : 1
                 )
             }
             .shadow(
@@ -498,10 +543,10 @@ struct StudioPorcelainCommandButtonStyle: ButtonStyle {
                 radius: configuration.isPressed ? 1 : 4,
                 y: configuration.isPressed ? 0 : 1
             )
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .scaleEffect(configuration.isPressed && !effectiveReduceMotion ? 0.975 : 1)
             .opacity(isEnabled ? 1 : 0.78)
             .animation(
-                reduceMotion ? nil : .snappy(duration: 0.16, extraBounce: 0.02),
+                effectiveReduceMotion ? nil : .snappy(duration: 0.16, extraBounce: 0.02),
                 value: configuration.isPressed
             )
     }
@@ -511,13 +556,18 @@ struct StudioSidebarChromeSurface: View {
     var tintOpacity: Double = 0.76
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var effectiveReduceTransparency: Bool {
+        accessibilityOverrides.reduceTransparency ?? reduceTransparency
+    }
 
     var body: some View {
         Rectangle()
-            .fill(reduceTransparency ? AnyShapeStyle(StudioPalette.sidebarSurface) : AnyShapeStyle(.ultraThinMaterial))
+            .fill(effectiveReduceTransparency ? AnyShapeStyle(StudioPalette.sidebarSurface) : AnyShapeStyle(.ultraThinMaterial))
             .overlay {
                 StudioPalette.sidebarSurface
-                    .opacity(reduceTransparency ? 1 : tintOpacity)
+                    .opacity(effectiveReduceTransparency ? 1 : tintOpacity)
             }
             .accessibilityHidden(true)
     }
@@ -587,6 +637,19 @@ struct StudioSidebarRowBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityOverrides.reduceMotion ?? reduceMotion
+    }
+
+    private var effectiveReduceTransparency: Bool {
+        accessibilityOverrides.reduceTransparency ?? reduceTransparency
+    }
+
+    private var increasedContrast: Bool {
+        accessibilityOverrides.increasedContrast ?? (colorSchemeContrast == .increased)
+    }
 
     private let shape = RoundedRectangle(
         cornerRadius: StudioRadius.button,
@@ -599,13 +662,13 @@ struct StudioSidebarRowBackground: View {
             case .inactive:
                 Color.clear
             case .hovered:
-                if reduceTransparency {
+                if effectiveReduceTransparency {
                     shape
                         .fill(StudioPalette.interactiveTiffany.opacity(0.20))
                         .overlay {
                             shape.strokeBorder(
                                 StudioPalette.interactiveTiffany.opacity(0.62),
-                                lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                                lineWidth: increasedContrast ? 1.5 : 1
                             )
                         }
                 } else {
@@ -618,7 +681,7 @@ struct StudioSidebarRowBackground: View {
                         )
                 }
             case .selected:
-                if reduceTransparency {
+                if effectiveReduceTransparency {
                     shape
                         .fill(
                             StudioPalette.activeBlue.opacity(
@@ -628,9 +691,9 @@ struct StudioSidebarRowBackground: View {
                         .overlay {
                             shape.strokeBorder(
                                 StudioPalette.activeBlue.opacity(
-                                    colorSchemeContrast == .increased ? 1 : 0.82
+                                    increasedContrast ? 1 : 0.82
                                 ),
-                                lineWidth: colorSchemeContrast == .increased ? 2 : 1.25
+                                lineWidth: increasedContrast ? 2 : 1.25
                             )
                         }
                 } else {
@@ -646,16 +709,16 @@ struct StudioSidebarRowBackground: View {
                         .overlay {
                             shape.strokeBorder(
                                 StudioPalette.interactiveTiffany.opacity(
-                                    colorSchemeContrast == .increased ? 0.96 : 0.68
+                                    increasedContrast ? 0.96 : 0.68
                                 ),
-                                lineWidth: colorSchemeContrast == .increased ? 2 : 1
+                                lineWidth: increasedContrast ? 2 : 1
                             )
                         }
                 }
             }
         }
         .animation(
-            reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.03),
+            effectiveReduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.03),
             value: state
         )
         .accessibilityHidden(true)
@@ -672,6 +735,15 @@ struct StudioContentRowBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var effectiveReduceMotion: Bool {
+        accessibilityOverrides.reduceMotion ?? reduceMotion
+    }
+
+    private var increasedContrast: Bool {
+        accessibilityOverrides.increasedContrast ?? (colorSchemeContrast == .increased)
+    }
 
     private let shape = RoundedRectangle(
         cornerRadius: StudioRadius.group,
@@ -693,9 +765,9 @@ struct StudioContentRowBackground: View {
                     .overlay {
                         shape.strokeBorder(
                             StudioPalette.interactiveTiffany.opacity(
-                                colorSchemeContrast == .increased ? 0.82 : 0.42
+                                increasedContrast ? 0.82 : 0.42
                             ),
-                            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                            lineWidth: increasedContrast ? 1.5 : 1
                         )
                     }
             case .selected:
@@ -708,9 +780,9 @@ struct StudioContentRowBackground: View {
                     .overlay {
                         shape.strokeBorder(
                             StudioPalette.activeBlue.opacity(
-                                colorSchemeContrast == .increased ? 0.98 : 0.76
+                                increasedContrast ? 0.98 : 0.76
                             ),
-                            lineWidth: colorSchemeContrast == .increased ? 2 : 1.25
+                            lineWidth: increasedContrast ? 2 : 1.25
                         )
                     }
                     .overlay(alignment: .leading) {
@@ -722,7 +794,7 @@ struct StudioContentRowBackground: View {
             }
         }
         .animation(
-            reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.02),
+            effectiveReduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.02),
             value: state
         )
         .allowsHitTesting(false)
