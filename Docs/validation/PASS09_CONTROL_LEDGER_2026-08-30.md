@@ -1,8 +1,8 @@
 # Pass 09 complete interaction ledger
 
 Date opened: 2026-08-30  
-Implementation baseline: `0e2bd1743c0ac3f687f941989bc9869721f3121c` plus frozen source/test diff SHA-256 `99d67c56b6d9df307f3f3fc29b37f0cbec0088cd184a6be1e5def6b7b578a6ea`
-Implementation disposition: **CLOSED AT SOURCE — SOURCE CHECKPOINT COMMIT PENDING**
+Implementation baseline: `0e2bd1743c0ac3f687f941989bc9869721f3121c`; final source checkpoint `f164f83dd0e5033f33e295ba7b234fa0b3152b32`; source/test diff SHA-256 `8d83c0e3b1fccac9e387fc4350416e87a762f9aa8cf457d7efae8626b060b5be`
+Implementation disposition: **CLOSED AT SOURCE — COMMITTED AND PUSHED**
 Runtime disposition: **PASS FOR APPLICABLE PASS 09 UI — NAMED LIMITATIONS/DEFERRALS ONLY**
 
 ## Ledger contract
@@ -99,7 +99,7 @@ temporarily unavailable operation remains `WIRED`, not silently dead.
 | Windows profile fields | `profiles.editor.windows.account.username`, `.password.enabled`, `.password.value`, `.productKey.enabled`, `.productKey.value`, `.setup.hideEULA`, `.hideLocalAccount`, `.hideOnlineAccounts`, `.hideWireless`, `.autoLogon`, `.bypassTPM`, `.bypassSecureBoot`, `.bypassRAM`, `.bypassStorage`, `.bypassCPU`, `.preventDeviceEncryption`, `.postInstall.enabled`, `.postInstall.command` | WIRED | Typed manifest construction; secrets are not used as accessibility IDs or logs |
 | Profile rows/inspector | `profiles.<select|enabled|menu|makeDefault|toggle|moveEarlier|moveLater|edit|duplicate|delete|runPreflight>.<uuid>` | WIRED | Immutable profile identity resolved live; hosted inspector never latches stale authority |
 | Profile SMB-token ceremony | `profiles.<createSMBToken|regenerateSMBToken|tokenLater>.<uuid>` | WIRED | One-time protected SMB token lifecycle; no token in identifiers or logs |
-| Images top-level | `images.search`, `.search.clear`, `.filter`, `.sort`, `.layout`, `.organize`, `.locations.manage`, `.manageSources`, `.importISO`, `.import.cancel`, `.removeSelected`, `.remove.confirm`, `.remove.cancel` | WIRED | Real library/query/import/organization/location operations with explicit confirmation |
+| Images top-level | `images.search`, `.search.clear`, `.filter`, `.sort`, `.layout`, `.view.compact`, `.view.compact.done`, `.manage.compact`, `.manage.compact.done`, `.organize`, `.locations.manage`, `.manageSources`, `.importISO`, `.import.cancel`, `.removeSelected`, `.remove.confirm`, `.remove.cancel` | WIRED | Real library/query/import/organization/location operations with explicit native cancel actions and confirmation |
 | Image rows | `images.<inspector|organize|locations|locationsCompact|remove|releaseSource>.<uuid>` | WIRED | Immutable image identity resolved at action time |
 | Network | `network.interfaces.refresh`, `.interface.picker`, `.address`, `.httpPort`, `.openDiagnostics`, `.runPreflight`, `network.dependency.<canonical-id>` | WIRED | Real interface/config/preflight/diagnostic routing; dependency rows are inspectable AX elements |
 | Operations | `operations.done`, `operations.appRequest.<uuid>.cancel`, `operations.import.<uuid>.cancel`, `operations.download.<uuid>.<pause|cancel|resume|retry>` | WIRED | Typed operation-history and cancellation/resume commands |
@@ -113,7 +113,7 @@ temporarily unavailable operation remains `WIRED`, not silently dead.
 
 | Surface | Source state | Final Pass 09 evidence disposition |
 |---|---:|---|
-| Main shell/sidebar/toolbar | WIRED / SYSTEM | PASS — r71/r73/r77 cover nine routes, sizes, appearances, AX and non-overlapping native toolbar glass |
+| Main shell/sidebar/toolbar | WIRED / SYSTEM | PASS — final r84 plus r73/r77 cover nine routes, sizes, appearances, AX and non-overlapping native toolbar glass |
 | Overview | WIRED plus Test Boot DISABLED | PASS — presentation/accessibility matrix and typed disabled-reason tests |
 | Image Library and management windows | WIRED | PASS — minimum route, presentation/AX audit and standalone-window source/model coverage |
 | Drivers and Downloads | WIRED | PASS — minimum route, keyboard, accessibility and model/integration suites |
@@ -150,10 +150,11 @@ UI evidence proves hit testing, keyboard/menu routing, layout, window identity,
 and AX exposure. Screenshots supplement those records and never grant service,
 hardware, purchase, licence, or SMB authority.
 
-The retained evidence index binds these dispositions to the frozen source/test
-diff and will be amended with the source checkpoint SHA immediately after that
-coherent commit. `AX Parent/Child`, native transient-menu AX action enumeration,
-and VoiceOver automation remain named platform/tooling limitations rather than
-hidden passes. Account/licensing and Test Boot stay DISABLED by design;
+The retained evidence index binds these dispositions to source checkpoint
+`f164f83dd0e5033f33e295ba7b234fa0b3152b32` and its reviewed hashes. `AX
+Parent/Child`, native transient-menu AX action enumeration, the exact Overview
+scroll-edge contrast sampler, and VoiceOver automation remain named
+platform/tooling limitations rather than hidden passes. Account/licensing and
+Test Boot stay DISABLED by design;
 physical laptop and Secure Boot proof are deferred and must not be inferred
 from this ledger.

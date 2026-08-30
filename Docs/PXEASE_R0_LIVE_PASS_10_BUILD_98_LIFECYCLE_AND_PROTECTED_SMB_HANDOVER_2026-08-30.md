@@ -18,9 +18,11 @@ Read completely:
 8. `CODEX_LUNA_R0_RUNBOOK_V13/PASS_08_TO_16_STARTER_PROMPTS.md`
 9. `CODEX_LUNA_R0_RUNBOOK_V10/PASS_10_PRIVILEGED_HELPER_AND_APP_LIFECYCLE.md`
 
-The Pass 09 source checkpoint is `SOURCE_CHECKPOINT_PENDING` until its frozen
-review and coherent commit complete. Replace this marker in all Pass 09/10
-records before the documentation checkpoint is committed.
+The reviewed Pass 09 source checkpoint is
+`f164f83dd0e5033f33e295ba7b234fa0b3152b32`, tree
+`d5a89e5cbb9e955d3b9033e14ce0efc849d4563e`. Its final reviewed closure delta
+from `3f716b98070f277819856c0efc4e621d2287b70d` is SHA-256
+`809b8add6d1a9a80ebdcf4a766ba343f9392079cc87b316f2bd9df7b964db380`.
 
 ## Historical authority that must not drift
 
@@ -58,8 +60,10 @@ fresh protected-SMB client campaign begin.
 3. Regenerate the Xcode project deterministically and run the complete release
    lifecycle for marketing version `0.1.0`, build number `98`, architectures
    `arm64 x86_64`. Use `/Applications/Xcode-beta 2.app` / Xcode 27.0
-   (`27A5252f`) so the package matches the accepted Build 97 and final native
-   UI toolchain unless a separately reviewed toolchain change is recorded.
+   (`27A5252f`) so the package matches the accepted Build 97 toolchain unless a
+   separately reviewed toolchain change is recorded. Pass 09's final UI lane
+   used `/Applications/Xcode-beta.app` (`27A5237l`); do not conflate those two
+   identities in the Build 98 manifest.
 4. Build the app, helper, HTTP executable, frameworks, resources, installer
    scripts and package as one coherent candidate.
 5. Do not overwrite or delete prior `dist` packages. Use a new explicit Build

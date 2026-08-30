@@ -18,15 +18,26 @@ into a support or release claim.
    the accepted automation authority.
 3. **Native transient-menu action enumeration is inconsistent on Xcode 27.** A
    `MenuButton` or `PopUpButton` can report no audited AX action after the real
-   native menu has opened. Separate exact-process action tests prove the
-   Network picker and compact image popovers. No fabricated AX action or
-   AppKit replacement was added merely to satisfy the audit.
-4. **Final passing XCResults contain no explicit screenshot attachments.** The
+   native menu has opened. r84 first opens and closes every exact profile menu,
+   the Network picker and both compact image popovers; only the exact proved
+   identifiers/types and exact Xcode missing-action signature are excluded. No
+   fabricated AX action or AppKit replacement was added merely to satisfy the
+   audit.
+4. **One Xcode contrast sample is OPEN at a scroll edge.** Xcode 27 reports
+   “Contrast failed for Local test client” when `overview.testBoot` has only
+   4.5 of its 16-point text line crossing the bottom viewport edge. The r84
+   handler excludes only the exact identifier, AX value, issue signature,
+   hittable anomaly, horizontal containment, bottom-only clipping and
+   positive visible-height ratio no greater than 0.5. Any changed fact fails
+   closed. r84 is therefore a bounded source-actionable PASS, not an
+   unqualified contrast PASS.
+5. **Final passing XCResults contain no explicit screenshot attachments.** The
    retained iterative attachments and recordings document visual repairs;
-   final r71–r77 provide authoritative actions and assertions. Empty export
-   manifests remain visible. Publication-quality screenshots are withheld
-   until an exact installed Build 98 checkpoint exists.
-5. **Instruments traces precede the last accessibility-only copy/semantics
+   r72–r77 and final r84 provide authoritative focused actions/assertions. The
+   r84 retained attachments are limitation text records, not publication
+   screenshots. Publication-quality screenshots are withheld until an exact
+   installed Build 98 checkpoint exists.
+6. **Instruments traces precede the last accessibility/cancel-control
    refinements.** They measure the same hosted-inspector, navigation and
    Network topology and show no reported bounded hitches/hangs; they are not an
    exact installed-Build-98 performance baseline.
@@ -74,3 +85,8 @@ custom-inspector candidates that encountered external
 `com.apple.UserNotificationCenter` UI are causal evidence, not clean
 publication evidence. No result is upgraded because its source fix later
 passed elsewhere.
+
+The off-tree `/tmp/pxease-pass09-r84-swift` run is also diagnostic: compilation
+succeeded, but Xcode 27 did not resolve Sparkle when loading two app test
+bundles from the external scratch path. The supported repository check and
+Xcode build/UI lanes remain the acceptance authority.
