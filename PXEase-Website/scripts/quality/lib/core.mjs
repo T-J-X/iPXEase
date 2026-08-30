@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 
 // cspell:words AKIA bxox pousr sendgrid
@@ -63,17 +63,6 @@ export function detectSecrets(text, { allowPlaceholders = true } = {}) {
   return findings;
 }
 
-export function redactText(text) {
-  let redacted = text;
-  for (const detector of secretDetectors) {
-    redacted = redacted.replace(
-      new RegExp(detector.expression.source, detector.expression.flags),
-      `[REDACTED:${detector.name}]`,
-    );
-  }
-  return redacted;
-}
-
 export function stableValue(value) {
   if (Array.isArray(value)) return value.map(stableValue);
   if (value && typeof value === "object") {
@@ -126,14 +115,6 @@ export function parseArguments(argv) {
 
 export async function readJson(filePath) {
   return JSON.parse(await readFile(filePath, "utf8"));
-}
-
-export async function isRegularFile(filePath) {
-  try {
-    return (await stat(filePath)).isFile();
-  } catch {
-    return false;
-  }
 }
 
 export function repositoryRelative(root, filePath) {
