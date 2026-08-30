@@ -1,6 +1,6 @@
 # Gatehouse visual reset
 
-<!-- cspell:words CleanShot Gatehouse Little Snitch Transmit Wireshark -->
+<!-- cspell:words CleanShot Gatehouse Little Snitch pxehost Transmit Wireshark -->
 
 ## Decision
 
@@ -64,6 +64,28 @@ The most important distinctions remain visible in language and structure:
 - local validation is not a public compatibility claim;
 - stopping is an owned cleanup and reconciliation operation, not merely a
   button state.
+
+### Public product distinction
+
+Do not publish “the first GUI network boot loader for macOS”, “the only Mac PXE
+server”, or an equivalent novelty superlative. Historical DeployStudio and Apple
+NetBoot tooling provided graphical Mac network-deployment workflows, while
+current tools such as pxehost already distribute both Apple-silicon and Intel
+macOS host binaries. That research does not establish identical scope, but it is
+enough to make a blanket first/only claim unproved.
+
+Lead with the narrower, product-specific distinction instead: IPXEase is a
+native SwiftUI control plane that lets one Mac prepare and publish bounded
+Windows and Linux network-boot routes for x86 PCs, observe their progress, and
+own cleanup while the existing router remains DHCP lease authority. The exact
+headline belongs to the content owner and must remain shorter than that full
+contract.
+
+Architecture language also separates build identity from public support. The
+current private R0 app/helper package is universal for Apple silicon and Intel
+Mac hosts. That fact does not approve a public download, qualify every Mac model
+or macOS release, or make a Mac a supported PXE client. Public copy must label
+those boundaries explicitly.
 
 ## Visual grammar
 
