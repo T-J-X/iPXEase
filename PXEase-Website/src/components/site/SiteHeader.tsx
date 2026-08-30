@@ -42,7 +42,11 @@ function NavigationList({
     <ul className={styles[variant]}>
       {items.map((item) => (
         <li key={item.routeId}>
-          <Link href={item.href} prefetch={false}>
+          <Link
+            data-publication-gate={item.routeId === "download" ? "" : undefined}
+            href={item.href}
+            prefetch={false}
+          >
             {item.label}
           </Link>
         </li>
@@ -73,7 +77,10 @@ export function SiteHeader() {
         </nav>
 
         <details className={styles.mobileNavigation}>
-          <summary>Menu</summary>
+          <summary>
+            <span>Menu</span>
+            <span aria-hidden="true" className={styles.disclosureCue} />
+          </summary>
           <nav aria-label="Site menu" className={styles.mobilePanel}>
             <NavigationGroups />
           </nav>
