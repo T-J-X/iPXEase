@@ -22,7 +22,8 @@ import type {
 import { RECOVERY_REVEAL_LEASE_MAX_SECONDS } from "../contracts/gateways/auth-state";
 import type { IsoDateTime, RequestId, SessionId, UserId } from "../contracts/shared";
 import type { Database } from "./client";
-import { auditEvents, authCeremonies, authRecoveryRevealOperations } from "./schema";
+import { authCeremonies, authRecoveryRevealOperations } from "./schema/auth-security";
+import { auditEvents } from "./schema/operations";
 
 export type RecoveryRevealDatabaseTransaction = Parameters<
   Parameters<Database["transaction"]>[0]

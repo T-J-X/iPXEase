@@ -28,20 +28,10 @@ import type {
   TransferOrganisationOwnershipTransaction,
 } from "../contracts/gateways/organisation-transaction";
 import type { Database } from "./client";
-import {
-  auditEvents,
-  customerProfiles,
-  emailIntents,
-  entitlements,
-  invitation,
-  licenseActivations,
-  licenses,
-  member,
-  organisationLicenceAssignments,
-  organization,
-  outboxJobs,
-  user,
-} from "./schema";
+import { invitation, member, organization, user } from "./schema/auth";
+import { customerProfiles, entitlements } from "./schema/commerce";
+import { licenseActivations, licenses, organisationLicenceAssignments } from "./schema/licensing";
+import { auditEvents, emailIntents, outboxJobs } from "./schema/operations";
 
 type DatabaseTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 

@@ -13,7 +13,8 @@ import {
   type RateLimitSubjects,
 } from "@/lib/security/rate-limit";
 import type { Database } from "./client";
-import { auditEvents, invitation, organization, rateLimitBuckets, user } from "./schema";
+import { invitation, organization, user } from "./schema/auth";
+import { auditEvents, rateLimitBuckets } from "./schema/operations";
 
 type DatabaseTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 

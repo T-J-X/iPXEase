@@ -17,7 +17,12 @@ import {
 } from "../contracts/gateways/licensing-repository";
 import type { IsoDateTime, Sha256Digest } from "../contracts/shared";
 import type { Database } from "./client";
-import { deviceLabels, licenseActivations, licenses, licensingOperationReceipts } from "./schema";
+import {
+  deviceLabels,
+  licenseActivations,
+  licenses,
+  licensingOperationReceipts,
+} from "./schema/licensing";
 
 const ACTIVATION_LEASE_MILLISECONDS = 2 * 60 * 1_000;
 
