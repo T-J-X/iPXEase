@@ -93,8 +93,15 @@ describe("release page components", () => {
       "true",
     );
     expect(
-      screen.getByRole("heading", { name: releaseDownloadCopy.requirementLabel }),
+      screen.getByRole("heading", { name: "The Download Boundary Remains Closed" }),
     ).toBeVisible();
+    expect(screen.getByText(releaseDownloadCopy.requirementLabel)).toBeVisible();
+    expect(screen.queryByRole("figure", { name: "Verified release evidence" })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("main")).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("main").querySelectorAll("[data-release-dossier='true']")).toHaveLength(
+      1,
+    );
   });
 
   it.each([
@@ -103,9 +110,11 @@ describe("release page components", () => {
     [7_000_000, "7 MB"],
     [7_000_000_000, "7 GB"],
   ] as const)("renders all approved evidence for a %i-byte artifact", (sizeBytes, label) => {
+    const release = publishedRelease("available", { sizeBytes });
+    if (release.state !== "available") throw new Error("Expected an available release fixture");
     render(
       <DownloadExperience
-        release={publishedRelease("available", { sizeBytes })}
+        release={release}
         copy={copy()}
         primaryHref="/account/downloads"
         primaryEnabled
@@ -118,9 +127,18 @@ describe("release page components", () => {
       "href",
       "/account/downloads",
     );
-    expect(screen.getByText(new RegExp(label, "u"))).toBeVisible();
+    expect(screen.getAllByText(new RegExp(label, "u"))).not.toHaveLength(0);
     expect(screen.getByText("Synthetic reviewed limitation")).toBeVisible();
     expect(screen.getByText(/15\.0\.0–27\.0\.0/u)).toBeVisible();
+    expect(screen.getByRole("figure", { name: "Verified release evidence" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Artifact Verification Chain" })).toBeVisible();
+    expect(screen.getByText(release.release.evidence.sparkle.appcastSha256)).toBeVisible();
+    expect(screen.getByText(release.release.evidence.sparkle.edSignature)).toBeVisible();
+    expect(screen.queryByText("limitation-test-only", { exact: true })).toBeNull();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("main").querySelectorAll("[data-release-dossier='true']")).toHaveLength(
+      1,
+    );
   });
 
   it("renders open-ended compatibility and omits an empty limitation list", () => {
@@ -136,18 +154,18 @@ describe("release page components", () => {
     );
 
     expect(screen.getByText("15.0.0 or later")).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Known limitations" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Known Limitations" })).toBeNull();
   });
 
   it.each([
-    ["paused", "release-updates", "Downloads paused for verification"],
-    ["recalled", "security-notice", "Downloads paused for verification"],
-  ] as const)("renders the reviewed %s notice", (state, action, heading) => {
+    ["paused", "release-updates", "Downloads paused for verification", "/download"],
+    ["recalled", "security-notice", "Downloads paused for verification", "/security"],
+  ] as const)("renders the reviewed %s notice", (state, action, heading, primaryHref) => {
     render(
       <DownloadExperience
         release={publishedRelease(state)}
         copy={copy(action)}
-        primaryHref="/download"
+        primaryHref={primaryHref}
         primaryEnabled
         releaseNotesHref="/release-notes"
         reviewedNotice={REVIEWED_NOTICE}
@@ -156,6 +174,13 @@ describe("release page components", () => {
 
     expect(screen.getByText(heading)).toBeVisible();
     expect(screen.getByText(REVIEWED_NOTICE.copy.detail)).toBeVisible();
+    expect(screen.getByRole("link", { name: copy(action).primaryCta.label })).toHaveAttribute(
+      "href",
+      primaryHref,
+    );
+    expect(screen.queryByRole("link", { name: releaseCtas.available.label })).toBeNull();
+    expect(screen.getByRole("figure", { name: "Verified release evidence" })).toBeVisible();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
   it.each(["paused", "recalled"] as const)(
@@ -191,7 +216,8 @@ describe("release page components", () => {
 
   it("renders an empty and populated approved release-note ledger", () => {
     const view = render(<ReleaseNotesIndex entries={[]} downloadHref="/download" />);
-    expect(screen.getByText("No approved release notes yet")).toBeVisible();
+    expect(screen.getByText("No Approved Release Notes Yet")).toBeVisible();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
 
     view.rerender(<ReleaseNotesIndex entries={releaseNoteEntries} downloadHref="/download" />);
     const entry = releaseNoteEntries[0];
