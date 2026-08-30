@@ -405,7 +405,8 @@ public struct BootMenuPublicationSnapshot: Codable, Hashable, Sendable {
 }
 
 public struct ServiceSnapshot: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
+    private static let activeBootMenuIntroducedSchemaVersion = 3
 
     public var schemaVersion: Int
     /// Identifies one daemon process lifetime so clients can distinguish a
@@ -528,7 +529,7 @@ public struct ServiceSnapshot: Codable, Hashable, Sendable {
                 reason: "Legacy snapshots do not carry authoritative active-transfer availability."
             )
         }
-        activeBootMenu = schemaVersion >= Self.currentSchemaVersion
+        activeBootMenu = schemaVersion >= Self.activeBootMenuIntroducedSchemaVersion
             ? try values.decodeIfPresent(BootMenuPublicationSnapshot.self, forKey: .activeBootMenu)
             : nil
         statusMessage = try values.decodeIfPresent(String.self, forKey: .statusMessage)

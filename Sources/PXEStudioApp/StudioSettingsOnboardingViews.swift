@@ -113,10 +113,11 @@ struct StudioOnboardingView: View {
         HStack {
             Button("Set Up Later") { postpone() }
                 .help("Close setup without marking it complete; this step is remembered")
-                .accessibilityIdentifier("onboarding.postpone")
+                .accessibilityIdentifier(StudioControlID.Onboarding.postpone)
             if step > 0 {
                 Button("Back") { changeStep(to: step - 1) }
-                    .accessibilityIdentifier("onboarding.back")
+                    .help("Return to the previous setup step.")
+                    .accessibilityIdentifier(StudioControlID.Onboarding.back)
             }
             Spacer()
             Text("Step \(step + 1) of \(steps.count)")
@@ -130,8 +131,8 @@ struct StudioOnboardingView: View {
             .buttonStyle(.borderedProminent)
             .tint(StudioPalette.primaryAction)
             .keyboardShortcut(.defaultAction)
-            .disabled(!canAdvance)
-            .accessibilityIdentifier("onboarding.continue")
+            .studioControlAvailability(continueAvailability)
+            .accessibilityIdentifier(StudioControlID.Onboarding.continueButton)
         }
         .padding(StudioSpacing.large)
         .accessibilityElement(children: .contain)
@@ -140,31 +141,14 @@ struct StudioOnboardingView: View {
 
     private var stepIndicator: some View {
         VStack(spacing: StudioSpacing.small) {
-            HStack(spacing: 7) {
-                ForEach(steps.indices, id: \.self) { index in
-                    ZStack {
-                        Circle()
-                            .fill(index <= step ? StudioPalette.indigo : Color.secondary.opacity(0.14))
-                        if index < step {
-                            Image(systemName: "checkmark")
-                                .font(.caption2.bold())
-                                .foregroundStyle(.white)
-                        } else {
-                            Text("\(index + 1)")
-                                .font(.caption2.bold())
-                                .foregroundStyle(index <= step ? Color.white : Color.secondary)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    if index < steps.count - 1 {
-                        Rectangle()
-                            .fill(index < step ? StudioPalette.indigo : Color.secondary.opacity(0.16))
-                            .frame(maxWidth: .infinity, maxHeight: 1)
-                    }
-                }
+            ProgressView(value: Double(step + 1), total: Double(steps.count))
+            HStack {
+                Text(steps[step]).font(.caption.weight(.semibold))
+                Spacer()
+                Text("\(step + 1) of \(steps.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
-            Text(steps[step])
-                .font(.caption.weight(.semibold))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Setup progress")
@@ -173,25 +157,16 @@ struct StudioOnboardingView: View {
 
     private var welcomeStep: some View {
         VStack(spacing: StudioSpacing.xLarge) {
-            ZStack {
-                Circle()
-                    .fill(StudioPalette.indigo.opacity(0.12))
-                    .frame(width: 98, height: 98)
-                Circle()
-                    .stroke(StudioPalette.cyan.opacity(0.45), lineWidth: 1)
-                    .frame(width: 76, height: 76)
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(
-                        LinearGradient(colors: [StudioPalette.indigo, StudioPalette.cyan], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-            }
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 72, height: 72)
             .accessibilityHidden(true)
 
             VStack(spacing: 9) {
                 Text("Welcome to PXEase")
                     .font(.title.weight(.semibold))
-                Text("Turn this Mac into a safe, beautiful network boot host—without replacing your router or hiding what is happening.")
+                Text("Configure this Mac as a transparent PXE control host without replacing the router’s DHCP authority.")
                     .font(StudioTypography.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -204,11 +179,13 @@ struct StudioOnboardingView: View {
                 welcomeFeature("Live sessions", "waveform.path.ecg")
             }
 
-            Button("Skip Setup & Go to Library", systemImage: "arrow.right") {
+            Button("Skip Guided Setup", systemImage: "arrow.right") {
                 completion()
             }
             .buttonStyle(.bordered)
             .tint(StudioPalette.cyan)
+            .help("Mark setup complete without starting services or claiming readiness.")
+            .accessibilityIdentifier(StudioControlID.Onboarding.skip)
         }
         .padding(StudioSpacing.section)
     }
@@ -225,7 +202,7 @@ struct StudioOnboardingView: View {
                     .frame(maxWidth: 560)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
                     StudioHelperApprovalControl()
                     Divider()
@@ -256,7 +233,7 @@ struct StudioOnboardingView: View {
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
                     HStack(spacing: 13) {
                         Image(systemName: "folder.fill").foregroundStyle(StudioPalette.cyan)
@@ -307,7 +284,7 @@ struct StudioOnboardingView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: 15) {
                     Picker("Interface", selection: interfaceSelection) {
                         if model.availableInterfaces.isEmpty {
@@ -317,6 +294,8 @@ struct StudioOnboardingView: View {
                             Text(interface.menuTitle).tag(interface.name)
                         }
                     }
+                    .studioControlAvailability(networkConfigurationAvailability)
+                    .accessibilityIdentifier(StudioControlID.Onboarding.interface)
                     Divider()
                     evidenceRow(
                         title: "Selected wired IPv4",
@@ -326,6 +305,8 @@ struct StudioOnboardingView: View {
                         passed: networkEvidencePassed
                     )
                     Button("Refresh Interfaces") { model.refreshNetworkInterfaces() }
+                        .help("Refresh the active wired IPv4 interface inventory.")
+                        .accessibilityIdentifier(StudioControlID.Onboarding.refreshInterfaces)
                 }
             }
             .frame(maxWidth: 560)
@@ -348,7 +329,7 @@ struct StudioOnboardingView: View {
                     .frame(maxWidth: 570)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
                     HStack {
                         Label(routerCheckTitle, systemImage: routerCheckSymbol)
@@ -357,7 +338,8 @@ struct StudioOnboardingView: View {
                         Button(routerCheck == nil ? "Run Discovery" : "Run Again") {
                             model.runDiagnostics()
                         }
-                        .disabled(!model.canRunDiagnostics || !networkEvidencePassed)
+                        .studioControlAvailability(networkDiagnosticsAvailability)
+                        .accessibilityIdentifier(StudioControlID.Onboarding.routerDiagnostics)
                     }
                     if model.isDiagnosticsRunning {
                         ProgressView()
@@ -385,7 +367,7 @@ struct StudioOnboardingView: View {
                     .frame(maxWidth: 570)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
                     evidenceRow(
                         title: "Ready image",
@@ -396,12 +378,15 @@ struct StudioOnboardingView: View {
                         ProgressView()
                             .accessibilityLabel("Image import and verification in progress")
                         Button("Cancel Import", role: .destructive) { model.cancelImport() }
+                            .help("Cancel the current import and remove uncommitted managed files.")
+                            .accessibilityIdentifier(StudioControlID.Onboarding.cancelImport)
                     } else {
                         Button("Import ISO…", systemImage: "square.and.arrow.down") {
                             isShowingImageImporter = true
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.canImportImage)
+                        .studioControlAvailability(model.importImageControlAvailability)
+                        .accessibilityIdentifier(StudioControlID.Onboarding.importISO)
                     }
                 }
             }
@@ -421,7 +406,7 @@ struct StudioOnboardingView: View {
                     .multilineTextAlignment(.center)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
                     evidenceRow(
                         title: "Enabled profile with Ready media",
@@ -433,7 +418,8 @@ struct StudioOnboardingView: View {
                             createFirstProfile(from: image)
                         }
                         .buttonStyle(.borderedProminent)
-                        .disabled(!model.canEditProfiles || model.isAnyProfileOperationRunning)
+                        .studioControlAvailability(profileCreationAvailability)
+                        .accessibilityIdentifier(StudioControlID.Onboarding.createProfile)
                     }
                 }
             }
@@ -454,7 +440,7 @@ struct StudioOnboardingView: View {
                     .frame(maxWidth: 570)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
                     evidenceRow(
                         title: "Current configuration",
@@ -465,7 +451,8 @@ struct StudioOnboardingView: View {
                         model.runDiagnostics()
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!model.canRunDiagnostics || !networkEvidencePassed)
+                    .studioControlAvailability(networkDiagnosticsAvailability)
+                    .accessibilityIdentifier(StudioControlID.Onboarding.runDiagnostics)
                 }
             }
             .frame(maxWidth: 580)
@@ -485,17 +472,11 @@ struct StudioOnboardingView: View {
                     .frame(maxWidth: 590)
             }
 
-            StudioCard {
+            GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            readyItems
-                        }
-                        VStack(spacing: 12) {
-                            readyItems
-                        }
-                    }
+                    readyItems
                     StudioServerToggle()
+                        .accessibilityIdentifier(StudioControlID.Onboarding.server)
                     evidenceRow(
                         title: "Serving evidence",
                         detail: model.shellStatus.title,
@@ -508,7 +489,7 @@ struct StudioOnboardingView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Label("Connect the client by wired Ethernet to the same switch.", systemImage: "1.circle")
                 Label("Select network boot in firmware without changing router DHCP.", systemImage: "2.circle")
-                Label("Watch Devices & Sessions for real DHCP, TFTP, HTTP, and installer evidence.", systemImage: "3.circle")
+                Label("Watch Deployments & Clients for real DHCP, TFTP, HTTP, and installer evidence.", systemImage: "3.circle")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -529,32 +510,20 @@ struct StudioOnboardingView: View {
 
     private func onboardingSymbol(_ symbol: String, tint: Color) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 30, weight: .medium))
+            .font(.system(size: 24, weight: .medium))
             .foregroundStyle(tint)
-            .frame(width: 70, height: 70)
-            .background(tint.opacity(0.11), in: Circle())
+            .frame(width: 44, height: 44)
             .accessibilityHidden(true)
     }
 
-    private func readyItem(_ title: String, _ value: String, _ symbol: String) -> some View {
-        StudioCard(padding: 14) {
-            VStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .foregroundStyle(StudioPalette.cyan)
-                    .accessibilityHidden(true)
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(value).font(.callout.weight(.semibold)).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
     private var readyItems: some View {
-        readyItem("Interface", model.interfaceName, "cable.connector")
-        readyItem("Server address", model.serverAddress, "number")
-        readyItem("Preflight", model.preflightState.title, "stethoscope")
+        VStack(spacing: StudioSpacing.small) {
+            StudioPropertyRow(title: "Interface", value: model.interfaceName, symbol: "cable.connector")
+            Divider()
+            StudioPropertyRow(title: "Server address", value: model.serverAddress, symbol: "number", monospaced: true)
+            Divider()
+            StudioPropertyRow(title: "Preflight", value: model.preflightState.title, symbol: "stethoscope")
+        }
     }
 
     private func evidenceRow(title: String, detail: String, passed: Bool) -> some View {
@@ -629,6 +598,43 @@ struct StudioOnboardingView: View {
         default:
             model.isConfirmedOnline
         }
+    }
+
+    private var continueAvailability: StudioControlAvailability {
+        guard !canAdvance else {
+            return .enabled(step == steps.count - 1 ? "Enter PXEase with live serving evidence." : "Continue to the next setup step.")
+        }
+        let reason = switch step {
+        case 1: "Enable or approve the privileged helper before continuing."
+        case 2: "Select an active wired IPv4 interface before continuing."
+        case 3: "Run router DHCP safety diagnostics for the selected configuration before continuing."
+        case 4: "Pass the managed-library preflight before continuing."
+        case 5: "Import and verify at least one Ready image before continuing."
+        case 6: "Create an enabled profile bound to Ready media before continuing."
+        case 7: "Run and pass the complete current preflight before continuing."
+        default: "Start services and wait for current daemon serving evidence before entering PXEase."
+        }
+        return .disabled(reason)
+    }
+
+    private var networkConfigurationAvailability: StudioControlAvailability {
+        model.shouldOfferServerStop
+            ? .disabled("Stop PXE services and wait for the daemon to report Offline before changing the interface.")
+            : .enabled("Select the switch-facing wired IPv4 interface for PXE service binding.")
+    }
+
+    private var networkDiagnosticsAvailability: StudioControlAvailability {
+        guard networkEvidencePassed else {
+            return .disabled("Select an active wired IPv4 interface before running diagnostics.")
+        }
+        return model.diagnosticsControlAvailability
+    }
+
+    private var profileCreationAvailability: StudioControlAvailability {
+        if model.isAnyProfileOperationRunning {
+            return .disabled("Wait for the current profile operation to finish.")
+        }
+        return model.profileEditingControlAvailability
     }
 
     private func createFirstProfile(from image: StudioBootImage) {
@@ -724,7 +730,12 @@ struct StudioHelperApprovalControl: View {
                 StudioStatusPill(text: "Enabled", symbol: "checkmark.shield.fill", color: StudioPalette.mint)
             case .requiresApproval:
                 Button("Open System Settings") { model.openHelperApprovalSettings() }
-                    .disabled(model.isMaintainingHelper)
+                    .studioControlAvailability(
+                        model.isMaintainingHelper
+                            ? .disabled("Wait for privileged-helper maintenance to finish.")
+                            : .enabled("Open Login Items in System Settings to approve the registered helper.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Helper.openApprovalSettings)
             case .notRegistered:
                 if model.helperRegistrationIsInstallerManaged {
                     Text("Managed by installer")
@@ -733,7 +744,12 @@ struct StudioHelperApprovalControl: View {
                         .help("Reinstall the administrator-approved local package to register or repair this helper.")
                 } else {
                     Button("Register Helper") { model.requestHelperRegistration() }
-                        .disabled(!model.canRegisterHelper)
+                        .studioControlAvailability(
+                            model.canRegisterHelper
+                                ? .enabled("Register the app-managed helper without starting PXE services.")
+                                : .disabled("Finish software-update or helper maintenance before registering the helper.")
+                        )
+                        .accessibilityIdentifier(StudioControlID.Helper.register)
                 }
             case .notFound:
                 Text("Unavailable")

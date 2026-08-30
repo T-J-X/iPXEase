@@ -95,19 +95,16 @@ struct StudioActivityView: View {
                 .padding(.bottom, StudioSpacing.xLarge)
             } else {
                 ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(events) { event in
-                                activityRow(event)
-                                    .id(event.id)
-                                Divider().padding(.leading, 52)
-                            }
+                    List {
+                        ForEach(events) { event in
+                            activityRow(event)
+                                .id(event.id)
+                                .listRowSeparator(.visible)
                         }
-                        .background { StudioSurfaceBackground(surface: .grouped) }
-                        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
-                        .padding(.horizontal, StudioSpacing.xLarge)
-                        .padding(.bottom, StudioSpacing.xLarge)
                     }
+                    .listStyle(.inset)
+                    .padding(.horizontal, StudioSpacing.small)
+                    .padding(.bottom, StudioSpacing.small)
                     .onChange(of: model.snapshot.revision) { _, _ in
                         guard followsNewest, !isPaused, let first = events.first else { return }
                         proxy.scrollTo(first.id, anchor: .top)
@@ -123,11 +120,14 @@ struct StudioActivityView: View {
             ForEach(ActivityFilter.allCases) { option in Text(option.rawValue).tag(option) }
         }
         .frame(maxWidth: 190)
+        .accessibilityIdentifier(StudioControlID.Activity.severityFilter)
     }
 
     private var pauseToggle: some View {
         Toggle("Pause updates", isOn: $isPaused)
             .toggleStyle(.button)
+            .help("Freeze the currently displayed activity snapshot without stopping durable collection.")
+            .accessibilityIdentifier(StudioControlID.Activity.pause)
             .onChange(of: isPaused) { _, paused in
                 if paused { pausedEvents = model.snapshot.activity }
             }
@@ -136,6 +136,8 @@ struct StudioActivityView: View {
     private var followToggle: some View {
         Toggle("Follow newest", isOn: $followsNewest)
             .toggleStyle(.button)
+            .help("Keep the newest matching event visible as live snapshots arrive.")
+            .accessibilityIdentifier(StudioControlID.Activity.followNewest)
     }
 
     private var replayStatus: some View {
@@ -148,6 +150,8 @@ struct StudioActivityView: View {
 
     private var copyReportButton: some View {
         Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
+            .help("Copy every event in the current live or paused snapshot.")
+            .accessibilityIdentifier(StudioControlID.Activity.copyReport)
     }
 
     private func activityRow(_ event: StudioActivityEvent) -> some View {
@@ -175,8 +179,7 @@ struct StudioActivityView: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.tertiary)
         }
-        .padding(.horizontal, StudioSpacing.large)
-        .padding(.vertical, StudioSpacing.medium)
+        .padding(.vertical, StudioSpacing.xSmall)
         .accessibilityElement(children: .combine)
         .contextMenu {
             Button("Copy Event", systemImage: "doc.on.doc") { copy(event) }
@@ -238,14 +241,19 @@ struct StudioDiagnosticsView: View {
                 summary
 
                 if model.snapshot.diagnostics.isEmpty {
-                    StudioCard {
-                        StudioEmptyState(
-                            symbol: "stethoscope",
-                            title: "Preflight has not run",
-                            detail: "Run all checks to inspect the selected interface, router DHCP, service ports, helper, firewall, and managed storage.",
-                            actionTitle: "Run All Checks"
-                        ) { model.runDiagnostics() }
-                        .disabled(!model.canRunDiagnostics)
+                    GroupBox {
+                        VStack(spacing: StudioSpacing.medium) {
+                            ContentUnavailableView(
+                                "Preflight has not run",
+                                systemImage: "stethoscope",
+                                description: Text("Run checks to inspect the selected interface, router DHCP, service ports, helper, firewall, and managed storage.")
+                            )
+                            StudioRunChecksButton(
+                                accessibilityIdentifier: StudioControlID.Diagnostics.runAll
+                            )
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, StudioSpacing.large)
                     }
                 } else {
                     ForEach(DiagnosticGroup.allCases) { group in
@@ -299,57 +307,44 @@ struct StudioDiagnosticsView: View {
     private var diagnosticsHeaderActions: some View {
         HStack(spacing: StudioSpacing.small) {
             Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
-            Button {
-                model.runDiagnostics()
-            } label: {
-                if model.isDiagnosticsRunning {
-                    Label("Running Checks…", systemImage: "clock.fill")
-                } else {
-                    Label("Run All Checks", systemImage: "play.fill")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(StudioPalette.primaryAction)
-            .disabled(!model.canRunDiagnostics)
+                .help("Copy every reported diagnostic and remediation in priority order.")
+                .accessibilityIdentifier(StudioControlID.Diagnostics.copyReport)
+
+            StudioRunChecksButton(
+                accessibilityIdentifier: StudioControlID.Diagnostics.runAll
+            )
         }
     }
 
     private var summary: some View {
-        StudioCard {
+        GroupBox {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.large) {
-                    summaryGauge
+                HStack(alignment: .top, spacing: StudioSpacing.large) {
+                    summaryCount
                     summaryText
                     Spacer(minLength: StudioSpacing.medium)
                     summaryStatus
                 }
                 VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                     HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                        summaryGauge
+                        summaryCount
                         summaryText
                     }
                     summaryStatus
                 }
             }
+            .padding(.vertical, StudioSpacing.xSmall)
         }
     }
 
-    private var summaryGauge: some View {
-        ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
-            Circle()
-                .trim(
-                    from: 0,
-                    to: model.snapshot.diagnostics.isEmpty
-                        ? 0
-                        : Double(passedCount) / Double(model.snapshot.diagnostics.count)
-                )
-                .stroke(summaryColor, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            Text(model.snapshot.diagnostics.isEmpty ? "—" : "\(passedCount)/\(model.snapshot.diagnostics.count)")
-                .font(.caption.weight(.semibold).monospacedDigit())
+    private var summaryCount: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(model.snapshot.diagnostics.isEmpty ? "—" : "\(passedCount) of \(model.snapshot.diagnostics.count)")
+                .font(.title3.weight(.semibold).monospacedDigit())
+            Text("checks passed")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
-        .frame(width: 62, height: 62)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(passedCount) of \(model.snapshot.diagnostics.count) checks passed")
     }
@@ -375,7 +370,7 @@ struct StudioDiagnosticsView: View {
                 Text("\(checks.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Spacer()
             }
-            StudioCard(padding: 0) {
+            GroupBox {
                 VStack(spacing: 0) {
                     ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
                         diagnosticRow(check)
@@ -415,6 +410,7 @@ struct StudioDiagnosticsView: View {
             Button("Copy", systemImage: "doc.on.doc") { copy(check) }
                 .labelStyle(.iconOnly)
                 .help("Copy this diagnostic result")
+                .accessibilityIdentifier(StudioControlID.Diagnostics.copy(check.id))
         }
         .padding(StudioSpacing.large)
         .accessibilityElement(children: .contain)

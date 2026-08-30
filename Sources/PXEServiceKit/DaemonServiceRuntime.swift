@@ -286,6 +286,10 @@ public actor DaemonServiceRuntime {
     private var telemetrySessionByMAC: [PXECore.MACAddress: UUID] = [:]
     private var telemetrySessionByIP: [PXECore.IPv4Address: UUID] = [:]
     private var telemetrySessionLastActivity: [UUID: Date] = [:]
+    /// Complete helper-authoritative identity for sessions admitted by the
+    /// currently active immutable publication. This changes only when the
+    /// local service starts or the coordinator activates a new generation.
+    private var activeDeploymentRunIdentity: PXECore.DeploymentRunIdentity?
     private var throughputSnapshotValue = PXECore.ThroughputSnapshot()
     private var throughputLastObservedAt: Date?
     private var throughputRateObservedAt: Date?
@@ -1473,6 +1477,7 @@ public actor DaemonServiceRuntime {
             lease = nil
             owner = nil
             serviceConfiguration = nil
+            activeDeploymentRunIdentity = nil
             cleanupBlocked = false
             revision &+= 1
             await recordRevisionChange()
@@ -1788,6 +1793,16 @@ public actor DaemonServiceRuntime {
             library: library,
             tftpRoot: tftpRoot
         )
+        guard let initialCatalogRevision = initialPublication.catalogRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The immutable boot publication did not report its catalog revision."
+            )
+        }
+        activeDeploymentRunIdentity = PXECore.DeploymentRunIdentity(
+            serviceInstanceID: instanceID,
+            publicationGenerationID: initialPublication.generationID,
+            catalogRevision: initialCatalogRevision
+        )
         let dnsmasq = DNSMasqSupervisor(
             executableURL: components.dnsmasq,
             configurationURL: stateRoot.appendingPathComponent("dnsmasq.conf"),
@@ -1898,6 +1913,7 @@ public actor DaemonServiceRuntime {
                 coordinator = nil
                 windowsInstallSessions = nil
                 serviceConfiguration = nil
+                activeDeploymentRunIdentity = nil
                 cleanupBlocked = false
                 await recordStateTransition(.stopped)
                 await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
@@ -1952,6 +1968,7 @@ public actor DaemonServiceRuntime {
             miniTFTP = nil
             self.lease = nil
             self.owner = nil
+            activeDeploymentRunIdentity = nil
             revision &+= 1
             await recordStateTransition(.stopped)
             await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
@@ -1987,6 +2004,7 @@ public actor DaemonServiceRuntime {
             endingSessions: true,
             reason: "PXE service observation stopped."
         )
+        activeDeploymentRunIdentity = nil
         do {
             try await cleanupPublicationSessions(revoking: false)
         } catch {
@@ -2340,6 +2358,7 @@ public actor DaemonServiceRuntime {
                 libraryRoot: library.root
             )
             await coordinator?.updateActiveGeneration(publication.generationID)
+            recordActiveDeploymentPublication(publication)
             try await updateCatalogPublicationOperation(
                 library: library,
                 operationID: operationID,
@@ -2416,6 +2435,7 @@ public actor DaemonServiceRuntime {
                     libraryRoot: library.root
                 )
                 await coordinator?.updateActiveGeneration(publication.generationID)
+                recordActiveDeploymentPublication(publication)
                 try await updateCatalogPublicationOperation(
                     library: library,
                     operationID: operation.id,
@@ -2711,6 +2731,7 @@ public actor DaemonServiceRuntime {
         )
         publisher = replacement
         await coordinator?.updateActiveGeneration(publication.generationID)
+        recordActiveDeploymentPublication(publication)
     }
 
     private nonisolated static func isClientWritableCatalogMutation(
@@ -3019,6 +3040,7 @@ public actor DaemonServiceRuntime {
                 record: record
             )
             await self.coordinator?.updateActiveGeneration(publication.generationID)
+            await self.recordActiveDeploymentPublication(publication)
             return publication
         })
         return remaining
@@ -3159,7 +3181,24 @@ public actor DaemonServiceRuntime {
         return LibraryOperationPublicationReceipt(
             generationID: publication.generationID,
             previousGenerationID: publication.previousGenerationID,
+            catalogRevision: publication.catalogRevision,
             payloadsAreSelfContained: true
+        )
+    }
+
+    /// Records a run only for a live local coordinator. Durable publication may
+    /// also occur while the service is offline; that must not manufacture a
+    /// deployment lifetime in retained telemetry.
+    private func recordActiveDeploymentPublication(
+        _ publication: LibraryOperationPublicationReceipt
+    ) {
+        guard coordinator != nil,
+              serviceConfiguration != nil,
+              let catalogRevision = publication.catalogRevision else { return }
+        activeDeploymentRunIdentity = PXECore.DeploymentRunIdentity(
+            serviceInstanceID: instanceID,
+            publicationGenerationID: publication.generationID,
+            catalogRevision: catalogRevision
         )
     }
 
@@ -3506,8 +3545,14 @@ public actor DaemonServiceRuntime {
     ) async -> UUID? {
         if let sessionID = telemetrySessionByMAC[macAddress],
            telemetrySessions[sessionID]?.endedAt == nil {
-            telemetrySessionLastActivity[sessionID] = observedAt
-            return sessionID
+            if telemetrySessions[sessionID]?.deploymentRun == activeDeploymentRunIdentity {
+                telemetrySessionLastActivity[sessionID] = observedAt
+                return sessionID
+            }
+            guard await endTelemetrySessionForDeploymentRunChange(
+                id: sessionID,
+                observedAt: observedAt
+            ) else { return nil }
         }
 
         if telemetrySessions.count >= Self.maximumRecentSessions {
@@ -3565,12 +3610,45 @@ public actor DaemonServiceRuntime {
             client: PXECore.ClientIdentity(macAddress: macAddress),
             startedAt: observedAt,
             stage: .discovered,
-            events: [event]
+            events: [event],
+            deploymentRun: activeDeploymentRunIdentity
         )
         guard await persistTelemetrySession(session, newEvent: event, observedAt: observedAt) else {
             return nil
         }
         return session.id
+    }
+
+    /// A client observed after an Active-generation change belongs to a new
+    /// deployment run even when its MAC address is unchanged. Close the prior
+    /// record without inventing success or failure, then let the caller create
+    /// a new immutable session identity.
+    private func endTelemetrySessionForDeploymentRunChange(
+        id: UUID,
+        observedAt: Date
+    ) async -> Bool {
+        guard var session = telemetrySessions[id], session.endedAt == nil else { return false }
+        let timestamp = max(
+            observedAt,
+            session.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? session.startedAt
+        )
+        let nextSequence = (session.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
+        guard !nextSequence.overflow else {
+            await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
+            return false
+        }
+        session.endedAt = timestamp
+        let event = PXECore.ClientSessionEvent(
+            sequence: nextSequence.partialValue,
+            timestamp: timestamp,
+            stage: session.stage,
+            message: "Session observation closed because the daemon activated a different immutable boot publication."
+        )
+        if session.events.count >= Self.maximumSessionEvents {
+            session.events.removeFirst(session.events.count - Self.maximumSessionEvents + 1)
+        }
+        session.events.append(event)
+        return await persistTelemetrySession(session, newEvent: event, observedAt: timestamp)
     }
 
     @discardableResult
@@ -4912,6 +4990,12 @@ public actor DaemonServiceRuntime {
 
     func consumeDataPlaneObservationForTesting(_ observation: DataPlaneRuntimeObservation) async {
         await consumeDataPlaneObservation(observation)
+    }
+
+    func setActiveDeploymentRunIdentityForTesting(
+        _ identity: PXECore.DeploymentRunIdentity?
+    ) {
+        activeDeploymentRunIdentity = identity
     }
 
     func finishDataPlaneObservationCaptureForTesting() async {

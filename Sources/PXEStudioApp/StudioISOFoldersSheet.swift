@@ -80,12 +80,17 @@ struct StudioISOFoldersSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("OK", action: requestClose)
-                        .accessibilityIdentifier("images.isoFolders.close")
+                        .studioControlAvailability(.enabled("Close ISO Folders. Saved folder changes remain in effect."))
+                        .accessibilityIdentifier(StudioControlID.ISOFolders.close)
                 }
             }
             .alert("A source change is still in progress", isPresented: $isShowingCloseWarning) {
-                Button("Keep Editing", role: .cancel) { }
+                Button("Keep Editing", role: .cancel) {
+                    isShowingCloseWarning = false
+                }
+                .accessibilityIdentifier(StudioControlID.ISOFolders.keepEditing)
                 Button("Close Anyway") { dismiss() }
+                    .accessibilityIdentifier(StudioControlID.ISOFolders.closeAnyway)
             } message: {
                 Text("Folder changes are saved as they happen. Closing now will not undo them; wait for the current scan or save to finish if you want to see its final result.")
             }
@@ -219,30 +224,42 @@ private struct StudioDiscoveredISOFileRow: View {
             Button("Add to Library", action: fastAddReference)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(!canVerify)
-                .help(canVerify
-                      ? "Add this ISO from its folder metadata right away. It stays Action Required with a verification-pending note until the exact bytes are verified."
-                      : disabledHelp)
-                .accessibilityIdentifier("images.discovered.\(image.id.uuidString).fastAddReference")
+                .studioControlAvailability(observationAvailability(
+                    enabledHelp: "Add this ISO from its folder metadata right away. It stays Action Required with a verification-pending note until the exact bytes are verified."
+                ))
+                .accessibilityIdentifier(StudioControlID.ISOFolders.observation(
+                    "fastAddReference",
+                    id: image.id
+                ))
         }
         if image.identity?.state == .verifiedUnmatched {
             Button("Add to Library as Reference", action: addReference)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
-                .disabled(!canVerify)
-                .help(canVerify
-                      ? "Create a library entry that keeps this verified ISO in its original folder. It remains Action Required and is not offered to PXE clients until validated."
-                      : disabledHelp)
-                .accessibilityIdentifier("images.discovered.\(image.id.uuidString).addReference")
+                .studioControlAvailability(observationAvailability(
+                    enabledHelp: "Create a library entry that keeps this verified ISO in its original folder. It remains Action Required and is not offered to PXE clients until validated."
+                ))
+                .accessibilityIdentifier(StudioControlID.ISOFolders.observation(
+                    "addReference",
+                    id: image.id
+                ))
         }
         Button(image.identity == nil ? "Verify Identity" : "Verify Again", action: verify)
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(!canVerify)
-            .help(canVerify
-                  ? "Hash this exact ISO and reconcile it with existing canonical images."
-                  : disabledHelp)
-            .accessibilityIdentifier("images.discovered.\(image.id.uuidString).verifyIdentity")
+            .studioControlAvailability(observationAvailability(
+                enabledHelp: "Hash this exact ISO and reconcile it with existing canonical images."
+            ))
+            .accessibilityIdentifier(StudioControlID.ISOFolders.observation(
+                "verifyIdentity",
+                id: image.id
+            ))
+    }
+
+    private func observationAvailability(
+        enabledHelp: String
+    ) -> StudioControlAvailability {
+        canVerify ? .enabled(enabledHelp) : .disabled(disabledHelp)
     }
 }
 

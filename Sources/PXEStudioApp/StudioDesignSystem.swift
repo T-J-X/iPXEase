@@ -8,6 +8,14 @@ enum StudioBrand {
 }
 
 enum StudioPalette {
+    enum SurfaceRole: CaseIterable {
+        case canvas
+        case sidebar
+        case grouped
+        case elevated
+        case inspector
+    }
+
     enum SemanticRole: CaseIterable {
         case indigo
         case cyan
@@ -45,11 +53,11 @@ enum StudioPalette {
     static let mint = semanticColor(.mint)
     static let amber = semanticColor(.amber)
     static let rose = semanticColor(.rose)
-    static let backgroundWindow = Color(red: 9.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0) // #090C14
-    static let workspacePanel = Color(red: 17.0 / 255.0, green: 22.0 / 255.0, blue: 31.0 / 255.0) // #11161F
-    static let frostedNavy = Color(red: 5.0 / 255.0, green: 18.0 / 255.0, blue: 34.0 / 255.0) // #051222
-    static let raisedSurface = Color(red: 32.0 / 255.0, green: 41.0 / 255.0, blue: 54.0 / 255.0) // #202936
-    static let hoverSurface = Color(red: 41.0 / 255.0, green: 54.0 / 255.0, blue: 71.0 / 255.0) // #293647
+    static let canvas = surfaceColor(.canvas)
+    static let sidebarSurface = surfaceColor(.sidebar)
+    static let groupedSurface = surfaceColor(.grouped)
+    static let elevatedSurface = surfaceColor(.elevated)
+    static let inspectorSurface = surfaceColor(.inspector)
     static let primaryAction = Color(nsColor: NSColor(name: nil) { appearance in
         let match = appearance.bestMatch(from: [
             .accessibilityHighContrastDarkAqua,
@@ -71,13 +79,19 @@ enum StudioPalette {
             alpha: 1
         )
     })
-    static let graphite = Color(red: 9.0 / 255.0, green: 12.0 / 255.0, blue: 20.0 / 255.0) // #090C14
-    static let interactiveTiffanyRGB = RGB(red: 61.0 / 255.0, green: 181.0 / 255.0, blue: 1) // #3DB5FF
+    /// Dark-standard export retained for palette inventories. Runtime hover
+    /// uses `interactiveSkyRGB(appearance:contrast:)` so the same role stays
+    /// airy on OLED black and readable on white.
+    static let interactiveTiffanyRGB = interactiveSkyRGB(
+        appearance: .dark,
+        contrast: .standard
+    )
     static let activeBlueRGB = RGB(red: 22.0 / 255.0, green: 114.0 / 255.0, blue: 249.0 / 255.0) // #1672F9
     static let accessibleActiveFillRGB = RGB(red: 12.0 / 255.0, green: 102.0 / 255.0, blue: 228.0 / 255.0) // #0C66E4
     static let brandInkRGB = RGB(red: 4.0 / 255.0, green: 11.0 / 255.0, blue: 24.0 / 255.0) // #040B18
     static let runningActionRGB = RGB(red: 19.0 / 255.0, green: 122.0 / 255.0, blue: 74.0 / 255.0) // #137A4A
-    static let interactiveTiffany = color(interactiveTiffanyRGB)
+    static let interactiveSky = interactiveColor()
+    static let interactiveTiffany = interactiveSky
     static let activeBlue = color(activeBlueRGB)
     static let accessibleActiveFill = color(accessibleActiveFillRGB)
     static let brandInk = color(brandInkRGB)
@@ -112,15 +126,56 @@ enum StudioPalette {
         }
     }
 
+    static func surfaceRGB(
+        _ role: SurfaceRole,
+        appearance: Appearance,
+        contrast: Contrast
+    ) -> RGB {
+        switch (appearance, contrast, role) {
+        case (.light, .standard, .canvas): RGB(red: 245 / 255, green: 248 / 255, blue: 252 / 255)
+        case (.light, .standard, .sidebar): RGB(red: 249 / 255, green: 251 / 255, blue: 254 / 255)
+        case (.light, .standard, .grouped): RGB(red: 1, green: 1, blue: 1)
+        case (.light, .standard, .elevated): RGB(red: 240 / 255, green: 245 / 255, blue: 250 / 255)
+        case (.light, .standard, .inspector): RGB(red: 247 / 255, green: 250 / 255, blue: 253 / 255)
+        case (.light, .increased, .canvas): RGB(red: 1, green: 1, blue: 1)
+        case (.light, .increased, .sidebar): RGB(red: 1, green: 1, blue: 1)
+        case (.light, .increased, .grouped): RGB(red: 1, green: 1, blue: 1)
+        case (.light, .increased, .elevated): RGB(red: 236 / 255, green: 242 / 255, blue: 248 / 255)
+        case (.light, .increased, .inspector): RGB(red: 1, green: 1, blue: 1)
+        case (.dark, .standard, .canvas): RGB(red: 0, green: 0, blue: 0)
+        case (.dark, .standard, .sidebar): RGB(red: 3 / 255, green: 6 / 255, blue: 10 / 255)
+        case (.dark, .standard, .grouped): RGB(red: 8 / 255, green: 12 / 255, blue: 18 / 255)
+        case (.dark, .standard, .elevated): RGB(red: 13 / 255, green: 19 / 255, blue: 28 / 255)
+        case (.dark, .standard, .inspector): RGB(red: 5 / 255, green: 9 / 255, blue: 14 / 255)
+        case (.dark, .increased, .canvas): RGB(red: 0, green: 0, blue: 0)
+        case (.dark, .increased, .sidebar): RGB(red: 0, green: 0, blue: 0)
+        case (.dark, .increased, .grouped): RGB(red: 5 / 255, green: 8 / 255, blue: 13 / 255)
+        case (.dark, .increased, .elevated): RGB(red: 10 / 255, green: 15 / 255, blue: 22 / 255)
+        case (.dark, .increased, .inspector): RGB(red: 0, green: 0, blue: 0)
+        }
+    }
+
     static func primaryActionRGB(
         appearance: Appearance,
         contrast: Contrast
     ) -> RGB {
         switch (appearance, contrast) {
-        case (.light, .standard): RGB(red: 0.34, green: 0.24, blue: 0.68)
-        case (.light, .increased): RGB(red: 0.28, green: 0.18, blue: 0.60)
-        case (.dark, .standard): RGB(red: 0.50, green: 0.36, blue: 0.80)
-        case (.dark, .increased): RGB(red: 0.52, green: 0.36, blue: 0.82)
+        case (.light, .standard): RGB(red: 11 / 255, green: 103 / 255, blue: 232 / 255)
+        case (.light, .increased): RGB(red: 0, green: 85 / 255, blue: 204 / 255)
+        case (.dark, .standard): RGB(red: 20 / 255, green: 111 / 255, blue: 219 / 255)
+        case (.dark, .increased): RGB(red: 11 / 255, green: 103 / 255, blue: 232 / 255)
+        }
+    }
+
+    static func interactiveSkyRGB(
+        appearance: Appearance,
+        contrast: Contrast
+    ) -> RGB {
+        switch (appearance, contrast) {
+        case (.light, .standard): RGB(red: 0, green: 109 / 255, blue: 184 / 255) // #006DB8
+        case (.light, .increased): RGB(red: 0, green: 85 / 255, blue: 153 / 255) // #005599
+        case (.dark, .standard): RGB(red: 102 / 255, green: 199 / 255, blue: 1) // #66C7FF
+        case (.dark, .increased): RGB(red: 141 / 255, green: 215 / 255, blue: 1) // #8DD7FF
         }
     }
 
@@ -149,8 +204,57 @@ enum StudioPalette {
         })
     }
 
+    private static func interactiveColor() -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [
+                .accessibilityHighContrastDarkAqua,
+                .accessibilityHighContrastAqua,
+                .darkAqua,
+                .aqua,
+            ])
+            let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+            let isIncreased = match == .accessibilityHighContrastAqua
+                || match == .accessibilityHighContrastDarkAqua
+            let rgb = interactiveSkyRGB(
+                appearance: isDark ? .dark : .light,
+                contrast: isIncreased ? .increased : .standard
+            )
+            return NSColor(
+                srgbRed: CGFloat(rgb.red),
+                green: CGFloat(rgb.green),
+                blue: CGFloat(rgb.blue),
+                alpha: 1
+            )
+        })
+    }
+
     private static func color(_ rgb: RGB) -> Color {
         Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    }
+
+    private static func surfaceColor(_ role: SurfaceRole) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [
+                .accessibilityHighContrastDarkAqua,
+                .accessibilityHighContrastAqua,
+                .darkAqua,
+                .aqua,
+            ])
+            let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+            let isIncreased = match == .accessibilityHighContrastAqua
+                || match == .accessibilityHighContrastDarkAqua
+            let rgb = surfaceRGB(
+                role,
+                appearance: isDark ? .dark : .light,
+                contrast: isIncreased ? .increased : .standard
+            )
+            return NSColor(
+                srgbRed: CGFloat(rgb.red),
+                green: CGFloat(rgb.green),
+                blue: CGFloat(rgb.blue),
+                alpha: 1
+            )
+        })
     }
 
     static func shellStatusColor(_ status: StudioShellStatus) -> Color {
@@ -225,7 +329,7 @@ enum StudioSidebarRowVisualState: Equatable {
 }
 
 enum StudioTypography {
-    static let screenTitle = Font.system(size: 36, weight: .bold, design: .default)
+    static let screenTitle = Font.title2.weight(.semibold)
     static let sectionTitle = Font.headline
     static let groupTitle = Font.callout.weight(.semibold)
     static let body = Font.callout
@@ -245,62 +349,10 @@ enum StudioSurface {
 }
 
 struct StudioWorkspaceBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-
-    private var reduceTransparency: Bool {
-        systemReduceTransparency
-    }
-
     var body: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-            if !reduceTransparency {
-                LinearGradient(
-                    colors: colorScheme == .dark
-                        ? [StudioPalette.backgroundWindow, StudioPalette.workspacePanel]
-                        : [Color(nsColor: .windowBackgroundColor), StudioPalette.indigo.opacity(0.035)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                RadialGradient(
-                    colors: [StudioPalette.cyan.opacity(colorScheme == .dark ? 0.055 : 0.035), .clear],
-                    center: .topTrailing,
-                    startRadius: 8,
-                    endRadius: 720
-                )
-                RadialGradient(
-                    colors: [StudioPalette.activeBlue.opacity(colorScheme == .dark ? 0.10 : 0.035), .clear],
-                    center: .bottomLeading,
-                    startRadius: 12,
-                    endRadius: 560
-                )
-            }
-        }
+        StudioPalette.canvas
         .ignoresSafeArea()
         .accessibilityHidden(true)
-    }
-}
-
-struct StudioCard<Content: View>: View {
-    private let content: Content
-    private let padding: CGFloat
-    private let surface: StudioSurface
-
-    init(
-        padding: CGFloat = StudioSpacing.large,
-        surface: StudioSurface = .grouped,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.padding = padding
-        self.surface = surface
-        self.content = content()
-    }
-
-    var body: some View {
-        content
-            .padding(padding)
-            .background { StudioSurfaceBackground(surface: surface) }
     }
 }
 
@@ -320,17 +372,24 @@ struct StudioSurfaceBackground: View {
     }
 
     private var fill: AnyShapeStyle {
+        if surface == .content {
+            return AnyShapeStyle(Color.clear)
+        }
+        if surface == .grouped {
+            return AnyShapeStyle(StudioPalette.groupedSurface)
+        }
         if reduceTransparency {
             return AnyShapeStyle(
                 surface == .inspector
-                    ? Color(nsColor: .underPageBackgroundColor)
-                    : (colorScheme == .dark ? StudioPalette.workspacePanel : Color(nsColor: .controlBackgroundColor))
+                    ? StudioPalette.inspectorSurface
+                    : StudioPalette.elevatedSurface
             )
         }
         switch surface {
         case .content: return AnyShapeStyle(Color.clear)
-        case .grouped: return AnyShapeStyle(.ultraThinMaterial)
-        case .elevated, .inspector: return AnyShapeStyle(.thinMaterial)
+        case .grouped: return AnyShapeStyle(StudioPalette.groupedSurface)
+        case .elevated: return AnyShapeStyle(StudioPalette.elevatedSurface)
+        case .inspector: return AnyShapeStyle(StudioPalette.inspectorSurface)
         }
     }
 
@@ -347,53 +406,6 @@ struct StudioSurfaceBackground: View {
     }
 }
 
-struct StudioFrostedNavyPanel: View {
-    var cornerRadius: CGFloat = StudioRadius.elevated
-
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    }
-
-    var body: some View {
-        shape
-            .fill(
-                reduceTransparency
-                    ? AnyShapeStyle(StudioPalette.workspacePanel)
-                    : AnyShapeStyle(.thinMaterial)
-            )
-            .overlay {
-                if !reduceTransparency {
-                    shape.fill(
-                        LinearGradient(
-                            colors: colorScheme == .dark
-                                ? [
-                                    StudioPalette.frostedNavy.opacity(0.78),
-                                    StudioPalette.frostedNavy.opacity(0.62),
-                                ]
-                                : [
-                                    Color.white.opacity(0.34),
-                                    StudioPalette.interactiveTiffany.opacity(0.08),
-                                ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                }
-            }
-            .overlay {
-                shape.strokeBorder(
-                    Color.primary.opacity(contrast == .increased ? 0.30 : 0.13),
-                    lineWidth: contrast == .increased ? 1.5 : 1
-                )
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let tint: Color?
@@ -405,7 +417,7 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if systemReduceTransparency {
             content
-                .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .background(StudioPalette.groupedSurface, in: shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(0.22), lineWidth: 1) }
         } else if #available(macOS 26.0, *) {
             content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
@@ -415,6 +427,99 @@ struct LiquidControlModifier<S: InsettableShape>: ViewModifier {
                 .background(.regularMaterial, in: shape)
                 .overlay { shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) }
         }
+    }
+}
+
+struct StudioControlRoomGroupBoxStyle: GroupBoxStyle {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            configuration.label
+                .font(StudioTypography.groupTitle)
+            configuration.content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(StudioSpacing.large)
+        .background {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .fill(colorScheme == .dark ? Color.black : StudioPalette.groupedSurface)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .strokeBorder(
+                    colorScheme == .dark
+                        ? Color.white.opacity(contrast == .increased ? 0.58 : 0.24)
+                        : Color.black.opacity(contrast == .increased ? 0.32 : 0.11),
+                    lineWidth: contrast == .increased ? 1.5 : 1
+                )
+        }
+    }
+}
+
+/// High-contrast command chrome for the handful of global actions that must
+/// remain immediately legible over an OLED canvas. The white surface stays
+/// neutral; semantic ink communicates the action without turning the whole
+/// button into a status-colored slab.
+struct StudioPorcelainCommandButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private let shape = Capsule(style: .continuous)
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, StudioSpacing.medium)
+            .frame(minHeight: 30)
+            .background {
+                if reduceTransparency {
+                    shape.fill(Color.white.opacity(isEnabled ? 1 : 0.90))
+                } else {
+                    shape
+                        .fill(Color.white.opacity(isEnabled ? 0.94 : 0.86))
+                        .studioLiquidControl(
+                            in: shape,
+                            tint: Color.white.opacity(isEnabled ? 0.88 : 0.76),
+                            interactive: isEnabled
+                        )
+                }
+            }
+            .overlay {
+                shape.strokeBorder(
+                    Color.white.opacity(contrast == .increased ? 1 : 0.76),
+                    lineWidth: contrast == .increased ? 2 : 1
+                )
+            }
+            .shadow(
+                color: Color.black.opacity(isEnabled ? 0.18 : 0.10),
+                radius: configuration.isPressed ? 1 : 4,
+                y: configuration.isPressed ? 0 : 1
+            )
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .opacity(isEnabled ? 1 : 0.78)
+            .animation(
+                reduceMotion ? nil : .snappy(duration: 0.16, extraBounce: 0.02),
+                value: configuration.isPressed
+            )
+    }
+}
+
+struct StudioSidebarChromeSurface: View {
+    var tintOpacity: Double = 0.76
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        Rectangle()
+            .fill(reduceTransparency ? AnyShapeStyle(StudioPalette.sidebarSurface) : AnyShapeStyle(.ultraThinMaterial))
+            .overlay {
+                StudioPalette.sidebarSurface
+                    .opacity(reduceTransparency ? 1 : tintOpacity)
+            }
+            .accessibilityHidden(true)
     }
 }
 
@@ -437,22 +542,20 @@ struct StudioSidebarBrandMark: View {
     private let buildInfo = StudioBuildInfo()
 
     var body: some View {
-        VStack(spacing: StudioSpacing.xSmall) {
+        HStack(spacing: StudioSpacing.small) {
             Image(nsImage: NSApplication.shared.applicationIconImage)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
-                .frame(width: 126, height: 126)
+                .frame(width: 28, height: 28)
 
-            VStack(spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(StudioBrand.displayName)
-                    .font(.custom("Avenir Next", size: 17, relativeTo: .headline).weight(.semibold))
-                    .tracking(0.2)
+                    .font(.headline)
 
                 Text("Version \(buildInfo.version)")
-                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
             }
         }
         .accessibilityElement(children: .ignore)
@@ -461,11 +564,28 @@ struct StudioSidebarBrandMark: View {
     }
 }
 
+struct StudioSidebarSectionHeader: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct StudioSidebarRowBackground: View {
     let state: StudioSidebarRowVisualState
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private let shape = RoundedRectangle(
@@ -498,16 +618,40 @@ struct StudioSidebarRowBackground: View {
                         )
                 }
             case .selected:
-                shape
-                    .fill(StudioPalette.activeBlue)
-                    .overlay {
-                        shape.strokeBorder(
-                            StudioPalette.interactiveTiffany.opacity(
-                                colorSchemeContrast == .increased ? 0.90 : 0.58
-                            ),
-                            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                if reduceTransparency {
+                    shape
+                        .fill(
+                            StudioPalette.activeBlue.opacity(
+                                colorScheme == .dark ? 0.30 : 0.15
+                            )
                         )
-                    }
+                        .overlay {
+                            shape.strokeBorder(
+                                StudioPalette.activeBlue.opacity(
+                                    colorSchemeContrast == .increased ? 1 : 0.82
+                                ),
+                                lineWidth: colorSchemeContrast == .increased ? 2 : 1.25
+                            )
+                        }
+                } else {
+                    shape
+                        .fill(StudioPalette.activeBlue.opacity(0.08))
+                        .studioLiquidControl(
+                            in: shape,
+                            tint: StudioPalette.activeBlue.opacity(
+                                colorScheme == .dark ? 0.34 : 0.24
+                            ),
+                            interactive: true
+                        )
+                        .overlay {
+                            shape.strokeBorder(
+                                StudioPalette.interactiveTiffany.opacity(
+                                    colorSchemeContrast == .increased ? 0.96 : 0.68
+                                ),
+                                lineWidth: colorSchemeContrast == .increased ? 2 : 1
+                            )
+                        }
+                }
             }
         }
         .animation(
@@ -518,24 +662,95 @@ struct StudioSidebarRowBackground: View {
     }
 }
 
+/// Selection treatment for dense workspace collections. Unlike navigation
+/// chrome, a selected content row keeps its semantic text and status colors;
+/// blue is therefore expressed as a bounded tint and outline instead of a
+/// full-color slab. This also avoids applying glass to every scrolling row.
+struct StudioContentRowBackground: View {
+    let state: StudioSidebarRowVisualState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private let shape = RoundedRectangle(
+        cornerRadius: StudioRadius.group,
+        style: .continuous
+    )
+
+    var body: some View {
+        Group {
+            switch state {
+            case .inactive:
+                Color.clear
+            case .hovered:
+                shape
+                    .fill(
+                        StudioPalette.interactiveTiffany.opacity(
+                            colorScheme == .dark ? 0.10 : 0.08
+                        )
+                    )
+                    .overlay {
+                        shape.strokeBorder(
+                            StudioPalette.interactiveTiffany.opacity(
+                                colorSchemeContrast == .increased ? 0.82 : 0.42
+                            ),
+                            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
+                        )
+                    }
+            case .selected:
+                shape
+                    .fill(
+                        StudioPalette.activeBlue.opacity(
+                            colorScheme == .dark ? 0.17 : 0.10
+                        )
+                    )
+                    .overlay {
+                        shape.strokeBorder(
+                            StudioPalette.activeBlue.opacity(
+                                colorSchemeContrast == .increased ? 0.98 : 0.76
+                            ),
+                            lineWidth: colorSchemeContrast == .increased ? 2 : 1.25
+                        )
+                    }
+                    .overlay(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(StudioPalette.activeBlue)
+                            .frame(width: 3)
+                            .padding(.vertical, StudioSpacing.small)
+                    }
+            }
+        }
+        .animation(
+            reduceMotion ? nil : .snappy(duration: 0.18, extraBounce: 0.02),
+            value: state
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 struct StudioSectionHeader: View {
     let title: String
     let subtitle: String?
     var actionTitle: String?
-    var actionDisabled = false
+    var actionAccessibilityIdentifier: String?
+    var actionAvailability: StudioControlAvailability?
     var action: (() -> Void)?
 
     init(
         _ title: String,
         subtitle: String? = nil,
         actionTitle: String? = nil,
-        actionDisabled: Bool = false,
+        actionAccessibilityIdentifier: String? = nil,
+        actionAvailability: StudioControlAvailability? = nil,
         action: (() -> Void)? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
         self.actionTitle = actionTitle
-        self.actionDisabled = actionDisabled
+        self.actionAccessibilityIdentifier = actionAccessibilityIdentifier
+        self.actionAvailability = actionAvailability
         self.action = action
     }
 
@@ -568,9 +783,15 @@ struct StudioSectionHeader: View {
     @ViewBuilder
     private var actionButton: some View {
         if let actionTitle, let action {
-            Button(actionTitle, action: action)
+            let availability = actionAvailability ?? .enabled(actionTitle)
+            let button = Button(actionTitle, action: action)
                 .buttonStyle(.borderless)
-                .disabled(actionDisabled)
+                .studioControlAvailability(availability)
+            if let actionAccessibilityIdentifier {
+                button.accessibilityIdentifier(actionAccessibilityIdentifier)
+            } else {
+                button
+            }
         }
     }
 }
@@ -630,7 +851,7 @@ struct StudioNotice: View {
     var actionTitle: String?
     var action: (() -> Void)?
     var actionAccessibilityIdentifier: String? = nil
-    var actionDisabled = false
+    var actionAvailability: StudioControlAvailability? = nil
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -672,13 +893,14 @@ struct StudioNotice: View {
     @ViewBuilder
     private var actionButton: some View {
         if let actionTitle, let action {
+            let availability = actionAvailability ?? .enabled(actionTitle)
+            let button = Button(actionTitle, action: action)
+                .studioControlAvailability(availability)
             if let actionAccessibilityIdentifier {
-                Button(actionTitle, action: action)
+                button
                     .accessibilityIdentifier(actionAccessibilityIdentifier)
-                    .disabled(actionDisabled)
             } else {
-                Button(actionTitle, action: action)
-                    .disabled(actionDisabled)
+                button
             }
         }
     }
@@ -731,41 +953,14 @@ struct StudioPropertyRow: View {
     }
 }
 
-struct StudioMetricCard: View {
-    let title: String
-    let value: String
-    let detail: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        StudioCard(padding: StudioSpacing.medium) {
-            HStack(spacing: StudioSpacing.medium) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 30, height: 30)
-                    .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.control))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(StudioTypography.caption).foregroundStyle(.secondary)
-                    Text(value).font(StudioTypography.metric)
-                    Text(detail).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(value), \(detail)")
-    }
-}
-
 struct StudioEmptyState: View {
     let symbol: String
     let title: String
     let detail: String
     var actionTitle: String?
     var action: (() -> Void)?
+    var actionAccessibilityIdentifier: String? = nil
+    var actionAvailability: StudioControlAvailability? = nil
 
     var body: some View {
         VStack(spacing: StudioSpacing.medium) {
@@ -781,9 +976,16 @@ struct StudioEmptyState: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
+                let availability = actionAvailability ?? .enabled(actionTitle)
+                let button = Button(actionTitle, action: action)
                     .buttonStyle(.borderedProminent)
                     .tint(StudioPalette.primaryAction)
+                    .studioControlAvailability(availability)
+                if let actionAccessibilityIdentifier {
+                    button.accessibilityIdentifier(actionAccessibilityIdentifier)
+                } else {
+                    button
+                }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 180)
@@ -798,21 +1000,26 @@ struct StudioPageHeader: View {
     let symbol: String
     let accessibilityIdentifier: String
 
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
-        HStack(spacing: StudioSpacing.large) {
+        HStack(alignment: .top, spacing: StudioSpacing.medium) {
             Image(systemName: symbol)
                 .symbolRenderingMode(.monochrome)
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(Color.primary)
-                .frame(width: 52, height: 52)
-                .studioLiquidControl(
-                    in: RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous),
-                    tint: StudioPalette.interactiveTiffany.opacity(0.08)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(
+                    colorScheme == .dark
+                        ? Color.white.opacity(0.86)
+                        : StudioPalette.activeBlue
                 )
+                .frame(width: 22, height: 24)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(StudioTypography.screenTitle)
-                Text(subtitle).font(.body).foregroundStyle(.secondary)
+                Text(subtitle)
+                    .font(StudioTypography.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: StudioSpacing.medium)
         }
@@ -853,13 +1060,10 @@ struct StudioServerToggle: View {
             }
             .frame(minWidth: minimumWidth, maxWidth: fillsWidth ? .infinity : nil)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .tint(accent.tint)
-        .foregroundStyle(accent.foreground)
-        .disabled(!model.canToggleServer)
-        .help(model.serverToggleHelp)
+        .buttonStyle(StudioPorcelainCommandButtonStyle())
+        .controlSize(.regular)
+        .foregroundStyle(accent.commandColor)
+        .studioControlAvailability(model.serverControlAvailability)
         .accessibilityLabel(
             model.isServerCommandRunning
                 ? "Server command in progress"
@@ -890,69 +1094,26 @@ enum StudioServerActionAccent: Equatable {
         }
     }
 
-    var tint: Color {
-        switch self {
-        case .idle: StudioPalette.activeBlue
-        case .transitioning: StudioPalette.interactiveTiffany
-        case .running: StudioPalette.runningAction
-        case .attention: StudioPalette.amber
-        }
+    /// The command is printed on neutral glass: color communicates the action
+    /// or attention state without turning the whole toolbar control into a
+    /// saturated status badge.
+    var commandColor: Color {
+        let rgb = commandRGB
+        return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 
-    var foreground: Color {
+    var commandRGB: StudioPalette.RGB {
         switch self {
-        case .idle, .transitioning:
-            StudioPalette.brandInk
-        case .running:
-            .white
-        case .attention:
-            Color(nsColor: NSColor(name: nil) { appearance in
-                let match = appearance.bestMatch(from: [
-                    .accessibilityHighContrastDarkAqua,
-                    .accessibilityHighContrastAqua,
-                    .darkAqua,
-                    .aqua,
-                ])
-                let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
-                let rgb = foregroundRGB(appearance: isDark ? .dark : .light)
-                return NSColor(
-                    srgbRed: CGFloat(rgb.red),
-                    green: CGFloat(rgb.green),
-                    blue: CGFloat(rgb.blue),
-                    alpha: 1
-                )
-            })
-        }
-    }
-
-    func tintRGB(
-        appearance: StudioPalette.Appearance,
-        contrast: StudioPalette.Contrast
-    ) -> StudioPalette.RGB {
-        switch self {
-        case .idle:
-            StudioPalette.activeBlueRGB
+        case .idle: StudioPalette.accessibleActiveFillRGB
         case .transitioning:
-            StudioPalette.interactiveTiffanyRGB
+            StudioPalette.semanticRGB(.cyan, appearance: .light, contrast: .standard)
         case .running:
-            StudioPalette.runningActionRGB
+            StudioPalette.semanticRGB(.rose, appearance: .light, contrast: .standard)
         case .attention:
-            StudioPalette.semanticRGB(.amber, appearance: appearance, contrast: contrast)
+            StudioPalette.semanticRGB(.amber, appearance: .light, contrast: .standard)
         }
     }
 
-    func foregroundRGB(appearance: StudioPalette.Appearance) -> StudioPalette.RGB {
-        switch self {
-        case .idle, .transitioning:
-            StudioPalette.brandInkRGB
-        case .running:
-            StudioPalette.RGB(red: 1, green: 1, blue: 1)
-        case .attention:
-            appearance == .dark
-                ? StudioPalette.brandInkRGB
-                : StudioPalette.RGB(red: 1, green: 1, blue: 1)
-        }
-    }
 }
 
 struct StudioRunChecksButton: View {
@@ -976,13 +1137,14 @@ struct StudioRunChecksButton: View {
             }
             .frame(minWidth: minimumWidth, maxWidth: fillsWidth ? .infinity : nil)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .tint(StudioPalette.interactiveTiffany)
-        .foregroundStyle(StudioPalette.brandInk)
-        .disabled(!model.canRunDiagnostics)
-        .help(model.diagnosticsActionHelp)
+        .buttonStyle(StudioPorcelainCommandButtonStyle())
+        .controlSize(.regular)
+        .foregroundStyle(Color(
+            red: StudioPalette.accessibleActiveFillRGB.red,
+            green: StudioPalette.accessibleActiveFillRGB.green,
+            blue: StudioPalette.accessibleActiveFillRGB.blue
+        ))
+        .studioControlAvailability(model.diagnosticsControlAvailability)
         .accessibilityLabel(
             model.isDiagnosticsRunning ? "Running network checks" : "Run network checks"
         )

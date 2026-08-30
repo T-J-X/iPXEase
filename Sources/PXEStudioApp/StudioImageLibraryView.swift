@@ -13,7 +13,7 @@ struct StudioImageLibraryView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
     @State private var searchQuery = ""
-    @State private var layout: StudioImageLibraryLayout = .grid
+    @State private var layout: StudioImageLibraryLayout = .table
     @State private var filter: StudioImageLibraryFilter = .all
     @State private var sort: StudioImageLibrarySort = .name
     @State private var isDropTargeted = false
@@ -73,8 +73,7 @@ struct StudioImageLibraryView: View {
         )) {
             if let preflight = model.imageRemovalPreflight {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
-                    StudioCard {
-                        ScrollView {
+                    ScrollView {
                             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Remove \(selectedRemovalImageName)?")
@@ -122,7 +121,7 @@ struct StudioImageLibraryView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 } else {
                                     ForEach(Array(preflight.resolvedTargets.enumerated()), id: \.offset) { index, target in
-                                        StudioCard(padding: StudioSpacing.medium) {
+                                        GroupBox {
                                             VStack(alignment: .leading, spacing: StudioSpacing.small) {
                                                 Text("Target #\(index + 1)")
                                                     .font(StudioTypography.caption)
@@ -181,20 +180,24 @@ struct StudioImageLibraryView: View {
                                     }
                                 }
                                 .buttonStyle(.bordered)
-                                .disabled(model.isImageRemovalRunning(preflight.imageID))
+                                .studioControlAvailability(
+                                    model.isImageRemovalRunning(preflight.imageID)
+                                        ? .disabled("Wait for the image-removal mutation to finish.")
+                                        : .enabled("Close this review without removing anything.")
+                                )
+                                .accessibilityIdentifier(StudioControlID.Images.cancelRemoval)
 
                                 Button("Remove Image", role: .destructive) {
                                     model.executeImageRemoval()
                                 }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(
-                                    model.isImageRemovalRunning(preflight.imageID)
-                                        || !preflight.canExecute(at: context.date)
+                                .studioControlAvailability(
+                                    removalExecutionAvailability(preflight, at: context.date)
                                 )
+                                .accessibilityIdentifier(StudioControlID.Images.confirmRemoval)
                             }
                             }
                             .padding(StudioSpacing.large)
-                        }
                     }
                     .interactiveDismissDisabled(model.isImageRemovalRunning(preflight.imageID))
                     .frame(maxWidth: 740)
@@ -224,7 +227,7 @@ struct StudioImageLibraryView: View {
         if model.snapshot.images.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    StudioCard {
+                    GroupBox {
                         StudioImageLibraryEmptyState(manageSources: showISOFolders)
                     }
                     .accessibilityIdentifier("images.emptyState")
@@ -289,7 +292,7 @@ struct StudioImageLibraryView: View {
             }
 
             if model.isImporting, model.importBatchTotal > 0 {
-                StudioCard(padding: StudioSpacing.medium) {
+                GroupBox {
                     VStack(alignment: .leading, spacing: StudioSpacing.small) {
                         HStack {
                             Label("Importing ISO batch", systemImage: "arrow.down.doc")
@@ -330,8 +333,8 @@ struct StudioImageLibraryView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             TextField("Search images", text: $searchQuery)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier("images.search")
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier(StudioControlID.Images.search)
             if !searchQuery.isEmpty {
                 Button {
                     searchQuery = ""
@@ -341,19 +344,11 @@ struct StudioImageLibraryView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear image search")
+                .help("Clear the image search text.")
+                .accessibilityIdentifier(StudioControlID.Images.clearSearch)
             }
         }
-        .padding(.horizontal, StudioSpacing.medium)
-        .frame(width: 250, height: 32)
-        .background(.thinMaterial, in: Capsule())
-        .overlay {
-            Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-        }
-        // The main toolbar dock is an overlay in wide workspaces. Keep the
-        // search control in its own trailing band instead of allowing it to
-        // expand underneath the inspector/history/server controls. The band
-        // is reserved by the wide header row so this control's hit frame stays
-        // limited to the visible capsule.
+        .frame(width: 280)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("images.searchControl")
     }
@@ -388,7 +383,7 @@ struct StudioImageLibraryView: View {
             ForEach(StudioImageLibraryFilter.allCases) { option in Text(option.rawValue).tag(option) }
         }
         .pickerStyle(.segmented)
-        .accessibilityIdentifier("images.filter")
+        .accessibilityIdentifier(StudioControlID.Images.filter)
     }
 
     private var sortPicker: some View {
@@ -396,7 +391,7 @@ struct StudioImageLibraryView: View {
             ForEach(StudioImageLibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
         }
         .pickerStyle(.menu)
-        .accessibilityIdentifier("images.sort")
+        .accessibilityIdentifier(StudioControlID.Images.sort)
     }
 
     private var layoutPicker: some View {
@@ -407,7 +402,7 @@ struct StudioImageLibraryView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .accessibilityIdentifier("images.layout")
+        .accessibilityIdentifier(StudioControlID.Images.layout)
     }
 
     private var compactViewMenu: some View {
@@ -443,7 +438,8 @@ struct StudioImageLibraryView: View {
                     model.bulkImageMetadataResult = nil
                     model.isShowingBulkOrganizer = true
                 }
-                .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
+                .studioControlAvailability(imageOrganizationAvailability)
+                .accessibilityIdentifier(StudioControlID.Images.organize)
             }
 
             removeSelectedButton
@@ -452,12 +448,8 @@ struct StudioImageLibraryView: View {
                 Button("Image Locations…", systemImage: "internaldrive") {
                     model.openImageLocationManager(for: selected.id)
                 }
-                .disabled(
-                    !model.canManageImageLocations
-                        || model.isImageLocationOperationRunning(selected.id)
-                        || selected.readiness == .importing
-                )
-                .accessibilityIdentifier("images.locations.manageCompact")
+                .studioControlAvailability(imageLocationAvailability(selected))
+                .accessibilityIdentifier(StudioControlID.Images.control("locationsCompact", id: selected.id))
             }
 
             StudioManageISOFoldersButton(action: showISOFolders)
@@ -472,13 +464,8 @@ struct StudioImageLibraryView: View {
             Button("Locations…", systemImage: "internaldrive") {
                 model.openImageLocationManager(for: selected.id)
             }
-            .disabled(
-                !model.canManageImageLocations
-                    || model.isImageLocationOperationRunning(selected.id)
-                    || selected.readiness == .importing
-            )
-            .help(model.imageLocationManagementHelp)
-            .accessibilityIdentifier("images.locations.manage")
+            .studioControlAvailability(imageLocationAvailability(selected))
+            .accessibilityIdentifier(StudioControlID.Images.manageLocations)
         }
     }
 
@@ -488,13 +475,8 @@ struct StudioImageLibraryView: View {
             Button("Remove Image", systemImage: "trash", role: .destructive) {
                 model.prepareImageRemoval(for: selected.id)
             }
-            .disabled(
-                model.isImageRemovalRunning(selected.id)
-                    || !model.canBeginPrivilegedOperation
-                    || selected.readiness == .importing
-            )
-            .help("Review and remove this image from the library")
-            .accessibilityIdentifier("images.removeSelected")
+            .studioControlAvailability(imageRemovalAvailability(selected))
+            .accessibilityIdentifier(StudioControlID.Images.remove)
         }
     }
 
@@ -508,15 +490,17 @@ struct StudioImageLibraryView: View {
                 }
                 .buttonStyle(.bordered)
                 .help("Cancel the current import and remove its uncommitted managed files")
+                .accessibilityIdentifier(StudioControlID.Images.cancelImport)
             } else {
                 Button {
-                    model.isShowingImporter = true
+                    model.presentImporter()
                 } label: {
                     Label("Import ISO", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.primaryAction)
-                .disabled(!model.canImportImage)
+                .studioControlAvailability(model.importImageControlAvailability)
+                .accessibilityIdentifier(StudioControlID.Images.importISO)
             }
         }
     }
@@ -531,9 +515,47 @@ struct StudioImageLibraryView: View {
                 Label("Organize", systemImage: "tag")
             }
             .buttonStyle(.bordered)
-            .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
-            .help("Apply categories or tags to the selected images")
+            .studioControlAvailability(imageOrganizationAvailability)
+            .accessibilityIdentifier(StudioControlID.Images.organize)
         }
+    }
+
+    private var imageOrganizationAvailability: StudioControlAvailability {
+        if model.selectedImageIDs.isEmpty { return .disabled("Select at least one image to organize.") }
+        return imageOrganizationMutationAvailability
+    }
+
+    private var imageOrganizationMutationAvailability: StudioControlAvailability {
+        if model.isImageMetadataOperationRunning {
+            return .disabled("Wait for the current image metadata operation to finish.")
+        }
+        if !model.canManageImages { return .disabled(model.imageManagementHelp) }
+        return .enabled("Apply categories or tags to the selected images without changing ISO bytes.")
+    }
+
+    private func imageLocationAvailability(_ image: StudioBootImage) -> StudioControlAvailability {
+        if image.readiness == .importing {
+            return .disabled("Wait for this image import to finish before managing its locations.")
+        }
+        if model.isImageLocationOperationRunning(image.id) {
+            return .disabled("Wait for the current storage-location operation to finish.")
+        }
+        return StudioControlAvailability(
+            isEnabled: model.canManageImageLocations,
+            enabledHelp: model.imageLocationManagementHelp,
+            disabledReason: model.imageLocationManagementHelp
+        )
+    }
+
+    private func imageRemovalAvailability(_ image: StudioBootImage) -> StudioControlAvailability {
+        if image.readiness == .importing {
+            return .disabled("Wait for this image import to finish before reviewing removal.")
+        }
+        if model.isImageRemovalRunning(image.id) {
+            return .disabled("Wait for the current removal preflight or mutation to finish.")
+        }
+        if !model.canManageImages { return .disabled(model.imageManagementHelp) }
+        return .enabled("Review the exact image-removal scope before making any destructive change.")
     }
 
     private func showISOFolders() {
@@ -588,6 +610,26 @@ struct StudioImageLibraryView: View {
         if preflight.canExecute(at: date) { return "Allowed" }
         if preflight.canExecute { return "Expired — review again" }
         return "Blocked"
+    }
+
+    private func removalExecutionAvailability(
+        _ preflight: StudioImageRemovalPreflight,
+        at date: Date
+    ) -> StudioControlAvailability {
+        if model.isImageRemovalRunning(preflight.imageID) {
+            return .disabled("Wait for the image-removal mutation to finish.")
+        }
+        if !preflight.canExecute {
+            return .disabled(
+                preflight.blockers.isEmpty
+                    ? "The privileged helper blocked this removal."
+                    : preflight.blockers.joined(separator: " ")
+            )
+        }
+        if !preflight.canExecute(at: date) {
+            return .disabled("This confirmation expired. Close it and request a new removal preflight.")
+        }
+        return .enabled("Remove only the catalog and managed targets listed in this review.")
     }
 
     private func targetStateLabel(_ exists: Bool) -> String {
@@ -669,7 +711,7 @@ struct StudioImageLibraryView: View {
                     model.bulkImageMetadataResult = nil
                     model.isShowingBulkOrganizer = true
                 }
-                .disabled(!model.canBeginPrivilegedOperation)
+                .studioControlAvailability(imageOrganizationAvailability)
             }
         }
     }
@@ -680,26 +722,31 @@ struct StudioImageLibraryView: View {
             model.selectedImageIDs = [image.id]
             model.isInspectorPresented = true
         }
+        .studioControlAvailability(
+            model.inspectorFitsCurrentWindow
+                ? .enabled("Show this image in the stable right-side inspector.")
+                : .disabled("Increase the window width before opening the right-side inspector.")
+        )
+        .accessibilityIdentifier(StudioControlID.Images.control("inspector", id: image.id))
         Button("Organize Selection…", systemImage: "tag") {
             if !model.selectedImageIDs.contains(image.id) { model.selectedImageIDs = [image.id] }
             model.bulkImageMetadataResult = nil
             model.isShowingBulkOrganizer = true
         }
-        .disabled(!model.canBeginPrivilegedOperation)
+        .studioControlAvailability(imageOrganizationMutationAvailability)
+        .accessibilityIdentifier(StudioControlID.Images.control("organize", id: image.id))
         Button("Manage Locations…", systemImage: "internaldrive") {
             model.selectedImageIDs = [image.id]
             model.openImageLocationManager(for: image.id)
         }
-        .disabled(
-            !model.canManageImageLocations
-                || model.isImageLocationOperationRunning(image.id)
-                || image.readiness == .importing
-        )
+        .studioControlAvailability(imageLocationAvailability(image))
+        .accessibilityIdentifier(StudioControlID.Images.control("locations", id: image.id))
         Divider()
         Button("Remove Image", systemImage: "trash", role: .destructive) {
             model.prepareImageRemoval(for: image.id)
         }
-        .disabled(model.isImageRemovalRunning(image.id) || !model.canBeginPrivilegedOperation || image.readiness == .importing)
+        .studioControlAvailability(imageRemovalAvailability(image))
+        .accessibilityIdentifier(StudioControlID.Images.control("remove", id: image.id))
     }
 
     private func updateSelection(for image: StudioBootImage, in displayedImages: [StudioBootImage]) {
@@ -793,14 +840,16 @@ private struct StudioImageLibraryEmptyState: View {
             Button("Cancel Import", role: .cancel, action: model.cancelImport)
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.primaryAction)
+                .help("Cancel the current import and remove uncommitted managed files.")
+                .accessibilityIdentifier(StudioControlID.Images.cancelImport)
         } else {
             Button("Import ISO", systemImage: "square.and.arrow.down") {
-                model.isShowingImporter = true
+                model.presentImporter()
             }
             .buttonStyle(.borderedProminent)
             .tint(StudioPalette.primaryAction)
-            .disabled(!model.canImportImage)
-            .accessibilityIdentifier("images.importISO")
+            .studioControlAvailability(model.importImageControlAvailability)
+            .accessibilityIdentifier(StudioControlID.Images.importISO)
         }
     }
 
@@ -816,23 +865,18 @@ private struct StudioManageISOFoldersButton: View {
     var body: some View {
         Button("Source Folders…", systemImage: "folder.badge.gearshape", action: action)
             .help("Add, scan, replace, or remove read-only ISO source folders")
-            .accessibilityIdentifier("images.manageSources")
+            .accessibilityIdentifier(StudioControlID.Images.manageSources)
     }
 }
 
 private struct StudioImageCard: View {
     let image: StudioBootImage
     let isSelected: Bool
-    @State private var isHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
                 ZStack(alignment: .topTrailing) {
-                    LinearGradient(
-                        colors: [familyTint(image.family).opacity(0.22), StudioPalette.graphite.opacity(0.30)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                    familyTint(image.family).opacity(0.10)
                     .frame(height: 86)
 
                     if let artworkURL = image.artworkURL {
@@ -843,12 +887,12 @@ private struct StudioImageCard: View {
                                     .resizable()
                                     .scaledToFill()
                                     .overlay {
-                                        Color.black.opacity(0.28)
+                                        StudioPalette.canvas.opacity(0.28)
                                     }
                             case .failure:
                                 Color.clear
                             case .empty:
-                                Color.black.opacity(0.08)
+                                Color.primary.opacity(0.04)
                             @unknown default:
                                 Color.clear
                             }
@@ -862,27 +906,21 @@ private struct StudioImageCard: View {
                     Image(systemName: image.family.symbol)
                         .font(.system(size: 34, weight: .medium))
                         .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.white.opacity(0.9))
+                        .foregroundStyle(familyTint(image.family))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .zIndex(1)
                         .accessibilityHidden(true)
 
                     Text(image.family == .custom ? "ISO image" : image.family.rawValue)
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.24), in: Capsule())
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(StudioSpacing.small)
 
                     if image.secureBoot {
                         Label("Secure Boot", systemImage: "checkmark.shield.fill")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(.black.opacity(0.25), in: Capsule())
+                            .foregroundStyle(StudioPalette.amber)
                             .padding(StudioSpacing.small)
                     }
                 }
@@ -952,18 +990,10 @@ private struct StudioImageCard: View {
                     .strokeBorder(isSelected ? StudioPalette.cyan : .clear, lineWidth: 2)
             }
             .background {
-                ZStack {
-                    StudioSurfaceBackground(surface: .grouped)
-                    StudioInteractiveGlassSurface(
-                        isSelected: isSelected,
-                        isHovered: isHovered,
-                        cornerRadius: StudioRadius.elevated
-                    )
-                }
+                StudioSurfaceBackground(surface: .grouped)
             }
         .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
-        .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(image.presentationTitle), \(image.metadataSummary), \(image.readiness.rawValue)")
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
@@ -979,9 +1009,6 @@ private struct StudioImageCardChip: View {
         Label(text, systemImage: symbol)
             .font(.caption2.weight(.medium))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(Color.white.opacity(0.06), in: Capsule())
     }
 }
 
@@ -1047,7 +1074,7 @@ struct StudioImageInspector: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(StudioPalette.primaryAction)
-                    .disabled(!model.canEditProfiles || model.isAnyProfileOperationRunning)
+                    .studioControlAvailability(profileDraftAvailability)
                     .accessibilityIdentifier("images.profileDraft")
                 }
 
@@ -1079,12 +1106,9 @@ struct StudioImageInspector: View {
                             Text("On-device assessment")
                                 .font(StudioTypography.groupTitle)
                             Spacer()
-                            Text("AI-suggested")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(StudioPalette.interactiveTiffany)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(StudioPalette.interactiveTiffany.opacity(0.12), in: Capsule())
+                            Text("Gemma advisory")
+                                .font(StudioTypography.caption)
+                                .foregroundStyle(.secondary)
                         }
                         Text("The on-device Gemma tier suggested these fields where the deterministic scanner abstained. They never change readiness or publication policy.")
                             .font(StudioTypography.caption)
@@ -1157,11 +1181,6 @@ struct StudioImageInspector: View {
                             )
                         }
                     }
-                    .padding(StudioSpacing.medium)
-                    .background(
-                        StudioPalette.interactiveTiffany.opacity(0.05),
-                        in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
-                    )
                 }
 
                 if let preparationDetail = StudioImagePreparationPresentation.detail(for: image) {
@@ -1175,8 +1194,7 @@ struct StudioImageInspector: View {
                         model.openImageLocationManager(for: image.id)
                     }
                     .buttonStyle(.bordered)
-                    .disabled(!model.canManageImageLocations)
-                    .help(model.imagePreparationHelp(for: image.id))
+                    .studioControlAvailability(locationPreparationAvailability)
                     .accessibilityIdentifier("images.locations.prepare")
                 }
 
@@ -1235,11 +1253,10 @@ struct StudioImageInspector: View {
                             StudioPropertyRow(title: "Latest reported", value: latest)
                         }
                         if let releaseChannelURL = image.releaseChannelURL {
-                            Button("Review newer release…", systemImage: "arrow.up.right.square") {
-                                NSWorkspace.shared.open(releaseChannelURL)
-                            }
+                            Link("Review newer release…", destination: releaseChannelURL)
                             .buttonStyle(.bordered)
                             .help("Open the explicitly supplied release source. PXEase will not replace the referenced ISO automatically.")
+                            .accessibilityIdentifier(StudioControlID.Images.control("releaseSource", id: image.id))
                         }
                         Text("Review only: replacing or updating a source remains an explicit, hash-verified operation.")
                             .font(.caption)
@@ -1281,6 +1298,24 @@ struct StudioImageInspector: View {
             }
         }
     }
+
+    private var profileDraftAvailability: StudioControlAvailability {
+        if model.isAnyProfileOperationRunning {
+            return .disabled("Wait for the current profile operation to finish.")
+        }
+        return model.profileEditingControlAvailability
+    }
+
+    private var locationPreparationAvailability: StudioControlAvailability {
+        if model.isImageLocationOperationRunning(image.id) {
+            return .disabled("Wait for the current storage-location operation to finish.")
+        }
+        return StudioControlAvailability(
+            isEnabled: model.canManageImageLocations,
+            enabledHelp: model.imagePreparationHelp(for: image.id),
+            disabledReason: model.imagePreparationHelp(for: image.id)
+        )
+    }
 }
 
 enum StudioImagePreparationPresentation {
@@ -1318,7 +1353,8 @@ struct StudioImageSelectionInspector: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.primaryAction)
-                .disabled(model.isImageMetadataOperationRunning || !model.canBeginPrivilegedOperation)
+                .studioControlAvailability(organizationAvailability)
+                .accessibilityIdentifier(StudioControlID.Images.organize)
 
                 StudioNotice(
                     title: "Per-image outcomes",
@@ -1329,6 +1365,14 @@ struct StudioImageSelectionInspector: View {
             }
             .padding(StudioSpacing.xLarge)
         }
+    }
+
+    private var organizationAvailability: StudioControlAvailability {
+        if model.isImageMetadataOperationRunning {
+            return .disabled("Wait for the current image metadata operation to finish.")
+        }
+        if !model.canManageImages { return .disabled(model.imageManagementHelp) }
+        return .enabled("Apply categories or tags to this selection without changing ISO bytes.")
     }
 }
 

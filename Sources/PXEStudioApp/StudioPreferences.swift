@@ -1,5 +1,21 @@
 import Foundation
 
+enum StudioAppearancePreference: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+}
+
 enum PXEasePreferenceKeys {
     static let payload = "PXEase.preferences"
     static let hasCompletedOnboarding = "PXEase.hasCompletedOnboarding"
@@ -35,7 +51,7 @@ enum PXEaseLegacyIdentity {
 }
 
 struct StudioPreferences: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 1
+    static let currentSchemaVersion = 2
     static let defaultHTTPPort = 8_080
 
     var schemaVersion: Int
@@ -43,19 +59,22 @@ struct StudioPreferences: Codable, Equatable, Sendable {
     var preferredInterfaceName: String?
     var httpPort: Int
     var inspectorVisible: Bool
+    var appearance: StudioAppearancePreference
 
     init(
         schemaVersion: Int = currentSchemaVersion,
         showMenuBarItem: Bool = true,
         preferredInterfaceName: String? = nil,
         httpPort: Int = defaultHTTPPort,
-        inspectorVisible: Bool = false
+        inspectorVisible: Bool = false,
+        appearance: StudioAppearancePreference = .system
     ) {
         self.schemaVersion = schemaVersion
         self.showMenuBarItem = showMenuBarItem
         self.preferredInterfaceName = preferredInterfaceName
         self.httpPort = httpPort
         self.inspectorVisible = inspectorVisible
+        self.appearance = appearance
     }
 
     var validated: StudioPreferences {
@@ -104,6 +123,12 @@ final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
                     save(migrated)
                     return migrated
                 }
+            case 2:
+                if let versionTwo = try? decoder.decode(StudioPreferences.self, from: payload) {
+                    let validated = versionTwo.validated
+                    if validated != versionTwo { save(validated) }
+                    return validated
+                }
             default:
                 return StudioPreferences()
             }
@@ -137,7 +162,8 @@ private struct StudioPreferencesV1: Decodable {
             showMenuBarItem: showMenuBarItem,
             preferredInterfaceName: preferredInterfaceName,
             httpPort: httpPort,
-            inspectorVisible: inspectorVisible
+            inspectorVisible: inspectorVisible,
+            appearance: .system
         )
     }
 }

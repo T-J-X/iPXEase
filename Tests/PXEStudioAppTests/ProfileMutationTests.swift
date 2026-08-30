@@ -475,6 +475,107 @@ struct ProfileMutationTests {
         #expect(!StudioProfileEditorPolicy.automatedInstallManifestOptions(for: image).isEmpty)
     }
 
+    @Test("Windows editor defaults stay bounded and round-trip in attended profiles")
+    func windowsEditorDefaultsAreExplicitAndPersistent() throws {
+        let configuration = StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+            imageName: "Windows 11 Enterprise"
+        )
+
+        #expect(configuration.imageName == "Windows 11 Enterprise")
+        #expect(configuration.productKey == nil)
+        #expect(configuration.localAccountUsername == "Admin")
+        #expect(configuration.localAccountFullName == "Administrator")
+        #expect(configuration.localAccountPassword.isEmpty)
+        #expect(configuration.hideEULAPage)
+        #expect(configuration.hideLocalAccountScreen)
+        #expect(configuration.hideOnlineAccountScreens)
+        #expect(configuration.hideWirelessSetupInOOBE)
+        #expect(configuration.protectYourPC == 3)
+        #expect(!configuration.autoLogon)
+
+        let overrides = try #require(configuration.compatibilityOverrides)
+        #expect(overrides.bypassTPMCheck)
+        #expect(overrides.bypassSecureBootCheck)
+        #expect(overrides.bypassRAMCheck)
+        #expect(overrides.bypassStorageCheck)
+        #expect(overrides.bypassCPUCheck)
+        #expect(overrides.preventDeviceEncryption)
+        #expect(configuration.firstLogonCommands == [
+            "cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt",
+        ])
+
+        let profile = BootProfile(
+            name: "Attended Windows",
+            imageID: UUID(),
+            isEnabled: false,
+            isDefault: false,
+            installMode: .manual,
+            unattendedPayload: .windowsUnattend(configuration)
+        )
+        let encoded = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(BootProfile.self, from: encoded)
+
+        #expect(decoded.installMode == .manual)
+        #expect(decoded.automatedInstall == nil)
+        #expect(decoded.unattendedPayload == .windowsUnattend(configuration))
+    }
+
+    @Test("attended and unattended mode changes preserve reviewed Windows Setup options")
+    func windowsModeChangesPreserveReviewedSetup() throws {
+        let reference = try RecipePackManifest.builtInWindowsUnattendedQualificationReference()
+        var configuration = StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+            imageName: "Windows 11 Enterprise"
+        )
+        configuration.hideEULAPage = false
+        configuration.hideWirelessSetupInOOBE = false
+        configuration.autoLogon = true
+        configuration.compatibilityOverrides?.bypassTPMCheck = false
+
+        var profile = BootProfile(
+            name: "Reviewed Windows",
+            imageID: UUID(),
+            isEnabled: true,
+            isDefault: true,
+            installMode: .automated,
+            automatedInstall: reference,
+            unattendedPayload: .windowsUnattend(configuration)
+        )
+
+        #expect(StudioProfileEditorPolicy.applyInstallationMode(
+            .manual,
+            to: &profile,
+            imageFamily: .windows,
+            imageName: configuration.imageName,
+            automatedReference: reference
+        ))
+        #expect(profile.installMode == .manual)
+        #expect(profile.automatedInstall == nil)
+        #expect(profile.unattendedPayload == .windowsUnattend(configuration))
+
+        #expect(StudioProfileEditorPolicy.applyInstallationMode(
+            .automated,
+            to: &profile,
+            imageFamily: .windows,
+            imageName: configuration.imageName,
+            automatedReference: reference
+        ))
+        #expect(profile.installMode == .automated)
+        #expect(profile.automatedInstall == reference)
+        #expect(!profile.isEnabled)
+        #expect(!profile.isDefault)
+        #expect(profile.unattendedPayload == .windowsUnattend(configuration))
+
+        let unchanged = profile
+        #expect(!StudioProfileEditorPolicy.applyInstallationMode(
+            .automated,
+            to: &profile,
+            imageFamily: .windows,
+            imageName: configuration.imageName,
+            automatedReference: nil
+        ))
+        #expect(profile == unchanged)
+    }
+
     @Test("next client menu excludes backend-ready unqualified profiles across every family")
     func clientMenuEligibilityProjection() {
         let windowsID = UUID(uuidString: "8A000000-0000-0000-0000-000000000001")!

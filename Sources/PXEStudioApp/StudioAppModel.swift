@@ -27,7 +27,7 @@ enum StudioDestination: String, CaseIterable, Identifiable {
         case .drivers: "Drivers"
         case .downloads: "Downloads"
         case .profiles: "Boot Profiles"
-        case .devices: "Devices & Sessions"
+        case .devices: "Deployments & Clients"
         case .network: "Network & Services"
         case .activity: "Activity"
         case .diagnostics: "Diagnostics"
@@ -202,7 +202,10 @@ enum StudioInspectorContent {
     case image(StudioBootImage)
     case imageSelection([StudioBootImage])
     case profile(StudioBootProfile)
-    case session(StudioClientSession)
+    /// Latch only the immutable session ID while the inspector column is open.
+    /// The inspector resolves current telemetry from the model without changing
+    /// its hosted view topology during heartbeat-driven snapshots.
+    case session(UUID)
 }
 
 enum StudioPreflightState: Equatable {
@@ -443,6 +446,16 @@ final class StudioAppModel {
     var canManageWindowsDriverSources: Bool {
         canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
+    var windowsDriverSourceManagementHelp: String {
+        if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
+        if !usesPrivilegedService { return "Inspect and add a read-only driver source reference." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper before adding a driver source." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper before adding a driver source." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings before adding a driver source." }
+        return "Inspect and add a read-only driver source reference. No driver is selected or injected automatically."
+    }
     private var downloadState = StudioLoadableState(value: PXECore.DownloadListing())
     var downloadListing: PXECore.DownloadListing {
         get { downloadState.value }
@@ -477,6 +490,11 @@ final class StudioAppModel {
     var showMenuBarItem: Bool {
         didSet {
             if showMenuBarItem != oldValue { persistPreferences() }
+        }
+    }
+    var appearancePreference: StudioAppearancePreference {
+        didSet {
+            if appearancePreference != oldValue { persistPreferences() }
         }
     }
     var isAdvancedModeEnabled: Bool {
@@ -534,6 +552,7 @@ final class StudioAppModel {
         serverAddress = initialServerAddress
         httpPort = preferences.httpPort
         showMenuBarItem = preferences.showMenuBarItem
+        appearancePreference = preferences.appearance
         self.service = service
         self.helperRegistration = helperRegistration
         self.updater = updater
@@ -573,12 +592,24 @@ final class StudioAppModel {
     var canEditProfiles: Bool {
         service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
+    var profileEditingHelp: String {
+        if !service.supportsProfileEditing { return "This service connection exposes profiles as read-only." }
+        if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
+        if !usesPrivilegedService { return "Create or update a boot profile." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper before editing profiles." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper before editing profiles." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings before editing profiles." }
+        return "Create or update a boot profile. Publication remains a separate daemon-authoritative step."
+    }
     var canReorderProfiles: Bool {
         service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
     var activeOperations: [StudioOperationRecord] { operations.activeRecords }
     var isServerCommandRunning: Bool { operations.isActive(.server) }
     var isDiagnosticsRunning: Bool { operations.isActive(.diagnostics) }
+    var isTestClientOperationRunning: Bool { operations.isActive(.testClient) }
     var isImageMetadataOperationRunning: Bool { operations.isActive(.imageMetadata) }
     var isProfileOrderRunning: Bool { operations.isActive(.profileOrder) }
     var isAnyProfileOperationRunning: Bool { operations.hasActiveOperation(in: .profile) }
@@ -784,7 +815,7 @@ final class StudioAppModel {
         case .profiles:
             return selectedProfile.map(StudioInspectorContent.profile)
         case .devices:
-            return selectedSession.map(StudioInspectorContent.session)
+            return selectedSessionID.map(StudioInspectorContent.session)
         case .overview, .drivers, .downloads, .activity, .diagnostics:
             return .server
         case .network:
@@ -1137,6 +1168,20 @@ final class StudioAppModel {
     var canManageDownloads: Bool {
         canBeginPrivilegedOperation && !isDownloadDomainBusy && hasPrivilegedServiceAuthority
     }
+    var canManageRecipePacks: Bool {
+        canBeginPrivilegedOperation && !isRecipePackDomainBusy && hasPrivilegedServiceAuthority
+    }
+    var recipePackManagementHelp: String {
+        if isRecipePackDomainBusy { return "Wait for the current recipe-pack operation to finish." }
+        if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
+        if !usesPrivilegedService { return "Verify and mutate the installed recipe-pack catalog." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper before changing recipe packs." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper before changing recipe packs." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings before changing recipe packs." }
+        return "Verify and mutate the installed recipe-pack catalog through the privileged helper."
+    }
     var downloadManagementHelp: String {
         if isDownloadDomainBusy { return "Wait for the current download operation to finish." }
         if !usesPrivilegedService { return "Queue a verified download." }
@@ -1173,10 +1218,55 @@ final class StudioAppModel {
             && !isImporting
             && hasPrivilegedServiceAuthority
     }
+    var canManageImages: Bool {
+        canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+    }
+    var imageManagementHelp: String {
+        if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
+        if !usesPrivilegedService { return "Review and mutate the selected image catalog record." }
+        if helperStatus != .enabled { return "Register and approve the privileged helper before changing images." }
+        if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper before changing images." }
+        if !hasManagementOwner { return "Claim the management owner in Security settings before changing images." }
+        return "Review and mutate the selected image catalog record through the privileged helper."
+    }
     var canRunDiagnostics: Bool {
         canBeginPrivilegedOperation
             && !isDiagnosticsRunning
             && hasPrivilegedServiceAuthority
+    }
+    var testBootLaunchAvailability: StudioControlAvailability {
+        if isTestClientOperationRunning {
+            return .disabled(operations.active[.testClient]?.label
+                ?? "Wait for the current test-client operation to finish.")
+        }
+        if let operation = activeOperations.first {
+            return .disabled("Wait for \(operation.label.lowercased()) to finish before launching a test client.")
+        }
+        if snapshot.images.allSatisfy({ $0.readiness != .ready }) {
+            return .disabled("Import and deterministically verify a supported image before configuring a test boot.")
+        }
+        if !canBeginPrivilegedOperation {
+            return .disabled("Wait for privileged maintenance or image preparation to finish.")
+        }
+        if !hasPrivilegedServiceAuthority {
+            return .disabled("Reconnect the privileged helper and refresh management-owner authority before launching a test client.")
+        }
+        if interfaceName.isEmpty || serverAddress.isEmpty {
+            return .disabled("Select an active switch-facing wired IPv4 interface before launching a test client.")
+        }
+        return .enabled("Configure and launch the daemon-backed local QEMU test client. This is not physical-client or Secure Boot proof.")
+    }
+    var testBootStopAvailability: StudioControlAvailability {
+        if isTestClientOperationRunning {
+            return .disabled(operations.active[.testClient]?.label
+                ?? "Wait for the current test-client operation to finish.")
+        }
+        guard testClientStatus?.running == true else {
+            return .disabled("No daemon-reported local test client is running.")
+        }
+        return .enabled("Ask the daemon to stop the local QEMU test client and retain its evidence.")
     }
     var activeWorkCount: Int? {
         guard let authoritative = snapshot.authoritativeActiveWorkCount else { return nil }
@@ -4313,8 +4403,17 @@ final class StudioAppModel {
         diskMegabytes: Int = 0,
         displayCocoa: Bool = true
     ) async {
+        let availability = testBootLaunchAvailability
+        guard availability.isEnabled else {
+            presentedError = availability.help
+            return
+        }
         guard let image = snapshot.images.first(where: { $0.readiness == .ready }) else {
             presentedError = "Import and verify an image before launching a test boot."
+            return
+        }
+        guard let operationID = beginOperation(.testClient, label: "Launching local test client…") else {
+            presentedError = "A local test-client operation is already in progress."
             return
         }
         do {
@@ -4339,18 +4438,33 @@ final class StudioAppModel {
             testClientStatus = status
             presentedError = nil
             startTestClientPolling()
+            finishOperation(.testClient, id: operationID, outcome: .succeeded)
         } catch {
-            presentedError = "The test boot could not start: \(error.localizedDescription)"
+            let detail = "The test boot could not start: \(error.localizedDescription)"
+            presentedError = detail
+            finishOperation(.testClient, id: operationID, outcome: .failed(detail))
         }
     }
 
     func stopTestBoot() async {
+        let availability = testBootStopAvailability
+        guard availability.isEnabled else {
+            presentedError = availability.help
+            return
+        }
+        guard let operationID = beginOperation(.testClient, label: "Stopping local test client…") else {
+            presentedError = "A local test-client operation is already in progress."
+            return
+        }
         testClientPollTask?.cancel()
         testClientPollTask = nil
         do {
             testClientStatus = try await service.stopTestClient()
+            finishOperation(.testClient, id: operationID, outcome: .succeeded)
         } catch {
-            presentedError = "The test boot could not be stopped: \(error.localizedDescription)"
+            let detail = "The test boot could not be stopped: \(error.localizedDescription)"
+            presentedError = detail
+            finishOperation(.testClient, id: operationID, outcome: .failed(detail))
         }
     }
 
@@ -4421,7 +4535,8 @@ final class StudioAppModel {
                 showMenuBarItem: showMenuBarItem,
                 preferredInterfaceName: interfaceName,
                 httpPort: httpPort,
-                inspectorVisible: isInspectorPresented
+                inspectorVisible: isInspectorPresented,
+                appearance: appearancePreference
             )
         )
     }

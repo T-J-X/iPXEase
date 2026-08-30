@@ -98,6 +98,8 @@ final class StudioServiceStub: StudioServiceFacade {
     var testClientStopCalls = 0
     var testClientStatusCalls = 0
     var testClientStatusResult = PXECore.TestClientStatus(running: false)
+    var testClientLaunchHandler: ((String, PXECore.FirmwareMode, Int, Bool) async throws -> PXECore.TestClientStatus)?
+    var testClientStopHandler: (() async throws -> PXECore.TestClientStatus)?
     var helperMaintenanceResults: [Result<StudioSnapshot, any Error>] = []
     var helperMaintenanceCalls = 0
     var diagnosticResults: [Result<StudioSnapshot, any Error>] = []
@@ -122,16 +124,27 @@ final class StudioServiceStub: StudioServiceFacade {
         clientBinding _: String?
     ) async throws -> StudioSnapshot { initialSnapshot }
     func launchTestClient(
-        interfaceName _: String,
-        firmware _: PXECore.FirmwareMode,
-        diskMegabytes _: Int,
-        displayCocoa _: Bool
+        interfaceName: String,
+        firmware: PXECore.FirmwareMode,
+        diskMegabytes: Int,
+        displayCocoa: Bool
     ) async throws -> PXECore.TestClientStatus {
         testClientLaunchCalls += 1
+        if let testClientLaunchHandler {
+            return try await testClientLaunchHandler(
+                interfaceName,
+                firmware,
+                diskMegabytes,
+                displayCocoa
+            )
+        }
         return testClientStatusResult
     }
     func stopTestClient() async throws -> PXECore.TestClientStatus {
         testClientStopCalls += 1
+        if let testClientStopHandler {
+            return try await testClientStopHandler()
+        }
         return PXECore.TestClientStatus(running: false)
     }
     func testClientStatus() async throws -> PXECore.TestClientStatus {

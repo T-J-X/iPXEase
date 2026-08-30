@@ -249,6 +249,47 @@ struct ServiceTelemetryTests {
         })
     }
 
+    @Test("an Active-generation change closes the prior session and issues a new run-bound session")
+    func deploymentRunIdentityRotatesWithoutInferredGrouping() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-session-run-identity-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        let serviceInstanceID = UUID(uuidString: "61000000-0000-0000-0000-000000000001")!
+        let firstRun = DeploymentRunIdentity(
+            serviceInstanceID: serviceInstanceID,
+            publicationGenerationID: UUID(uuidString: "61000000-0000-0000-0000-000000000002")!,
+            catalogRevision: 1
+        )
+        await runtime.setActiveDeploymentRunIdentityForTesting(firstRun)
+        let macAddress = try MACAddress("02:00:00:00:00:62")
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+
+        let secondRun = DeploymentRunIdentity(
+            serviceInstanceID: serviceInstanceID,
+            publicationGenerationID: UUID(uuidString: "61000000-0000-0000-0000-000000000003")!,
+            catalogRevision: 2
+        )
+        await runtime.setActiveDeploymentRunIdentityForTesting(secondRun)
+        await runtime.consumeDataPlaneObservationForTesting(.dnsmasq(.discovered(macAddress: macAddress)))
+
+        let sessions = try #require(try await runtime.telemetrySnapshotForTesting().sessions.value)
+        #expect(sessions.count == 2)
+        let newest = try #require(sessions.first)
+        let previous = try #require(sessions.dropFirst().first)
+        #expect(newest.deploymentRun == secondRun)
+        #expect(newest.endedAt == nil)
+        #expect(previous.deploymentRun == firstRun)
+        #expect(previous.endedAt != nil)
+        #expect(previous.stage == .discovered)
+        #expect(newest.id != previous.id)
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+    }
+
     @Test("unverifiable TFTP paths create an explicit telemetry gap and never count bytes")
     func unsafeTFTPCompletionIsRejected() async throws {
         let root = FileManager.default.temporaryDirectory

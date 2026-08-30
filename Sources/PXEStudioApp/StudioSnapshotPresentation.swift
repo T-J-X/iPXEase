@@ -212,6 +212,7 @@ enum StudioSnapshotPresentation {
     static func adaptSession(
         _ session: PXECore.ClientSession,
         imageNames: [UUID: String],
+        profileNames: [UUID: String] = [:],
         now: Date
     ) -> StudioClientSession {
         let lastSeen = session.events.max(by: { $0.sequence < $1.sequence })?.timestamp
@@ -226,8 +227,11 @@ enum StudioSnapshotPresentation {
             firmware: session.client.firmware?.rawValue ?? "Unknown firmware",
             architecture: session.client.architecture.rawValue,
             imageName: session.imageID.flatMap { imageNames[$0] } ?? "Boot menu",
+            imageID: session.imageID,
+            profileName: session.profileID.flatMap { profileNames[$0] } ?? "No profile reported",
+            profileID: session.profileID,
+            deploymentRun: session.deploymentRun,
             stage: adaptStage(session.stage),
-            progress: session.stage == .completed ? 1 : 0,
             bytesPerSecond: nil,
             bytesTransferred: session.bytesTransferred,
             startedAt: session.startedAt,
@@ -240,7 +244,8 @@ enum StudioSnapshotPresentation {
                     stage: adaptStage($0.stage),
                     message: $0.message
                 )
-            }
+            },
+            failureInsight: session.failureInsight
         )
     }
 }

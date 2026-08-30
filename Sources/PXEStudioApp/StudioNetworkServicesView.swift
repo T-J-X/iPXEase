@@ -29,6 +29,7 @@ struct StudioNetworkServicesView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 interfaceGroup
                 serviceDependencyGroup
+                preflightGroup
             }
             // Keep the primary column's ideal width bounded so the rail can
             // fit at the policy's wide breakpoint. ViewThatFits still needs
@@ -44,8 +45,6 @@ struct StudioNetworkServicesView: View {
                     dependencyDetail
                         .frame(minHeight: 500, alignment: .topLeading)
                 }
-                .padding(StudioSpacing.small)
-                .background { StudioFrostedNavyPanel(cornerRadius: StudioRadius.button) }
                 .frame(width: 360, alignment: .topLeading)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("network.rail")
@@ -68,7 +67,7 @@ struct StudioNetworkServicesView: View {
     }
 
     private var interfaceGroup: some View {
-        StudioCard {
+        GroupBox {
             if model.availableInterfaces.isEmpty {
                 VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                     interfaceIdentity
@@ -77,8 +76,11 @@ struct StudioNetworkServicesView: View {
                         detail: "Connect Ethernet, then refresh before running preflight.",
                         symbol: "cable.connector.slash",
                         tint: StudioPalette.amber,
-                        actionTitle: "Refresh"
-                    ) { model.refreshNetworkInterfaces() }
+                        actionTitle: "Refresh",
+                        action: { model.refreshNetworkInterfaces() },
+                        actionAccessibilityIdentifier: StudioControlID.Network.refreshInterfaces,
+                        actionAvailability: .enabled("Rescan local interfaces for an active switch-facing wired IPv4 endpoint.")
+                    )
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -92,14 +94,16 @@ struct StudioNetworkServicesView: View {
                             width: 140,
                             content: TextField("IPv4 address", text: binding(\.serverAddress))
                                 .font(StudioTypography.networkData)
-                                .disabled(model.isOnline)
+                                .studioControlAvailability(networkConfigurationAvailability)
+                                .accessibilityIdentifier(StudioControlID.Network.address)
                         )
                         networkField(
                             title: "HTTP port",
                             width: 80,
                             content: TextField("Port", value: binding(\.httpPort), format: .number)
                                 .font(StudioTypography.networkData)
-                                .disabled(model.isOnline)
+                                .studioControlAvailability(networkConfigurationAvailability)
+                                .accessibilityIdentifier(StudioControlID.Network.httpPort)
                         )
                     }
 
@@ -117,7 +121,8 @@ struct StudioNetworkServicesView: View {
                                     .foregroundStyle(.secondary)
                                 TextField("IPv4 address", text: binding(\.serverAddress))
                                     .font(StudioTypography.networkData)
-                                    .disabled(model.isOnline)
+                                    .studioControlAvailability(networkConfigurationAvailability)
+                                    .accessibilityIdentifier(StudioControlID.Network.address)
                             }
                             GridRow {
                                 Text("HTTP port")
@@ -126,14 +131,15 @@ struct StudioNetworkServicesView: View {
                                 TextField("Port", value: binding(\.httpPort), format: .number)
                                     .font(StudioTypography.networkData)
                                     .frame(maxWidth: 120)
-                                    .disabled(model.isOnline)
+                                    .studioControlAvailability(networkConfigurationAvailability)
+                                    .accessibilityIdentifier(StudioControlID.Network.httpPort)
                             }
                         }
                     }
                 }
 
-                if model.isOnline {
-                    Label("Binding is locked while services are online.", systemImage: "lock.fill")
+                if model.shouldOfferServerStop {
+                    Label("Binding is locked until every service is offline.", systemImage: "lock.fill")
                         .font(StudioTypography.caption)
                         .foregroundStyle(.secondary)
                         .padding(.top, StudioSpacing.small)
@@ -149,10 +155,7 @@ struct StudioNetworkServicesView: View {
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: 42, height: 42)
-                .studioLiquidControl(
-                    in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous),
-                    tint: StudioPalette.interactiveTiffany.opacity(0.08)
-                )
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
@@ -178,7 +181,8 @@ struct StudioNetworkServicesView: View {
                 }
             }
             .labelsHidden()
-            .disabled(model.isOnline)
+            .studioControlAvailability(networkConfigurationAvailability)
+            .accessibilityIdentifier(StudioControlID.Network.interface)
         }
     }
 
@@ -197,7 +201,7 @@ struct StudioNetworkServicesView: View {
     }
 
     private var proxySafety: some View {
-        StudioCard {
+        GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 Label("ProxyDHCP only", systemImage: "checkmark.shield.fill")
                     .font(StudioTypography.sectionTitle)
@@ -217,17 +221,14 @@ struct StudioNetworkServicesView: View {
         let index = dependencies.firstIndex(where: { $0.id == dependency.id }) ?? 0
         let tint = dependencyTint(dependency, index: index)
 
-        return StudioCard(surface: .inspector) {
+        return GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 HStack(alignment: .center, spacing: StudioSpacing.medium) {
                     Image(systemName: dependency.symbol)
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(tint)
                         .frame(width: 34, height: 34)
-                        .studioLiquidControl(
-                            in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous),
-                            tint: tint.opacity(0.14)
-                        )
+                        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -260,7 +261,7 @@ struct StudioNetworkServicesView: View {
                                 .padding(StudioSpacing.medium)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(
-                                    Color.black.opacity(0.18),
+                                    Color.primary.opacity(0.04),
                                     in: RoundedRectangle(cornerRadius: StudioRadius.control, style: .continuous)
                                 )
                         }
@@ -278,7 +279,7 @@ struct StudioNetworkServicesView: View {
 
                 if dependency.impact != nil {
                     Button {
-                        model.destination = .diagnostics
+                        model.navigate(to: .diagnostics)
                     } label: {
                         HStack {
                             Text("Open Diagnostics")
@@ -292,7 +293,7 @@ struct StudioNetworkServicesView: View {
                     .controlSize(.large)
                     .tint(StudioPalette.interactiveTiffany)
                     .foregroundStyle(StudioPalette.brandInk)
-                    .accessibilityIdentifier("network.openDiagnostics")
+                    .accessibilityIdentifier(StudioControlID.Network.openDiagnostics)
                 }
             }
         }
@@ -330,7 +331,7 @@ struct StudioNetworkServicesView: View {
     private var serviceDependencyGroup: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             StudioSectionHeader("Boot dependency chain", subtitle: "A client can progress only when every earlier dependency is available")
-            StudioCard(padding: 0) {
+            GroupBox {
                 ZStack(alignment: .topLeading) {
                     VStack(spacing: 0) {
                         Capsule()
@@ -353,7 +354,7 @@ struct StudioNetworkServicesView: View {
                                 dependencyRow(dependency, index: index)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("network.dependency.\(dependency.id)")
+                            .accessibilityIdentifier(StudioControlID.Network.dependency(dependency.id))
 
                             if index < dependencies.count - 1 {
                                 Divider().padding(.leading, 76)
@@ -410,10 +411,7 @@ struct StudioNetworkServicesView: View {
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(tint)
             .frame(width: 42, height: 42)
-            .studioLiquidControl(
-                in: RoundedRectangle(cornerRadius: StudioRadius.dependencyNode, style: .continuous),
-                tint: tint.opacity(0.12)
-            )
+            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.dependencyNode))
             .accessibilityHidden(true)
     }
 
@@ -465,7 +463,7 @@ struct StudioNetworkServicesView: View {
     }
 
     private var preflightGroup: some View {
-        StudioCard {
+        GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioSectionHeader(
                     "Start preflight",
@@ -500,6 +498,10 @@ struct StudioNetworkServicesView: View {
                 Text(preflightSummary)
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
+
+                StudioRunChecksButton(
+                    accessibilityIdentifier: StudioControlID.Network.runPreflight
+                )
             }
         }
     }
@@ -728,6 +730,12 @@ struct StudioNetworkServicesView: View {
 
     private var interfaceSelection: Binding<String> {
         Binding(get: { model.interfaceName }, set: { model.selectNetworkInterface($0) })
+    }
+
+    private var networkConfigurationAvailability: StudioControlAvailability {
+        model.shouldOfferServerStop
+            ? .disabled("Stop PXE services and wait for the daemon to report Offline before changing its binding.")
+            : .enabled("Change the wired interface or local bind endpoint and invalidate prior preflight evidence.")
     }
 }
 

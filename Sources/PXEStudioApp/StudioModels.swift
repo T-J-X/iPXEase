@@ -471,8 +471,11 @@ struct StudioClientSession: Identifiable, Hashable, Sendable {
     var firmware: String
     var architecture: String
     var imageName: String
+    var imageID: UUID? = nil
+    var profileName: String = "No profile reported"
+    var profileID: UUID? = nil
+    var deploymentRun: PXECore.DeploymentRunIdentity? = nil
     var stage: StudioSessionStage
-    var progress: Double
     var bytesPerSecond: Double?
     var bytesTransferred: Int64 = 0
     var startedAt: Date
@@ -491,6 +494,46 @@ struct StudioClientSession: Identifiable, Hashable, Sendable {
     var formattedRate: String {
         guard let bytesPerSecond else { return "Unavailable" }
         return ByteCountFormatter.string(fromByteCount: Int64(bytesPerSecond), countStyle: .file) + "/s"
+    }
+
+    /// Only a complete current-schema identity may participate in a run or
+    /// wave grouping. Partial or legacy evidence remains individually visible.
+    var completeDeploymentRun: PXECore.DeploymentRunIdentity? {
+        guard let deploymentRun,
+              deploymentRun.schemaVersion == PXECore.DeploymentRunIdentity.currentSchemaVersion,
+              deploymentRun.publicationGenerationID != nil,
+              deploymentRun.catalogRevision != nil else { return nil }
+        return deploymentRun
+    }
+
+    var deploymentRunLabel: String {
+        guard let deploymentRun else { return "Run identity not reported" }
+        guard let generationID = deploymentRun.publicationGenerationID,
+              let catalogRevision = deploymentRun.catalogRevision else {
+            return "Incomplete run identity"
+        }
+        return "Gen \(generationID.uuidString.prefix(8)) · r\(catalogRevision)"
+    }
+
+    var resultLabel: String {
+        if !isActive, ![.complete, .failed].contains(stage) { return "Ended" }
+        return switch stage {
+        case .complete: "Succeeded"
+        case .failed: "Failed"
+        default: "In progress"
+        }
+    }
+
+    var stageSortValue: Int {
+        switch stage {
+        case .discovering: 0
+        case .chainloading: 1
+        case .menu: 2
+        case .transferring: 3
+        case .installer: 4
+        case .complete: 5
+        case .failed: 6
+        }
     }
 }
 
@@ -679,6 +722,7 @@ struct StudioSnapshot: Sendable {
     var throughputTelemetryAvailability: StudioObservationAvailability = .unavailable
     var activeTransferTelemetryAvailability: StudioObservationAvailability = .unavailable
     var sessionTelemetryMessage: String?
+    var sessionTelemetryObservedAt: Date? = nil
     var throughputTelemetryMessage: String?
     var activeTransferTelemetryMessage: String?
     var activity: [StudioActivityEvent]

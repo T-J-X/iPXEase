@@ -922,6 +922,31 @@ public struct ClientSessionEvent: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// Immutable helper-issued identity for the local service and boot publication
+/// that admitted a client session. Presentation clients may group sessions only
+/// when this complete value is present and equal; absence is not permission to
+/// infer a run from timestamps or network identity.
+public struct DeploymentRunIdentity: Codable, Hashable, Sendable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var serviceInstanceID: UUID
+    public var publicationGenerationID: UUID?
+    public var catalogRevision: UInt64?
+
+    public init(
+        schemaVersion: Int = Self.currentSchemaVersion,
+        serviceInstanceID: UUID,
+        publicationGenerationID: UUID? = nil,
+        catalogRevision: UInt64? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.serviceInstanceID = serviceInstanceID
+        self.publicationGenerationID = publicationGenerationID
+        self.catalogRevision = catalogRevision
+    }
+}
+
 public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var client: ClientIdentity
@@ -933,6 +958,10 @@ public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
     public var bytesTransferred: Int64
     public var errorDescription: String?
     public var events: [ClientSessionEvent]
+    /// Helper-authoritative deployment-run identity. Nil identifies retained
+    /// legacy evidence or a session for which the helper could not report a
+    /// complete run; clients must not fabricate one.
+    public var deploymentRun: DeploymentRunIdentity?
     /// Structured on-device diagnosis of the boot failure, when the Gemma
     /// tier interpreted this session's failure evidence. AI-suggested and
     /// presentation-only; never changes session authority.
@@ -949,6 +978,7 @@ public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
         bytesTransferred: Int64 = 0,
         errorDescription: String? = nil,
         events: [ClientSessionEvent] = [],
+        deploymentRun: DeploymentRunIdentity? = nil,
         failureInsight: GemmaFailureVerdict? = nil
     ) {
         self.id = id
@@ -961,6 +991,7 @@ public struct ClientSession: Codable, Hashable, Sendable, Identifiable {
         self.bytesTransferred = bytesTransferred
         self.errorDescription = errorDescription
         self.events = events
+        self.deploymentRun = deploymentRun
         self.failureInsight = failureInsight
     }
 }

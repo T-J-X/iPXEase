@@ -146,6 +146,8 @@ struct StudioOperationsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .help("Close Operations. Durable work continues in the privileged service.")
+                        .accessibilityIdentifier(StudioControlID.Operations.done)
                 }
             }
         }
@@ -192,6 +194,10 @@ struct StudioOperationsView: View {
                 if operation.key == .imageImport, operation.isActive {
                     Button("Cancel Import", role: .destructive) { model.cancelImport() }
                         .font(.caption)
+                        .help("Cancel the active app-requested import and remove uncommitted managed files.")
+                        .accessibilityIdentifier(
+                            StudioControlID.Operations.appRequest("cancel", id: operation.id)
+                        )
                 }
             }
         }
@@ -282,6 +288,10 @@ struct StudioOperationsView: View {
                 if job.state == .running, model.isImporting {
                     Button("Cancel Import", role: .destructive) { model.cancelImport() }
                         .font(.caption)
+                        .help("Cancel the active daemon import and remove uncommitted managed files.")
+                        .accessibilityIdentifier(
+                            StudioControlID.Operations.importJob("cancel", id: job.id)
+                        )
                 }
             }
         }
@@ -330,22 +340,42 @@ struct StudioOperationsView: View {
             switch job.state {
             case .queued, .preflighting, .downloading:
                 Button("Pause") { model.controlDownload(job, action: .pause) }
+                    .studioControlAvailability(downloadActionAvailability(job, help: "Pause this transfer without discarding its reusable partial file."))
+                    .accessibilityIdentifier(StudioControlID.Operations.download("pause", id: job.id))
                 Button("Cancel", role: .destructive) {
                     model.controlDownload(job, action: .cancel, keepReusablePartial: true)
                 }
+                .studioControlAvailability(downloadActionAvailability(job, help: "Cancel this transfer and retain a reusable partial file when safe."))
+                .accessibilityIdentifier(StudioControlID.Operations.download("cancel", id: job.id))
             case .paused, .interrupted:
                 Button("Resume") { model.controlDownload(job, action: .resume) }
+                    .studioControlAvailability(downloadActionAvailability(job, help: "Resume this transfer from its verified reusable partial file."))
+                    .accessibilityIdentifier(StudioControlID.Operations.download("resume", id: job.id))
                 Button("Cancel", role: .destructive) {
                     model.controlDownload(job, action: .cancel, keepReusablePartial: true)
                 }
+                .studioControlAvailability(downloadActionAvailability(job, help: "Cancel this transfer and retain a reusable partial file when safe."))
+                .accessibilityIdentifier(StudioControlID.Operations.download("cancel", id: job.id))
             case .failed, .cancelled:
                 Button("Retry") { model.controlDownload(job, action: .retry) }
+                    .studioControlAvailability(downloadActionAvailability(job, help: "Retry this job using its retained provenance and safe partial file."))
+                    .accessibilityIdentifier(StudioControlID.Operations.download("retry", id: job.id))
             case .verifying, .importing, .completed:
                 EmptyView()
             }
         }
         .font(.caption)
-        .disabled(model.isDownloadOperationRunning(job.id.uuidString))
+    }
+
+    private func downloadActionAvailability(
+        _ job: DownloadJob,
+        help: String
+    ) -> StudioControlAvailability {
+        if model.isDownloadOperationRunning(job.id.uuidString) {
+            return .disabled("Wait for the current operation on this download to finish.")
+        }
+        if !model.canManageDownloads { return .disabled(model.downloadManagementHelp) }
+        return .enabled(help)
     }
 }
 
@@ -366,6 +396,7 @@ private extension StudioOperationKey {
         case .imageMetadata: "Bulk image metadata"
         case .profile(let id): "Boot profile \(id.uuidString)"
         case .profileOrder: "Boot profile order"
+        case .testClient: "Local test client"
         case .updateAuthorization: "Software update authorization"
         case .legacy: "Protected application work"
         }

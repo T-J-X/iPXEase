@@ -15,47 +15,6 @@ struct InspectorPresentationTests {
         #expect(!StudioWorkspaceLayoutPolicy.inspectorFits(width: 900, sidebarVisible: false))
     }
 
-    @Test("compact workspaces reserve a dedicated toolbar dock band")
-    func compactWorkspaceDockReservation() {
-        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 0, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 900, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 900, sidebarVisible: false))
-        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_019, sidebarVisible: true))
-        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_020, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_019, sidebarVisible: false))
-        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_020, sidebarVisible: false))
-        #expect(!StudioWorkspaceLayoutPolicy.reservesTopDockBand(width: 1_420, sidebarVisible: true))
-        #expect(StudioWorkspaceLayoutPolicy.compactDockTopReservation >= 56)
-    }
-
-    @Test("wide page controls reserve a trailing toolbar dock band")
-    func widePageControlReservation() {
-        #expect(StudioWorkspaceLayoutPolicy.pageControlTrailingReservation(inspectorFits: false) == 0)
-        #expect(
-            StudioWorkspaceLayoutPolicy.pageControlTrailingReservation(inspectorFits: true)
-                == StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation
-        )
-        #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation >= 360)
-        #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation < 520)
-    }
-
-    @Test("toolbar dock reserves one inline row for every action")
-    func toolbarDockInlineWidth() {
-        let iconOnlyDock = StudioWorkspaceLayoutPolicy.toolbarDockMinimumWidth(
-            includingRunChecks: false
-        )
-        let networkDock = StudioWorkspaceLayoutPolicy.toolbarDockMinimumWidth(
-            includingRunChecks: true
-        )
-
-        #expect(networkDock > iconOnlyDock)
-        #expect(
-            StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation
-                >= networkDock + StudioWorkspaceLayoutPolicy.toolbarDockTrailingMargin
-        )
-        #expect(StudioWorkspaceLayoutPolicy.toolbarDockTrailingReservation < 520)
-    }
-
     @Test("fractional geometry noise is ignored without losing inspector boundary changes")
     func geometryUpdatePolicyPreservesBoundaries() {
         #expect(!StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
@@ -236,7 +195,6 @@ private func inspectorTestSession(id: UUID) -> StudioClientSession {
         architecture: "x86_64",
         imageName: "Ubuntu",
         stage: .menu,
-        progress: 0,
         startedAt: now,
         lastSeen: now
     )

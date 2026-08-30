@@ -45,7 +45,9 @@ struct StudioDownloadsView: View {
                         symbol: "clock.badge.exclamationmark",
                         tint: StudioPalette.amber,
                         actionTitle: "Retry",
-                        action: refresh
+                        action: refresh,
+                        actionAccessibilityIdentifier: StudioControlID.Downloads.refresh,
+                        actionAvailability: downloadRefreshAvailability
                     )
                 }
 
@@ -82,7 +84,9 @@ struct StudioDownloadsView: View {
             Button("Remove Source", role: .destructive) {
                 remove(provider)
             }
+            .accessibilityIdentifier(StudioControlID.Downloads.confirmSourceRemoval)
             Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
+                .accessibilityIdentifier(StudioControlID.Downloads.cancelSourceRemoval)
         } message: { provider in
             Text(StudioDownloadDestructiveCopy.sourceRemovalMessage(for: provider))
         }
@@ -102,20 +106,23 @@ struct StudioDownloadsView: View {
                 historyPendingRemoval = nil
                 control(job, action: .removeHistory, keepReusablePartial: false)
             }
+            .accessibilityIdentifier(StudioControlID.Downloads.confirmHistoryRemoval)
             Button("Cancel", role: .cancel) { historyPendingRemoval = nil }
+                .accessibilityIdentifier(StudioControlID.Downloads.cancelHistoryRemoval)
         } message: { job in
             Text(StudioDownloadDestructiveCopy.historyRemovalMessage(for: job))
         }
     }
 
     private var configuredSourcesSection: some View {
-        StudioCard {
+        GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
                     "Custom sources",
                     subtitle: "Add a credential-free HTTPS ISO only with exact integrity metadata and an explicit local trust decision.",
                     actionTitle: "Add Custom Source…",
-                    actionDisabled: !model.canManageDownloads,
+                    actionAccessibilityIdentifier: StudioControlID.Downloads.addSource,
+                    actionAvailability: model.downloadManagementControlAvailability,
                     action: { isShowingSourceEditor = true }
                 )
 
@@ -153,13 +160,14 @@ struct StudioDownloadsView: View {
     }
 
     private var catalogSection: some View {
-        StudioCard {
+        GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
                     "Provider catalog",
                     subtitle: "Every version exposed by the currently installed provider manifests.",
                     actionTitle: model.isRefreshingDownloads ? "Refreshing…" : "Refresh",
-                    actionDisabled: model.isRefreshingDownloads,
+                    actionAccessibilityIdentifier: StudioControlID.Downloads.refresh,
+                    actionAvailability: downloadRefreshAvailability,
                     action: refresh
                 )
 
@@ -167,7 +175,7 @@ struct StudioDownloadsView: View {
                     TextField("Search products, versions, editions, or providers", text: $searchText)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Search download catalog")
-                        .accessibilityIdentifier("downloads.search")
+                        .accessibilityIdentifier(StudioControlID.Downloads.search)
                 }
 
                 if model.isRefreshingDownloads, model.downloadListing.providers.isEmpty {
@@ -184,7 +192,9 @@ struct StudioDownloadsView: View {
                         detail: model.downloadFailure
                             ?? "Enable the helper, establish the management owner, and refresh the catalog.",
                         actionTitle: "Refresh",
-                        action: refresh
+                        action: refresh,
+                        actionAccessibilityIdentifier: StudioControlID.Downloads.refresh,
+                        actionAvailability: downloadRefreshAvailability
                     )
                 } else if catalogItems.isEmpty {
                     StudioEmptyState(
@@ -218,7 +228,7 @@ struct StudioDownloadsView: View {
     }
 
     private var activitySection: some View {
-        StudioCard {
+        GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
                     "Downloads & history",
@@ -257,6 +267,12 @@ struct StudioDownloadsView: View {
             if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
             return lhs.id.uuidString < rhs.id.uuidString
         }
+    }
+
+    private var downloadRefreshAvailability: StudioControlAvailability {
+        model.isRefreshingDownloads
+            ? .disabled("Wait for the current catalog refresh to finish.")
+            : .enabled("Refresh provider manifests, transfer state, and retained download history.")
     }
 
     private func refresh() {

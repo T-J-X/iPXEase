@@ -23,6 +23,7 @@ struct PXEaseApp: App {
         WindowGroup(StudioBrand.displayName, id: "main") {
             StudioRootView()
                 .environment(model)
+                .preferredColorScheme(model.appearancePreference.colorScheme)
                 // SwiftUI applies this to the content rectangle, while the
                 // UI-test and user-visible window frame includes the unified
                 // title/toolbar chrome (52 pt on macOS 27 beta 5). Keep the
@@ -42,20 +43,23 @@ struct PXEaseApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Import ISO…") { model.isShowingImporter = true }
+                Button("Import ISO…") { model.presentImporter() }
                     .keyboardShortcut("o", modifiers: .command)
-                    .disabled(!model.canImportImage)
+                    .studioControlAvailability(model.importImageControlAvailability)
+                    .accessibilityIdentifier(StudioControlID.Menu.importImage)
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { model.checkForUpdates() }
-                    .disabled(!model.canCheckForUpdates)
+                    .studioControlAvailability(model.updateCheckControlAvailability)
+                    .accessibilityIdentifier(StudioControlID.Menu.checkForUpdates)
             }
             CommandMenu("Server") {
                 Button(model.serverToggleTitle) {
                     model.toggleServer()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!model.canToggleServer)
+                .studioControlAvailability(model.serverControlAvailability)
+                .accessibilityIdentifier(StudioControlID.Menu.server)
 
                 Divider()
 
@@ -64,20 +68,23 @@ struct PXEaseApp: App {
                     model.runDiagnostics()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(!model.canRunDiagnostics)
+                .studioControlAvailability(model.diagnosticsControlAvailability)
+                .accessibilityIdentifier(StudioControlID.Menu.runDiagnostics)
 
                 Divider()
 
                 Button("Show Operations") {
-                    model.isShowingOperations = true
+                    model.presentOperations()
                 }
                 .keyboardShortcut("0", modifiers: [.command, .shift])
+                .accessibilityIdentifier(StudioControlID.Menu.operations)
             }
 
             CommandMenu("Navigate") {
                 ForEach(Array(StudioDestination.allCases.enumerated()), id: \.element.id) { index, destination in
-                    Button(destination.title) { model.destination = destination }
+                    Button(destination.title) { model.navigate(to: destination) }
                         .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+                        .accessibilityIdentifier(StudioControlID.Menu.navigate(destination))
                 }
             }
 
@@ -85,8 +92,9 @@ struct PXEaseApp: App {
                 Button(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel") {
                     model.toggleRightPanel()
                 }
-                .disabled(!model.canPresentRightPanel)
+                .studioControlAvailability(model.inspectorControlAvailability)
                 .keyboardShortcut("i", modifiers: [.command, .option])
+                .accessibilityIdentifier(StudioControlID.Menu.inspector)
             }
         }
 
@@ -98,6 +106,7 @@ struct PXEaseApp: App {
         ) {
             StudioMenuBarView()
                 .environment(model)
+                .preferredColorScheme(model.appearancePreference.colorScheme)
                 .onAppear { appDelegate.model = model }
         } label: {
             StudioMenuBarItemLabel(status: model.shellStatus)
@@ -117,11 +126,13 @@ struct PXEaseApp: App {
         Window("Image Locations", id: "image-locations") {
             StudioImageLocationsWindowContent()
                 .environment(model)
+                .preferredColorScheme(model.appearancePreference.colorScheme)
         }
 
         Settings {
             StudioSettingsView()
                 .environment(model)
+                .preferredColorScheme(model.appearancePreference.colorScheme)
                 .frame(minWidth: 720, minHeight: 520)
                 .windowDismissBehavior(.enabled)
                 .windowMinimizeBehavior(.disabled)
@@ -129,6 +140,16 @@ struct PXEaseApp: App {
                 .windowFullScreenBehavior(.disabled)
         }
         .windowToolbarStyle(.unified(showsTitle: false))
+    }
+}
+
+private extension StudioAppearancePreference {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
     }
 }
 

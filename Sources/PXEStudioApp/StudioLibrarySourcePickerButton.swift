@@ -16,8 +16,13 @@ struct StudioLibrarySourcePickerButton: View {
         Button(title, systemImage: systemImage) {
             isShowingPicker = true
         }
-        .disabled(!model.canManageLibrarySources)
-        .help(model.canManageLibrarySources ? selectionHint : model.librarySourceManagementHelp)
+        .studioControlAvailability(
+            StudioControlAvailability(
+                isEnabled: model.canManageLibrarySources,
+                enabledHelp: selectionHint,
+                disabledReason: model.librarySourceManagementHelp
+            )
+        )
         .accessibilityIdentifier(resolvedAccessibilityIdentifier)
         .accessibilityHint(selectionHint)
         .fileImporter(
@@ -37,6 +42,7 @@ struct StudioLibrarySourcePickerButton: View {
             )
         ) {
             Button("OK", role: .cancel) { pickerError = nil }
+                .accessibilityIdentifier(StudioControlID.LibrarySources.pickerErrorOK)
         } message: {
             Text(pickerError ?? "The folder selection could not be read.")
         }

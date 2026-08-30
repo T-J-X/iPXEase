@@ -1853,10 +1853,12 @@ final class ProductionStudioService: StudioServiceFacade {
     func adapt(_ backend: PXECore.ServiceSnapshot, now: Date = Date()) -> StudioSnapshot {
         let images = backend.images.map(adaptImage)
         let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
+        let profileNames = Dictionary(uniqueKeysWithValues: backend.profiles.map { ($0.id, $0.name) })
         let sessions = (backend.sessions.value ?? []).map {
             adaptSession(
                 $0,
                 imageNames: imageNames,
+                profileNames: profileNames,
                 now: now,
                 staleAfter: backend.staleAfter
             )
@@ -1949,6 +1951,7 @@ final class ProductionStudioService: StudioServiceFacade {
             throughputTelemetryAvailability: adaptAvailability(backend.throughput.availability),
             activeTransferTelemetryAvailability: adaptAvailability(backend.activeTransferCount.availability),
             sessionTelemetryMessage: backend.sessions.unavailableReason,
+            sessionTelemetryObservedAt: backend.sessions.observedAt,
             throughputTelemetryMessage: backend.throughput.unavailableReason,
             activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
             activity: Array(activity),
@@ -2068,6 +2071,7 @@ final class ProductionStudioService: StudioServiceFacade {
     private func adaptSession(
         _ session: PXECore.ClientSession,
         imageNames: [UUID: String],
+        profileNames: [UUID: String],
         now: Date,
         staleAfter: TimeInterval
     ) -> StudioClientSession {
@@ -2092,8 +2096,11 @@ final class ProductionStudioService: StudioServiceFacade {
             firmware: session.client.firmware?.rawValue ?? "Unknown firmware",
             architecture: session.client.architecture.rawValue,
             imageName: session.imageID.flatMap { imageNames[$0] } ?? "Boot menu",
+            imageID: session.imageID,
+            profileName: session.profileID.flatMap { profileNames[$0] } ?? "No profile reported",
+            profileID: session.profileID,
+            deploymentRun: session.deploymentRun,
             stage: adaptStage(session.stage),
-            progress: session.stage == .completed ? 1 : 0,
             bytesPerSecond: bytesPerSecond,
             bytesTransferred: session.bytesTransferred,
             startedAt: session.startedAt,

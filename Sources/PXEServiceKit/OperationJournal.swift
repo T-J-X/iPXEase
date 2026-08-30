@@ -426,6 +426,9 @@ public struct LibraryOperationFailure: Codable, Hashable, Sendable {
 public struct LibraryOperationPublicationReceipt: Codable, Hashable, Sendable {
     public var generationID: UUID
     public var previousGenerationID: UUID?
+    /// Exact catalog revision rendered into this immutable generation when the
+    /// publisher reports it. Optional preserves decoding of existing journals.
+    public var catalogRevision: UInt64?
     /// True only when the publisher has durably proved that both retained
     /// generations serve immutable generation-local payloads rather than live
     /// files beneath Library/Images or Library/Assets.
@@ -434,10 +437,12 @@ public struct LibraryOperationPublicationReceipt: Codable, Hashable, Sendable {
     public init(
         generationID: UUID,
         previousGenerationID: UUID? = nil,
+        catalogRevision: UInt64? = nil,
         payloadsAreSelfContained: Bool = false
     ) {
         self.generationID = generationID
         self.previousGenerationID = previousGenerationID
+        self.catalogRevision = catalogRevision
         self.payloadsAreSelfContained = payloadsAreSelfContained
     }
 }

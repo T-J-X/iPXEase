@@ -1,17 +1,19 @@
-import Charts
 import Foundation
-import SwiftUI
 import PXECore
+import SwiftUI
 
 struct StudioOverviewView: View {
-    static let offlineStatusDetail = "Review preflight, then advertise only boot entries backed by current readiness evidence without replacing router DHCP."
+    static let offlineStatusDetail = "Review current preflight evidence, then advertise only boot entries backed by the immutable Active publication. PXEase never replaces router DHCP."
 
     @Environment(StudioAppModel.self) private var model
-
-    private let metricColumns = [GridItem(.adaptive(minimum: 160, maximum: 260), spacing: StudioSpacing.medium)]
+    @State private var testBootFirmware: PXECore.FirmwareMode = .uefiX64
+    @State private var testBootDiskMB = 65_536
+    @State private var isPresentingTestBoot = false
 
     private var blockers: [StudioDiagnosticCheck] {
-        model.snapshot.diagnostics.filter { $0.status == .failed || $0.status == .warning }
+        model.snapshot.diagnostics
+            .filter { $0.status == .failed || $0.status == .warning }
+            .sorted { $0.status.priority < $1.status.priority }
     }
 
     var body: some View {
@@ -19,281 +21,647 @@ struct StudioOverviewView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 StudioPageHeader(
                     title: "Overview",
-                    subtitle: "Server readiness, active work, and recent network boots.",
+                    subtitle: "Readiness, immutable publication, live deployments, and current blockers.",
                     symbol: StudioDestination.overview.symbol,
                     accessibilityIdentifier: "screen.overview"
                 )
 
-                operationalStatus
-
-                testBootPanel
+                serviceStatus
 
                 if let blocker = blockers.first {
                     StudioNotice(
                         title: blocker.title,
                         detail: blocker.remediation ?? blocker.detail,
-                        symbol: blocker.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
+                        symbol: blocker.status == .failed
+                            ? "xmark.octagon.fill"
+                            : "exclamationmark.triangle.fill",
                         tint: StudioPalette.diagnosticColor(blocker.status),
-                        actionTitle: "Open Diagnostics"
-                    ) { model.destination = .diagnostics }
-                }
-
-                LazyVGrid(columns: metricColumns, alignment: .leading, spacing: StudioSpacing.medium) {
-                    StudioMetricCard(
-                        title: "Ready images",
-                        value: "\(model.readyImageCount)",
-                        detail: "\(model.snapshot.images.count) total in library",
-                        symbol: "square.stack.3d.up.fill",
-                        tint: StudioPalette.indigo
-                    )
-                    StudioMetricCard(
-                        title: "Active clients",
-                        value: model.presentedActiveSessionCountText,
-                        detail: sessionMetricDetail,
-                        symbol: "laptopcomputer.and.arrow.down",
-                        tint: evidenceTint(
-                            model.presentedSessionTelemetryAvailability,
-                            current: StudioPalette.cyan
-                        )
-                    )
-                    StudioMetricCard(
-                        title: model.presentedTransferMetricTitle,
-                        value: currentThroughput,
-                        detail: model.presentedTransferMetricDetail,
-                        symbol: "arrow.up.arrow.down.circle.fill",
-                        tint: model.protectedWindowsSMBIsReady
-                            ? StudioPalette.mint
-                            : evidenceTint(
-                                model.presentedThroughputTelemetryAvailability,
-                                current: StudioPalette.mint
-                            )
-                    )
-                    StudioMetricCard(
-                        title: "Managed storage",
-                        value: ByteCountFormatter.string(fromByteCount: model.snapshot.libraryBytes, countStyle: .file),
-                        detail: "Original media + boot assets",
-                        symbol: "externaldrive.fill",
-                        tint: StudioPalette.amber
+                        actionTitle: "Open Diagnostics",
+                        action: { model.navigate(to: .diagnostics) },
+                        actionAccessibilityIdentifier: "overview.blocker.diagnostics"
                     )
                 }
 
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: StudioSpacing.large) {
-                        throughputGroup.frame(minWidth: 420, maxWidth: .infinity)
-                        activeSessionsGroup.frame(width: 340)
+                        readinessGroup.frame(maxWidth: .infinity)
+                        publicationGroup.frame(width: 370)
                     }
                     VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                        throughputGroup
-                        activeSessionsGroup
+                        readinessGroup
+                        publicationGroup
                     }
                 }
 
-                recentBoots
-                recentActivity
+                liveDeploymentsGroup
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudioSpacing.large) {
+                        operationsGroup.frame(maxWidth: .infinity)
+                        localTestClientGroup.frame(maxWidth: .infinity)
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                        operationsGroup
+                        localTestClientGroup
+                    }
+                }
+
+                recentActivityGroup
             }
-            .studioContentWidth()
+            .studioContentWidth(1_220)
             .padding(StudioSpacing.xLarge)
         }
-    }
-
-    private var currentThroughput: String {
-        model.presentedTransferMetricValue
-    }
-
-    private var sessionMetricDetail: String {
-        switch model.presentedSessionTelemetryAvailability {
-        case .available: return model.isConfirmedOnline ? "Live PXE sessions" : "Last authoritative session snapshot"
-        case .stale: return "Last session observation is stale"
-        case .unavailable: return "Client-session evidence unavailable"
+        .sheet(isPresented: $isPresentingTestBoot) {
+            testBootSheet
         }
     }
 
-    private func evidenceTint(
-        _ availability: StudioObservationAvailability,
-        current: Color
-    ) -> Color {
-        switch availability {
-        case .available: current
-        case .stale: StudioPalette.amber
-        case .unavailable: .secondary
-        }
-    }
-
-    private var operationalStatus: some View {
-        StudioCard(padding: StudioSpacing.xLarge) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.xLarge) {
-                    serverSummary
-                    Spacer(minLength: StudioSpacing.large)
-                    if model.isConfirmedOnline, model.presentedSessionTelemetryAvailability == .available {
-                        StudioNetworkConstellation(sessions: model.snapshot.activeSessions)
-                            .frame(width: 260, height: 128)
-                    } else if model.isConfirmedOnline {
-                        unavailableSessionSummary.frame(width: 260)
-                    } else {
-                        preflightSummary.frame(width: 260)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                    serverSummary
-                    Divider()
-                    if model.isConfirmedOnline, model.presentedSessionTelemetryAvailability == .available {
-                        StudioNetworkConstellation(sessions: model.snapshot.activeSessions).frame(height: 128)
-                    } else if model.isConfirmedOnline {
-                        unavailableSessionSummary
-                    } else {
-                        preflightSummary
-                    }
-                }
+    private var serviceStatus: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: StudioSpacing.large) {
+                serviceStatusIdentity
+                Spacer(minLength: StudioSpacing.large)
+                serviceStatusEvidence
             }
-        }
-    }
-
-    /// App-native PXE test client: one click boots a QEMU client against the
-    /// published menu - no terminal commands. The window opens on screen and
-    /// the serial stream is shown live.
-    @State private var testBootFirmware: PXECore.FirmwareMode = .uefiX64
-    @State private var testBootDiskMB: Int = 65_536
-    @State private var testBootSheetPresented = false
-
-    private var testBootPanel: some View {
-        StudioCard(padding: StudioSpacing.xLarge) {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                HStack {
-                    Label("Test boot", systemImage: "laptopcomputer.and.arrow.down")
-                        .font(StudioTypography.groupTitle)
-                    Spacer()
-                    if let status = model.testClientStatus, status.running {
-                        Button("Stop") {
-                            Task { await model.stopTestBoot() }
-                        }
-                        .buttonStyle(.bordered)
-                    } else {
-                        Button("Test Boot…") {
-                            testBootSheetPresented = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(model.readyImageCount == 0)
-                    }
-                }
-                if let status = model.testClientStatus, status.running {
-                    Label("QEMU client running\(status.evidenceRoot.map { " - \($0)" } ?? "")", systemImage: "play.circle.fill")
-                        .font(StudioTypography.caption)
-                    if !status.serialTail.isEmpty {
-                        ScrollView {
-                            Text(status.serialTail)
-                                .font(.system(.caption, design: .monospaced))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                        }
-                        .frame(maxHeight: 220)
-                        .background {
-                            StudioPalette.workspacePanel.opacity(0.6)
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: StudioSpacing.medium))
-                    }
-                } else {
-                    Text("Boot a QEMU PXE client against the published menu. The client window opens on screen; firmware, disk, and presentation are configurable.")
-                        .font(StudioTypography.caption)
-                        .foregroundStyle(.secondary)
-                }
+                serviceStatusIdentity
+                Divider()
+                serviceStatusEvidence
             }
         }
-        .sheet(isPresented: $testBootSheetPresented) {
-            VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                Text("Test boot").font(.title2.bold())
-                Picker("Firmware", selection: $testBootFirmware) {
-                    Text("UEFI (OVMF)").tag(PXECore.FirmwareMode.uefiX64)
-                    Text("Legacy BIOS (SeaBIOS)").tag(PXECore.FirmwareMode.legacyBIOS)
-                }
-                .pickerStyle(.segmented)
-                Toggle("64 GB install disk", isOn: Binding(
-                    get: { testBootDiskMB > 0 },
-                    set: { testBootDiskMB = $0 ? 65_536 : 0 }
-                ))
-                HStack {
-                    Button("Cancel") { testBootSheetPresented = false }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                    Button("Launch") {
-                        testBootSheetPresented = false
-                        let firmware = testBootFirmware
-                        let disk = testBootDiskMB
-                        Task { await model.launchTestBoot(firmware: firmware, diskMegabytes: disk, displayCocoa: true) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding(StudioSpacing.xLarge)
-            .frame(minWidth: 420)
-        }
+        .padding(.vertical, StudioSpacing.medium)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityIdentifier("overview.serviceStatus")
     }
 
-    private var unavailableSessionSummary: some View {
-        let isStale = model.presentedSessionTelemetryAvailability == .stale
-        return VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            Label(
-                isStale ? "Session telemetry stale" : "Session telemetry unavailable",
-                systemImage: isStale ? "clock.badge.exclamationmark" : "questionmark.circle"
-            )
-                .font(StudioTypography.groupTitle)
-            Text(isStale
-                ? "Refresh the service state before relying on retained client-session evidence."
-                : "PXEase does not report zero clients until the daemon has an authoritative session event pipeline.")
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var serverSummary: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+    private var serviceStatusIdentity: some View {
+        HStack(alignment: .top, spacing: StudioSpacing.medium) {
             StudioStatusPill(
                 text: model.shellStatus.title,
                 symbol: model.shellStatus.symbol,
                 color: StudioPalette.shellStatusColor(model.shellStatus)
             )
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                Text(statusHeadline).font(.title3.weight(.semibold))
+                Text(statusHeadline)
+                    .font(.title3.weight(.semibold))
                 Text(statusDetail)
                     .font(StudioTypography.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 560, alignment: .leading)
+                    .frame(maxWidth: 640, alignment: .leading)
             }
-            Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
-    private var preflightSummary: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            Text("Preflight").font(StudioTypography.groupTitle)
-            StudioPropertyRow(title: "Interface", value: model.snapshot.interfaceLabel)
-            StudioPropertyRow(title: "Ready media", value: "\(model.readyImageCount)")
-            StudioPropertyRow(
-                title: "Checks",
-                value: model.preflightState == .needsAttention
-                    ? "\(blockers.count) need attention"
-                    : model.preflightState.title
-            )
-            Button("Run Diagnostics") {
-                model.destination = .diagnostics
-                model.runDiagnostics()
+    private var serviceStatusEvidence: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+            Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
+                .lineLimit(2)
+            if let instanceID = model.snapshot.serviceInstanceID {
+                Label(instanceID.uuidString, systemImage: "server.rack")
+                    .monospaced()
+                    .textSelection(.enabled)
+            } else {
+                Label("Service instance not reported", systemImage: "questionmark.circle")
+                    .foregroundStyle(.secondary)
             }
-            .disabled(!model.canRunDiagnostics)
+            Text("Snapshot \(model.snapshot.revision) · \(model.snapshot.generatedAt.formatted(date: .abbreviated, time: .standard))")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .font(StudioTypography.caption)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var readinessGroup: some View {
+        StudioOverviewGroup(
+            title: "Boot readiness",
+            subtitle: "Each gate remains independently authoritative.",
+            symbol: "checklist",
+            actionTitle: "Open Network",
+            actionIdentifier: "overview.readiness.network"
+        ) {
+            model.navigate(to: .network)
+        } content: {
+            VStack(spacing: 0) {
+                readinessRow(
+                    title: "Privileged service",
+                    value: model.usesPrivilegedService ? model.helperStatusTitle : "In-process local service",
+                    state: helperReadiness
+                )
+                Divider()
+                readinessRow(
+                    title: "Switch-facing interface",
+                    value: interfaceReadinessValue,
+                    state: interfaceReadiness
+                )
+                Divider()
+                readinessRow(
+                    title: "Boot media",
+                    value: "\(model.readyImageCount) ready · \(model.snapshot.images.count) in library",
+                    state: model.readyImageCount > 0 ? .ready : .attention
+                )
+                Divider()
+                readinessRow(
+                    title: "Preflight",
+                    value: preflightValue,
+                    state: preflightReadiness
+                )
+            }
+        }
+        .accessibilityIdentifier("overview.readiness")
+    }
+
+    private var publicationGroup: some View {
+        let publication = model.snapshot.activeBootMenu
+        return StudioOverviewGroup(
+            title: "Active publication",
+            subtitle: "Read from the immutable Active generation.",
+            symbol: "rectangle.stack.badge.play",
+            actionTitle: "Open Profiles",
+            actionIdentifier: "overview.publication.profiles"
+        ) {
+            model.navigate(to: .profiles)
+        } content: {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                publicationStatus(publication)
+
+                if let generationID = publication?.generationID {
+                    StudioPropertyRow(
+                        title: "Generation",
+                        value: generationID.uuidString,
+                        symbol: "number",
+                        monospaced: true
+                    )
+                } else {
+                    StudioPropertyRow(
+                        title: "Generation",
+                        value: "Not reported",
+                        symbol: "questionmark.circle"
+                    )
+                }
+                StudioPropertyRow(
+                    title: "Catalog revision",
+                    value: publication?.catalogRevision.map(String.init) ?? "Not reported",
+                    symbol: "arrow.trianglehead.2.clockwise.rotate.90",
+                    monospaced: true
+                )
+                StudioPropertyRow(
+                    title: "Entries",
+                    value: publication.map { "\($0.entries.count)" } ?? "Unavailable",
+                    symbol: "list.bullet.rectangle"
+                )
+                StudioPropertyRow(
+                    title: "Desired matches Active",
+                    value: publicationMatchValue(publication),
+                    symbol: "equal.circle"
+                )
+            }
+        }
+        .accessibilityIdentifier("overview.publication")
+    }
+
+    private var liveDeploymentsGroup: some View {
+        StudioOverviewGroup(
+            title: "Live deployments",
+            subtitle: deploymentSubtitle,
+            symbol: "laptopcomputer.and.arrow.down",
+            actionTitle: "Open Deployments",
+            actionIdentifier: "overview.deployments.open"
+        ) {
+            model.navigate(to: .devices)
+        } content: {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack(spacing: StudioSpacing.xLarge) {
+                    evidenceValue(
+                        title: "Active clients",
+                        value: model.presentedActiveSessionCountText,
+                        availability: model.presentedSessionTelemetryAvailability
+                    )
+                    Divider().frame(height: 34)
+                    evidenceValue(
+                        title: model.presentedTransferMetricTitle,
+                        value: model.presentedTransferMetricValue,
+                        availability: model.protectedWindowsSMBIsReady
+                            ? .available
+                            : model.presentedThroughputTelemetryAvailability
+                    )
+                    Divider().frame(height: 34)
+                    evidenceValue(
+                        title: "Active operations",
+                        value: model.presentedActiveWorkCount.map(String.init) ?? availabilityText(
+                            model.presentedActiveTransferTelemetryAvailability
+                        ),
+                        availability: model.presentedActiveTransferTelemetryAvailability
+                    )
+                    Spacer(minLength: 0)
+                }
+
+                Divider()
+
+                switch model.presentedSessionTelemetryAvailability {
+                case .unavailable:
+                    telemetryUnavailable(
+                        title: "Client telemetry unavailable",
+                        detail: model.snapshot.sessionTelemetryMessage
+                            ?? "The daemon has not supplied authoritative client-session evidence."
+                    )
+                case .stale:
+                    telemetryUnavailable(
+                        title: "Client telemetry stale",
+                        detail: "Retained sessions are context only. Reconnect before treating them as live."
+                    )
+                case .available:
+                    if model.snapshot.activeSessions.isEmpty {
+                        telemetryUnavailable(
+                            title: "No active clients",
+                            detail: model.isConfirmedOnline
+                                ? "The service is online and awaiting a client on the selected wired interface."
+                                : "Start the service only after readiness and publication evidence are current."
+                        )
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(Array(model.snapshot.activeSessions.prefix(5).enumerated()), id: \.element.id) { index, session in
+                                if index > 0 { Divider() }
+                                Button {
+                                    model.selectedSessionID = session.id
+                                    model.navigate(to: .devices)
+                                } label: {
+                                    deploymentRow(session)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier(
+                                    StudioControlID.Dynamic.session("inspect", id: session.id)
+                                )
+                                .accessibilityHint("Open this client in Deployments & Clients.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("overview.deployments")
+    }
+
+    private var operationsGroup: some View {
+        let operations = model.activeOperations.isEmpty
+            ? Array(model.operations.history.prefix(4))
+            : Array(model.activeOperations.prefix(4))
+        return StudioOverviewGroup(
+            title: model.activeOperations.isEmpty ? "Recent operations" : "Active operations",
+            subtitle: model.activeOperations.isEmpty
+                ? "Completed app-side command history."
+                : "Commands still owned by this app session.",
+            symbol: "clock.arrow.circlepath",
+            actionTitle: "Show All",
+            actionIdentifier: "overview.operations.open"
+        ) {
+            model.presentOperations()
+        } content: {
+            if operations.isEmpty {
+                telemetryUnavailable(
+                    title: "No operations yet",
+                    detail: "Imports, diagnostics, publication, and service commands appear here when invoked."
+                )
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(operations.enumerated()), id: \.element.id) { index, operation in
+                        if index > 0 { Divider() }
+                        HStack(spacing: StudioSpacing.medium) {
+                            Image(systemName: operation.isActive ? "progress.indicator" : operationSymbol(operation.outcome))
+                                .foregroundStyle(operationColor(operation.outcome))
+                                .frame(width: 18)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(operation.label).font(StudioTypography.groupTitle)
+                                Text(operation.updatedAt.formatted(date: .abbreviated, time: .standard))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: StudioSpacing.small)
+                            Text(operationOutcomeTitle(operation.outcome))
+                                .font(StudioTypography.status)
+                                .foregroundStyle(operationColor(operation.outcome))
+                        }
+                        .padding(.vertical, StudioSpacing.small)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("overview.operations")
+    }
+
+    private var localTestClientGroup: some View {
+        StudioOverviewGroup(
+            title: "Local test client",
+            subtitle: "Launches the real daemon-backed QEMU route; it is not production client proof.",
+            symbol: "display.and.arrow.down"
+        ) {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                if let status = model.testClientStatus, status.running {
+                    Label("QEMU client running", systemImage: "play.circle.fill")
+                        .font(StudioTypography.groupTitle)
+                        .foregroundStyle(StudioPalette.mint)
+                    if let evidenceRoot = status.evidenceRoot {
+                        Text(evidenceRoot)
+                            .font(StudioTypography.log)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                    Button("Stop Test Client", role: .destructive) {
+                        Task { await model.stopTestBoot() }
+                    }
+                    .studioControlAvailability(model.testBootStopAvailability)
+                    .accessibilityIdentifier(StudioControlID.Overview.testBootStop)
+                } else {
+                    Text("Choose firmware and an optional install disk. PXEase publishes through the existing typed service path before launching the local client.")
+                        .font(StudioTypography.body)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Configure Test Boot…") {
+                        isPresentingTestBoot = true
+                    }
+                    .studioControlAvailability(model.testBootLaunchAvailability)
+                    .accessibilityIdentifier(StudioControlID.Overview.testBootConfigure)
+                }
+            }
+        }
+        .accessibilityIdentifier("overview.testBoot")
+    }
+
+    private var recentActivityGroup: some View {
+        StudioOverviewGroup(
+            title: "Recent activity",
+            subtitle: "Latest daemon and library events; timestamps are absolute.",
+            symbol: "waveform.path.ecg.rectangle",
+            actionTitle: "Open Activity",
+            actionIdentifier: "overview.activity.open"
+        ) {
+            model.navigate(to: .activity)
+        } content: {
+            if model.snapshot.activity.isEmpty {
+                telemetryUnavailable(
+                    title: "No activity reported",
+                    detail: "The current service snapshot contains no activity events."
+                )
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(model.snapshot.activity.prefix(5).enumerated()), id: \.element.id) { index, event in
+                        if index > 0 { Divider() }
+                        HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                            Image(systemName: event.symbol)
+                                .foregroundStyle(StudioPalette.activityColor(event.level))
+                                .frame(width: 18)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(event.title).font(StudioTypography.groupTitle)
+                                    Spacer(minLength: StudioSpacing.medium)
+                                    Text(event.date.formatted(date: .abbreviated, time: .standard))
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(event.detail)
+                                    .font(StudioTypography.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, StudioSpacing.small)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("overview.activity")
+    }
+
+    private var testBootSheet: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                Text("Configure Test Boot")
+                    .font(.title2.weight(.semibold))
+                Text("This launches a local QEMU client against PXEase. It does not qualify a physical laptop or Secure Boot.")
+                    .font(StudioTypography.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Form {
+                Picker("Firmware", selection: $testBootFirmware) {
+                    Text("UEFI (OVMF)").tag(PXECore.FirmwareMode.uefiX64)
+                    Text("Legacy BIOS (SeaBIOS)").tag(PXECore.FirmwareMode.legacyBIOS)
+                }
+                .pickerStyle(.segmented)
+                .studioControlAvailability(model.testBootLaunchAvailability)
+                .accessibilityIdentifier(StudioControlID.Overview.testBootFirmware)
+
+                Toggle("Create a 64 GB install disk", isOn: Binding(
+                    get: { testBootDiskMB > 0 },
+                    set: { testBootDiskMB = $0 ? 65_536 : 0 }
+                ))
+                .studioControlAvailability(model.testBootLaunchAvailability)
+                .accessibilityIdentifier(StudioControlID.Overview.testBootDisk)
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Button("Cancel", role: .cancel) {
+                    isPresentingTestBoot = false
+                }
+                .studioControlAvailability(.enabled("Close without launching a local test client."))
+                .accessibilityIdentifier(StudioControlID.Overview.testBootCancel)
+                Spacer()
+                Button("Launch Test Client") {
+                    let firmware = testBootFirmware
+                    let diskMegabytes = testBootDiskMB
+                    isPresentingTestBoot = false
+                    Task {
+                        await model.launchTestBoot(
+                            firmware: firmware,
+                            diskMegabytes: diskMegabytes,
+                            displayCocoa: true
+                        )
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .studioControlAvailability(model.testBootLaunchAvailability)
+                .accessibilityIdentifier(StudioControlID.Overview.testBootLaunch)
+            }
+        }
+        .padding(StudioSpacing.xLarge)
+        .frame(minWidth: 480, idealWidth: 520)
+    }
+
+    private func readinessRow(
+        title: String,
+        value: String,
+        state: OverviewReadinessState
+    ) -> some View {
+        HStack(spacing: StudioSpacing.medium) {
+            Image(systemName: state.symbol)
+                .foregroundStyle(state.color)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(StudioTypography.groupTitle)
+            Spacer(minLength: StudioSpacing.medium)
+            Text(value)
+                .font(StudioTypography.caption)
+                .foregroundStyle(state.color)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, StudioSpacing.small)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(value)")
+    }
+
+    private func publicationStatus(
+        _ publication: PXECore.BootMenuPublicationSnapshot?
+    ) -> some View {
+        let presentation = StudioActiveBootMenuPresentation.resolve(publication)
+        let state: OverviewReadinessState = switch presentation.state {
+        case .active where publication?.desiredMatchesActive != false: .ready
+        case .active: .attention
+        case .none: .attention
+        case .unavailable: .unavailable
+        }
+        return HStack(alignment: .top, spacing: StudioSpacing.medium) {
+            Image(systemName: state.symbol)
+                .foregroundStyle(state.color)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(presentation.title).font(StudioTypography.groupTitle)
+                Text(presentation.detail)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func evidenceValue(
+        title: String,
+        value: String,
+        availability: StudioObservationAvailability
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(StudioTypography.metric)
+                .foregroundStyle(availabilityColor(availability))
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func deploymentRow(_ session: StudioClientSession) -> some View {
+        HStack(spacing: StudioSpacing.medium) {
+            Image(systemName: session.stage.symbol)
+                .foregroundStyle(StudioPalette.sessionColor(session.stage))
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.deviceName).font(StudioTypography.groupTitle)
+                Text("\(session.macAddress) · \(session.ipAddress)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: StudioSpacing.medium)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(session.stage.rawValue)
+                    .font(StudioTypography.status)
+                    .foregroundStyle(StudioPalette.sessionColor(session.stage))
+                Text(session.lastSeen.formatted(date: .omitted, time: .standard))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, StudioSpacing.small)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func telemetryUnavailable(title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: StudioSpacing.medium) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(StudioTypography.groupTitle)
+                Text(detail)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, StudioSpacing.small)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var helperReadiness: OverviewReadinessState {
+        if !model.usesPrivilegedService { return .ready }
+        return switch model.helperStatus {
+        case .enabled: .ready
+        case .requiresApproval, .notRegistered: .attention
+        case .notFound: .unavailable
+        }
+    }
+
+    private var interfaceReadiness: OverviewReadinessState {
+        if model.snapshot.connectionState == .unavailable { return .unavailable }
+        if model.snapshot.connectionState == .stale { return .stale }
+        return model.interfaceName.isEmpty || model.serverAddress.isEmpty ? .attention : .ready
+    }
+
+    private var interfaceReadinessValue: String {
+        if model.snapshot.connectionState == .unavailable { return "Service evidence unavailable" }
+        if model.snapshot.connectionState == .stale { return "Service evidence stale" }
+        guard !model.interfaceName.isEmpty, !model.serverAddress.isEmpty else {
+            return "Select an active wired IPv4 interface"
+        }
+        return "\(model.interfaceName) · \(model.serverAddress)"
+    }
+
+    private var preflightReadiness: OverviewReadinessState {
+        switch model.preflightState {
+        case .passed: .ready
+        case .running: .running
+        case .stale: .stale
+        case .unavailable: .unavailable
+        case .notRun, .needsAttention: .attention
+        }
+    }
+
+    private var preflightValue: String {
+        if model.preflightState == .needsAttention {
+            return "\(blockers.count) check\(blockers.count == 1 ? "" : "s") need attention"
+        }
+        return model.preflightState.title
+    }
+
+    private var deploymentSubtitle: String {
+        switch model.presentedSessionTelemetryAvailability {
+        case .available: model.isConfirmedOnline ? "Current daemon-reported client activity." : "Latest authoritative session snapshot."
+        case .stale: "Retained client activity; not live."
+        case .unavailable: "No authoritative client-session observation is available."
         }
     }
 
     private var statusHeadline: String {
         switch model.shellStatus {
         case .disconnected: "Privileged service disconnected"
-        case .stale: "Server evidence is stale"
-        case .offline: "Ready when the wired network is"
+        case .stale: "Service evidence is stale"
+        case .offline: "Ready for an explicit start"
         case .starting: "Validating and starting services"
-        case .online: "The boot network is online"
+        case .online: "Boot services are online"
         case .stopping: "Closing services safely"
         case .attention: "A service needs attention"
         }
@@ -302,262 +670,163 @@ struct StudioOverviewView: View {
     private var statusDetail: String {
         switch model.shellStatus {
         case .disconnected:
-            "PXEase cannot confirm listener, work, or cleanup state. Reconnect the helper before starting services."
+            "PXEase cannot confirm listeners, active work, or cleanup. Reconnect before any mutation."
         case .stale:
-            "Last-known values remain visible for context, but commands that require current state stay unavailable until refresh succeeds."
-        case .offline: Self.offlineStatusDetail
-        case .starting: model.lastCommandLabel ?? "PXEase is checking the interface, ports, and service dependencies."
-        case .online: "Serving validated boot assets on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
-        case .stopping: "Listeners and temporary shares are being closed."
-        case .attention: "Open Diagnostics for evidence and safe remediation before retrying."
+            "Last-known values remain visible for context, but stale evidence is never presented as live."
+        case .offline:
+            Self.offlineStatusDetail
+        case .starting:
+            model.lastCommandLabel ?? "PXEase is checking interface, ports, publication, and service dependencies."
+        case .online:
+            "Serving the immutable Active publication on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
+        case .stopping:
+            "Listeners and temporary shares are being closed in the protected transaction order."
+        case .attention:
+            "Open Diagnostics for current evidence and supported remediation before retrying."
         }
     }
 
-    private var throughputGroup: some View {
-        StudioCard {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Network throughput", subtitle: throughputSubtitle)
-                if model.presentedThroughputTelemetryAvailability != .unavailable,
-                   !model.snapshot.throughput.isEmpty {
-                    if let status = model.presentedThroughputChartStatusMessage {
-                        Label("Protected Windows source ready", systemImage: "lock.shield.fill")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(StudioPalette.mint)
-                        Text(status)
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
-                    } else if model.presentedThroughputTelemetryAvailability == .stale {
-                        Label("Last rate observation is stale", systemImage: "clock.badge.exclamationmark")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(StudioPalette.amber)
-                    }
-                    Chart(model.snapshot.throughput) { point in
-                        AreaMark(
-                            x: .value("Time", point.date),
-                            y: .value("Megabytes per second", point.megabytesPerSecond)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(
-                            .linearGradient(
-                                colors: [StudioPalette.cyan.opacity(0.24), StudioPalette.indigo.opacity(0.015)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                        LineMark(
-                            x: .value("Time", point.date),
-                            y: .value("Megabytes per second", point.megabytesPerSecond)
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .lineStyle(StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                        .foregroundStyle(StudioPalette.cyan)
-                    }
-                    .chartXAxis(.hidden)
-                    .chartYAxis {
-                        AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-                            AxisGridLine().foregroundStyle(Color.primary.opacity(0.06))
-                            AxisValueLabel {
-                                if let rate = value.as(Double.self) {
-                                    Text("\(rate, specifier: "%.0f")").font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    .frame(height: 130)
-                    .accessibilityLabel("Network throughput chart")
-                    .accessibilityValue(
-                        model.presentedThroughputTelemetryAvailability == .stale
-                            ? "Stale retained transfer-rate history"
-                            : currentThroughput
-                    )
-                } else {
-                    Text(throughputUnavailableDetail)
-                        .font(StudioTypography.body)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 130, alignment: .center)
-                }
-            }
+    private func publicationMatchValue(_ publication: PXECore.BootMenuPublicationSnapshot?) -> String {
+        switch publication?.desiredMatchesActive {
+        case true: "Yes"
+        case false: "No — republish required"
+        case nil: "Not reported"
         }
     }
 
-    private var throughputSubtitle: String {
-        model.presentedThroughputChartSubtitle
-    }
-
-    private var throughputUnavailableDetail: String {
-        if let status = model.presentedThroughputChartStatusMessage { return status }
-        switch model.presentedThroughputTelemetryAvailability {
-        case .available, .unavailable:
-            return model.snapshot.throughputTelemetryMessage
-                ?? "No authoritative transfer-rate observation is available."
-        case .stale:
-            return "The last transfer-rate observation is stale. Refresh before relying on it."
+    private func availabilityText(_ availability: StudioObservationAvailability) -> String {
+        switch availability {
+        case .available: "Available"
+        case .stale: "Stale"
+        case .unavailable: "Unavailable"
         }
     }
 
-    private var activeSessionsGroup: some View {
-        StudioCard {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Active clients", subtitle: model.isConfirmedOnline ? "Current network boot sessions" : model.shellStatus.title)
-                if model.presentedSessionTelemetryAvailability == .unavailable {
-                    StudioEmptyState(
-                        symbol: "questionmark.circle",
-                        title: "Session telemetry unavailable",
-                        detail: model.snapshot.sessionTelemetryMessage
-                            ?? "No authoritative client-session observation is available."
-                    )
-                    .frame(minHeight: 130)
-                } else if model.presentedSessionTelemetryAvailability == .stale {
-                    StudioEmptyState(
-                        symbol: "clock.badge.exclamationmark",
-                        title: "Session telemetry is stale",
-                        detail: "Reconnect to the helper before relying on cached client-session evidence."
-                    )
-                    .frame(minHeight: 130)
-                } else if model.snapshot.activeSessions.isEmpty {
-                    StudioEmptyState(
-                        symbol: "laptopcomputer.slash",
-                        title: "No active clients",
-                        detail: model.isConfirmedOnline ? "Waiting for a device to request network boot." : "Start the server to discover clients."
-                    )
-                    .frame(minHeight: 130)
-                } else {
-                    ForEach(model.snapshot.activeSessions.prefix(4)) { session in
-                        Button {
-                            model.selectedSessionID = session.id
-                            model.destination = .devices
-                            model.isInspectorPresented = true
-                        } label: {
-                            HStack(spacing: StudioSpacing.small) {
-                                Image(systemName: session.stage.symbol)
-                                    .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                                    .frame(width: 18)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(session.deviceName).font(StudioTypography.groupTitle)
-                                    Text(session.stage.rawValue).font(.caption2).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if let bytesPerSecond = session.bytesPerSecond, bytesPerSecond > 0 {
-                                    Text(session.formattedRate).font(.caption2.monospacedDigit()).foregroundStyle(StudioPalette.cyan)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
+    private func availabilityColor(_ availability: StudioObservationAvailability) -> Color {
+        switch availability {
+        case .available: .primary
+        case .stale: StudioPalette.amber
+        case .unavailable: .secondary
         }
     }
 
-    private var recentBoots: some View {
-        StudioCard {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Recent boots", subtitle: "Latest completed or failed client sessions", actionTitle: "View sessions") {
-                    model.destination = .devices
-                }
-                let completed = model.snapshot.sessions.filter { $0.stage == .complete || $0.stage == .failed }
-                if model.presentedSessionTelemetryAvailability == .unavailable {
-                    Text(model.snapshot.sessionTelemetryMessage
-                        ?? "No authoritative client-session history is available.")
-                        .font(StudioTypography.body)
-                        .foregroundStyle(.secondary)
-                } else if model.presentedSessionTelemetryAvailability == .stale {
-                    Text("Boot history is stale. Reconnect to the helper before relying on cached session evidence.")
-                        .font(StudioTypography.body)
-                        .foregroundStyle(.secondary)
-                } else if completed.isEmpty {
-                    Text("No completed boots have been reported in this session.")
-                        .font(StudioTypography.body)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(completed.prefix(4)) { session in
-                        HStack(spacing: StudioSpacing.medium) {
-                            Label(session.deviceName, systemImage: session.stage.symbol)
-                                .font(StudioTypography.groupTitle)
-                                .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                            Text(session.imageName).font(StudioTypography.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Text(session.lastSeen.formatted(date: .omitted, time: .shortened))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
+    private func operationSymbol(_ outcome: StudioOperationOutcome) -> String {
+        switch outcome {
+        case .running: "progress.indicator"
+        case .succeeded: "checkmark.circle.fill"
+        case .cancelled: "minus.circle.fill"
+        case .failed: "xmark.octagon.fill"
         }
     }
 
-    private var recentActivity: some View {
-        StudioCard {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader("Recent activity", subtitle: "Important server and library events", actionTitle: "View all") {
-                    model.destination = .activity
-                }
-                if model.snapshot.activity.isEmpty {
-                    Text("No activity has been reported in this session.")
-                        .font(StudioTypography.body)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(model.snapshot.activity.prefix(4)) { event in
-                        HStack(spacing: StudioSpacing.medium) {
-                            Image(systemName: event.symbol)
-                                .foregroundStyle(StudioPalette.activityColor(event.level))
-                                .frame(width: 20)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(event.title).font(StudioTypography.groupTitle)
-                                Text(event.detail).font(StudioTypography.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            Text(event.date.formatted(date: .omitted, time: .shortened))
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
+    private func operationColor(_ outcome: StudioOperationOutcome) -> Color {
+        switch outcome {
+        case .running: StudioPalette.cyan
+        case .succeeded: StudioPalette.mint
+        case .cancelled: .secondary
+        case .failed: StudioPalette.rose
+        }
+    }
+
+    private func operationOutcomeTitle(_ outcome: StudioOperationOutcome) -> String {
+        switch outcome {
+        case .running: "Running"
+        case .succeeded: "Complete"
+        case .cancelled: "Cancelled"
+        case .failed: "Failed"
         }
     }
 }
 
-private struct StudioNetworkConstellation: View {
-    let sessions: [StudioClientSession]
+private enum OverviewReadinessState {
+    case ready
+    case attention
+    case running
+    case stale
+    case unavailable
+
+    var symbol: String {
+        switch self {
+        case .ready: "checkmark.circle.fill"
+        case .attention: "exclamationmark.triangle.fill"
+        case .running: "progress.indicator"
+        case .stale: "clock.badge.exclamationmark"
+        case .unavailable: "questionmark.circle"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .ready: StudioPalette.mint
+        case .attention, .stale: StudioPalette.amber
+        case .running: StudioPalette.cyan
+        case .unavailable: .secondary
+        }
+    }
+}
+
+private struct StudioOverviewGroup<Content: View>: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let actionTitle: String?
+    let actionIdentifier: String?
+    let action: (() -> Void)?
+    @ViewBuilder let content: Content
+
+    init(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        actionTitle: String? = nil,
+        actionIdentifier: String? = nil,
+        action: (() -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.actionTitle = actionTitle
+        self.actionIdentifier = actionIdentifier
+        self.action = action
+        self.content = content()
+    }
 
     var body: some View {
-        Canvas { context, size in
-            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-            let radius = min(size.width, size.height) * 0.38
-            let visibleSessions = Array(sessions.prefix(6))
-
-            for (index, session) in visibleSessions.enumerated() {
-                let angle = (Double(index) / Double(max(1, visibleSessions.count))) * Double.pi * 2 - Double.pi / 2
-                let node = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-                var path = Path()
-                path.move(to: center)
-                path.addLine(to: node)
-                context.stroke(path, with: .color(StudioPalette.cyan.opacity(0.25)), lineWidth: 1)
-                let color = StudioPalette.sessionColor(session.stage)
-                context.fill(Path(ellipseIn: CGRect(x: node.x - 7, y: node.y - 7, width: 14, height: 14)), with: .color(color.opacity(0.16)))
-                context.stroke(Path(ellipseIn: CGRect(x: node.x - 4, y: node.y - 4, width: 8, height: 8)), with: .color(color), lineWidth: 1.5)
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                Image(systemName: symbol)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(StudioTypography.sectionTitle)
+                    Text(subtitle)
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: StudioSpacing.medium)
+                if let actionTitle, let action {
+                    let button = Button(actionTitle, action: action)
+                        .buttonStyle(.borderless)
+                        .studioControlAvailability(.enabled(actionTitle))
+                    if let actionIdentifier {
+                        button.accessibilityIdentifier(actionIdentifier)
+                    } else {
+                        button
+                    }
+                }
             }
-
-            context.fill(Path(ellipseIn: CGRect(x: center.x - 24, y: center.y - 24, width: 48, height: 48)), with: .color(StudioPalette.indigo.opacity(0.13)))
-            context.stroke(Path(ellipseIn: CGRect(x: center.x - 19, y: center.y - 19, width: 38, height: 38)), with: .color(StudioPalette.cyan.opacity(0.72)), lineWidth: 1.5)
-            context.draw(Text("PXE").font(.caption.bold()).foregroundStyle(StudioPalette.cyan), at: center)
+            Divider()
+            content
         }
-        .overlay(alignment: .bottomTrailing) {
-            Text(sessions.isEmpty ? "AWAITING CLIENTS" : "\(sessions.count) ACTIVE")
-                .font(.system(size: 8, weight: .bold, design: .monospaced))
-                .tracking(1)
-                .foregroundStyle(.tertiary)
+        .padding(StudioSpacing.large)
+        .background(StudioPalette.groupedSurface)
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .strokeBorder(.separator.opacity(0.65), lineWidth: 1)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Network topology")
-        .accessibilityValue(sessions.isEmpty ? "Server online, awaiting clients" : "Server connected to \(sessions.count) active clients")
     }
 }

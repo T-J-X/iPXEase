@@ -68,7 +68,10 @@ struct StudioLibrarySourcesManager: View {
             titleVisibility: .visible
         ) {
             Button("Remove ISO Folder", role: .destructive, action: removePendingSource)
+                .studioControlAvailability(sourceConfirmationAvailability(sourcePendingRemoval))
+                .accessibilityIdentifier(StudioControlID.LibrarySources.removalConfirm)
             Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
+                .accessibilityIdentifier(StudioControlID.LibrarySources.removalCancel)
         } message: {
             Text("PXEase removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
         }
@@ -81,7 +84,10 @@ struct StudioLibrarySourcesManager: View {
             titleVisibility: .visible
         ) {
             Button("Release Folder Access", role: .destructive, action: releasePendingSource)
+                .studioControlAvailability(sourceConfirmationAvailability(sourcePendingRelease))
+                .accessibilityIdentifier(StudioControlID.LibrarySources.releaseConfirm)
             Button("Cancel", role: .cancel) { sourcePendingRelease = nil }
+                .accessibilityIdentifier(StudioControlID.LibrarySources.releaseCancel)
         } message: {
             Text("PXEase stops using this folder and keeps its catalog history. The source is not deleted; choose it again to relink.")
         }
@@ -197,6 +203,7 @@ struct StudioLibrarySourcesManager: View {
                     isRunning: model.isLibrarySourceOperationRunning(source.id),
                     canManage: model.canManageLibrarySources,
                     canScan: model.canRunManualScan,
+                    managementHelp: model.librarySourceManagementHelp,
                     canMoveEarlier: index > model.librarySources.startIndex,
                     canMoveLater: index < model.librarySources.index(before: model.librarySources.endIndex),
                     setEnabled: { model.setLibrarySourceEnabled(source.id, enabled: $0) },
@@ -236,7 +243,11 @@ struct StudioLibrarySourcesManager: View {
                 Button("Retry source refresh") {
                     model.refreshLibrarySources(presentsError: true)
                 }
-                .disabled(model.isRefreshingLibrarySources)
+                .studioControlAvailability(
+                    model.isRefreshingLibrarySources
+                        ? .disabled("Wait for the source-folder refresh to finish.")
+                        : .enabled("Retry the current source-folder listing through the privileged helper.")
+                )
             }
         }
         .accessibilityElement(children: .combine)
@@ -262,6 +273,20 @@ struct StudioLibrarySourcesManager: View {
         model.refreshLibrarySources()
     }
 
+    private func sourceConfirmationAvailability(
+        _ source: StudioLibrarySource?
+    ) -> StudioControlAvailability {
+        guard let source else { return .disabled("The selected source is no longer available.") }
+        if model.isLibrarySourceOperationRunning(source.id) {
+            return .disabled("Wait for the current operation on this source folder to finish.")
+        }
+        return StudioControlAvailability(
+            isEnabled: model.canManageLibrarySources,
+            enabledHelp: "Apply the reviewed change without deleting any user-owned ISO file.",
+            disabledReason: model.librarySourceManagementHelp
+        )
+    }
+
 }
 
 private struct StudioLibrarySourceRow: View {
@@ -269,6 +294,7 @@ private struct StudioLibrarySourceRow: View {
     let isRunning: Bool
     let canManage: Bool
     let canScan: Bool
+    let managementHelp: String
     let canMoveEarlier: Bool
     let canMoveLater: Bool
     let setEnabled: (Bool) -> Void
@@ -292,6 +318,7 @@ private struct StudioLibrarySourceRow: View {
         isRunning: Bool,
         canManage: Bool,
         canScan: Bool,
+        managementHelp: String,
         canMoveEarlier: Bool,
         canMoveLater: Bool,
         setEnabled: @escaping (Bool) -> Void,
@@ -309,6 +336,7 @@ private struct StudioLibrarySourceRow: View {
         self.isRunning = isRunning
         self.canManage = canManage
         self.canScan = canScan
+        self.managementHelp = managementHelp
         self.canMoveEarlier = canMoveEarlier
         self.canMoveLater = canMoveLater
         self.setEnabled = setEnabled
@@ -364,7 +392,9 @@ private struct StudioLibrarySourceRow: View {
                 }
             }
             .toggleStyle(.switch)
-            .disabled(isRunning || !canManage)
+            .studioControlAvailability(
+                mutationAvailability("Change this source folder's scan policy.")
+            )
 
             Text(source.isRecursive
                  ? "Scans safe regular ISO files in this folder and its subfolders."
@@ -376,7 +406,9 @@ private struct StudioLibrarySourceRow: View {
                 patternEditor
             }
             .font(.caption.weight(.semibold))
-            .disabled(isRunning || !canManage)
+            .studioControlAvailability(
+                mutationAvailability("Edit bounded filename include and exclude patterns.")
+            )
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).patterns")
 
             ViewThatFits(in: .horizontal) {
@@ -425,7 +457,9 @@ private struct StudioLibrarySourceRow: View {
             HStack(spacing: StudioSpacing.small) {
                 Button("Save patterns", action: savePatterns)
                     .buttonStyle(.bordered)
-                    .disabled(isRunning || !canManage)
+                    .studioControlAvailability(
+                        mutationAvailability("Validate and save these bounded filename patterns.")
+                    )
                     .accessibilityIdentifier("librarySource.\(source.id.uuidString).savePatterns")
                 Text("Scan now to apply the new patterns.")
                     .font(.caption2)
@@ -487,16 +521,26 @@ private struct StudioLibrarySourceRow: View {
             Label("Move earlier", systemImage: "chevron.up")
                 .labelStyle(.iconOnly)
         }
-        .disabled(isRunning || !canManage || !canMoveEarlier)
-        .help(canMoveEarlier ? "Move this folder earlier" : "This folder is already first")
+        .studioControlAvailability(
+            conditionalMutationAvailability(
+                canMoveEarlier,
+                unavailableReason: "This folder is already first.",
+                enabledHelp: "Move this folder earlier in deterministic scan order."
+            )
+        )
         .accessibilityLabel("Move \(source.name) earlier")
         .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveEarlier")
         Button(action: moveLater) {
             Label("Move later", systemImage: "chevron.down")
                 .labelStyle(.iconOnly)
         }
-        .disabled(isRunning || !canManage || !canMoveLater)
-        .help(canMoveLater ? "Move this folder later" : "This folder is already last")
+        .studioControlAvailability(
+            conditionalMutationAvailability(
+                canMoveLater,
+                unavailableReason: "This folder is already last.",
+                enabledHelp: "Move this folder later in deterministic scan order."
+            )
+        )
         .accessibilityLabel("Move \(source.name) later")
         .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveLater")
         if source.accessPolicy == .askEveryTime {
@@ -505,11 +549,21 @@ private struct StudioLibrarySourceRow: View {
                 systemImage: "person.badge.key",
                 replacingSourceID: source.id
             )
-            .disabled(isRunning || !canManage || !source.isEnabled || source.isAccessReleased)
+            .studioControlAvailability(
+                sourceUseAvailability(
+                    requiresScanAuthority: false,
+                    enabledHelp: "Authorize this Ask Every Time source and run one bounded scan."
+                )
+            )
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).authorizeAndScan")
         } else {
             Button("Scan now", action: scan)
-                .disabled(isRunning || !canScan || !source.isEnabled || source.isAccessReleased)
+                .studioControlAvailability(
+                    sourceUseAvailability(
+                        requiresScanAuthority: true,
+                        enabledHelp: "Scan this enabled folder for safe regular ISO files now."
+                    )
+                )
                 .accessibilityIdentifier("librarySource.\(source.id.uuidString).scan")
         }
         StudioLibrarySourcePickerButton(
@@ -517,20 +571,54 @@ private struct StudioLibrarySourceRow: View {
             systemImage: "folder.badge.gearshape",
             replacingSourceID: source.id
         )
-        .disabled(isRunning || !canManage)
+        .studioControlAvailability(mutationAvailability("Choose a replacement folder for this source identity."))
         Button("Release access", role: .destructive, action: release)
-            .disabled(isRunning || !canManage || source.isAccessReleased)
+            .studioControlAvailability(
+                conditionalMutationAvailability(
+                    !source.isAccessReleased,
+                    unavailableReason: "Access to this folder has already been released.",
+                    enabledHelp: "Review release of this folder grant while retaining catalog history."
+                )
+            )
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).release")
         Button("Prune derived cache", action: pruneCache)
-            .disabled(isRunning || !canManage)
+            .studioControlAvailability(mutationAvailability("Remove only disposable discovery cache derived from this folder."))
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).pruneCache")
         Button("Remove", role: .destructive, action: remove)
-            .disabled(isRunning || !canManage)
+            .studioControlAvailability(mutationAvailability("Review removal of this folder grant and its discovery records."))
             .accessibilityIdentifier("librarySource.\(source.id.uuidString).remove")
     }
 
     private var availabilityTitle: String {
         source.availability.displayTitle
+    }
+
+    private func mutationAvailability(_ enabledHelp: String) -> StudioControlAvailability {
+        if isRunning { return .disabled("Wait for the current operation on this source folder to finish.") }
+        if !canManage { return .disabled(managementHelp) }
+        return .enabled(enabledHelp)
+    }
+
+    private func conditionalMutationAvailability(
+        _ condition: Bool,
+        unavailableReason: String,
+        enabledHelp: String
+    ) -> StudioControlAvailability {
+        let base = mutationAvailability(enabledHelp)
+        guard base.isEnabled else { return base }
+        return condition ? base : .disabled(unavailableReason)
+    }
+
+    private func sourceUseAvailability(
+        requiresScanAuthority: Bool,
+        enabledHelp: String
+    ) -> StudioControlAvailability {
+        if isRunning { return .disabled("Wait for the current operation on this source folder to finish.") }
+        if requiresScanAuthority, !canScan { return .disabled(managementHelp) }
+        if !requiresScanAuthority, !canManage { return .disabled(managementHelp) }
+        if !source.isEnabled { return .disabled("Enable scanning for this source before using it.") }
+        if source.isAccessReleased { return .disabled("Replace or reauthorize this folder before scanning it.") }
+        return .enabled(enabledHelp)
     }
 }
 

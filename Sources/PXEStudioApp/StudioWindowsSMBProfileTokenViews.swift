@@ -9,61 +9,54 @@ struct StudioWindowsSMBProfileTokenCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-            HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                Image(systemName: presentation?.state == .ready ? "key.horizontal.fill" : "key.slash.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(presentation?.state == .ready ? StudioPalette.mint : StudioPalette.amber)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        (presentation?.state == .ready ? StudioPalette.mint : StudioPalette.amber).opacity(0.10),
-                        in: RoundedRectangle(cornerRadius: StudioRadius.control, style: .continuous)
-                    )
-                    .accessibilityHidden(true)
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                    Image(systemName: presentation?.state == .ready ? "key.horizontal.fill" : "key.slash.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(presentation?.state == .ready ? StudioPalette.mint : StudioPalette.amber)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            (presentation?.state == .ready ? StudioPalette.mint : StudioPalette.amber).opacity(0.10),
+                            in: RoundedRectangle(cornerRadius: StudioRadius.control, style: .continuous)
+                        )
+                        .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                    Text("One-time SMB install token")
-                        .font(StudioTypography.groupTitle)
-                        .foregroundStyle(.primary)
-                    Text(tokenDetail)
-                        .font(StudioTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                        Text("One-time SMB install token")
+                            .font(StudioTypography.groupTitle)
+                            .foregroundStyle(.primary)
+                        Text(tokenDetail)
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
 
-            if let presentation {
-                StudioPropertyRow(
-                    title: "Fingerprint",
-                    value: groupedFingerprint(presentation.fingerprint),
-                    monospaced: true
-                )
-                StudioPropertyRow(
-                    title: presentation.state == .ready ? "Generated" : "Used",
-                    value: (presentation.consumedAt ?? presentation.createdAt).formatted(
-                        date: .abbreviated,
-                        time: .standard
+                if let presentation {
+                    StudioPropertyRow(
+                        title: "Fingerprint",
+                        value: groupedFingerprint(presentation.fingerprint),
+                        monospaced: true
                     )
-                )
-            }
+                    StudioPropertyRow(
+                        title: presentation.state == .ready ? "Generated" : "Used",
+                        value: (presentation.consumedAt ?? presentation.createdAt).formatted(
+                            date: .abbreviated,
+                            time: .standard
+                        )
+                    )
+                }
 
-            Button("Regenerate Token", systemImage: "arrow.clockwise") {
-                model.regenerateWindowsSMBToken(for: profileID)
+                Button("Regenerate Token", systemImage: "arrow.clockwise") {
+                    model.regenerateWindowsSMBToken(for: profileID)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(StudioPalette.activeBlue)
+                .help("Replace the app-lifetime one-time token for this authenticated SMB profile.")
+                .accessibilityIdentifier(StudioControlID.Profiles.control("regenerateSMBToken", id: profileID))
             }
-            .buttonStyle(.borderedProminent)
-            .tint(StudioPalette.activeBlue)
-            .accessibilityIdentifier("profiles.smbToken.regenerate")
         }
-        .padding(StudioSpacing.medium)
-        .background {
-            StudioInteractiveGlassSurface(
-                isSelected: presentation?.state == .ready,
-                isHovered: false,
-                cornerRadius: StudioRadius.group,
-                showsBaseSurface: true
-            )
-        }
-        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 
@@ -115,21 +108,22 @@ struct StudioWindowsSMBTokenRenewalBanner: View {
                 model.dismissWindowsSMBTokenRegeneration()
             }
             .buttonStyle(.bordered)
+            .help("Dismiss this prompt without creating a token.")
+            .accessibilityIdentifier(StudioControlID.Profiles.control("tokenLater", id: profileID))
             Button("Create Token") {
                 model.regenerateWindowsSMBToken(for: profileID)
             }
             .buttonStyle(.borderedProminent)
             .tint(StudioPalette.activeBlue)
+            .help("Create a new app-lifetime one-time token for the next authenticated SMB install.")
+            .accessibilityIdentifier(StudioControlID.Profiles.control("createSMBToken", id: profileID))
         }
         .padding(StudioSpacing.medium)
         .frame(maxWidth: 680)
-        .background {
-            StudioInteractiveGlassSurface(
-                isSelected: true,
-                isHovered: false,
-                cornerRadius: StudioRadius.elevated,
-                showsBaseSurface: true
-            )
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: StudioRadius.elevated))
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.elevated)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         }
         .shadow(color: .black.opacity(0.22), radius: 22, y: 10)
         .accessibilityElement(children: .contain)

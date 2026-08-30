@@ -8,8 +8,9 @@ struct StudioDownloadJobRow: View {
     let authorityFailure: String?
     let onControl: (DownloadJobControlAction, Bool) -> Void
 
-    private var controlsDisabled: Bool {
-        isBusy || authorityFailure != nil
+    private var controlsDisabledReason: String? {
+        if isBusy { return "Wait for the current operation on this download to finish." }
+        return authorityFailure
     }
 
     var body: some View {
@@ -63,7 +64,7 @@ struct StudioDownloadJobRow: View {
             }
             .font(StudioTypography.caption)
 
-            if controlsDisabled, job.hasAvailableControl, let reason = authorityFailure {
+            if let reason = controlsDisabledReason, job.hasAvailableControl {
                 Label(reason, systemImage: "info.circle")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
@@ -114,26 +115,42 @@ struct StudioDownloadJobRow: View {
         switch job.state {
         case .queued, .preflighting, .downloading:
             Button("Pause") { onControl(.pause, false) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Pause this transfer without discarding its reusable partial file."))
+                .accessibilityIdentifier(controlIdentifier("pause"))
             Button("Cancel", role: .destructive) { onControl(.cancel, true) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Cancel this transfer and retain a reusable partial file when safe."))
+                .accessibilityIdentifier(controlIdentifier("cancel"))
         case .verifying, .importing:
             Text("Finalizing verified content…")
                 .foregroundStyle(.secondary)
         case .paused, .interrupted:
             Button("Resume") { onControl(.resume, false) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Resume this transfer from its verified reusable partial file."))
+                .accessibilityIdentifier(controlIdentifier("resume"))
             Button("Cancel", role: .destructive) { onControl(.cancel, true) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Cancel this transfer and retain a reusable partial file when safe."))
+                .accessibilityIdentifier(controlIdentifier("cancel"))
         case .failed, .cancelled:
             Button("Retry") { onControl(.retry, false) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Retry this job using its retained provenance and safe partial file."))
+                .accessibilityIdentifier(controlIdentifier("retry"))
             Button("Remove History", role: .destructive) { onControl(.removeHistory, false) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Review and confirm removal of this job history."))
+                .accessibilityIdentifier(controlIdentifier("removeHistory"))
         case .completed:
             Button("Remove History", role: .destructive) { onControl(.removeHistory, false) }
-                .disabled(controlsDisabled)
+                .studioControlAvailability(controlAvailability("Review and confirm removal of this job history and any retained Download Only ISO."))
+                .accessibilityIdentifier(controlIdentifier("removeHistory"))
         }
+    }
+
+    private func controlAvailability(_ enabledHelp: String) -> StudioControlAvailability {
+        controlsDisabledReason.map(StudioControlAvailability.disabled)
+            ?? .enabled(enabledHelp)
+    }
+
+    private func controlIdentifier(_ operation: String) -> String {
+        StudioControlID.Downloads.job(operation, id: job.id)
     }
 }
 

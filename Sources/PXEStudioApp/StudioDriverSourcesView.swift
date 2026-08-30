@@ -42,7 +42,9 @@ struct StudioDriverSourcesView: View {
                         symbol: "clock.badge.exclamationmark",
                         tint: StudioPalette.amber,
                         actionTitle: "Refresh",
-                        action: model.refreshWindowsDriverSources
+                        action: model.refreshWindowsDriverSources,
+                        actionAccessibilityIdentifier: StudioControlID.Drivers.refresh,
+                        actionAvailability: driverRefreshAvailability
                     )
                 }
 
@@ -52,6 +54,7 @@ struct StudioDriverSourcesView: View {
             .padding(StudioSpacing.xLarge)
         }
         .searchable(text: $searchText, placement: .toolbar, prompt: "Search sources")
+        .accessibilityIdentifier(StudioControlID.Drivers.search)
         .task { await model.refreshWindowsDriverSources() }
         .fileImporter(
             isPresented: $isShowingPicker,
@@ -63,13 +66,14 @@ struct StudioDriverSourcesView: View {
     }
 
     private var sourceInventoryCard: some View {
-        StudioCard {
+        GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
                     "Reference sources",
                     subtitle: "The original folder remains user-owned and read-only. PXEase stores bounded identity and inventory facts only.",
                     actionTitle: "Add Driver Source…",
-                    actionDisabled: !model.canManageWindowsDriverSources,
+                    actionAccessibilityIdentifier: StudioControlID.Drivers.addSource,
+                    actionAvailability: model.windowsDriverSourceControlAvailability,
                     action: { isShowingPicker = true }
                 )
 
@@ -106,6 +110,12 @@ struct StudioDriverSourcesView: View {
             }
         }
         .accessibilityIdentifier("drivers.sourceInventory")
+    }
+
+    private var driverRefreshAvailability: StudioControlAvailability {
+        model.isRefreshingWindowsDriverSources
+            ? .disabled("Wait for the current driver-source refresh to finish.")
+            : model.windowsDriverSourceControlAvailability
     }
 
     private func handleSelection(_ result: Result<[URL], Error>) {

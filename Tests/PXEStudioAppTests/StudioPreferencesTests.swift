@@ -15,6 +15,7 @@ struct StudioPreferencesTests {
         let loaded = store.load()
 
         #expect(!loaded.inspectorVisible)
+        #expect(loaded.appearance == .system)
         #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) != nil)
     }
 
@@ -28,7 +29,8 @@ struct StudioPreferencesTests {
             showMenuBarItem: false,
             preferredInterfaceName: "en7",
             httpPort: 9_090,
-            inspectorVisible: false
+            inspectorVisible: false,
+            appearance: .dark
         )
 
         store.save(expected)
@@ -108,6 +110,7 @@ struct StudioPreferencesTests {
         #expect(migrated.preferredInterfaceName == "en6")
         #expect(migrated.httpPort == 8_606)
         #expect(migrated.inspectorVisible)
+        #expect(migrated.appearance == .system)
         #expect(defaults.data(forKey: PXEasePreferenceKeys.payload) != nil)
     }
 
@@ -163,6 +166,19 @@ struct StudioPreferencesTests {
         #expect(migrated.preferredInterfaceName == "en9")
         #expect(migrated.httpPort == 9_090)
         #expect(migrated.inspectorVisible)
+        #expect(migrated.appearance == .system)
+    }
+
+    @Test("version two persists an explicit appearance policy")
+    func versionTwoAppearanceRoundTrip() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
+
+        store.save(StudioPreferences(appearance: .light))
+
+        #expect(store.load().appearance == .light)
     }
 
     private func payload(interface: String, port: Int, inspectorVisible: Bool) -> Data {

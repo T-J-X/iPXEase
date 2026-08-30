@@ -35,10 +35,13 @@ struct StudioLibraryOrganizationSettings: View {
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Button("Edit") { categoryDraft = category }
+                            .studioControlAvailability(metadataMutationAvailability("Edit this category's name, parent, or deterministic order."))
+                            .accessibilityIdentifier(StudioControlID.Organization.category("edit", id: category.id))
                         Button("Delete", role: .destructive) {
                             categoryPendingDeletion = category
                         }
-                        .disabled(model.isLibraryMetadataOperationRunning)
+                        .studioControlAvailability(metadataMutationAvailability("Review deletion of this category and its assignments."))
+                        .accessibilityIdentifier(StudioControlID.Organization.category("delete", id: category.id))
                     }
                 }
             }
@@ -48,7 +51,8 @@ struct StudioLibraryOrganizationSettings: View {
                     sortOrder: nextCategoryOrder
                 )
             }
-            .disabled(model.isLibraryMetadataOperationRunning)
+            .studioControlAvailability(metadataMutationAvailability("Create a new image category."))
+            .accessibilityIdentifier(StudioControlID.Organization.addCategory)
         }
 
         Section("Tags") {
@@ -63,15 +67,19 @@ struct StudioLibraryOrganizationSettings: View {
                         Text(tag.name)
                         Spacer()
                         Button("Rename") { tagDraft = tag }
+                            .studioControlAvailability(metadataMutationAvailability("Rename this image tag."))
+                            .accessibilityIdentifier(StudioControlID.Organization.tag("rename", id: tag.id))
                         Button("Delete", role: .destructive) {
                             tagPendingDeletion = tag
                         }
-                        .disabled(model.isLibraryMetadataOperationRunning)
+                        .studioControlAvailability(metadataMutationAvailability("Review deletion of this tag and its assignments."))
+                        .accessibilityIdentifier(StudioControlID.Organization.tag("delete", id: tag.id))
                     }
                 }
             }
             Button("Add tag…") { tagDraft = ImageTag(name: "") }
-                .disabled(model.isLibraryMetadataOperationRunning)
+                .studioControlAvailability(metadataMutationAvailability("Create a new flat image tag."))
+                .accessibilityIdentifier(StudioControlID.Organization.addTag)
         }
         .task { await model.refreshLibraryTaxonomy() }
         .sheet(item: $categoryDraft) { draft in
@@ -101,7 +109,10 @@ struct StudioLibraryOrganizationSettings: View {
                 }
                 categoryPendingDeletion = nil
             }
+            .studioControlAvailability(metadataMutationAvailability("Delete this category and its assignments without changing ISO files."))
+            .accessibilityIdentifier(StudioControlID.Organization.categoryDeleteConfirm)
             Button("Cancel", role: .cancel) { categoryPendingDeletion = nil }
+                .accessibilityIdentifier(StudioControlID.Organization.categoryDeleteCancel)
         } message: {
             Text("The category and its image assignments are removed. ISO files remain untouched.")
         }
@@ -119,7 +130,10 @@ struct StudioLibraryOrganizationSettings: View {
                 }
                 tagPendingDeletion = nil
             }
+            .studioControlAvailability(metadataMutationAvailability("Delete this tag and its assignments without changing ISO files."))
+            .accessibilityIdentifier(StudioControlID.Organization.tagDeleteConfirm)
             Button("Cancel", role: .cancel) { tagPendingDeletion = nil }
+                .accessibilityIdentifier(StudioControlID.Organization.tagDeleteCancel)
         } message: {
             Text("The tag and its image assignments are removed. ISO files remain untouched.")
         }
@@ -127,6 +141,17 @@ struct StudioLibraryOrganizationSettings: View {
 
     private var nextCategoryOrder: Int {
         (model.libraryTaxonomy.categories.map(\.sortOrder).max() ?? -1) + 1
+    }
+
+    private func metadataMutationAvailability(_ enabledHelp: String) -> StudioControlAvailability {
+        if model.isLibraryMetadataOperationRunning {
+            return .disabled("Wait for the current library-metadata operation to finish.")
+        }
+        if !model.canManageImages { return .disabled(model.imageManagementHelp) }
+        if !model.libraryTaxonomyHasUsableSnapshot {
+            return .disabled("Refresh library metadata before making a change.")
+        }
+        return .enabled(enabledHelp)
     }
 
     private func categoryParentLabel(_ category: ImageCategory) -> String {
@@ -161,13 +186,16 @@ private struct StudioCategoryEditor: View {
             Form {
                 Section("Category") {
                     TextField("Name", text: $draft.name)
+                        .accessibilityIdentifier(StudioControlID.Organization.category("name", id: draft.id))
                     Picker("Parent", selection: $draft.parentID) {
                         Text("Top level").tag(UUID?.none)
                         ForEach(categories.filter { $0.id != draft.id }) { category in
                             Text(category.name).tag(Optional(category.id))
                         }
                     }
+                    .accessibilityIdentifier(StudioControlID.Organization.category("parent", id: draft.id))
                     Stepper("Order: \(draft.sortOrder)", value: $draft.sortOrder, in: 0...9_999)
+                        .accessibilityIdentifier(StudioControlID.Organization.category("order", id: draft.id))
                 }
                 Section {
                     Text("Categories are ordinary editable metadata. Moving or deleting one never deletes an ISO.")
@@ -186,7 +214,12 @@ private struct StudioCategoryEditor: View {
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
-                    .disabled(isSaving)
+                    .studioControlAvailability(
+                        isSaving
+                            ? .disabled("Wait for the category save to finish.")
+                            : .enabled("Close without saving this category draft.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Organization.category("cancel", id: draft.id))
                 Spacer()
                 Button("Save") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -203,12 +236,21 @@ private struct StudioCategoryEditor: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
+                .studioControlAvailability(saveAvailability)
+                .accessibilityIdentifier(StudioControlID.Organization.category("save", id: draft.id))
             }
             .padding()
         }
         .frame(minWidth: 480, minHeight: 330)
         .interactiveDismissDisabled(isSaving)
+    }
+
+    private var saveAvailability: StudioControlAvailability {
+        if isSaving { return .disabled("Wait for the category save to finish.") }
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .disabled("Enter a category name before saving.")
+        }
+        return .enabled("Save this category's name, parent, and deterministic order.")
     }
 }
 
@@ -232,6 +274,7 @@ private struct StudioTagEditor: View {
             Form {
                 Section("Tag") {
                     TextField("Name", text: $draft.name)
+                        .accessibilityIdentifier(StudioControlID.Organization.tag("name", id: draft.id))
                 }
                 Section {
                     Text("Tags are flat user labels and can be applied to any number of images.")
@@ -249,7 +292,12 @@ private struct StudioTagEditor: View {
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
-                    .disabled(isSaving)
+                    .studioControlAvailability(
+                        isSaving
+                            ? .disabled("Wait for the tag save to finish.")
+                            : .enabled("Close without saving this tag draft.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Organization.tag("cancel", id: draft.id))
                 Spacer()
                 Button("Save") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,12 +314,21 @@ private struct StudioTagEditor: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
+                .studioControlAvailability(saveAvailability)
+                .accessibilityIdentifier(StudioControlID.Organization.tag("save", id: draft.id))
             }
             .padding()
         }
         .frame(minWidth: 440, minHeight: 250)
         .interactiveDismissDisabled(isSaving)
+    }
+
+    private var saveAvailability: StudioControlAvailability {
+        if isSaving { return .disabled("Wait for the tag save to finish.") }
+        if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .disabled("Enter a tag name before saving.")
+        }
+        return .enabled("Save this flat image tag.")
     }
 }
 
@@ -308,10 +365,16 @@ struct StudioBulkOrganizationSheet: View {
 
                 Section {
                     Toggle("Change categories", isOn: $applyCategories)
+                        .accessibilityIdentifier(StudioControlID.Organization.bulkCategories)
                     Picker("Category action", selection: $categoryMode) {
                         ForEach(ImageMetadataBulkMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    .disabled(!applyCategories)
+                    .studioControlAvailability(
+                        applyCategories
+                            ? .enabled("Choose how selected categories change each image.")
+                            : .disabled("Enable Change categories to choose a category action.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Organization.bulkCategoryMode)
                     if model.libraryTaxonomy.categories.isEmpty,
                        model.libraryTaxonomyFailure == nil {
                         Text("Create a category in Library settings first.")
@@ -320,6 +383,14 @@ struct StudioBulkOrganizationSheet: View {
                     } else {
                         ForEach(model.libraryTaxonomy.categories) { category in
                             Toggle(category.name, isOn: membershipBinding(category.id, in: $categoryIDs))
+                                .studioControlAvailability(
+                                    applyCategories
+                                        ? .enabled("Include or exclude this category from the pending bulk mutation.")
+                                        : .disabled("Enable Change categories to select categories.")
+                                )
+                                .accessibilityIdentifier(
+                                    StudioControlID.Organization.category("bulkSelection", id: category.id)
+                                )
                         }
                     }
                 } header: {
@@ -328,10 +399,16 @@ struct StudioBulkOrganizationSheet: View {
 
                 Section {
                     Toggle("Change tags", isOn: $applyTags)
+                        .accessibilityIdentifier(StudioControlID.Organization.bulkTags)
                     Picker("Tag action", selection: $tagMode) {
                         ForEach(ImageMetadataBulkMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    .disabled(!applyTags)
+                    .studioControlAvailability(
+                        applyTags
+                            ? .enabled("Choose how selected tags change each image.")
+                            : .disabled("Enable Change tags to choose a tag action.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Organization.bulkTagMode)
                     if model.libraryTaxonomy.tags.isEmpty,
                        model.libraryTaxonomyFailure == nil {
                         Text("Create a tag in Library settings first.")
@@ -340,6 +417,14 @@ struct StudioBulkOrganizationSheet: View {
                     } else {
                         ForEach(model.libraryTaxonomy.tags) { tag in
                             Toggle(tag.name, isOn: membershipBinding(tag.id, in: $tagIDs))
+                                .studioControlAvailability(
+                                    applyTags
+                                        ? .enabled("Include or exclude this tag from the pending bulk mutation.")
+                                        : .disabled("Enable Change tags to select tags.")
+                                )
+                                .accessibilityIdentifier(
+                                    StudioControlID.Organization.tag("bulkSelection", id: tag.id)
+                                )
                         }
                     }
                 } header: {
@@ -377,6 +462,12 @@ struct StudioBulkOrganizationSheet: View {
             Divider()
             HStack {
                 Button(model.bulkImageMetadataResult == nil ? "Cancel" : "Close", role: .cancel) { dismiss() }
+                    .studioControlAvailability(
+                        model.isImageMetadataOperationRunning
+                            ? .disabled("Wait for the per-image metadata operation to finish.")
+                            : .enabled(model.bulkImageMetadataResult == nil ? "Close without applying changes." : "Close the completed result review.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Organization.bulkCancel)
                 Spacer()
                 if model.isImageMetadataOperationRunning { ProgressView().controlSize(.small) }
                 Button("Apply to \(orderedImageIDs.count)") {
@@ -389,11 +480,13 @@ struct StudioBulkOrganizationSheet: View {
                     ))
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!canApply)
+                .studioControlAvailability(applyAvailability)
+                .accessibilityIdentifier(StudioControlID.Organization.bulkApply)
             }
             .padding()
         }
         .frame(minWidth: 620, minHeight: 640)
+        .interactiveDismissDisabled(model.isImageMetadataOperationRunning)
         .task { await model.refreshLibraryTaxonomy() }
         .onDisappear { model.bulkImageMetadataResult = nil }
     }
@@ -402,11 +495,27 @@ struct StudioBulkOrganizationSheet: View {
         model.snapshot.images.lazy.filter { model.selectedImageIDs.contains($0.id) }.map(\.id)
     }
 
-    private var canApply: Bool {
-        !model.isLibraryMetadataOperationRunning
-            && model.libraryTaxonomyHasUsableSnapshot
-            && !orderedImageIDs.isEmpty
-            && (applyCategories || applyTags)
+    private var hasCategoryChange: Bool {
+        applyCategories && (categoryMode == .replace || !categoryIDs.isEmpty)
+    }
+
+    private var hasTagChange: Bool {
+        applyTags && (tagMode == .replace || !tagIDs.isEmpty)
+    }
+
+    private var applyAvailability: StudioControlAvailability {
+        if model.isLibraryMetadataOperationRunning {
+            return .disabled("Wait for the current library-metadata operation to finish.")
+        }
+        if !model.libraryTaxonomyHasUsableSnapshot {
+            return .disabled("Refresh library metadata before applying changes.")
+        }
+        if orderedImageIDs.isEmpty { return .disabled("The selected images are no longer available.") }
+        if !hasCategoryChange && !hasTagChange {
+            return .disabled("Select at least one category or tag change. Replace with no selections is available to clear assignments.")
+        }
+        if !model.canManageImages { return .disabled(model.imageManagementHelp) }
+        return .enabled("Apply this explicit metadata mutation and retain a per-image outcome.")
     }
 
     private func membershipBinding(_ id: UUID, in selection: Binding<Set<UUID>>) -> Binding<Bool> {
@@ -445,7 +554,9 @@ struct StudioLibraryMetadataFailureNotice: View {
             actionTitle: "Retry library metadata refresh",
             action: { model.refreshLibraryTaxonomy(presentsError: true) },
             actionAccessibilityIdentifier: "libraryTaxonomy.retry",
-            actionDisabled: model.isLibraryMetadataOperationRunning
+            actionAvailability: model.isLibraryMetadataOperationRunning
+                ? .disabled("Wait for the current library-metadata operation to finish.")
+                : .enabled("Retry the authoritative library metadata listing.")
         )
         .accessibilityIdentifier("libraryTaxonomy.failure")
     }

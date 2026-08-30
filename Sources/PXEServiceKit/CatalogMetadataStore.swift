@@ -1159,12 +1159,15 @@ extension CatalogStore {
             guard let data = try? JSONEncoder().encode(verdict) else { return nil }
             return String(decoding: data, as: UTF8.self)
         }
+        let deploymentRunJSON = try session.deploymentRun.map {
+            String(decoding: try JSONEncoder().encode($0), as: UTF8.self)
+        }
         let sql = """
             INSERT INTO client_session(
                 id, mac_address, ip_address, host_name, architecture, firmware, vendor,
                 started_at, ended_at, stage, canonical_image_id, profile_id,
-                bytes_transferred, error_description, failure_insight
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                bytes_transferred, error_description, failure_insight, deployment_run_identity
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 mac_address = excluded.mac_address, ip_address = excluded.ip_address,
                 host_name = excluded.host_name, architecture = excluded.architecture,
@@ -1173,7 +1176,8 @@ extension CatalogStore {
                 stage = excluded.stage, canonical_image_id = excluded.canonical_image_id,
                 profile_id = excluded.profile_id, bytes_transferred = excluded.bytes_transferred,
                 error_description = excluded.error_description,
-                failure_insight = excluded.failure_insight
+                failure_insight = excluded.failure_insight,
+                deployment_run_identity = excluded.deployment_run_identity
             """
         try withStatement(sql, database: database, context: "write a client session", operation: .write) { statement in
             guard sqlite3_bind_text(statement, 1, session.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
@@ -1191,6 +1195,7 @@ extension CatalogStore {
                   sqlite3_bind_int64(statement, 13, session.bytesTransferred) == SQLITE_OK,
                   bind(session.errorDescription, at: 14, to: statement) == SQLITE_OK,
                   bind(failureInsightJSON, at: 15, to: statement) == SQLITE_OK,
+                  bind(deploymentRunJSON, at: 16, to: statement) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a client session", operation: .write)
             }
@@ -1799,7 +1804,7 @@ extension CatalogStore {
         let sql = """
             SELECT id, mac_address, ip_address, host_name, architecture, firmware, vendor,
                    started_at, ended_at, stage, canonical_image_id, profile_id,
-                   bytes_transferred, error_description, failure_insight
+                   bytes_transferred, error_description, failure_insight, deployment_run_identity
             FROM client_session ORDER BY started_at DESC, id
             """
         var result: [PXECore.ClientSession] = []
@@ -1850,6 +1855,19 @@ extension CatalogStore {
                 } else {
                     failureInsight = nil
                 }
+                let deploymentRun: PXECore.DeploymentRunIdentity?
+                if let storedIdentity = text(at: 15, from: statement) {
+                    do {
+                        deploymentRun = try JSONDecoder().decode(
+                            PXECore.DeploymentRunIdentity.self,
+                            from: Data(storedIdentity.utf8)
+                        )
+                    } catch {
+                        throw corrupt("A client session deployment-run identity is invalid.")
+                    }
+                } else {
+                    deploymentRun = nil
+                }
                 let session = PXECore.ClientSession(
                     id: id,
                     client: PXECore.ClientIdentity(
@@ -1868,6 +1886,7 @@ extension CatalogStore {
                     bytesTransferred: sqlite3_column_int64(statement, 12),
                     errorDescription: text(at: 13, from: statement),
                     events: includeEvents ? try readSessionEvents(sessionID: id, database: database) : [],
+                    deploymentRun: deploymentRun,
                     failureInsight: failureInsight
                 )
                 try validateDecoded(session)

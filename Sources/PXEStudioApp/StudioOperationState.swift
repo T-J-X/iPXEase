@@ -14,6 +14,7 @@ enum StudioOperationDomain: String, CaseIterable, Sendable {
     case taxonomy
     case imageMetadata
     case profile
+    case testClient
     case update
     case legacy
 
@@ -42,6 +43,7 @@ enum StudioOperationKey: Hashable, Sendable {
     case imageMetadata
     case profile(UUID)
     case profileOrder
+    case testClient
     case updateAuthorization
     case legacy
 
@@ -60,6 +62,7 @@ enum StudioOperationKey: Hashable, Sendable {
         case .taxonomy: .taxonomy
         case .imageMetadata: .imageMetadata
         case .profile, .profileOrder: .profile
+        case .testClient: .testClient
         case .updateAuthorization: .update
         case .legacy: .legacy
         }

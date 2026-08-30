@@ -748,6 +748,7 @@ public struct ClientSessionSummary: Codable, Hashable, Sendable, Identifiable {
     public var profileID: UUID?
     public var bytesTransferred: Int64
     public var errorDescription: String?
+    public var deploymentRun: DeploymentRunIdentity?
 
     public init(session: ClientSession) {
         id = session.id
@@ -759,6 +760,7 @@ public struct ClientSessionSummary: Codable, Hashable, Sendable, Identifiable {
         profileID = session.profileID
         bytesTransferred = session.bytesTransferred
         errorDescription = session.errorDescription
+        deploymentRun = session.deploymentRun
     }
 }
 
@@ -1217,6 +1219,15 @@ public extension ClientSession {
         try CatalogMetadataValidation.optionalText(client.hostName, field: "client host name", maximumBytes: 255)
         try CatalogMetadataValidation.optionalText(client.vendor, field: "client vendor", maximumBytes: 255)
         try CatalogMetadataValidation.optionalText(errorDescription, field: "client session error", maximumBytes: 4_096, multiline: true)
+        if let deploymentRun {
+            guard deploymentRun.schemaVersion == DeploymentRunIdentity.currentSchemaVersion,
+                  deploymentRun.serviceInstanceID != CatalogMetadataValidation.nilUUID,
+                  deploymentRun.publicationGenerationID != CatalogMetadataValidation.nilUUID else {
+                throw CatalogMetadataContractError.invalid(
+                    "The client session deployment-run identity is invalid or unsupported."
+                )
+            }
+        }
         guard bytesTransferred >= 0, events.count <= 4_096,
               Set(events.map(\.id)).count == events.count,
               Set(events.map(\.sequence)).count == events.count else {
@@ -1241,6 +1252,7 @@ public extension ClientSession {
 
 private enum CatalogMetadataValidation {
     static let maximumSQLiteRevision = UInt64(Int64.max)
+    static let nilUUID = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
 
     static func text(
         _ value: String,

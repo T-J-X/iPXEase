@@ -172,8 +172,14 @@ final class InProcessStudioService: StudioServiceFacade {
     ) -> StudioSnapshot {
         let images = backend.images.map(StudioSnapshotPresentation.adaptImage)
         let imageNames = Dictionary(uniqueKeysWithValues: images.map { ($0.id, $0.name) })
+        let profileNames = Dictionary(uniqueKeysWithValues: backend.profiles.map { ($0.id, $0.name) })
         let sessions = (backend.sessions.value ?? []).map {
-            StudioSnapshotPresentation.adaptSession($0, imageNames: imageNames, now: now)
+            StudioSnapshotPresentation.adaptSession(
+                $0,
+                imageNames: imageNames,
+                profileNames: profileNames,
+                now: now
+            )
         }
         let throughput: [StudioThroughputPoint]
         switch backend.throughput {
@@ -239,6 +245,7 @@ final class InProcessStudioService: StudioServiceFacade {
             throughputTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.throughput.availability),
             activeTransferTelemetryAvailability: StudioSnapshotPresentation.adaptAvailability(backend.activeTransferCount.availability),
             sessionTelemetryMessage: backend.sessions.unavailableReason,
+            sessionTelemetryObservedAt: backend.sessions.observedAt,
             throughputTelemetryMessage: backend.throughput.unavailableReason,
             activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
             activity: [],

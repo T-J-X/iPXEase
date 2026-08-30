@@ -213,6 +213,42 @@ struct ServiceDTOTests {
         #expect(snapshot.sessions.availability == .unavailable)
     }
 
+    @Test("schema-v3 Active-menu metadata and legacy sessions remain decodable")
+    func legacySnapshotAndSessionWithoutDeploymentRun() throws {
+        let generationID = UUID(uuidString: "33333333-1111-2222-3333-444444444444")!
+        let legacy = Data(#"{"schemaVersion":3,"revision":4,"state":"running","images":[],"profiles":[],"services":[],"activeBootMenu":{"state":"active","generationID":"33333333-1111-2222-3333-444444444444","catalogRevision":4,"entries":[],"observedAt":0},"updatedAt":0}"#.utf8)
+        let snapshot = try JSONDecoder().decode(ServiceSnapshot.self, from: legacy)
+        #expect(snapshot.schemaVersion == 3)
+        #expect(snapshot.activeBootMenu?.generationID == generationID)
+
+        let session = ClientSession(
+            client: ClientIdentity(macAddress: try MACAddress("02:00:00:00:00:03"))
+        )
+        let encoded = try JSONEncoder().encode(session)
+        var legacyObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObject.removeValue(forKey: "deploymentRun")
+        let decoded = try JSONDecoder().decode(
+            ClientSession.self,
+            from: JSONSerialization.data(withJSONObject: legacyObject)
+        )
+        #expect(decoded.deploymentRun == nil)
+    }
+
+    @Test("deployment-run identity round-trips as a versioned session contract")
+    func deploymentRunIdentityRoundTrip() throws {
+        let run = DeploymentRunIdentity(
+            serviceInstanceID: UUID(uuidString: "44444444-1111-2222-3333-444444444444")!,
+            publicationGenerationID: UUID(uuidString: "55555555-1111-2222-3333-555555555555")!,
+            catalogRevision: 42
+        )
+        let session = ClientSession(
+            client: ClientIdentity(macAddress: try MACAddress("02:00:00:00:00:04")),
+            deploymentRun: run
+        )
+        let encoded = try JSONEncoder().encode(session)
+        #expect(try JSONDecoder().decode(ClientSession.self, from: encoded).deploymentRun == run)
+    }
+
     @Test("Protocol compatibility is major-version based")
     func protocolCompatibility() {
         #expect(PXEProtocolVersion.current == .init(major: 2, minor: 0))

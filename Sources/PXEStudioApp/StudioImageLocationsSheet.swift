@@ -93,15 +93,16 @@ struct StudioImageLocationsSheet: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close", action: model.closeImageLocationManager)
                             .keyboardShortcut(.cancelAction)
-                            .accessibilityIdentifier("images.locations.close")
+                            .accessibilityIdentifier(StudioControlID.ImageLocations.close)
                     }
                     ToolbarItem(placement: .primaryAction) {
                         Button("Refresh", systemImage: "arrow.clockwise") {
                             model.refreshImageLocations(for: image.id, presentsError: true)
                         }
-                        .disabled(isWorking || !model.canManageImageLocations)
-                        .help("Reload authoritative image-location state from the privileged helper")
-                        .accessibilityIdentifier("images.locations.refresh")
+                        .studioControlAvailability(locationMutationAvailability(
+                            enabledHelp: "Reload authoritative image-location state from the privileged helper."
+                        ))
+                        .accessibilityIdentifier(StudioControlID.ImageLocations.refresh)
                     }
                 }
         }
@@ -128,7 +129,9 @@ struct StudioImageLocationsSheet: View {
             titleVisibility: .visible
         ) {
             Button("Detach Reference", role: .destructive, action: detachPendingReference)
+                .accessibilityIdentifier(StudioControlID.ImageLocations.detachConfirm)
             Button("Cancel", role: .cancel) { pendingDetachment = nil }
+                .accessibilityIdentifier(StudioControlID.ImageLocations.detachCancel)
         } message: {
             Text(detachmentMessage)
         }
@@ -165,6 +168,7 @@ struct StudioImageLocationsSheet: View {
             )
         ) {
             Button("OK", role: .cancel) { pickerError = nil }
+                .accessibilityIdentifier(StudioControlID.ImageLocations.pickerErrorOK)
         } message: {
             Text(pickerError ?? "The ISO selection could not be read.")
         }
@@ -202,7 +206,10 @@ struct StudioImageLocationsSheet: View {
                 Button("Retry") {
                     model.refreshImageLocations(for: image.id, presentsError: true)
                 }
-                .disabled(!model.canManageImageLocations)
+                .studioControlAvailability(locationMutationAvailability(
+                    enabledHelp: "Retry loading authoritative image-location state."
+                ))
+                .accessibilityIdentifier(StudioControlID.ImageLocations.retry)
             }
             .accessibilityIdentifier("images.locations.unavailable")
         }
@@ -265,7 +272,10 @@ struct StudioImageLocationsSheet: View {
                     Button("Retry") {
                         model.refreshImageLocations(for: image.id, presentsError: true)
                     }
-                    .disabled(isWorking || !model.canManageImageLocations)
+                    .studioControlAvailability(locationMutationAvailability(
+                        enabledHelp: "Replace the last-known listing with a fresh authoritative location snapshot."
+                    ))
+                    .accessibilityIdentifier(StudioControlID.ImageLocations.retry)
                 }
             }
 
@@ -286,9 +296,10 @@ struct StudioImageLocationsSheet: View {
                 Button("Attach Referenced ISO…", systemImage: "link.badge.plus") {
                     isShowingReferencePicker = true
                 }
-                .disabled(isWorking || !model.canManageImageLocations)
-                .help(model.imageLocationManagementHelp)
-                .accessibilityIdentifier("images.locations.attach")
+                .studioControlAvailability(locationMutationAvailability(
+                    enabledHelp: "Choose an ISO to verify and attach as a read-only user-owned reference."
+                ))
+                .accessibilityIdentifier(StudioControlID.ImageLocations.attach)
 
                 Text(
                     "PXEase first verifies the selected file’s exact size and SHA-256. "
@@ -407,9 +418,12 @@ struct StudioImageLocationsSheet: View {
             pendingPreparation = candidate
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!model.canStartReferencedImagePreparation)
-        .help(model.imagePreparationHelp(candidateIsAvailable: true))
-        .accessibilityIdentifier("images.locations.prepare.start")
+        .studioControlAvailability(StudioControlAvailability(
+            isEnabled: model.canStartReferencedImagePreparation,
+            enabledHelp: model.imagePreparationHelp(candidateIsAvailable: true),
+            disabledReason: model.imagePreparationHelp(candidateIsAvailable: true)
+        ))
+        .accessibilityIdentifier(StudioControlID.ImageLocations.prepareStart)
     }
 
     private var preparationProgress: some View {
@@ -431,7 +445,7 @@ struct StudioImageLocationsSheet: View {
         Button("Cancel", role: .cancel) {
             model.cancelImagePreparation(for: image.id)
         }
-        .accessibilityIdentifier("images.locations.prepare.cancel")
+        .accessibilityIdentifier(StudioControlID.ImageLocations.prepareCancel)
     }
 
     private func preparationResultNotice(
@@ -450,7 +464,7 @@ struct StudioImageLocationsSheet: View {
             action: candidate.map { candidate in
                 { pendingPreparation = candidate }
             },
-            actionAccessibilityIdentifier: "images.locations.prepare.retry"
+            actionAccessibilityIdentifier: StudioControlID.ImageLocations.prepareRetry
         )
     }
 
@@ -526,32 +540,29 @@ struct StudioImageLocationsSheet: View {
                 Button("Detach Reference…", systemImage: "link.badge.minus", role: .destructive) {
                     pendingDetachment = location
                 }
-                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).detach")
+                .accessibilityIdentifier(StudioControlID.ImageLocations.location("detach", id: location.id))
             }
             if !location.isPrimary, location.hasManagedCopy {
                 Button("Use as Primary Managed Copy", systemImage: "checkmark.circle") {
                     model.setPrimaryImageLocation(location.id, for: image.id)
                 }
-                .disabled(
-                    location.availability != .available
-                        || !model.canSelectPrimaryImageLocation
-                        || isWorking
-                )
-                .help(primarySelectionHelp(for: location))
-                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).makePrimary")
+                .studioControlAvailability(primarySelectionAvailability(for: location))
+                .accessibilityIdentifier(StudioControlID.ImageLocations.location("makePrimary", id: location.id))
             }
             if model.canDeleteManagedCopy(location) {
                 Divider()
                 Button("Delete Managed Copy…", systemImage: "trash", role: .destructive) {
                     model.prepareManagedCopyRemoval(location.id, from: image.id)
                 }
-                .accessibilityIdentifier("imageLocation.\(location.id.uuidString).deleteManagedCopy")
+                .accessibilityIdentifier(StudioControlID.ImageLocations.location("deleteManagedCopy", id: location.id))
             }
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .disabled(isWorking || !model.canManageImageLocations)
-        .accessibilityIdentifier("imageLocation.\(location.id.uuidString).actions")
+        .studioControlAvailability(locationMutationAvailability(
+            enabledHelp: "Manage this recorded image location."
+        ))
+        .accessibilityIdentifier(StudioControlID.ImageLocations.location("actions", id: location.id))
     }
 
     private func handleReferenceSelection(_ result: Result<[URL], Error>) {
@@ -619,13 +630,39 @@ struct StudioImageLocationsSheet: View {
         return parts.joined(separator: ". ")
     }
 
-    private func primarySelectionHelp(
+    private func primarySelectionAvailability(
         for location: PXECore.ImageLocationDisclosure
-    ) -> String {
+    ) -> StudioControlAvailability {
         guard location.availability == .available else {
-            return "Only an available, verified managed copy can become primary."
+            return .disabled("Only an available, verified managed copy can become primary.")
         }
-        return model.primaryImageLocationHelp
+        if isWorking {
+            return .disabled("Wait for the current image-location or preparation operation to finish.")
+        }
+        return StudioControlAvailability(
+            isEnabled: model.canSelectPrimaryImageLocation,
+            enabledHelp: model.primaryImageLocationHelp,
+            disabledReason: model.primaryImageLocationHelp
+        )
+    }
+
+    private func locationMutationAvailability(
+        enabledHelp: String
+    ) -> StudioControlAvailability {
+        if isPreparing {
+            return .disabled("Wait for the current referenced-image preparation to finish.")
+        }
+        if state.phase.isLoading {
+            return .disabled("Wait for the authoritative image-location refresh to finish.")
+        }
+        if model.isImageLocationOperationRunning(image.id) {
+            return .disabled(model.imageLocationOperationLabel(for: image.id)
+                ?? "Wait for the current image-location operation to finish.")
+        }
+        guard model.canManageImageLocations else {
+            return .disabled(model.imageLocationManagementHelp)
+        }
+        return .enabled(enabledHelp)
     }
 
     private func ownershipTitle(_ ownership: PXECore.ImageLocationOwnership) -> String {
@@ -760,8 +797,10 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
                                 action: cancel
                             )
                             .keyboardShortcut(.cancelAction)
-                            .disabled(isWorking)
-                            .accessibilityIdentifier("images.locations.managedCopyRemoval.cancel")
+                            .studioControlAvailability(isWorking
+                                ? .disabled("Wait for managed-copy deletion to finish.")
+                                : .enabled("Cancel deletion and return to Image Locations."))
+                            .accessibilityIdentifier(StudioControlID.ImageLocations.managedRemovalCancel)
 
                             Spacer(minLength: StudioSpacing.medium)
 
@@ -776,8 +815,8 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
                                 action: model.executeManagedCopyRemoval
                             )
                             .buttonStyle(.borderedProminent)
-                            .disabled(isWorking || !preflight.canExecute(at: context.date))
-                            .accessibilityIdentifier("images.locations.managedCopyRemoval.execute")
+                            .studioControlAvailability(removalAvailability(at: context.date))
+                            .accessibilityIdentifier(StudioControlID.ImageLocations.managedRemovalExecute)
                         }
                     }
 
@@ -802,6 +841,16 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
     private func cancel() {
         model.cancelManagedCopyRemoval()
         dismiss()
+    }
+
+    private func removalAvailability(at date: Date) -> StudioControlAvailability {
+        if isWorking {
+            return .disabled("Managed-copy deletion is already in progress.")
+        }
+        guard preflight.canExecute(at: date) else {
+            return .disabled("This confirmation expired. Return to Image Locations and request a new removal preflight.")
+        }
+        return .enabled("Delete only this PXEase-managed ISO copy and preserve every user-owned referenced original.")
     }
 }
 

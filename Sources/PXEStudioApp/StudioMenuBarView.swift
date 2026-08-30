@@ -72,42 +72,43 @@ struct StudioMenuBarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
             header
 
             if !presentation.metrics.isEmpty {
+                Divider()
                 metrics
             }
 
+            Divider()
+
             VStack(spacing: StudioSpacing.small) {
                 StudioServerToggle(fillsWidth: true)
-                    .accessibilityIdentifier("menubar.server")
+                    .accessibilityIdentifier(StudioControlID.MenuBar.server)
 
                 StudioRunChecksButton(
                     fillsWidth: true,
-                    accessibilityIdentifier: "menubar.runChecks"
+                    accessibilityIdentifier: StudioControlID.MenuBar.runDiagnostics
                 )
             }
 
-            GlassEffectContainer(spacing: StudioSpacing.small) {
-                HStack(spacing: StudioSpacing.small) {
-                    menuAction(
-                        "Diagnostics",
-                        symbol: "stethoscope",
-                        accessibilityIdentifier: "menubar.diagnostics"
-                    ) {
-                        model.destination = .diagnostics
-                        openMainWindow()
-                    }
+            HStack(spacing: StudioSpacing.small) {
+                destinationButton(
+                    "Diagnostics",
+                    symbol: "stethoscope",
+                    accessibilityIdentifier: StudioControlID.MenuBar.diagnostics
+                ) {
+                    model.navigate(to: .diagnostics)
+                    openMainWindow()
+                }
 
-                    menuAction(
-                        "History",
-                        symbol: "clock.arrow.circlepath",
-                        accessibilityIdentifier: "menubar.history"
-                    ) {
-                        model.isShowingOperations = true
-                        openMainWindow()
-                    }
+                destinationButton(
+                    "Operations",
+                    symbol: "clock.arrow.circlepath",
+                    accessibilityIdentifier: StudioControlID.MenuBar.operations
+                ) {
+                    model.presentOperations()
+                    openMainWindow()
                 }
             }
 
@@ -118,19 +119,19 @@ struct StudioMenuBarView: View {
                     openMainWindow()
                 }
                 .buttonStyle(.borderless)
-                .accessibilityIdentifier("menubar.open")
+                .accessibilityIdentifier(StudioControlID.MenuBar.open)
 
                 SettingsLink {
                     Label("Settings", systemImage: "gearshape")
                 }
                 .buttonStyle(.borderless)
-                .accessibilityIdentifier("menubar.settings")
+                .accessibilityIdentifier(StudioControlID.MenuBar.settings)
 
                 Spacer(minLength: 0)
 
                 Button("Quit") { NSApp.terminate(nil) }
                     .buttonStyle(.borderless)
-                    .accessibilityIdentifier("menubar.quit")
+                    .accessibilityIdentifier(StudioControlID.MenuBar.quit)
             }
             .font(StudioTypography.caption)
         }
@@ -171,38 +172,24 @@ struct StudioMenuBarView: View {
     }
 
     private var metrics: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(presentation.metrics.enumerated()), id: \.element.id) { index, metric in
-                if index > 0 {
-                    Divider()
-                        .frame(height: 28)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(metric.value)
-                        .font(.headline.monospacedDigit())
+        Grid(alignment: .leading, horizontalSpacing: StudioSpacing.large, verticalSpacing: StudioSpacing.xSmall) {
+            ForEach(presentation.metrics) { metric in
+                GridRow {
                     Text(metric.title)
-                        .font(.caption2)
                         .foregroundStyle(.secondary)
+                    Text(metric.value)
+                        .font(.callout.weight(.medium).monospacedDigit())
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(metric.title)
                 .accessibilityValue(metric.value)
             }
         }
-        .padding(StudioSpacing.medium)
-        .background(
-            Color.primary.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-        }
+        .font(StudioTypography.caption)
     }
 
-    private func menuAction(
+    private func destinationButton(
         _ title: String,
         symbol: String,
         accessibilityIdentifier: String,
@@ -212,9 +199,7 @@ struct StudioMenuBarView: View {
             Label(title, systemImage: symbol)
                 .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
+        .buttonStyle(.bordered)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 

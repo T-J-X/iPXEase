@@ -11,24 +11,42 @@ struct StudioSettingsView: View {
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(PXEasePreferenceKeys.onboardingStep) private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
+    @FocusState private var focusedSection: SettingsSection?
+    @State private var hoveredSection: SettingsSection?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    @State private var settingsSidebarAction = StudioSettingsSidebarAction()
     @State private var isConfirmingHelperRemoval = false
+    @State private var recipePackPendingRemoval: PXECore.RecipePackRecord?
+    @State private var isConfirmingRecipeRollback = false
     private let buildInfo = StudioBuildInfo()
 
     private enum SettingsSection: String, CaseIterable, Identifiable {
-        case general = "General"
-        case storage = "Storage"
-        case network = "Network"
-        case downloads = "Downloads"
-        case recipes = "Recipe Packs"
-        case security = "Security"
-        case updates = "Updates"
-        case appearance = "Appearance"
-        case advanced = "Advanced"
-        case about = "About & Licences"
+        case general
+        case storage
+        case network
+        case downloads
+        case recipes
+        case security
+        case updates
+        case appearance
+        case advanced
+        case about
 
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .storage: "Storage"
+            case .network: "Network"
+            case .downloads: "Downloads"
+            case .recipes: "Recipe Packs"
+            case .security: "Security"
+            case .updates: "Updates"
+            case .appearance: "Appearance"
+            case .advanced: "Advanced"
+            case .about: "About & Licences"
+            }
+        }
 
         var symbol: String {
             switch self {
@@ -48,27 +66,40 @@ struct StudioSettingsView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(selection: $selection) {
-                Section("Application") {
+            List {
+                Section {
                     settingsRow(.general)
                     settingsRow(.storage)
                     settingsRow(.appearance)
+                } header: {
+                    StudioSidebarSectionHeader("Application")
                 }
-                Section("Boot service") {
+                Section {
                     settingsRow(.network)
                     settingsRow(.downloads)
                     settingsRow(.recipes)
                     settingsRow(.security)
+                } header: {
+                    StudioSidebarSectionHeader("Boot service")
                 }
-                Section("Support") {
+                Section {
                     settingsRow(.updates)
                     settingsRow(.advanced)
                     settingsRow(.about)
+                } header: {
+                    StudioSidebarSectionHeader("Support")
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background {
+                StudioSidebarChromeSurface(tintOpacity: 0.82)
+                    .ignoresSafeArea()
+            }
+            .tint(StudioPalette.accessibleActiveFill)
+            .onMoveCommand(perform: moveSettingsSelection)
             .environment(\.controlSize, .regular)
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 220)
+            .navigationSplitViewColumnWidth(min: 220, ideal: 224, max: 248)
             .accessibilityIdentifier("settings.sidebar")
         } detail: {
             Group {
@@ -85,22 +116,16 @@ struct StudioSettingsView: View {
                 case .about: aboutSettings
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(StudioPalette.canvas)
             .environment(\.controlSize, .regular)
-            .navigationTitle(selection.rawValue)
+            .navigationTitle(selection.title)
         }
         .navigationSplitViewStyle(.balanced)
+        .groupBoxStyle(StudioControlRoomGroupBoxStyle())
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                settingsSidebarToggle
-            }
-        }
-        .toolbar(removing: .sidebarToggle)
         .background {
-            ZStack {
-                StudioSettingsToolbarConfiguration(refreshToken: selection.rawValue)
-                StudioSettingsSidebarControllerBridge(action: settingsSidebarAction)
-            }
+            StudioWorkspaceBackground()
         }
         .alert(
             "PXEase couldn’t complete that action",
@@ -110,48 +135,17 @@ struct StudioSettingsView: View {
             )
         ) {
             Button("OK", role: .cancel) { model.presentedError = nil }
+                .accessibilityIdentifier(StudioControlID.Settings.alertOK)
         } message: {
             Text(model.presentedError ?? "Unknown error")
         }
-    }
-
-    private var settingsSidebarToggle: some View {
-        Button {
-            if let visibility = settingsSidebarAction.toggle() {
-                // NSSplitViewController owns the native slide animation. Keep
-                // SwiftUI's binding synchronized without starting a second
-                // animation or touching the main window's split controller.
-                columnVisibility = visibility
-            } else {
-                // The bridge can be temporarily detached while a Settings
-                // window is being constructed. The local binding remains a
-                // safe, Settings-scoped fallback for that short interval.
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0)) {
-                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-                }
-            }
-        } label: {
-            Image(systemName: "sidebar.leading")
-                .font(.system(size: 15, weight: .medium))
-                .frame(width: 36, height: 36)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .studioLiquidControl(
-            in: Circle(),
-            tint: StudioPalette.interactiveTiffany.opacity(0.05),
-            interactive: true
-        )
-        .help(columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
-        .accessibilityLabel(columnVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar")
-        .accessibilityIdentifier("settings.toolbar.sidebar")
-        .accessibilityValue(columnVisibility == .detailOnly ? "Collapsed" : "Expanded")
     }
 
     private var generalSettings: some View {
         Form {
             Section("App behavior") {
                 Toggle("Show PXEase in the menu bar", isOn: binding(\.showMenuBarItem))
+                    .accessibilityIdentifier(StudioControlID.Settings.menuBarItem)
                 LabeledContent("Crash diagnostics", value: "Off · not configured")
                 Text("Closing the main window keeps the menu-bar service running. Quitting PXEase stops all listeners and temporary shares.")
                     .font(.caption)
@@ -163,7 +157,7 @@ struct StudioSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private var storageSettings: some View {
@@ -194,7 +188,7 @@ struct StudioSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private var windowsDriverSourcesSection: some View {
@@ -230,7 +224,12 @@ struct StudioSettingsView: View {
 
             HStack {
                 Button("Refresh") { model.refreshWindowsDriverSources() }
-                    .disabled(model.isRefreshingWindowsDriverSources)
+                    .studioControlAvailability(
+                        model.isRefreshingWindowsDriverSources
+                            ? .disabled("Wait for the driver-source refresh to finish.")
+                            : .enabled("Refresh the read-only driver-source inventory.")
+                    )
+                    .accessibilityIdentifier(StudioControlID.Settings.driverRefresh)
                 Spacer()
                 Text("Read-only")
                     .font(.caption)
@@ -297,22 +296,29 @@ struct StudioSettingsView: View {
                         Text(interface.menuTitle).tag(interface.name)
                     }
                 }
-                TextField("IPv4 address", text: binding(\.serverAddress)).font(.body.monospaced())
-                TextField("HTTP port", value: binding(\.httpPort), format: .number).font(.body.monospaced())
+                .studioControlAvailability(networkConfigurationAvailability)
+                .accessibilityIdentifier(StudioControlID.Settings.networkInterface)
+                TextField("IPv4 address", text: binding(\.serverAddress))
+                    .font(.body.monospaced())
+                    .studioControlAvailability(networkConfigurationAvailability)
+                    .accessibilityIdentifier(StudioControlID.Settings.networkAddress)
+                TextField("HTTP port", value: binding(\.httpPort), format: .number)
+                    .font(.body.monospaced())
+                    .studioControlAvailability(networkConfigurationAvailability)
+                    .accessibilityIdentifier(StudioControlID.Settings.networkHTTPPort)
                 LabeledContent("Address allocation", value: "Router only (ProxyDHCP)")
             }
-            .disabled(model.isOnline)
 
             Section {
                 Label(
-                    model.isOnline ? "Binding settings are locked while the server is online." : "ProxyDHCP is the only supported addressing mode.",
-                    systemImage: model.isOnline ? "lock.fill" : "checkmark.shield.fill"
+                    model.shouldOfferServerStop ? "Binding settings are locked until every service is offline." : "ProxyDHCP is the only supported addressing mode.",
+                    systemImage: model.shouldOfferServerStop ? "lock.fill" : "checkmark.shield.fill"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private var recipeSettings: some View {
@@ -407,12 +413,19 @@ struct StudioSettingsView: View {
             Section("Management") {
                 HStack {
                     Button("Install Signed Pack…") { chooseRecipePack() }
-                        .disabled(model.helperStatus != .enabled || !model.canBeginPrivilegedOperation)
+                        .studioControlAvailability(model.recipePackManagementControlAvailability)
+                        .accessibilityIdentifier(StudioControlID.Settings.recipeInstall)
                     Button("Refresh") { model.refreshRecipePacks() }
-                        .disabled(model.isRefreshingRecipePacks)
+                        .studioControlAvailability(
+                            model.isRecipePackDomainBusy
+                                ? .disabled("Wait for the current recipe-pack operation to finish.")
+                                : .enabled("Refresh the installed and previous recipe-pack listing.")
+                        )
+                        .accessibilityIdentifier(StudioControlID.Settings.recipeRefresh)
                     if model.recipePackListing.previous != nil {
-                        Button("Roll Back", role: .destructive) { model.rollbackRecipePack() }
-                            .disabled(model.isRecipePackOperationRunning("rollback"))
+                        Button("Roll Back…", role: .destructive) { isConfirmingRecipeRollback = true }
+                            .studioControlAvailability(model.recipePackManagementControlAvailability)
+                            .accessibilityIdentifier(StudioControlID.Settings.recipeRollback)
                     }
                     Spacer()
                     Text("Revision \(model.recipePackListing.revision)")
@@ -424,8 +437,42 @@ struct StudioSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
         .onAppear { model.refreshRecipePacks() }
+        .confirmationDialog(
+            "Roll back the active recipe pack?",
+            isPresented: $isConfirmingRecipeRollback,
+            titleVisibility: .visible
+        ) {
+            Button("Roll Back Recipe Pack", role: .destructive) {
+                isConfirmingRecipeRollback = false
+                model.rollbackRecipePack()
+            }
+            .accessibilityIdentifier(StudioControlID.Settings.recipeRollbackConfirm)
+            Button("Cancel", role: .cancel) { isConfirmingRecipeRollback = false }
+                .accessibilityIdentifier(StudioControlID.Settings.recipeRollbackCancel)
+        } message: {
+            Text("PXEase will activate the recorded previous signed pack, republish boot scripts, and reevaluate image readiness against exact recipe identities.")
+        }
+        .confirmationDialog(
+            "Remove this installed recipe pack?",
+            isPresented: Binding(
+                get: { recipePackPendingRemoval != nil },
+                set: { if !$0 { recipePackPendingRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: recipePackPendingRemoval
+        ) { record in
+            Button("Remove \(record.packID)", role: .destructive) {
+                recipePackPendingRemoval = nil
+                model.removeRecipePack(record)
+            }
+            .accessibilityIdentifier(StudioControlID.Settings.recipeRemovalConfirm)
+            Button("Cancel", role: .cancel) { recipePackPendingRemoval = nil }
+                .accessibilityIdentifier(StudioControlID.Settings.recipeRemovalCancel)
+        } message: { record in
+            Text("Version \(record.version.description) will be removed from the installed-pack history. The active pack and imported media are retained.")
+        }
     }
 
     private func bundledRecipeRow(_ recipe: PXECore.BootRecipe) -> some View {
@@ -458,7 +505,7 @@ struct StudioSettingsView: View {
                         Text("Limitations")
                             .font(.caption.weight(.semibold))
                         ForEach(recipe.limitations, id: \.self) { limitation in
-                            Text("• (limitation)")
+                            Text("• \(limitation)")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -521,12 +568,15 @@ struct StudioSettingsView: View {
                 Spacer()
                 if record.state == .installed {
                     Button("Activate") { model.activateRecipePack(record) }
-                        .disabled(model.isRecipePackOperationRunning(record.id) || !model.canBeginPrivilegedOperation)
-                    Button("Remove", role: .destructive) { model.removeRecipePack(record) }
-                        .disabled(model.isRecipePackOperationRunning(record.id) || !model.canBeginPrivilegedOperation)
+                        .studioControlAvailability(recipePackOperationAvailability(record.id, help: "Activate this exact signed pack and republish against its recipe identities."))
+                        .accessibilityIdentifier(StudioControlID.Settings.recipe("activate", id: record.id))
+                    Button("Remove…", role: .destructive) { recipePackPendingRemoval = record }
+                        .studioControlAvailability(recipePackOperationAvailability(record.id, help: "Review removal of this inactive installed recipe pack."))
+                        .accessibilityIdentifier(StudioControlID.Settings.recipe("remove", id: record.id))
                 } else if record.state == .previous {
-                    Button("Roll Back") { model.rollbackRecipePack() }
-                        .disabled(model.isRecipePackOperationRunning("rollback") || !model.canBeginPrivilegedOperation)
+                    Button("Roll Back…") { isConfirmingRecipeRollback = true }
+                        .studioControlAvailability(recipePackOperationAvailability("rollback", help: "Review activation of the recorded previous signed pack."))
+                        .accessibilityIdentifier(StudioControlID.Settings.recipeRollback)
                 }
             }
             .font(.caption)
@@ -547,13 +597,13 @@ struct StudioSettingsView: View {
                 if model.helperStatus == .enabled && !model.helperRegistrationIsInstallerManaged {
                     HStack {
                         Button("Repair Registration") { model.repairHelper() }
-                            .disabled(!model.canRepairHelper)
-                            .help(model.canRepairHelper ? "Re-register the stopped helper" : "Stop services and wait for all active work before repair")
+                            .studioControlAvailability(helperRepairAvailability)
+                            .accessibilityIdentifier(StudioControlID.Settings.helperRepair)
                         Button("Remove Privileged Helper", role: .destructive) {
                             isConfirmingHelperRemoval = true
                         }
-                        .disabled(!model.canUnregisterHelper)
-                        .help(model.canUnregisterHelper ? "Unregister the stopped helper" : "Stop services and wait for all active work before removal")
+                        .studioControlAvailability(helperRemovalAvailability)
+                        .accessibilityIdentifier(StudioControlID.Settings.helperRemove)
                     }
                 }
                 if model.helperStatus == .enabled && model.helperRegistrationIsInstallerManaged {
@@ -591,14 +641,19 @@ struct StudioSettingsView: View {
                 Label("Explicit Start and Stop", systemImage: "power")
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
         .confirmationDialog(
             "Remove the privileged helper?",
             isPresented: $isConfirmingHelperRemoval,
             titleVisibility: .visible
         ) {
             Button("Remove Helper", role: .destructive) { model.unregisterHelper() }
-            Button("Cancel", role: .cancel) {}
+                .studioControlAvailability(helperRemovalAvailability)
+                .accessibilityIdentifier(StudioControlID.Settings.helperRemovalConfirm)
+            Button("Cancel", role: .cancel) {
+                isConfirmingHelperRemoval = false
+            }
+            .accessibilityIdentifier(StudioControlID.Settings.helperRemovalCancel)
         } message: {
             Text("PXEase will unregister the stopped helper. Your managed library and imported images are retained.")
         }
@@ -615,11 +670,12 @@ struct StudioSettingsView: View {
                     LabeledContent("HTTPS feed", value: feedHost)
                 }
                 Button("Check for Updates…") { model.checkForUpdates() }
-                    .disabled(!model.canCheckForUpdates)
-                    .help(model.updateCheckHelp)
+                    .studioControlAvailability(model.updateCheckControlAvailability)
+                    .accessibilityIdentifier(StudioControlID.Settings.updateCheck)
                 if model.canRetryUpdateInstallation {
                     Button("Retry Safe Installation") { model.retryUpdateInstallation() }
                         .help("Confirm the privileged service is stopped, then resume the paused installation.")
+                        .accessibilityIdentifier(StudioControlID.Settings.updateRetry)
                 }
                 if let detail = model.updateState.detail {
                     Label(detail, systemImage: "exclamationmark.shield")
@@ -635,24 +691,35 @@ struct StudioSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private var appearanceSettings: some View {
         Form {
-            Section("System appearance") {
+            Section("Appearance") {
+                Picker("PXEase appearance", selection: binding(\.appearancePreference)) {
+                    ForEach(StudioAppearancePreference.allCases) { preference in
+                        Text(preference.title).tag(preference)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier(StudioControlID.Settings.appearance)
+
                 LabeledContent("Current appearance", value: colorScheme == .dark ? "Dark" : "Light")
+                LabeledContent("Policy", value: model.appearancePreference.title)
+            }
+            Section("Accessibility") {
                 LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
                 LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
                 LabeledContent("Increase Contrast", value: contrast == .increased ? "On" : "Off")
             }
             Section {
-                Text("PXEase follows macOS appearance and accessibility settings. Change them in System Settings → Appearance or Accessibility.")
+                Text("System follows the current macOS appearance. Light and Dark apply only to PXEase; accessibility settings always continue to follow macOS.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private var advancedSettings: some View {
@@ -660,6 +727,8 @@ struct StudioSettingsView: View {
             Section("Diagnostics") {
                 LabeledContent("Service logging", value: "Helper-managed default")
                 Button("Copy Diagnostic Summary") { copyDiagnosticSummary() }
+                    .studioControlAvailability(diagnosticCopyAvailability)
+                    .accessibilityIdentifier(StudioControlID.Settings.copyDiagnostics)
             }
             Section("Onboarding") {
                 Button(hasCompletedOnboarding ? "Show Setup Assistant Again" : "Resume Setup Assistant") {
@@ -667,12 +736,15 @@ struct StudioSettingsView: View {
                     hasCompletedOnboarding = false
                     model.isShowingOnboarding = true
                 }
+                .help("Open the resumable setup assistant without starting services automatically.")
+                .accessibilityIdentifier(StudioControlID.Settings.onboarding)
             }
             Section("Power Features") {
                 Toggle("Enable Advanced Mode", isOn: Binding(
                     get: { model.isAdvancedModeEnabled },
                     set: { model.isAdvancedModeEnabled = $0 }
                 ))
+                .accessibilityIdentifier(StudioControlID.Settings.advancedMode)
                 Text("Enables authoritative first-party Swift DHCP server options, raw capture diagnostic lanes, and power-user network overrides.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -682,7 +754,7 @@ struct StudioSettingsView: View {
                 LabeledContent("Snapshot revision", value: "\(model.snapshot.revision)")
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private var aboutSettings: some View {
@@ -731,13 +803,87 @@ struct StudioSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private func settingsRow(_ section: SettingsSection) -> some View {
-        Label(section.rawValue, systemImage: section.symbol)
-            .tag(section)
-            .accessibilityIdentifier("settings.section.\(section.rawValue)")
+        let isSelected = selection == section
+        let isHovered = hoveredSection == section
+        let selectedForeground = colorScheme == .dark ? Color.white : StudioPalette.activeBlue
+        let inactiveIcon = colorScheme == .dark
+            ? Color.white.opacity(0.82)
+            : StudioPalette.activeBlue
+        let visualState: StudioSidebarRowVisualState = isSelected
+            ? .selected
+            : isHovered ? .hovered : .inactive
+
+        return Button {
+            selection = section
+            focusedSection = section
+        } label: {
+            Label {
+                Text(section.title)
+            } icon: {
+                Image(systemName: section.symbol)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(
+                        isSelected
+                            ? selectedForeground
+                            : isHovered ? StudioPalette.interactiveTiffany : inactiveIcon
+                    )
+                    .frame(width: 18)
+            }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(
+                    isSelected
+                        ? selectedForeground
+                        : isHovered ? StudioPalette.interactiveTiffany : Color.primary
+                )
+                .padding(.horizontal, StudioSpacing.medium)
+                .padding(.vertical, 7)
+                .background { StudioSidebarRowBackground(state: visualState) }
+                .contentShape(
+                    RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+        .focused($focusedSection, equals: section)
+        .listRowInsets(.init(
+            top: 2,
+            leading: StudioSpacing.small,
+            bottom: 2,
+            trailing: StudioSpacing.small
+        ))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .help(section.title)
+        .accessibilityLabel(section.title)
+        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(StudioControlID.Settings.section(section.id))
+        .onHover { isHovering in
+            hoveredSection = isHovering ? section : nil
+        }
+    }
+
+    private func moveSettingsSelection(_ direction: MoveCommandDirection) {
+        let sections = SettingsSection.allCases
+        guard let currentIndex = sections.firstIndex(of: selection) else { return }
+
+        let nextIndex: Int
+        switch direction {
+        case .up:
+            nextIndex = max(sections.startIndex, currentIndex - 1)
+        case .down:
+            nextIndex = min(sections.index(before: sections.endIndex), currentIndex + 1)
+        default:
+            return
+        }
+
+        let nextSection = sections[nextIndex]
+        guard nextSection != selection else { return }
+        selection = nextSection
+        focusedSection = nextSection
     }
 
     private func futureContractSettings(title: String, detail: String, symbol: String) -> some View {
@@ -759,7 +905,7 @@ struct StudioSettingsView: View {
                 .padding(.vertical, StudioSpacing.section)
             }
         }
-        .formStyle(.grouped)
+        .studioSettingsFormSurface()
     }
 
     private func copyDiagnosticSummary() {
@@ -775,6 +921,41 @@ struct StudioSettingsView: View {
 
     private var interfaceSelection: Binding<String> {
         Binding(get: { model.interfaceName }, set: { model.selectNetworkInterface($0) })
+    }
+
+    private var networkConfigurationAvailability: StudioControlAvailability {
+        model.shouldOfferServerStop
+            ? .disabled("Stop PXE services and wait for the daemon to report Offline before changing its binding.")
+            : .enabled("Change the wired interface or local bind endpoint and invalidate prior preflight evidence.")
+    }
+
+    private func recipePackOperationAvailability(
+        _ targetID: String,
+        help: String
+    ) -> StudioControlAvailability {
+        if model.isRecipePackOperationRunning(targetID) {
+            return .disabled("Wait for the current recipe-pack operation to finish.")
+        }
+        if !model.canManageRecipePacks { return .disabled(model.recipePackManagementHelp) }
+        return .enabled(help)
+    }
+
+    private var helperRepairAvailability: StudioControlAvailability {
+        model.canRepairHelper
+            ? .enabled("Re-register the stopped app-managed helper.")
+            : .disabled("Stop services and wait for active work, updates, and helper maintenance before repair.")
+    }
+
+    private var helperRemovalAvailability: StudioControlAvailability {
+        model.canUnregisterHelper
+            ? .enabled("Review removal of the stopped app-managed helper.")
+            : .disabled("Stop services and wait for active work, updates, and helper maintenance before removal.")
+    }
+
+    private var diagnosticCopyAvailability: StudioControlAvailability {
+        model.snapshot.diagnostics.isEmpty && model.snapshot.activity.isEmpty
+            ? .disabled("No diagnostic or activity evidence is available to copy.")
+            : .enabled("Copy the current diagnostic and activity summary to the clipboard.")
     }
 
     private func chooseRecipePack() {
@@ -794,149 +975,10 @@ struct StudioSettingsView: View {
     }
 }
 
-@MainActor
-private final class StudioSettingsSidebarAction {
-    weak var splitViewController: NSSplitViewController?
-
-    func toggle() -> NavigationSplitViewVisibility? {
-        guard let controller = splitViewController,
-              controller.view.window != nil,
-              let sidebar = controller.splitViewItems.first(where: {
-                  $0.behavior == .sidebar
-              }) else {
-            return nil
-        }
-        controller.toggleSidebar(nil)
-        return sidebar.isCollapsed ? .detailOnly : .all
-    }
-}
-
-private struct StudioSettingsSidebarControllerBridge: NSViewRepresentable {
-    let action: StudioSettingsSidebarAction
-
-    func makeNSView(context: Context) -> StudioSettingsSidebarControllerBridgeView {
-        StudioSettingsSidebarControllerBridgeView(action: action)
-    }
-
-    func updateNSView(
-        _ nsView: StudioSettingsSidebarControllerBridgeView,
-        context: Context
-    ) {
-        nsView.action = action
-        nsView.refreshController()
-    }
-}
-
-private final class StudioSettingsSidebarControllerBridgeView: NSView {
-    var action: StudioSettingsSidebarAction
-
-    init(action: StudioSettingsSidebarAction) {
-        self.action = action
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        setContentHuggingPriority(.fittingSizeCompression, for: .horizontal)
-        setContentHuggingPriority(.fittingSizeCompression, for: .vertical)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        refreshController()
-    }
-
-    override func layout() {
-        super.layout()
-        refreshController()
-    }
-
-    func refreshController() {
-        guard let window else {
-            action.splitViewController = nil
-            return
-        }
-
-        var responder: NSResponder? = self
-        while let current = responder {
-            if let controller = current as? NSSplitViewController,
-               controller.view.window === window,
-               controller.splitViewItems.contains(where: { $0.behavior == .sidebar }) {
-                action.splitViewController = controller
-                return
-            }
-            responder = current.nextResponder
-        }
-
-        // Hosting wrappers still remain in this view's local responder chain;
-        // never search NSApp windows or the global responder chain.
-        action.splitViewController = nil
-    }
-}
-
-private final class StudioSettingsToolbarConfigurationView: NSView {
-    private weak var observedToolbar: NSToolbar?
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        configureToolbar()
-    }
-
-    override func layout() {
-        super.layout()
-        configureToolbar()
-    }
-
-    func configureToolbar() {
-        guard let toolbar = window?.toolbar else { return }
-        if observedToolbar !== toolbar {
-            observedToolbar = toolbar
-            NotificationCenter.default.removeObserver(self)
-            NotificationCenter.default.addObserver(
-                self,
-                selector: #selector(toolbarWillAddItem(_:)),
-                name: NSToolbar.willAddItemNotification,
-                object: toolbar
-            )
-        }
-        removeAutomaticSidebarToggle()
-    }
-
-    func removeAutomaticSidebarToggle() {
-        guard let toolbar = window?.toolbar else { return }
-        while let index = toolbar.items.firstIndex(where: {
-            $0.itemIdentifier.rawValue.contains("navigationSplitView.toggleSidebar")
-        }) {
-            toolbar.removeItem(at: index)
-        }
-    }
-
-    @objc private func toolbarWillAddItem(_ notification: Notification) {
-        guard let toolbar = notification.object as? NSToolbar,
-              toolbar === observedToolbar else { return }
-        perform(#selector(removeAutomaticSidebarToggleAfterInsertion), with: nil, afterDelay: 0)
-    }
-
-    @objc private func removeAutomaticSidebarToggleAfterInsertion() {
-        removeAutomaticSidebarToggle()
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
-    }
-}
-
-private struct StudioSettingsToolbarConfiguration: NSViewRepresentable {
-    let refreshToken: String
-
-    func makeNSView(context: Context) -> NSView {
-        StudioSettingsToolbarConfigurationView(frame: .zero)
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        _ = refreshToken
-        (nsView as? StudioSettingsToolbarConfigurationView)?.configureToolbar()
+private extension View {
+    func studioSettingsFormSurface() -> some View {
+        formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(StudioPalette.canvas)
     }
 }

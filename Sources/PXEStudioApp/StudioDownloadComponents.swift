@@ -111,9 +111,13 @@ struct StudioUserTrustedDownloadSourceRow: View {
                 }
                 Spacer(minLength: StudioSpacing.small)
                 Button("Remove Source…", role: .destructive, action: onRemove)
-                    .disabled(removalFailure != nil)
-                    .help(removalFailure ?? "Remove this user-configured source")
-                    .accessibilityIdentifier("downloads.source.\(provider.providerID).remove")
+                    .studioControlAvailability(
+                        removalFailure.map(StudioControlAvailability.disabled)
+                            ?? .enabled("Remove this user-configured source after confirmation.")
+                    )
+                    .accessibilityIdentifier(
+                        StudioControlID.Downloads.source("remove", id: provider.providerID)
+                    )
             }
         }
         .padding(.vertical, StudioSpacing.xSmall)
@@ -139,6 +143,9 @@ struct StudioUserTrustedDownloadSourceRow: View {
         Link(destination: provider.provenance) {
             Label("Provenance", systemImage: "doc.text.magnifyingglass")
         }
+        .accessibilityIdentifier(
+            StudioControlID.Downloads.source("provenance", id: provider.providerID)
+        )
         if let artifact {
             Label(
                 "SHA-256 \(artifact.sha256.prefix(12))…",
@@ -186,12 +193,13 @@ struct StudioUserTrustedDownloadSourceEditor: View {
             Form {
                 Section("ISO source") {
                     TextField("Display name", text: $displayName)
-                        .accessibilityIdentifier("downloads.sourceEditor.name")
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.name)
                     TextField("Direct HTTPS ISO URL", text: $sourceURLText)
-                        .accessibilityIdentifier("downloads.sourceEditor.url")
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.url)
                     TextField("HTTPS provenance page", text: $provenanceURLText)
-                        .accessibilityIdentifier("downloads.sourceEditor.provenance")
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.provenance)
                     TextField("Filename override (optional)", text: $filename)
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.filename)
                     Text("URLs must be credential-free HTTPS without query strings or fragments. The source must resolve to an ISO filename unless an override is supplied.")
                         .font(StudioTypography.caption)
                         .foregroundStyle(.secondary)
@@ -200,12 +208,12 @@ struct StudioUserTrustedDownloadSourceEditor: View {
                 Section("Integrity") {
                     TextField("Exact byte count", text: $exactByteCountText)
                         .font(.body.monospacedDigit())
-                        .accessibilityIdentifier("downloads.sourceEditor.byteCount")
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.byteCount)
                     TextField("SHA-256 (64 lowercase hexadecimal characters)", text: $sha256)
                         .font(.body.monospaced())
-                        .accessibilityIdentifier("downloads.sourceEditor.sha256")
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.sha256)
                     TextField("Allowed redirect hosts (comma or line separated)", text: $redirectHostsText)
-                        .accessibilityIdentifier("downloads.sourceEditor.redirectHosts")
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.redirectHosts)
                     Text("The source host must be present in the explicit redirect allowlist. Add a CDN host only when you have verified that redirect target.")
                         .font(StudioTypography.caption)
                         .foregroundStyle(.secondary)
@@ -217,12 +225,15 @@ struct StudioUserTrustedDownloadSourceEditor: View {
                             Text(value.studioTitle).tag(value)
                         }
                     }
+                    .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.architecture)
                     Picker("Operating system", selection: $family) {
                         ForEach(selectableFamilies, id: \.self) { value in
                             Text(value.studioTitle).tag(value)
                         }
                     }
+                    .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.operatingSystem)
                     Toggle("Source supports safe range requests", isOn: $supportsRangeRequests)
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.rangeRequests)
                 }
 
                 Section("Explicit local trust") {
@@ -235,7 +246,7 @@ struct StudioUserTrustedDownloadSourceEditor: View {
                         "I trust this source, provenance page, exact size, digest, and redirect policy",
                         isOn: $confirmsLocalUserTrust
                     )
-                    .accessibilityIdentifier("downloads.sourceEditor.confirmTrust")
+                    .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.trustConfirmation)
                 }
 
                 if attemptedSave, let validationMessage {
@@ -250,12 +261,17 @@ struct StudioUserTrustedDownloadSourceEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .disabled(isSaving)
+                        .studioControlAvailability(
+                            isSaving
+                                ? .disabled("Wait for the source mutation to finish.")
+                                : .enabled("Close without adding a source.")
+                        )
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.cancel)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(isSaving ? "Adding…" : "Add Source") { submit() }
-                        .disabled(isSaving || !confirmsLocalUserTrust)
-                        .accessibilityIdentifier("downloads.sourceEditor.add")
+                        .studioControlAvailability(sourceSaveAvailability)
+                        .accessibilityIdentifier(StudioControlID.Downloads.SourceEditor.add)
                 }
             }
             .onChange(of: sourceURLText) { oldValue, newValue in
@@ -280,6 +296,14 @@ struct StudioUserTrustedDownloadSourceEditor: View {
         } catch {
             validationMessage = error.localizedDescription
         }
+    }
+
+    private var sourceSaveAvailability: StudioControlAvailability {
+        if isSaving { return .disabled("Wait for the source mutation to finish.") }
+        if !confirmsLocalUserTrust {
+            return .disabled("Confirm the explicit local-trust statement before adding this source.")
+        }
+        return .enabled("Validate the fields and add this exact source to the local catalog.")
     }
 
     private func makeRequest() throws -> UserTrustedDownloadSourceInstallRequest {
@@ -436,6 +460,9 @@ struct StudioDownloadArtifactRow: View {
             Label(provider.publisher, systemImage: "safari")
         }
         .help("Open publisher provenance")
+        .accessibilityIdentifier(
+            StudioControlID.Downloads.artifact("provenance", id: artifact.id)
+        )
     }
 
     private var integrity: some View {
@@ -457,19 +484,30 @@ struct StudioDownloadArtifactRow: View {
     private var actions: some View {
         if artifact.requiresUserInteraction {
             Link("Open Publisher Site", destination: provider.provenance)
+                .accessibilityIdentifier(
+                    StudioControlID.Downloads.artifact("publisher", id: artifact.id)
+                )
         } else {
             Button("Download Only", action: onDownloadOnly)
                 .buttonStyle(.bordered)
-                .disabled(disabledReason != nil)
-                .help(disabledReason ?? "Verify and retain the ISO in PXEase's managed downloads area")
-                .accessibilityIdentifier("downloads.artifact.\(artifact.id).downloadOnly")
+                .studioControlAvailability(
+                    disabledReason.map(StudioControlAvailability.disabled)
+                        ?? .enabled("Verify and retain the ISO in PXEase's managed downloads area.")
+                )
+                .accessibilityIdentifier(
+                    StudioControlID.Downloads.artifact("downloadOnly", id: artifact.id)
+                )
 
             Button("Download & Import", action: onDownloadAndImport)
                 .buttonStyle(.borderedProminent)
                 .tint(StudioPalette.primaryAction)
-                .disabled(disabledReason != nil)
-                .help(disabledReason ?? "Verify the ISO, then import it into the managed Image Library")
-                .accessibilityIdentifier("downloads.artifact.\(artifact.id).downloadAndImport")
+                .studioControlAvailability(
+                    disabledReason.map(StudioControlAvailability.disabled)
+                        ?? .enabled("Verify the ISO, then import it into the managed Image Library.")
+                )
+                .accessibilityIdentifier(
+                    StudioControlID.Downloads.artifact("downloadAndImport", id: artifact.id)
+                )
         }
     }
 

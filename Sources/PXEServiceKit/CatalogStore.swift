@@ -155,11 +155,13 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// persists bounded observed BIOS/UEFI loader facts separately from validated
 /// firmware support. Schema 16 persists owner-gated, bounded Windows
 /// driver-source inventory summaries without retaining source authority or
-/// enabling extraction/injection.
+/// enabling extraction/injection. Schema 23 binds retained client sessions to
+/// the helper-issued local service instance and immutable publication that
+/// admitted them, without retroactively grouping legacy sessions.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 22
+    static let databaseSchemaVersion: Int32 = 23
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -5391,6 +5393,10 @@ public actor CatalogStore {
             try migrateFromVersionTwentyOne(database, operation: operation)
             migratedVersion = 22
         }
+        if migratedVersion == 22 {
+            try migrateFromVersionTwentyTwo(database, operation: operation)
+            migratedVersion = 23
+        }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
                 "No migration is available from SQLite schema version \(migratedVersion)."
@@ -7154,6 +7160,34 @@ public actor CatalogStore {
         committed = true
     }
 
+    /// Schema 23: retain the complete versioned deployment-run identity issued
+    /// by the helper for each client session. Existing rows remain NULL and are
+    /// deliberately not grouped by inferred timing or network attributes.
+    private func migrateFromVersionTwentyTwo(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+        let sessionColumns = try columnNames("client_session", in: database)
+        if !sessionColumns.contains("deployment_run_identity") {
+            try execute(
+                "ALTER TABLE client_session ADD COLUMN deployment_run_identity TEXT CHECK (deployment_run_identity IS NULL OR length(deployment_run_identity) BETWEEN 1 AND 4096)",
+                on: database,
+                operation: operation
+            )
+        }
+        if failMigrationToVersion == 23 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 23", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -8579,7 +8613,7 @@ public actor CatalogStore {
             "client_session": [
                 "id", "mac_address", "ip_address", "host_name", "architecture", "firmware", "vendor", "started_at",
                 "ended_at", "stage", "canonical_image_id", "profile_id", "bytes_transferred", "error_description",
-                "failure_insight",
+                "failure_insight", "deployment_run_identity",
             ],
             "client_session_event": ["id", "session_id", "sequence", "timestamp", "stage", "message"],
             "boot_recipe": [

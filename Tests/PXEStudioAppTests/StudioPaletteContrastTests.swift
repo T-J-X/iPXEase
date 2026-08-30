@@ -119,12 +119,23 @@ struct StudioPaletteContrastTests {
         }
     }
 
-    @Test("approved 2026 interaction colors remain exact")
+    @Test("approved 2027 interaction colors remain exact and appearance-safe")
     func approvedInteractionColors() {
-        #expect(StudioPalette.interactiveTiffanyRGB == .init(
-            red: 61.0 / 255.0,
-            green: 181.0 / 255.0,
+        #expect(StudioPalette.interactiveSkyRGB(
+            appearance: .dark,
+            contrast: .standard
+        ) == .init(
+            red: 102.0 / 255.0,
+            green: 199.0 / 255.0,
             blue: 1
+        ))
+        #expect(StudioPalette.interactiveSkyRGB(
+            appearance: .light,
+            contrast: .standard
+        ) == .init(
+            red: 0,
+            green: 109.0 / 255.0,
+            blue: 184.0 / 255.0
         ))
         #expect(StudioPalette.activeBlueRGB == .init(
             red: 22.0 / 255.0,
@@ -135,10 +146,17 @@ struct StudioPaletteContrastTests {
             StudioPalette.accessibleActiveFillRGB,
             .init(red: 1, green: 1, blue: 1)
         ) >= 4.5)
-        #expect(contrastRatio(
-            StudioPalette.interactiveTiffanyRGB,
-            StudioPalette.brandInkRGB
-        ) >= 4.5)
+        for appearance in StudioPalette.Appearance.allCases {
+            for contrast in StudioPalette.Contrast.allCases {
+                #expect(contrastRatio(
+                    StudioPalette.interactiveSkyRGB(
+                        appearance: appearance,
+                        contrast: contrast
+                    ),
+                    surface(for: appearance)
+                ) >= 4.5)
+            }
+        }
         #expect(contrastRatio(
             StudioPalette.runningActionRGB,
             .init(red: 1, green: 1, blue: 1)
@@ -183,6 +201,7 @@ struct StudioPaletteContrastTests {
 
     @Test("server and checks controls use accessible label colors for every appearance")
     func prominentControlStateContrast() {
+        let porcelain = StudioPalette.RGB(red: 1, green: 1, blue: 1)
         for appearance in StudioPalette.Appearance.allCases {
             for contrast in StudioPalette.Contrast.allCases {
                 for accent in [
@@ -192,18 +211,15 @@ struct StudioPaletteContrastTests {
                     .attention,
                 ] {
                     #expect(
-                        contrastRatio(
-                            accent.tintRGB(appearance: appearance, contrast: contrast),
-                            accent.foregroundRGB(appearance: appearance)
-                        ) >= 4.5,
-                        "Server action contrast failed for \(accent), \(appearance), \(contrast)"
+                        contrastRatio(accent.commandRGB, porcelain) >= 4.5,
+                        "Porcelain command ink failed for \(accent)"
                     )
                 }
 
                 #expect(
                     contrastRatio(
-                        StudioPalette.interactiveTiffanyRGB,
-                        StudioPalette.brandInkRGB
+                        StudioPalette.accessibleActiveFillRGB,
+                        porcelain
                     ) >= 4.5,
                     "Run Checks contrast failed in \(appearance), \(contrast)"
                 )

@@ -837,6 +837,58 @@ func catalogSchemaTwentyTwoSetupPayloadMigrationRollbackAndRecovery() async thro
     ) == 1)
 }
 
+@Test("schema 23 deployment-run identity migration is additive, rollback-safe, and reopenable")
+func catalogSchemaTwentyThreeDeploymentRunMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 23, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let versionTwentyTwoBuilder = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 23)
+    await #expect(throws: ServiceError.self) { _ = try await versionTwentyTwoBuilder.load() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 22)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('client_session') WHERE name = 'deployment_run_identity'"
+    ) == 0)
+
+    let failingMigration = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 23)
+    await #expect(throws: ServiceError.self) { _ = try await failingMigration.listLibrarySources() }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 22)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('client_session') WHERE name = 'deployment_run_identity'"
+    ) == 0)
+    let backupURL = preMigrationBackupURL(for: databaseURL, fromVersion: 22)
+    #expect(FileManager.default.fileExists(atPath: backupURL.path))
+    #expect(try SQLiteCatalogProbe.int(at: backupURL, sql: "PRAGMA user_version") == 22)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    _ = try await recovered.listLibrarySources()
+    try expectCurrentCatalogSchema(at: databaseURL)
+    #expect(try SQLiteCatalogProbe.int(
+        at: databaseURL,
+        sql: "SELECT count(*) FROM pragma_table_info('client_session') WHERE name = 'deployment_run_identity'"
+    ) == 1)
+
+    let deploymentRun = DeploymentRunIdentity(
+        serviceInstanceID: UUID(uuidString: "23000000-0000-0000-0000-000000000001")!,
+        publicationGenerationID: UUID(uuidString: "23000000-0000-0000-0000-000000000002")!,
+        catalogRevision: 23
+    )
+    let session = ClientSession(
+        client: ClientIdentity(macAddress: try MACAddress("02:00:00:00:00:23")),
+        startedAt: Date(timeIntervalSince1970: 2_300_000_000),
+        deploymentRun: deploymentRun
+    )
+    _ = try await recovered.applyCatalogMetadataMutation(.upsertSession(session))
+    let roundTripped = try #require(
+        try await recovered.catalogMetadataSnapshot().sessions.first { $0.id == session.id }
+    )
+    #expect(roundTripped.deploymentRun == deploymentRun)
+}
+
 @Test("schema 11 rejects malformed identity checks, orphan foreign keys, and duplicate locations")
 func catalogSchemaElevenIdentityConstraintsRejectInvalidRows() async throws {
     let root = try makeCatalogTestDirectory()

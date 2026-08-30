@@ -13,31 +13,6 @@ enum StudioWorkspaceLayoutPolicy {
     /// NSGenericException ("more Update Constraints in Window passes than
     /// there are views in the window").
     static let inspectorHysteresisMargin: CGFloat = 24
-    static let compactDockTopReservation: CGFloat = 60
-    static let toolbarDockIconControlWidth: CGFloat = 36
-    static let toolbarDockActionMinimumWidth: CGFloat = 142
-    static let toolbarDockHorizontalPadding: CGFloat = 12
-    static let toolbarDockTrailingMargin: CGFloat = 28
-
-    static func toolbarDockMinimumWidth(includingRunChecks: Bool) -> CGFloat {
-        let iconWidth = toolbarDockIconControlWidth * 2
-        let actionWidth = toolbarDockActionMinimumWidth * (includingRunChecks ? 2 : 1)
-        let controlCount = includingRunChecks ? 4 : 3
-        let interControlSpacing = CGFloat(controlCount - 1) * StudioSpacing.small
-        return iconWidth + actionWidth + interControlSpacing + toolbarDockHorizontalPadding
-    }
-
-    /// Wide pages keep their top-right controls in an overlay dock. Reserve
-    /// enough trailing space for that dock when a page exposes a top-right
-    /// search/control field, so the field never sits underneath the dock.
-    static var toolbarDockTrailingReservation: CGFloat {
-        toolbarDockMinimumWidth(includingRunChecks: true) + toolbarDockTrailingMargin
-    }
-
-    static func pageControlTrailingReservation(inspectorFits: Bool) -> CGFloat {
-        inspectorFits ? toolbarDockTrailingReservation : 0
-    }
-
     static func inspectorFits(width: CGFloat, sidebarVisible: Bool) -> Bool {
         width >= (sidebarVisible
             ? minimumInspectorWidthWithSidebar
@@ -54,10 +29,6 @@ enum StudioWorkspaceLayoutPolicy {
             return width >= minimumInspectorWidthWithoutSidebar - inspectorHysteresisMargin
         }
         return width >= minimumInspectorWidthWithoutSidebar
-    }
-
-    static func reservesTopDockBand(width: CGFloat, sidebarVisible: Bool) -> Bool {
-        width <= 0 || !inspectorFits(width: width, sidebarVisible: sidebarVisible)
     }
 
     static func shouldRecordGeometryUpdate(
@@ -122,27 +93,16 @@ struct StudioRootView: View {
 
             NavigationSplitView(columnVisibility: $columnVisibility) {
                 StudioSidebar(selection: $model.destination)
-                    .navigationSplitViewColumnWidth(min: 200, ideal: 252, max: 260)
+                    .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 260)
             } detail: {
                 destinationView
-                    .padding(
-                        .top,
-                        StudioWorkspaceLayoutPolicy.reservesTopDockBand(
-                            width: workspaceWidth,
-                            sidebarVisible: sidebarVisible
-                        )
-                            ? StudioWorkspaceLayoutPolicy.compactDockTopReservation
-                            : 0
-                    )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .overlay(alignment: .topTrailing) {
-                        StudioToolbarDock()
-                            .padding(.top, StudioSpacing.small)
-                            .padding(.trailing, StudioSpacing.xLarge)
+                    .toolbar {
+                        StudioPrimaryToolbar()
                     }
             }
             .navigationSplitViewStyle(.balanced)
-            .toolbar(removing: .sidebarToggle)
+            .groupBoxStyle(StudioControlRoomGroupBoxStyle())
             .inspector(isPresented: inspectorPresentation) {
                 // Keep the inspector child topology stable while the model
                 // refreshes helper/library state during launch and server
@@ -318,135 +278,179 @@ struct StudioRootView: View {
     }
 }
 
-private struct StudioToolbarDock: View {
-    @Environment(StudioAppModel.self) private var model
-
-    private var includesRunChecks: Bool {
-        model.destination == .network
+private struct StudioPrimaryToolbar: ToolbarContent {
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        if #available(macOS 26.1, *) {
+            StudioPrioritizedPrimaryToolbar()
+        } else {
+            StudioFallbackPrimaryToolbar()
+        }
     }
+}
+
+@available(macOS 26.1, *)
+private struct StudioPrioritizedPrimaryToolbar: ToolbarContent {
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        ToolbarSpacer(.flexible)
+
+        ToolbarItem {
+            StudioOperationsToolbarButton()
+        }
+        .visibilityPriority(.low)
+
+        ToolbarSpacer(.fixed)
+
+        ToolbarItem {
+            StudioServerToggle(minimumWidth: 104)
+                .accessibilityIdentifier(StudioControlID.Toolbar.server)
+        }
+        .visibilityPriority(.high)
+
+        ToolbarItem {
+            StudioInspectorToolbarButton()
+        }
+        .visibilityPriority(.high)
+    }
+}
+
+private struct StudioFallbackPrimaryToolbar: ToolbarContent {
+    @ToolbarContentBuilder
+    var body: some ToolbarContent {
+        ToolbarSpacer(.flexible)
+
+        ToolbarItem {
+            StudioOperationsToolbarButton()
+        }
+
+        ToolbarSpacer(.fixed)
+
+        ToolbarItem {
+            StudioServerToggle(minimumWidth: 104)
+                .accessibilityIdentifier(StudioControlID.Toolbar.server)
+        }
+
+        ToolbarItem {
+            StudioInspectorToolbarButton()
+        }
+    }
+}
+
+private struct StudioOperationsToolbarButton: View {
+    @Environment(StudioAppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: StudioSpacing.small) {
-            Button {
-                model.toggleRightPanel()
-            } label: {
-                Image(systemName: "sidebar.trailing")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .studioLiquidControl(
-                in: Circle(),
-                tint: StudioPalette.interactiveTiffany.opacity(0.05),
-                interactive: true
+        Button {
+            model.presentOperations()
+        } label: {
+            Label(
+                "Operations",
+                systemImage: model.activeOperations.isEmpty
+                    ? "clock.arrow.circlepath"
+                    : "clock.badge.exclamationmark"
             )
-            .disabled(!model.canPresentRightPanel)
-            .help(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel")
-            .accessibilityLabel(model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel")
-            .accessibilityIdentifier("toolbar.inspector")
-            .accessibilityValue(model.isRightPanelVisibleInWorkspace ? "Expanded" : "Collapsed")
-
-            Button {
-                model.isShowingOperations = true
-            } label: {
-                Image(
-                    systemName: model.activeOperations.isEmpty
-                        ? "clock.arrow.circlepath"
-                        : "clock.badge.exclamationmark"
-                )
-                .font(.system(size: 15, weight: .medium))
-                .frame(width: 36, height: 36)
-                .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .studioLiquidControl(
-                in: Circle(),
-                tint: StudioPalette.interactiveTiffany.opacity(0.05),
-                interactive: true
-            )
-            .help("Show active work and recent history (⇧⌘0)")
-            .accessibilityLabel(
-                model.activeOperations.isEmpty
-                    ? "History"
-                    : "History, \(model.activeOperations.count) active"
-            )
-            .accessibilityIdentifier("toolbar.operations")
-
-            StudioServerToggle(minimumWidth: 142)
-                .accessibilityIdentifier("toolbar.server")
-
-            if model.destination == .network {
-                StudioRunChecksButton(minimumWidth: 142)
-            }
         }
-        // Measure the full action rail as one row so a narrow proposal cannot
-        // make its buttons compete for space with the trailing controls.
-        .fixedSize(horizontal: true, vertical: false)
-        .padding(6)
-        .frame(
-            minWidth: StudioWorkspaceLayoutPolicy.toolbarDockMinimumWidth(
-                includingRunChecks: includesRunChecks
-            ),
-            alignment: .trailing
+        .help("Show active work and recent history (⇧⌘0)")
+        .foregroundStyle(colorScheme == .dark ? Color.white : Color.primary)
+        .accessibilityLabel(
+            model.activeOperations.isEmpty
+                ? "Operations"
+                : "Operations, \(model.activeOperations.count) active"
         )
-        .studioLiquidControl(
-            in: Capsule(),
-            tint: Color.white.opacity(0.025)
+        .accessibilityIdentifier(StudioControlID.Toolbar.operations)
+    }
+}
+
+private struct StudioInspectorToolbarButton: View {
+    @Environment(StudioAppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Button {
+            model.toggleRightPanel()
+        } label: {
+            Label(
+                model.isRightPanelVisibleInWorkspace ? "Hide Inspector" : "Show Inspector",
+                systemImage: "sidebar.trailing"
+            )
+        }
+        .studioControlAvailability(model.inspectorControlAvailability)
+        .foregroundStyle(colorScheme == .dark ? Color.white : Color.primary)
+        .accessibilityLabel(
+            model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel"
         )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("toolbar.dock")
+        .accessibilityIdentifier(StudioControlID.Toolbar.inspector)
+        .accessibilityValue(model.isRightPanelVisibleInWorkspace ? "Expanded" : "Collapsed")
     }
 }
 
 private struct StudioSidebar: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     @Binding var selection: StudioDestination
+    @FocusState private var focusedDestination: StudioDestination?
     @State private var hoveredDestination: StudioDestination?
     @State private var isSettingsHovered = false
 
     var body: some View {
         List {
             StudioSidebarBrandMark()
-                .frame(maxWidth: .infinity)
-                .padding(.top, StudioSpacing.xSmall)
-                .padding(.bottom, StudioSpacing.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, StudioSpacing.small)
+                .padding(.vertical, StudioSpacing.xSmall)
                 .listRowInsets(.init())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("PXEase")
-                .accessibilityIdentifier("sidebar.brand")
 
-            Section("Prepare") {
+            Section {
                 sidebarRow(.overview)
+            } header: {
+                StudioSidebarSectionHeader("Home")
+            }
+
+            Section {
                 sidebarRow(.images, badge: model.snapshot.images.count)
                 sidebarRow(.drivers, badge: model.windowsDriverSources.count)
                 sidebarRow(.downloads, badge: activeDownloadCount)
                 sidebarRow(.profiles, badge: model.snapshot.profiles.filter(\.isEnabled).count)
+            } header: {
+                StudioSidebarSectionHeader("Prepare")
             }
 
-            Section("Operate") {
+            Section {
                 sidebarRow(.devices, badge: model.snapshot.activeSessionCount)
                 sidebarRow(.network)
+            } header: {
+                StudioSidebarSectionHeader("Deploy")
+            }
+
+            Section {
                 sidebarRow(.activity)
                 sidebarRow(
                     .diagnostics,
                     badge: model.snapshot.diagnostics.filter { $0.status == .warning || $0.status == .failed }.count
                 )
+            } header: {
+                StudioSidebarSectionHeader("Observe")
             }
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
+        .background {
+            StudioSidebarChromeSurface(tintOpacity: 0.82)
+                .ignoresSafeArea()
+        }
         .tint(StudioPalette.activeBlue)
+        .onMoveCommand(perform: moveSelection)
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: StudioSpacing.small) {
-                Divider()
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
                 HStack(spacing: StudioSpacing.small) {
                     StudioLiveDot(isLive: model.isConfirmedOnline)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(model.shellStatus.title).font(StudioTypography.status)
-                        Text("\(model.snapshot.serverAddress) · \(model.snapshot.selectedInterface)")
+                        Text(serviceLocation)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -458,17 +462,18 @@ private struct StudioSidebar: View {
                 SettingsLink {
                     Label("Settings", systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(isSettingsHovered ? StudioPalette.interactiveTiffany : Color.primary)
                         .padding(.horizontal, StudioSpacing.medium)
                         .padding(.vertical, StudioSpacing.small)
-                        .foregroundStyle(
-                            isSettingsHovered ? StudioPalette.interactiveTiffany : Color.primary
-                        )
                         .background {
                             StudioSidebarRowBackground(
                                 state: isSettingsHovered ? .hovered : .inactive
                             )
                         }
-                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous))
+                        .contentShape(RoundedRectangle(
+                            cornerRadius: StudioRadius.button,
+                            style: .continuous
+                        ))
                 }
                 .accessibilityIdentifier("sidebar.settings")
                 .buttonStyle(.plain)
@@ -477,8 +482,14 @@ private struct StudioSidebar: View {
                 .onHover { isSettingsHovered = $0 }
             }
             .padding(.horizontal, StudioSpacing.medium)
-            .padding(.bottom, StudioSpacing.small)
-            .background(.ultraThinMaterial)
+            .padding(.vertical, StudioSpacing.small)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { StudioSidebarChromeSurface(tintOpacity: 0.68) }
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(StudioPalette.interactiveTiffany.opacity(0.18))
+                    .frame(height: 1)
+            }
         }
         .navigationTitle(StudioBrand.displayName)
     }
@@ -486,62 +497,104 @@ private struct StudioSidebar: View {
     private func sidebarRow(_ destination: StudioDestination, badge: Int? = nil) -> some View {
         let isSelected = selection == destination
         let isHovered = hoveredDestination == destination
+        let selectedForeground = colorScheme == .dark ? Color.white : StudioPalette.activeBlue
+        let inactiveIcon = colorScheme == .dark
+            ? Color.white.opacity(0.78)
+            : StudioPalette.activeBlue.opacity(0.86)
         let visualState: StudioSidebarRowVisualState = isSelected
             ? .selected
             : isHovered ? .hovered : .inactive
 
         return Button {
             selection = destination
+            focusedDestination = destination
         } label: {
             Label {
                 HStack {
                     Text(destination.title)
-                    Spacer()
+                    Spacer(minLength: StudioSpacing.small)
                     if let badge, badge > 0 {
                         Text("\(badge)")
                             .font(.caption2.monospacedDigit())
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
+                            .foregroundStyle(isSelected ? selectedForeground : Color.secondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(isSelected ? Color.white.opacity(0.15) : Color.secondary.opacity(0.12), in: Capsule())
+                            .background(
+                                isSelected ? StudioPalette.activeBlue.opacity(0.14) : Color.secondary.opacity(0.12),
+                                in: Capsule()
+                            )
                     }
                 }
             } icon: {
                 Image(systemName: destination.symbol)
                     .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(
                         isSelected
-                            ? Color.white
-                            : isHovered ? StudioPalette.interactiveTiffany : Color.secondary
+                            ? selectedForeground
+                            : isHovered ? StudioPalette.interactiveTiffany : inactiveIcon
                     )
                     .frame(width: 18)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(
                 isSelected
-                    ? Color.white
+                    ? selectedForeground
                     : isHovered ? StudioPalette.interactiveTiffany : Color.primary
             )
             .padding(.horizontal, StudioSpacing.medium)
             .padding(.vertical, 7)
-            .background {
-                StudioSidebarRowBackground(state: visualState)
-            }
+            .background { StudioSidebarRowBackground(state: visualState) }
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous))
         }
         .buttonStyle(.plain)
-        .listRowInsets(.init(top: 2, leading: StudioSpacing.small, bottom: 2, trailing: StudioSpacing.small))
+        .focused($focusedDestination, equals: destination)
+        .listRowInsets(.init(
+            top: 2,
+            leading: StudioSpacing.small,
+            bottom: 2,
+            trailing: StudioSpacing.small
+        ))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .help(destination.title)
         .accessibilityLabel(destination.title + (badge.map { ", \($0) items" } ?? ""))
-        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityValue(selection == destination ? "Selected" : "Not selected")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("sidebar.\(destination.id)")
         .onHover { isHovering in
             hoveredDestination = isHovering ? destination : nil
         }
+    }
+
+    private func moveSelection(_ direction: MoveCommandDirection) {
+        let destinations = StudioDestination.allCases
+        guard let currentIndex = destinations.firstIndex(of: selection) else { return }
+
+        let nextIndex: Int
+        switch direction {
+        case .up:
+            nextIndex = max(destinations.startIndex, currentIndex - 1)
+        case .down:
+            nextIndex = min(destinations.index(before: destinations.endIndex), currentIndex + 1)
+        default:
+            return
+        }
+
+        let nextDestination = destinations[nextIndex]
+        guard nextDestination != selection else { return }
+        selection = nextDestination
+        focusedDestination = nextDestination
+    }
+
+    private var serviceLocation: String {
+        let address = model.snapshot.serverAddress.isEmpty
+            ? "Address unavailable"
+            : model.snapshot.serverAddress
+        let interface = model.snapshot.selectedInterface.isEmpty
+            ? "Interface not selected"
+            : model.snapshot.selectedInterface
+        return "\(address) · \(interface)"
     }
 
     private var activeDownloadCount: Int {
@@ -557,12 +610,14 @@ private struct StudioSidebar: View {
 }
 
 struct StudioInspectorView: View {
+    @Environment(StudioAppModel.self) private var model
     let content: StudioInspectorContent
 
     var body: some View {
         ZStack {
-            StudioFrostedNavyPanel(cornerRadius: 0)
+            StudioPalette.inspectorSurface
                 .ignoresSafeArea()
+                .accessibilityHidden(true)
             Group {
                 switch content {
                 case .server:
@@ -573,8 +628,16 @@ struct StudioInspectorView: View {
                     StudioImageSelectionInspector(images: images)
                 case let .profile(profile):
                     StudioProfileInspector(profile: profile)
-                case let .session(session):
-                    StudioSessionInspector(session: session)
+                case let .session(sessionID):
+                    if let session = model.snapshot.sessions.first(where: { $0.id == sessionID }) {
+                        StudioSessionInspector(session: session)
+                    } else {
+                        ContentUnavailableView(
+                            "Session unavailable",
+                            systemImage: "laptopcomputer.slash",
+                            description: Text("The selected session is no longer present in the bounded retained history.")
+                        )
+                    }
                 }
             }
         }
@@ -668,7 +731,8 @@ private struct StudioServerInspector: View {
                         model.destination = .diagnostics
                         model.runDiagnostics()
                     }
-                    .disabled(!model.canRunDiagnostics)
+                    .studioControlAvailability(model.diagnosticsControlAvailability)
+                    .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
                 }
             }
         case .starting:
@@ -718,7 +782,8 @@ private struct StudioServerInspector: View {
                 ) { model.destination = .diagnostics }
                 commonProperties
                 Button("Retry Diagnostics") { model.runDiagnostics() }
-                    .disabled(!model.canRunDiagnostics)
+                    .studioControlAvailability(model.diagnosticsControlAvailability)
+                    .accessibilityIdentifier(StudioControlID.Shell.retryDiagnostics)
             }
         case .stopping:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
