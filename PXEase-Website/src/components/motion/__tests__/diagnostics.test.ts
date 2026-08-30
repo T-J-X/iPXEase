@@ -1,41 +1,68 @@
-// cspell:words vars
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  collectBootSignalTriggers,
-  findRetainedBootSignalTriggers,
-  reportBootSignalTriggerLeaks,
-} from "../diagnostics";
+import { inspectBootSignalRuntime, reportBootSignalRuntimeLeaks } from "../diagnostics";
 
-describe("Boot Signal trigger diagnostics", () => {
+function createRoot(): HTMLElement {
+  const root = document.createElement("section");
+  root.innerHTML = `
+    <div data-boot-hardware-context></div>
+    <span data-boot-acquisition-segment="discover"></span>
+  `;
+  return root;
+}
+
+describe("Boot Signal runtime diagnostics", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("isolates only the trigger owned by one narrative instance", () => {
-    const owned = { vars: { id: "boot-signal:home" } };
-    const other = { vars: { id: "another-feature" } };
+  it("reports a clean static root after lifecycle cleanup", () => {
+    const root = createRoot();
 
-    expect(collectBootSignalTriggers([owned, other], "boot-signal:home")).toEqual([owned]);
+    expect(inspectBootSignalRuntime(root, () => 0)).toEqual({
+      activeAnimations: 0,
+      clientMarkers: 0,
+      transientStyles: 0,
+    });
   });
 
-  it("uses instance identity so a Strict Mode remount is not a false leak", () => {
-    const oldTrigger = { vars: { id: "boot-signal:home" } };
-    const remountedTrigger = { vars: { id: "boot-signal:home" } };
+  it("counts active animation, marker and inline-style residue", () => {
+    const root = createRoot();
+    const hardware = root.querySelector<HTMLElement>("[data-boot-hardware-context]");
 
-    expect(findRetainedBootSignalTriggers([oldTrigger], [remountedTrigger])).toEqual([]);
-    expect(findRetainedBootSignalTriggers([oldTrigger], [oldTrigger])).toEqual([oldTrigger]);
+    if (!hardware) {
+      throw new Error("Expected the hardware target.");
+    }
+
+    root.dataset.bootMotionClient = "active";
+    hardware.style.transform = "translateX(2px)";
+
+    expect(inspectBootSignalRuntime(root, () => 1)).toEqual({
+      activeAnimations: 1,
+      clientMarkers: 1,
+      transientStyles: 1,
+    });
   });
 
-  it("warns when an owned trigger survives non-production cleanup", async () => {
-    const retained = { vars: { id: "boot-signal:home" } };
+  it("warns synchronously only when non-production cleanup retains state", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    reportBootSignalTriggerLeaks("boot-signal:home", [retained], () => [retained]);
-    await Promise.resolve();
+    reportBootSignalRuntimeLeaks("boot-signal-review", {
+      activeAnimations: 1,
+      clientMarkers: 0,
+      transientStyles: 2,
+    });
 
     expect(warn).toHaveBeenCalledWith(
-      "[BootSignalNarrative] 1 ScrollTrigger instance(s) retained after cleanup for boot-signal:home.",
+      "[BootSignalNarrative] Runtime cleanup retained state for boot-signal-review: 1 animation(s), 0 marker(s), 2 styled target(s).",
     );
+
+    warn.mockClear();
+    reportBootSignalRuntimeLeaks("boot-signal-review", {
+      activeAnimations: 0,
+      clientMarkers: 0,
+      transientStyles: 0,
+    });
+    expect(warn).not.toHaveBeenCalled();
   });
 });

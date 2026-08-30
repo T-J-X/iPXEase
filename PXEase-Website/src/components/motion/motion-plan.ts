@@ -1,21 +1,47 @@
 export const BOOT_SIGNAL_MEDIA_QUERIES = {
   wide: "(min-width: 64rem) and (min-height: 52rem) and (hover: hover) and (pointer: fine)",
-  tablet: "(min-width: 48rem) and (max-width: 63.999rem) and (hover: hover) and (pointer: fine)",
   smallTouch: "(max-width: 47.999rem), (hover: none), (pointer: coarse), (any-pointer: coarse)",
   limitedViewport:
     "(min-width: 64rem) and (max-height: 51.999rem) and (hover: hover) and (pointer: fine)",
   reduceMotion: "(prefers-reduced-motion: reduce)",
+  forcedColors: "(forced-colors: active)",
+} as const;
+
+export const BOOT_SIGNAL_PATH_IDS = [
+  "discover",
+  "prepare",
+  "publish",
+  "observe",
+  "stop-reconcile",
+] as const;
+
+/**
+ * The five decorative path segments overlap to form one finite 1.258 second
+ * acquisition. The hardware context settles concurrently and never exceeds
+ * 620ms. Both use a strong ease-out with no bounce or repeated motion.
+ */
+export const BOOT_SIGNAL_TIMING = {
+  ease: "power3.out",
+  hardwareOffsetX: -6,
+  hardwareOffsetY: 2,
+  hardwareSettleSeconds: 0.62,
+  segmentDurationSeconds: 0.42,
+  segmentInitialOpacity: 0.46,
+  segmentInitialScaleX: 0.16,
+  segmentStaggerSeconds: 0.2095,
+  traceDurationSeconds: 1.258,
 } as const;
 
 export interface BootSignalMotionConditions {
   wide: boolean;
-  tablet: boolean;
   smallTouch: boolean;
   limitedViewport: boolean;
   reduceMotion: boolean;
+  forcedColors: boolean;
 }
 
-export type BootSignalMotionMode = "wide" | "tablet" | "small-touch" | "reduced" | "static";
+export type BootSignalMotionMode =
+  "wide" | "small-touch" | "limited-viewport" | "reduced" | "forced-colors" | "static";
 
 export function resolveBootSignalMotionMode(
   conditions: Partial<BootSignalMotionConditions>,
@@ -24,53 +50,27 @@ export function resolveBootSignalMotionMode(
     return "reduced";
   }
 
+  if (conditions.forcedColors) {
+    return "forced-colors";
+  }
+
   if (conditions.smallTouch) {
     return "small-touch";
   }
 
   if (conditions.limitedViewport) {
-    return "static";
+    return "limited-viewport";
   }
 
   if (conditions.wide) {
     return "wide";
   }
 
-  if (conditions.tablet) {
-    return "tablet";
-  }
-
   return "static";
 }
 
-export interface PinDistanceInput {
-  viewportHeight: number;
-  frameHeight: number;
-  stageCount: number;
-}
-
-function finiteAtLeast(value: number, minimum: number): number {
-  return Number.isFinite(value) ? Math.max(minimum, value) : minimum;
-}
-
-/**
- * Gives each evidence station a bounded scroll interval without deriving the
- * distance from mutable animated geometry.
- */
-export function calculateBootSignalPinDistance({
-  viewportHeight,
-  frameHeight,
-  stageCount,
-}: PinDistanceInput): number {
-  const safeViewportHeight = finiteAtLeast(viewportHeight, 1);
-  const safeFrameHeight = finiteAtLeast(frameHeight, 1);
-  const safeStageCount = Math.floor(finiteAtLeast(stageCount, 1));
-  const stationDistance = safeViewportHeight * 0.62 * safeStageCount;
-  const compositionDistance = safeFrameHeight * 1.75;
-
-  return Math.round(Math.max(safeViewportHeight * 2.4, stationDistance, compositionDistance));
-}
-
-export function getBootSignalTriggerId(rootId: string): string {
-  return `boot-signal:${rootId}`;
+export function isBootSignalMotionEligible(
+  conditions: Partial<BootSignalMotionConditions>,
+): boolean {
+  return resolveBootSignalMotionMode(conditions) === "wide";
 }

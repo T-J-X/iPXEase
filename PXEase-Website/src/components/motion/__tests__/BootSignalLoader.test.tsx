@@ -19,11 +19,12 @@ vi.mock("next/dynamic", async () => {
 
 class TestIntersectionObserver implements IntersectionObserver {
   static instances: TestIntersectionObserver[] = [];
+  static throwOnConstruct = false;
 
   readonly root = null;
-  readonly rootMargin = "";
+  readonly rootMargin: string;
   readonly scrollMargin = "";
-  readonly thresholds = [0.01];
+  readonly thresholds: readonly number[];
   readonly observe = vi.fn<(target: Element) => void>();
   readonly unobserve = vi.fn<(target: Element) => void>();
   readonly disconnect = vi.fn<() => void>();
@@ -31,8 +32,16 @@ class TestIntersectionObserver implements IntersectionObserver {
 
   constructor(
     private readonly callback: IntersectionObserverCallback,
-    _options?: IntersectionObserverInit,
+    options: IntersectionObserverInit = {},
   ) {
+    if (TestIntersectionObserver.throwOnConstruct) {
+      throw new Error("Synthetic intersection observer failure");
+    }
+
+    this.rootMargin = options.rootMargin ?? "0px";
+    this.thresholds = Array.isArray(options.threshold)
+      ? options.threshold
+      : [options.threshold ?? 0];
     TestIntersectionObserver.instances.push(this);
   }
 
@@ -54,6 +63,42 @@ class TestIntersectionObserver implements IntersectionObserver {
   }
 }
 
+class TestPerformanceObserver implements PerformanceObserver {
+  static instances: TestPerformanceObserver[] = [];
+  static supportedEntryTypes = ["largest-contentful-paint"];
+  static throwOnObserve = false;
+
+  readonly disconnect = vi.fn<() => void>();
+  readonly observe = vi.fn<(options?: PerformanceObserverInit) => void>(() => {
+    if (TestPerformanceObserver.throwOnObserve) {
+      throw new Error("Synthetic LCP observer failure");
+    }
+  });
+  readonly takeRecords = vi.fn<() => PerformanceEntryList>(() => []);
+
+  constructor(private readonly callback: PerformanceObserverCallback) {
+    TestPerformanceObserver.instances.push(this);
+  }
+
+  emit(entryType: string) {
+    const entry: PerformanceEntry = {
+      duration: 0,
+      entryType,
+      name: "boot-signal-test-entry",
+      startTime: 100,
+      toJSON: () => ({}),
+    };
+    const entries = [entry];
+    const list: PerformanceObserverEntryList = {
+      getEntries: () => entries,
+      getEntriesByName: (name) => entries.filter((candidate) => candidate.name === name),
+      getEntriesByType: (type) => entries.filter((candidate) => candidate.entryType === type),
+    };
+
+    this.callback(list, this);
+  }
+}
+
 const mediaMatches = new Map<string, boolean>();
 type LegacyMediaQueryListener = Parameters<MediaQueryList["addListener"]>[0];
 
@@ -68,6 +113,10 @@ class TestMediaQueryList implements MediaQueryList {
     const instances = TestMediaQueryList.instances.get(media) ?? new Set();
     instances.add(this);
     TestMediaQueryList.instances.set(media, instances);
+  }
+
+  get listenerCount() {
+    return this.listeners.size;
   }
 
   get matches() {
@@ -136,145 +185,268 @@ function createMediaQueryList(query: string): MediaQueryList {
   return new TestMediaQueryList(query);
 }
 
+function renderLoader(rootId: string) {
+  return render(
+    <>
+      <section id={rootId} />
+      <BootSignalLoader rootId={rootId} />
+    </>,
+  );
+}
+
+function completeEligibility(rootId: string) {
+  const target = document.getElementById(rootId);
+  const intersectionObserver = TestIntersectionObserver.instances.at(-1);
+  const lcpObserver = TestPerformanceObserver.instances.at(-1);
+
+  if (!target || !intersectionObserver || !lcpObserver) {
+    throw new Error("Expected both eligibility observers and the target.");
+  }
+
+  act(() => {
+    intersectionObserver.intersect(target);
+    lcpObserver.emit("largest-contentful-paint");
+  });
+
+  return { intersectionObserver, lcpObserver };
+}
+
 describe("BootSignalLoader", () => {
+  let originalVisibility: PropertyDescriptor | undefined;
+
   beforeEach(() => {
     TestIntersectionObserver.instances = [];
+    TestIntersectionObserver.throwOnConstruct = false;
+    TestPerformanceObserver.instances = [];
+    TestPerformanceObserver.supportedEntryTypes = ["largest-contentful-paint"];
+    TestPerformanceObserver.throwOnObserve = false;
     TestMediaQueryList.instances.clear();
     mediaMatches.clear();
     mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.wide, true);
     mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch, false);
+    mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.limitedViewport, false);
     mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion, false);
+    mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.forcedColors, false);
+    originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
     vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
+    vi.stubGlobal("PerformanceObserver", TestPerformanceObserver);
     vi.stubGlobal("matchMedia", vi.fn<(query: string) => MediaQueryList>(createMediaQueryList));
   });
 
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+
+    if (originalVisibility) {
+      Object.defineProperty(document, "visibilityState", originalVisibility);
+    } else {
+      Reflect.deleteProperty(document, "visibilityState");
+    }
   });
 
-  it("does not render the GSAP chunk until the static narrative approaches", () => {
-    render(
-      <>
-        <section id="boot-signal-loader-test" />
-        <BootSignalLoader rootId="boot-signal-loader-test" />
-      </>,
-    );
+  it("waits for both near-viewport and buffered LCP gates", () => {
+    renderLoader("boot-signal-two-gates");
 
-    const target = document.getElementById("boot-signal-loader-test");
-    const observer = TestIntersectionObserver.instances[0];
+    const target = document.getElementById("boot-signal-two-gates");
+    const intersectionObserver = TestIntersectionObserver.instances[0];
+    const lcpObserver = TestPerformanceObserver.instances[0];
 
-    if (!target || !observer) {
-      throw new Error("Expected the loader target and observer to exist.");
+    if (!target || !intersectionObserver || !lcpObserver) {
+      throw new Error("Expected both eligibility observers and the target.");
     }
 
+    expect(intersectionObserver.rootMargin).toBe("50% 0px");
+    expect(intersectionObserver.thresholds).toEqual([0.01]);
+    expect(lcpObserver.observe).toHaveBeenCalledWith({
+      buffered: true,
+      type: "largest-contentful-paint",
+    });
     expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
-    expect(observer.observe).toHaveBeenCalledWith(target);
 
-    act(() => observer.intersect(target, false));
+    act(() => intersectionObserver.intersect(target));
     expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
-    expect(observer.disconnect).not.toHaveBeenCalled();
 
-    act(() => observer.intersect(target));
+    act(() => lcpObserver.emit("layout-shift"));
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
 
-    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-loader-test");
-    expect(observer.disconnect).toHaveBeenCalledTimes(1);
+    act(() => lcpObserver.emit("largest-contentful-paint"));
+    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-two-gates");
+    expect(intersectionObserver.disconnect).toHaveBeenCalledTimes(1);
+    expect(lcpObserver.disconnect).toHaveBeenCalled();
+    expect(
+      [...TestMediaQueryList.instances.values()].every((instances) =>
+        [...instances].every((instance) => instance.listenerCount === 0),
+      ),
+    ).toBe(true);
   });
 
-  it("keeps the static fallback when the target is absent", () => {
-    render(<BootSignalLoader rootId="boot-signal-missing" />);
+  it("accepts an LCP record before the narrative approaches", () => {
+    renderLoader("boot-signal-lcp-first");
 
-    expect(TestIntersectionObserver.instances).toHaveLength(0);
-    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
-  });
+    const target = document.getElementById("boot-signal-lcp-first");
+    const intersectionObserver = TestIntersectionObserver.instances[0];
+    const lcpObserver = TestPerformanceObserver.instances[0];
 
-  it("keeps the static fallback when browser eligibility APIs are unavailable", () => {
-    vi.unstubAllGlobals();
-    Reflect.deleteProperty(window, "IntersectionObserver");
-    vi.stubGlobal("matchMedia", vi.fn<(query: string) => MediaQueryList>(createMediaQueryList));
-
-    const withoutObserver = render(
-      <>
-        <section id="boot-signal-no-observer" />
-        <BootSignalLoader rootId="boot-signal-no-observer" />
-      </>,
-    );
-
-    expect(TestIntersectionObserver.instances).toHaveLength(0);
-    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
-    withoutObserver.unmount();
-
-    vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
-    vi.stubGlobal("matchMedia", undefined);
-
-    render(
-      <>
-        <section id="boot-signal-no-media-query" />
-        <BootSignalLoader rootId="boot-signal-no-media-query" />
-      </>,
-    );
-
-    expect(TestIntersectionObserver.instances).toHaveLength(0);
-    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
-  });
-
-  it("disconnects its observer during repeated unmounts", () => {
-    const first = render(
-      <>
-        <section id="boot-signal-loader-first" />
-        <BootSignalLoader rootId="boot-signal-loader-first" />
-      </>,
-    );
-    const firstObserver = TestIntersectionObserver.instances[0];
-
-    if (!firstObserver) {
-      throw new Error("Expected the first loader observer to exist.");
+    if (!target || !intersectionObserver || !lcpObserver) {
+      throw new Error("Expected both eligibility observers and the target.");
     }
 
-    first.unmount();
-    expect(firstObserver.disconnect).toHaveBeenCalledTimes(1);
+    act(() => lcpObserver.emit("largest-contentful-paint"));
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
 
-    const second = render(
-      <>
-        <section id="boot-signal-loader-second" />
-        <BootSignalLoader rootId="boot-signal-loader-second" />
-      </>,
-    );
-    const secondObserver = TestIntersectionObserver.instances[1];
+    act(() => intersectionObserver.intersect(target, false));
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
 
-    if (!secondObserver) {
-      throw new Error("Expected the second loader observer to exist.");
-    }
-
-    second.unmount();
-    expect(secondObserver.disconnect).toHaveBeenCalledTimes(1);
+    act(() => intersectionObserver.intersect(target));
+    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-lcp-first");
   });
 
-  it("keeps touch static and loads only after the nearby viewport becomes eligible", () => {
+  it.each([
+    {
+      label: "touch",
+      query: BOOT_SIGNAL_MEDIA_QUERIES.smallTouch,
+    },
+    {
+      label: "reduced motion",
+      query: BOOT_SIGNAL_MEDIA_QUERIES.reduceMotion,
+    },
+    {
+      label: "forced colours",
+      query: BOOT_SIGNAL_MEDIA_QUERIES.forcedColors,
+    },
+    {
+      label: "limited height",
+      query: BOOT_SIGNAL_MEDIA_QUERIES.limitedViewport,
+    },
+  ])("keeps $label static and does not render the GSAP chunk", ({ query }) => {
+    mediaMatches.set(query, true);
+    renderLoader("boot-signal-constrained");
+
+    completeEligibility("boot-signal-constrained");
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+  });
+
+  it("keeps non-wide fine-pointer layouts static", () => {
+    mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.wide, false);
+    renderLoader("boot-signal-not-wide");
+
+    completeEligibility("boot-signal-not-wide");
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+  });
+
+  it("waits while hidden and reevaluates when the document becomes visible", () => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    renderLoader("boot-signal-hidden");
+    completeEligibility("boot-signal-hidden");
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-hidden");
+  });
+
+  it("can become eligible before any enhancement request is made", () => {
     mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch, true);
-
-    render(
-      <>
-        <section id="boot-signal-loader-touch" />
-        <BootSignalLoader rootId="boot-signal-loader-touch" />
-      </>,
-    );
-
-    const target = document.getElementById("boot-signal-loader-touch");
-    const observer = TestIntersectionObserver.instances[0];
-
-    if (!target || !observer) {
-      throw new Error("Expected the touch loader target and observer to exist.");
-    }
-
-    act(() => observer.intersect(target));
+    renderLoader("boot-signal-retarget");
+    completeEligibility("boot-signal-retarget");
     expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
 
     act(() => {
       mediaMatches.set(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch, false);
       dispatchMediaChange(BOOT_SIGNAL_MEDIA_QUERIES.smallTouch);
     });
+    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-retarget");
+  });
 
-    expect(screen.getByTestId("motion-chunk")).toHaveTextContent("boot-signal-loader-touch");
+  it("keeps the static fallback when the root or required APIs are unavailable", () => {
+    render(<BootSignalLoader rootId="boot-signal-missing" />);
+    expect(TestIntersectionObserver.instances).toHaveLength(0);
+
+    vi.unstubAllGlobals();
+    vi.stubGlobal("PerformanceObserver", TestPerformanceObserver);
+    vi.stubGlobal("matchMedia", vi.fn<(query: string) => MediaQueryList>(createMediaQueryList));
+    const withoutIntersection = renderLoader("boot-signal-no-intersection-observer");
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+    withoutIntersection.unmount();
+
+    vi.stubGlobal("IntersectionObserver", TestIntersectionObserver);
+    vi.stubGlobal("matchMedia", undefined);
+    const withoutMediaQueries = renderLoader("boot-signal-no-media-query");
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+    withoutMediaQueries.unmount();
+
+    vi.stubGlobal("matchMedia", vi.fn<(query: string) => MediaQueryList>(createMediaQueryList));
+    vi.stubGlobal("PerformanceObserver", undefined);
+    renderLoader("boot-signal-no-performance-observer");
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+  });
+
+  it("declines unsupported LCP observation without installing other observers", () => {
+    TestPerformanceObserver.supportedEntryTypes = ["layout-shift"];
+    renderLoader("boot-signal-no-lcp-support");
+
+    expect(TestPerformanceObserver.instances).toHaveLength(0);
+    expect(TestIntersectionObserver.instances).toHaveLength(0);
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+  });
+
+  it("cleans partial subscriptions when observer setup throws", () => {
+    TestIntersectionObserver.throwOnConstruct = true;
+    renderLoader("boot-signal-intersection-setup-failure");
+
+    expect(TestPerformanceObserver.instances[0]?.disconnect).toHaveBeenCalledTimes(1);
+    expect(
+      [...TestMediaQueryList.instances.values()].every((instances) =>
+        [...instances].every((instance) => instance.listenerCount === 0),
+      ),
+    ).toBe(true);
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+
+    cleanup();
+    TestIntersectionObserver.throwOnConstruct = false;
+    TestPerformanceObserver.throwOnObserve = true;
+    renderLoader("boot-signal-lcp-setup-failure");
+
+    expect(TestIntersectionObserver.instances).toHaveLength(0);
+    expect(
+      [...TestMediaQueryList.instances.values()].every((instances) =>
+        [...instances].every((instance) => instance.listenerCount === 0),
+      ),
+    ).toBe(true);
+    expect(screen.queryByTestId("motion-chunk")).not.toBeInTheDocument();
+  });
+
+  it("disconnects observers and listeners on every repeated unmount", () => {
+    for (let index = 0; index < 3; index += 1) {
+      const view = renderLoader(`boot-signal-unmount-${index}`);
+      const intersectionObserver = TestIntersectionObserver.instances[index];
+      const lcpObserver = TestPerformanceObserver.instances[index];
+
+      if (!intersectionObserver || !lcpObserver) {
+        throw new Error("Expected one observer pair per mount.");
+      }
+
+      view.unmount();
+      expect(intersectionObserver.disconnect).toHaveBeenCalledTimes(1);
+      expect(lcpObserver.disconnect).toHaveBeenCalledTimes(1);
+    }
+
+    expect(
+      [...TestMediaQueryList.instances.values()].every((instances) =>
+        [...instances].every((instance) => instance.listenerCount === 0),
+      ),
+    ).toBe(true);
   });
 });

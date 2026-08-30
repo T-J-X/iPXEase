@@ -1,168 +1,116 @@
 "use client";
 
-import { useRef } from "react";
-
-import { collectBootSignalTriggers, reportBootSignalTriggerLeaks } from "./diagnostics";
-import { gsap, ScrollTrigger, useGSAP } from "./gsap.client";
+import { inspectBootSignalRuntime, reportBootSignalRuntimeLeaks } from "./diagnostics";
+import { gsap, useGSAP } from "./gsap.client";
 import {
   BOOT_SIGNAL_MEDIA_QUERIES,
-  calculateBootSignalPinDistance,
-  getBootSignalTriggerId,
+  BOOT_SIGNAL_PATH_IDS,
+  BOOT_SIGNAL_TIMING,
   resolveBootSignalMotionMode,
 } from "./motion-plan";
-import { watchBootSignalLayoutSettlement } from "./refresh-on-settle";
 
 export interface BootSignalMotionClientProps {
   rootId: string;
 }
 
 interface MotionElements {
-  scene: HTMLElement;
-  aperture: HTMLElement;
-  track: HTMLElement;
-  media: HTMLElement;
-  stageCopies: HTMLElement[];
-  stageSignals: HTMLElement[];
+  hardwareContext: HTMLElement;
+  pathSegments: HTMLElement[];
+}
+
+interface InlineStyleSnapshot {
+  element: HTMLElement;
+  style: string | null;
 }
 
 function getMotionElements(root: HTMLElement): MotionElements | null {
-  const scene = root.querySelector<HTMLElement>("[data-boot-signal-scene]");
-  const aperture = root.querySelector<HTMLElement>("[data-boot-aperture]");
-  const track = root.querySelector<HTMLElement>("[data-boot-track]");
-  const media = root.querySelector<HTMLElement>("[data-boot-media]");
-  const stageCopies = Array.from(root.querySelectorAll<HTMLElement>("[data-boot-stage-copy]"));
-  const stageSignals = Array.from(root.querySelectorAll<HTMLElement>("[data-boot-stage-signal]"));
+  const hardwareContext = root.querySelector<HTMLElement>("[data-boot-hardware-context]");
+  const pathSegments = BOOT_SIGNAL_PATH_IDS.map((pathId) =>
+    root.querySelector<HTMLElement>(`[data-boot-acquisition-segment="${pathId}"]`),
+  );
 
-  if (
-    !scene ||
-    !aperture ||
-    !track ||
-    !media ||
-    stageCopies.length === 0 ||
-    stageSignals.length !== stageCopies.length
-  ) {
+  if (!hardwareContext || pathSegments.some((segment) => segment === null)) {
     return null;
   }
 
   return {
-    scene,
-    aperture,
-    track,
-    media,
-    stageCopies,
-    stageSignals,
+    hardwareContext,
+    pathSegments: pathSegments.filter((segment): segment is HTMLElement => segment !== null),
   };
 }
 
-function readPinOffset(root: HTMLElement): number {
-  const value = Number.parseFloat(
-    window.getComputedStyle(root).getPropertyValue("--boot-signal-pin-offset"),
-  );
-
-  return Number.isFinite(value) ? Math.max(0, value) : 0;
+function captureInlineStyles(elements: MotionElements): InlineStyleSnapshot[] {
+  return [elements.hardwareContext, ...elements.pathSegments].map((element) => ({
+    element,
+    style: element.getAttribute("style"),
+  }));
 }
 
-function renderFinalState(elements: MotionElements): void {
-  gsap.set([elements.aperture, elements.media, ...elements.stageCopies], {
-    clearProps: "transform,willChange",
+function restoreInlineStyles(snapshots: readonly InlineStyleSnapshot[]): void {
+  snapshots.forEach(({ element, style }) => {
+    if (style === null) {
+      element.removeAttribute("style");
+    } else {
+      element.setAttribute("style", style);
+    }
   });
-  gsap.set([elements.track, ...elements.stageSignals], {
-    clearProps: "transform,opacity,willChange",
-  });
 }
 
-function canPinWideNarrative(root: HTMLElement, elements: MotionElements): boolean {
-  const sceneHeight = elements.scene.getBoundingClientRect().height;
-  const pinOffset = readPinOffset(root);
-
-  return sceneHeight <= window.innerHeight - pinOffset - 16;
+function countActiveAnimations(targets: readonly HTMLElement[]): number {
+  return gsap.getTweensOf(targets, true).filter((animation) => animation.isActive()).length;
 }
 
-function buildWideNarrative(
+function buildPublicationTrace(
   root: HTMLElement,
   elements: MotionElements,
-  triggerId: string,
-): ReturnType<typeof gsap.timeline> | null {
-  // Read all eligibility geometry before writing animation styles. A scene
-  // taller than its visible area keeps the complete static composition.
-  if (!canPinWideNarrative(root, elements)) {
-    renderFinalState(elements);
-    return null;
-  }
-
-  const transformTargets = [elements.aperture, elements.media, ...elements.stageCopies];
-  const signalTargets = [elements.track, ...elements.stageSignals];
-
-  gsap.set(transformTargets, { willChange: "transform" });
-  gsap.set(signalTargets, { willChange: "transform,opacity" });
-
-  const stageSpan = 0.9;
-  const timelineDuration = 0.7 + elements.stageCopies.length * stageSpan;
+  onSettled: () => void,
+): ReturnType<typeof gsap.timeline> {
   const timeline = gsap.timeline({
-    defaults: { ease: "none" },
-    scrollTrigger: {
-      id: triggerId,
-      trigger: elements.scene,
-      start: () => `top ${readPinOffset(root)}px`,
-      end: () =>
-        `+=${calculateBootSignalPinDistance({
-          viewportHeight: window.innerHeight,
-          frameHeight: elements.scene.getBoundingClientRect().height,
-          stageCount: elements.stageCopies.length,
-        })}`,
-      pin: elements.scene,
-      pinSpacing: true,
-      scrub: 0.35,
-      anticipatePin: 1,
-      invalidateOnRefresh: true,
-      refreshPriority: 0,
-    },
+    onComplete: onSettled,
+    paused: true,
   });
 
-  timeline.fromTo(elements.aperture, { x: -12, scale: 0.96 }, { x: 0, scale: 1, duration: 0.7 }, 0);
+  root.dataset.bootMotionClient = "active";
+  root.dataset.bootMotionMode = "playing";
+
   timeline.fromTo(
-    elements.track,
-    { scaleY: 0.06, opacity: 0.35, transformOrigin: "top center" },
+    elements.hardwareContext,
     {
-      scaleY: 1,
+      x: BOOT_SIGNAL_TIMING.hardwareOffsetX,
+      y: BOOT_SIGNAL_TIMING.hardwareOffsetY,
+      willChange: "transform",
+    },
+    {
+      duration: BOOT_SIGNAL_TIMING.hardwareSettleSeconds,
+      ease: BOOT_SIGNAL_TIMING.ease,
+      x: 0,
+      y: 0,
+    },
+    0,
+  );
+  timeline.fromTo(
+    elements.pathSegments,
+    {
+      opacity: BOOT_SIGNAL_TIMING.segmentInitialOpacity,
+      scaleX: BOOT_SIGNAL_TIMING.segmentInitialScaleX,
+      transformOrigin: "left center",
+      willChange: "transform,opacity",
+    },
+    {
+      duration: BOOT_SIGNAL_TIMING.segmentDurationSeconds,
+      ease: BOOT_SIGNAL_TIMING.ease,
       opacity: 1,
-      duration: timelineDuration,
-      transformOrigin: "top center",
+      scaleX: 1,
+      stagger: BOOT_SIGNAL_TIMING.segmentStaggerSeconds,
     },
     0,
   );
 
-  elements.stageCopies.forEach((copy, index) => {
-    const position = 0.25 + index * stageSpan;
-    const signal = elements.stageSignals[index];
-
-    timeline.fromTo(copy, { y: 10 }, { y: 0, duration: 0.6 }, position);
-
-    if (!signal) {
-      return;
-    }
-
-    timeline.fromTo(
-      signal,
-      { scale: 0.72, opacity: 0.38 },
-      { scale: 1, opacity: 1, duration: 0.38 },
-      position,
-    );
-  });
-
-  timeline.fromTo(
-    elements.media,
-    { y: 18, scale: 0.985 },
-    { y: 0, scale: 1, duration: 0.8 },
-    Math.max(0.8, timelineDuration - 0.75),
-  );
-
+  timeline.play(0);
   return timeline;
 }
 
 export default function BootSignalMotionClient({ rootId }: BootSignalMotionClientProps) {
-  const scope = useRef<HTMLElement | null>(null);
-
   useGSAP(
     () => {
       const root = document.getElementById(rootId);
@@ -171,75 +119,67 @@ export default function BootSignalMotionClient({ rootId }: BootSignalMotionClien
         return undefined;
       }
 
-      scope.current = root;
       const elements = getMotionElements(root);
 
       if (!elements) {
         root.dataset.bootMotionMode = "static";
+        delete root.dataset.bootMotionClient;
         return undefined;
       }
 
-      const triggerId = getBootSignalTriggerId(rootId);
+      const initialStyles = captureInlineStyles(elements);
       const media = gsap.matchMedia();
-      let reconcileLayout = () => undefined;
+      let hasStarted = false;
 
       media.add(
         BOOT_SIGNAL_MEDIA_QUERIES,
         (context) => {
           const mode = resolveBootSignalMotionMode(context.conditions ?? {});
-          let activeTimeline: ReturnType<typeof gsap.timeline> | null = null;
+          let timeline: ReturnType<typeof gsap.timeline> | null = null;
+          let settled = false;
 
-          root.dataset.bootMotionMode = mode;
-
-          if (mode === "wide") {
-            activeTimeline = buildWideNarrative(root, elements, triggerId);
-
-            if (!activeTimeline) {
-              root.dataset.bootMotionMode = "static";
-            }
-          } else {
-            renderFinalState(elements);
-          }
-
-          reconcileLayout = () => {
-            if (!activeTimeline) {
-              return;
-            }
-
-            if (!canPinWideNarrative(root, elements)) {
-              activeTimeline.scrollTrigger?.kill(true);
-              activeTimeline.kill();
-              activeTimeline = null;
-              renderFinalState(elements);
-              root.dataset.bootMotionMode = "static";
-              return;
-            }
-
-            ScrollTrigger.refresh(true);
+          const restoreStaticPresentation = () => {
+            restoreInlineStyles(initialStyles);
+            delete root.dataset.bootMotionClient;
           };
 
+          root.dataset.bootMotionMode = mode;
+          restoreStaticPresentation();
+
+          if (mode === "wide" && !hasStarted) {
+            hasStarted = true;
+            timeline = buildPublicationTrace(root, elements, () => {
+              settled = true;
+              timeline = null;
+              restoreStaticPresentation();
+              root.dataset.bootMotionMode = "settled";
+            });
+          } else if (mode === "wide") {
+            root.dataset.bootMotionMode = "settled";
+          }
+
           return () => {
-            reconcileLayout = () => undefined;
-            activeTimeline = null;
-            root.dataset.bootMotionMode = "static";
+            timeline?.kill();
+            timeline = null;
+            restoreStaticPresentation();
+
+            if (!settled || root.dataset.bootMotionMode !== "settled") {
+              root.dataset.bootMotionMode = "static";
+            }
           };
         },
         root,
       );
 
-      const stopWatchingLayout = watchBootSignalLayoutSettlement(root, () => reconcileLayout());
-
       return () => {
-        const ownedTriggers = collectBootSignalTriggers(ScrollTrigger.getAll(), triggerId);
-
-        stopWatchingLayout();
         media.revert();
+        restoreInlineStyles(initialStyles);
+        delete root.dataset.bootMotionClient;
         root.dataset.bootMotionMode = "static";
-        reportBootSignalTriggerLeaks(triggerId, ownedTriggers, () => ScrollTrigger.getAll());
+        reportBootSignalRuntimeLeaks(rootId, inspectBootSignalRuntime(root, countActiveAnimations));
       };
     },
     {
-      scope,
       dependencies: [rootId],
       revertOnUpdate: true,
     },

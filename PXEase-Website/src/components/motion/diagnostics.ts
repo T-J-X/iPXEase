@@ -1,44 +1,48 @@
-// cspell:words vars
-export interface TriggerDiagnostic {
-  vars?: {
-    id?: string | number;
+export interface BootSignalRuntimeSnapshot {
+  activeAnimations: number;
+  clientMarkers: number;
+  transientStyles: number;
+}
+
+const TRANSIENT_TARGET_SELECTOR = "[data-boot-hardware-context], [data-boot-acquisition-segment]";
+
+function hasTransientInlineStyle(element: HTMLElement): boolean {
+  return Boolean(
+    element.style.transform ||
+    element.style.opacity ||
+    element.style.transformOrigin ||
+    element.style.willChange,
+  );
+}
+
+export function inspectBootSignalRuntime(
+  root: HTMLElement,
+  getActiveAnimationCount: (targets: readonly HTMLElement[]) => number,
+): BootSignalRuntimeSnapshot {
+  const targets = Array.from(root.querySelectorAll<HTMLElement>(TRANSIENT_TARGET_SELECTOR));
+
+  return {
+    activeAnimations: getActiveAnimationCount(targets),
+    clientMarkers: root.hasAttribute("data-boot-motion-client") ? 1 : 0,
+    transientStyles: targets.filter(hasTransientInlineStyle).length,
   };
 }
 
-export function collectBootSignalTriggers<T extends TriggerDiagnostic>(
-  triggers: readonly T[],
-  triggerId: string,
-): T[] {
-  return triggers.filter((trigger) => trigger.vars?.id === triggerId);
-}
-
-export function findRetainedBootSignalTriggers<T>(
-  ownedBeforeCleanup: readonly T[],
-  currentTriggers: readonly T[],
-): T[] {
-  const current = new Set(currentTriggers);
-  return ownedBeforeCleanup.filter((trigger) => current.has(trigger));
-}
-
-export function reportBootSignalTriggerLeaks<T extends TriggerDiagnostic>(
-  triggerId: string,
-  ownedBeforeCleanup: readonly T[],
-  getCurrentTriggers: () => readonly T[],
+export function reportBootSignalRuntimeLeaks(
+  rootId: string,
+  snapshot: BootSignalRuntimeSnapshot,
 ): void {
-  if (process.env.NODE_ENV === "production" || ownedBeforeCleanup.length === 0) {
+  if (
+    process.env.NODE_ENV === "production" ||
+    (snapshot.activeAnimations === 0 &&
+      snapshot.clientMarkers === 0 &&
+      snapshot.transientStyles === 0)
+  ) {
     return;
   }
 
-  queueMicrotask(() => {
-    const retained = findRetainedBootSignalTriggers(ownedBeforeCleanup, getCurrentTriggers());
-
-    if (retained.length === 0) {
-      return;
-    }
-
-    // oxlint-disable-next-line no-console -- Non-production leak diagnostics are an explicit W11 requirement.
-    console.warn(
-      `[BootSignalNarrative] ${retained.length} ScrollTrigger instance(s) retained after cleanup for ${triggerId}.`,
-    );
-  });
+  // oxlint-disable-next-line no-console -- Non-production lifecycle diagnostics are required.
+  console.warn(
+    `[BootSignalNarrative] Runtime cleanup retained state for ${rootId}: ${snapshot.activeAnimations} animation(s), ${snapshot.clientMarkers} marker(s), ${snapshot.transientStyles} styled target(s).`,
+  );
 }

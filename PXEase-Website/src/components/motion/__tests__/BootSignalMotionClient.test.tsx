@@ -3,135 +3,149 @@ import { render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import BootSignalMotionClient from "../BootSignalMotionClient";
+import {
+  BOOT_SIGNAL_PATH_IDS,
+  BOOT_SIGNAL_TIMING,
+  type BootSignalMotionConditions,
+} from "../motion-plan";
 
-interface MockTrigger {
-  vars: { id?: string };
-  kill: (revert?: boolean) => void;
+type TimelineVars = Record<string, unknown>;
+
+interface TimelineCall {
+  targets: HTMLElement[];
+  fromVars: TimelineVars;
+  toVars: TimelineVars;
+  position: number;
+}
+
+interface TimelineConfig {
+  onComplete?: () => void;
+  paused?: boolean;
 }
 
 interface MockTimeline {
-  fromTo: () => MockTimeline;
+  calls: TimelineCall[];
+  complete: () => void;
+  duration: () => number;
+  fromTo: (
+    targets: HTMLElement | HTMLElement[],
+    fromVars: TimelineVars,
+    toVars: TimelineVars,
+    position?: number,
+  ) => MockTimeline;
+  isActive: () => boolean;
   kill: () => void;
-  scrollTrigger?: MockTrigger;
-}
-
-interface MockMotionConditions {
-  wide: boolean;
-  tablet: boolean;
-  smallTouch: boolean;
-  limitedViewport: boolean;
-  reduceMotion: boolean;
+  play: (position?: number) => MockTimeline;
 }
 
 const gsapHarness = vi.hoisted(() => ({
   conditions: {
     wide: true,
-    tablet: false,
     smallTouch: false,
     limitedViewport: false,
     reduceMotion: false,
-  } as MockMotionConditions | undefined,
-  refresh: vi.fn<(safe?: boolean) => void>(),
-  set: vi.fn<(targets: unknown, vars: unknown) => void>(),
-  timelineConfigs: [] as Array<{
-    scrollTrigger?: {
-      id?: string;
-      pin?: Element;
-      pinSpacing?: boolean;
-      scrub?: number;
-      start?: () => string;
-      end?: () => string;
-    };
-  }>,
-  triggers: [] as MockTrigger[],
+    forcedColors: false,
+  } as BootSignalMotionConditions | undefined,
+  currentMediaCleanup: undefined as (() => void) | undefined,
+  currentMediaCallback: undefined as
+    | ((context: { conditions: BootSignalMotionConditions | undefined }) => (() => void) | void)
+    | undefined,
+  timelines: [] as MockTimeline[],
 }));
 
-class TestResizeObserver implements ResizeObserver {
-  static instances: TestResizeObserver[] = [];
+function normalizeTargets(targets: HTMLElement | HTMLElement[]): HTMLElement[] {
+  return Array.isArray(targets) ? targets : [targets];
+}
 
-  readonly observe = vi.fn<(target: Element, options?: ResizeObserverOptions) => void>();
-  readonly unobserve = vi.fn<(target: Element) => void>();
-  readonly disconnect = vi.fn<() => void>();
+function applyFromStyles(targets: readonly HTMLElement[], vars: TimelineVars) {
+  targets.forEach((target) => {
+    if (typeof vars.opacity === "number") {
+      target.style.opacity = String(vars.opacity);
+    }
 
-  constructor(private readonly callback: ResizeObserverCallback) {
-    TestResizeObserver.instances.push(this);
-  }
+    if (typeof vars.transformOrigin === "string") {
+      target.style.transformOrigin = vars.transformOrigin;
+    }
 
-  resize() {
-    this.callback([], this);
-  }
+    if (typeof vars.willChange === "string") {
+      target.style.willChange = vars.willChange;
+    }
+
+    if (
+      typeof vars.x === "number" ||
+      typeof vars.y === "number" ||
+      typeof vars.scaleX === "number"
+    ) {
+      target.style.transform = "matrix(1, 0, 0, 1, -6, 2)";
+    }
+  });
+}
+
+function createTimeline(config: TimelineConfig): MockTimeline {
+  let active = false;
+  let duration = 0;
+  const timeline: MockTimeline = {
+    calls: [],
+    complete: () => {
+      active = false;
+      config.onComplete?.();
+    },
+    duration: () => duration,
+    fromTo: (targets, fromVars, toVars, position = 0) => {
+      const normalizedTargets = normalizeTargets(targets);
+      const tweenDuration = typeof toVars.duration === "number" ? toVars.duration : 0;
+      const stagger = typeof toVars.stagger === "number" ? toVars.stagger : 0;
+
+      applyFromStyles(normalizedTargets, fromVars);
+      timeline.calls.push({
+        targets: normalizedTargets,
+        fromVars,
+        toVars,
+        position,
+      });
+      duration = Math.max(
+        duration,
+        position + tweenDuration + stagger * Math.max(0, normalizedTargets.length - 1),
+      );
+      return timeline;
+    },
+    isActive: () => active,
+    kill: vi.fn<() => void>(() => {
+      active = false;
+    }),
+    play: () => {
+      active = true;
+      return timeline;
+    },
+  };
+
+  gsapHarness.timelines.push(timeline);
+  return timeline;
 }
 
 vi.mock("../gsap.client", async () => {
   const React = await vi.importActual<typeof import("react")>("react");
 
   const gsap = {
-    set: gsapHarness.set,
-    timeline: (config: {
-      scrollTrigger?: {
-        id?: string;
-        pin?: Element;
-        pinSpacing?: boolean;
-        scrub?: number;
-        start?: () => string;
-        end?: () => string;
-      };
-    }) => {
-      gsapHarness.timelineConfigs.push(config);
-
-      let trigger: MockTrigger | undefined;
-
-      if (config.scrollTrigger?.id) {
-        trigger = {
-          vars: { id: config.scrollTrigger.id },
-          kill: () => {
-            gsapHarness.triggers = gsapHarness.triggers.filter(
-              (candidate) => candidate !== trigger,
-            );
-          },
-        };
-        gsapHarness.triggers.push(trigger);
-      }
-
-      const timeline: MockTimeline = {
-        fromTo: () => timeline,
-        kill: vi.fn<() => void>(),
-        ...(trigger ? { scrollTrigger: trigger } : {}),
-      };
-
-      return timeline;
-    },
-    matchMedia: () => {
-      let cleanup: (() => void) | undefined;
-      let ownedTriggers: MockTrigger[] = [];
-
-      return {
-        add: (
-          _queries: unknown,
-          callback: (context: { conditions: typeof gsapHarness.conditions }) => (() => void) | void,
-          _scope: Element,
-        ) => {
-          const triggerCount = gsapHarness.triggers.length;
-          const candidateCleanup = callback({
-            conditions: gsapHarness.conditions,
-          });
-          cleanup = typeof candidateCleanup === "function" ? candidateCleanup : undefined;
-          ownedTriggers = gsapHarness.triggers.slice(triggerCount);
-        },
-        revert: () => {
-          cleanup?.();
-          gsapHarness.triggers = gsapHarness.triggers.filter(
-            (trigger) => !ownedTriggers.includes(trigger),
-          );
-        },
-      };
-    },
-  };
-
-  const ScrollTrigger = {
-    getAll: () => gsapHarness.triggers,
-    getById: (id: string) => gsapHarness.triggers.find((trigger) => trigger.vars.id === id),
-    refresh: gsapHarness.refresh,
+    getTweensOf: () => gsapHarness.timelines.filter((timeline) => timeline.isActive()),
+    matchMedia: () => ({
+      add: (
+        _queries: unknown,
+        callback: (context: {
+          conditions: BootSignalMotionConditions | undefined;
+        }) => (() => void) | void,
+        _scope: Element,
+      ) => {
+        gsapHarness.currentMediaCallback = callback;
+        const cleanup = callback({ conditions: gsapHarness.conditions });
+        gsapHarness.currentMediaCleanup = typeof cleanup === "function" ? cleanup : undefined;
+      },
+      revert: () => {
+        gsapHarness.currentMediaCleanup?.();
+        gsapHarness.currentMediaCleanup = undefined;
+      },
+    }),
+    timeline: createTimeline,
   };
 
   const useGSAP = (callback: () => void | (() => void), config?: { dependencies?: unknown[] }) => {
@@ -139,47 +153,71 @@ vi.mock("../gsap.client", async () => {
     return {};
   };
 
-  return { gsap, ScrollTrigger, useGSAP };
+  return { gsap, useGSAP };
 });
+
+function changeMediaConditions(conditions: BootSignalMotionConditions) {
+  const callback = gsapHarness.currentMediaCallback;
+
+  if (!callback) {
+    throw new Error("Expected an active match-media callback.");
+  }
+
+  gsapHarness.currentMediaCleanup?.();
+  gsapHarness.conditions = conditions;
+  const cleanup = callback({ conditions });
+  gsapHarness.currentMediaCleanup = typeof cleanup === "function" ? cleanup : undefined;
+}
 
 function mountStaticNarrative(rootId: string): HTMLElement {
   const root = document.createElement("section");
   root.id = rootId;
   root.dataset.bootMotionMode = "static";
   root.innerHTML = `
-    <div data-boot-signal-frame>
-      <div data-boot-signal-scene>
-        <div data-boot-aperture></div>
-        <span data-boot-track></span>
-        <ol>
-          <li><div data-boot-stage-copy></div><span data-boot-stage-signal></span></li>
-          <li><div data-boot-stage-copy></div><span data-boot-stage-signal></span></li>
-          <li><div data-boot-stage-copy></div><span data-boot-stage-signal></span></li>
-          <li><div data-boot-stage-copy></div><span data-boot-stage-signal></span></li>
-        </ol>
-        <figure data-boot-media></figure>
+    <div data-boot-signal-scene>
+      <div data-boot-hardware-context>
+        <p data-static-content>Static hardware explanation</p>
       </div>
+      <div data-boot-acquisition-band aria-hidden="true">
+        ${BOOT_SIGNAL_PATH_IDS.map(
+          (pathId) => `<span data-boot-acquisition-segment="${pathId}"></span>`,
+        ).join("")}
+      </div>
+      <ol>
+        <li data-boot-stage-copy>Static Discover copy</li>
+        <li data-boot-stage-copy>Static Prepare copy</li>
+        <li data-boot-stage-copy>Static Publish copy</li>
+        <li data-boot-stage-copy>Static Observe copy</li>
+      </ol>
+      <article data-boot-terminal>Static Stop and reconcile copy</article>
     </div>
   `;
   document.body.append(root);
   return root;
 }
 
+function expectNoTransientRuntime(root: HTMLElement) {
+  expect(root.dataset.bootMotionClient).toBeUndefined();
+  expect(
+    root.querySelectorAll(
+      '[data-boot-hardware-context][style*="transform"], [data-boot-acquisition-segment][style]',
+    ),
+  ).toHaveLength(0);
+  expect(gsapHarness.timelines.filter((timeline) => timeline.isActive())).toHaveLength(0);
+}
+
 describe("BootSignalMotionClient lifecycle", () => {
   beforeEach(() => {
-    TestResizeObserver.instances = [];
     gsapHarness.conditions = {
       wide: true,
-      tablet: false,
       smallTouch: false,
       limitedViewport: false,
       reduceMotion: false,
+      forcedColors: false,
     };
-    gsapHarness.triggers = [];
-    gsapHarness.timelineConfigs = [];
-    gsapHarness.refresh.mockClear();
-    gsapHarness.set.mockClear();
-    vi.stubGlobal("ResizeObserver", TestResizeObserver);
+    gsapHarness.currentMediaCallback = undefined;
+    gsapHarness.currentMediaCleanup = undefined;
+    gsapHarness.timelines = [];
   });
 
   afterEach(() => {
@@ -188,93 +226,114 @@ describe("BootSignalMotionClient lifecycle", () => {
     document.body.replaceChildren();
   });
 
-  it("creates one native-scroll desktop pin and removes it on every unmount", () => {
+  it("runs one finite transform/opacity publication trace and settles static", () => {
+    const root = mountStaticNarrative("boot-signal-finite");
+    const view = render(<BootSignalMotionClient rootId="boot-signal-finite" />);
+    const timeline = gsapHarness.timelines[0];
+
+    if (!timeline) {
+      throw new Error("Expected one finite timeline.");
+    }
+
+    expect(root.dataset.bootMotionMode).toBe("playing");
+    expect(root.dataset.bootMotionClient).toBe("active");
+    expect(gsapHarness.timelines).toHaveLength(1);
+    expect(timeline.calls).toHaveLength(2);
+    expect(timeline.duration()).toBeCloseTo(BOOT_SIGNAL_TIMING.traceDurationSeconds, 8);
+
+    const [hardwareCall, pathCall] = timeline.calls;
+    expect(hardwareCall?.targets).toHaveLength(1);
+    expect(hardwareCall?.fromVars).toMatchObject({
+      x: -6,
+      y: 2,
+      willChange: "transform",
+    });
+    expect(hardwareCall?.toVars).toMatchObject({
+      duration: 0.62,
+      ease: "power3.out",
+      x: 0,
+      y: 0,
+    });
+    expect(pathCall?.targets).toHaveLength(5);
+    expect(pathCall?.fromVars).toMatchObject({
+      opacity: 0.46,
+      scaleX: 0.16,
+      willChange: "transform,opacity",
+    });
+    expect(pathCall?.toVars).toMatchObject({
+      duration: 0.42,
+      opacity: 1,
+      scaleX: 1,
+      stagger: 0.2095,
+    });
+    expect(
+      timeline.calls
+        .flatMap((call) => call.targets)
+        .some((target) => target.hasAttribute("data-boot-stage-copy")),
+    ).toBe(false);
+    expect(root.querySelector("[data-static-content]")).toBeVisible();
+    expect(root.querySelector("[data-boot-terminal]")).toBeVisible();
+
+    timeline.complete();
+
+    expect(root.dataset.bootMotionMode).toBe("settled");
+    expectNoTransientRuntime(root);
+    view.unmount();
+    expect(root.dataset.bootMotionMode).toBe("static");
+  });
+
+  it("kills and restores every interrupted timeline across repeated mounts", () => {
     for (let index = 0; index < 3; index += 1) {
       const rootId = `boot-signal-cycle-${index}`;
       const root = mountStaticNarrative(rootId);
       const view = render(<BootSignalMotionClient rootId={rootId} />);
+      const timeline = gsapHarness.timelines[index];
 
-      expect(root.dataset.bootMotionMode).toBe("wide");
-      expect(gsapHarness.triggers).toHaveLength(1);
-      expect(gsapHarness.timelineConfigs[index]?.scrollTrigger).toMatchObject({
-        id: `boot-signal:${rootId}`,
-        pinSpacing: true,
-        scrub: 0.35,
-      });
+      if (!timeline) {
+        throw new Error("Expected one timeline per mount.");
+      }
 
+      expect(timeline.isActive()).toBe(true);
       view.unmount();
 
+      expect(timeline.kill).toHaveBeenCalledTimes(1);
       expect(root.dataset.bootMotionMode).toBe("static");
-      expect(gsapHarness.triggers).toHaveLength(0);
+      expectNoTransientRuntime(root);
       root.remove();
     }
-
-    expect(gsapHarness.timelineConfigs).toHaveLength(3);
-    expect(
-      gsapHarness.timelineConfigs.every((config) => config.scrollTrigger?.pin instanceof Element),
-    ).toBe(true);
   });
 
-  it("uses the sticky-header offset and finite measured trigger callbacks", () => {
-    const root = mountStaticNarrative("boot-signal-offset");
-    root.style.setProperty("--boot-signal-pin-offset", "32px");
-    const view = render(<BootSignalMotionClient rootId="boot-signal-offset" />);
-    const trigger = gsapHarness.timelineConfigs[0]?.scrollTrigger;
+  it("interrupts immediately when reduced motion becomes active", () => {
+    const root = mountStaticNarrative("boot-signal-retarget");
+    const view = render(<BootSignalMotionClient rootId="boot-signal-retarget" />);
+    const timeline = gsapHarness.timelines[0];
 
-    if (!trigger?.start || !trigger.end) {
-      throw new Error("Expected the desktop trigger callbacks to exist.");
+    if (!timeline) {
+      throw new Error("Expected the active timeline.");
     }
 
-    expect(trigger.start()).toBe("top 32px");
-    expect(trigger.end()).toMatch(/^\+=\d+$/);
-
-    view.unmount();
-  });
-
-  it("keeps missing or incomplete narrative roots static", () => {
-    const missingView = render(<BootSignalMotionClient rootId="boot-signal-absent" />);
-
-    expect(gsapHarness.triggers).toHaveLength(0);
-    missingView.unmount();
-
-    const incompleteRoot = document.createElement("section");
-    incompleteRoot.id = "boot-signal-incomplete";
-    incompleteRoot.dataset.bootMotionMode = "static";
-    document.body.append(incompleteRoot);
-    const incompleteView = render(<BootSignalMotionClient rootId="boot-signal-incomplete" />);
-
-    expect(incompleteRoot.dataset.bootMotionMode).toBe("static");
-    expect(gsapHarness.triggers).toHaveLength(0);
-    incompleteView.unmount();
-  });
-
-  it("defaults missing match-media conditions to the static final state", () => {
-    gsapHarness.conditions = undefined;
-    const root = mountStaticNarrative("boot-signal-no-conditions");
-    const view = render(<BootSignalMotionClient rootId="boot-signal-no-conditions" />);
-
-    expect(root.dataset.bootMotionMode).toBe("static");
-    expect(gsapHarness.triggers).toHaveLength(0);
-    expect(gsapHarness.set).toHaveBeenCalledTimes(2);
-
-    view.unmount();
-  });
-
-  it("renders the immediate final state without a trigger for reduced motion", () => {
-    gsapHarness.conditions = {
+    changeMediaConditions({
       wide: true,
-      tablet: false,
       smallTouch: false,
       limitedViewport: false,
       reduceMotion: true,
-    };
+      forcedColors: false,
+    });
 
-    const root = mountStaticNarrative("boot-signal-reduced");
-    const view = render(<BootSignalMotionClient rootId="boot-signal-reduced" />);
-
+    expect(timeline.kill).toHaveBeenCalledTimes(1);
     expect(root.dataset.bootMotionMode).toBe("reduced");
-    expect(gsapHarness.triggers).toHaveLength(0);
-    expect(gsapHarness.set).toHaveBeenCalledTimes(2);
+    expectNoTransientRuntime(root);
+
+    changeMediaConditions({
+      wide: true,
+      smallTouch: false,
+      limitedViewport: false,
+      reduceMotion: false,
+      forcedColors: false,
+    });
+    expect(gsapHarness.timelines).toHaveLength(1);
+    expect(root.dataset.bootMotionMode).toBe("settled");
+    expectNoTransientRuntime(root);
 
     view.unmount();
     expect(root.dataset.bootMotionMode).toBe("static");
@@ -283,176 +342,105 @@ describe("BootSignalMotionClient lifecycle", () => {
   it.each([
     {
       conditions: {
-        wide: false,
-        tablet: true,
+        wide: true,
         smallTouch: false,
         limitedViewport: false,
-        reduceMotion: false,
+        reduceMotion: true,
+        forcedColors: false,
       },
-      expectedMode: "tablet",
-      label: "tablet",
-    },
-    {
-      conditions: {
-        wide: false,
-        tablet: false,
-        smallTouch: true,
-        limitedViewport: false,
-        reduceMotion: false,
-      },
-      expectedMode: "small-touch",
-      label: "coarse or no-hover",
-    },
-    {
-      conditions: {
-        wide: false,
-        tablet: false,
-        smallTouch: false,
-        limitedViewport: true,
-        reduceMotion: false,
-      },
-      expectedMode: "static",
-      label: "limited-height",
+      expectedMode: "reduced",
+      label: "reduced motion",
     },
     {
       conditions: {
         wide: true,
-        tablet: false,
+        smallTouch: false,
+        limitedViewport: false,
+        reduceMotion: false,
+        forcedColors: true,
+      },
+      expectedMode: "forced-colors",
+      label: "forced colours",
+    },
+    {
+      conditions: {
+        wide: true,
         smallTouch: true,
         limitedViewport: false,
         reduceMotion: false,
+        forcedColors: false,
       },
       expectedMode: "small-touch",
-      label: "hybrid touch",
+      label: "touch",
     },
-  ])("keeps the $label path unpinned", ({ conditions, expectedMode }) => {
+    {
+      conditions: {
+        wide: false,
+        smallTouch: false,
+        limitedViewport: true,
+        reduceMotion: false,
+        forcedColors: false,
+      },
+      expectedMode: "limited-viewport",
+      label: "short viewport",
+    },
+  ])("keeps the $label path complete and static", ({ conditions, expectedMode }) => {
     gsapHarness.conditions = conditions;
     const root = mountStaticNarrative(`boot-signal-${expectedMode}`);
     const view = render(<BootSignalMotionClient rootId={`boot-signal-${expectedMode}`} />);
 
     expect(root.dataset.bootMotionMode).toBe(expectedMode);
-    expect(gsapHarness.triggers).toHaveLength(0);
-    expect(gsapHarness.set).toHaveBeenCalledTimes(2);
+    expect(gsapHarness.timelines).toHaveLength(0);
+    expect(root.querySelector("[data-static-content]")).toBeVisible();
+    expect(root.querySelector("[data-boot-terminal]")).toBeVisible();
+    expectNoTransientRuntime(root);
 
     view.unmount();
-  });
-
-  it("drops an active pin when settled content outgrows the viewport", () => {
-    const root = mountStaticNarrative("boot-signal-layout-growth");
-    const scene = root.querySelector<HTMLElement>("[data-boot-signal-scene]");
-    let sceneHeight = 700;
-    let frameCallback: FrameRequestCallback | undefined;
-
-    if (!scene) {
-      throw new Error("Expected the layout-growth scene to exist.");
-    }
-
-    vi.spyOn(scene, "getBoundingClientRect").mockImplementation(() => ({
-      bottom: sceneHeight,
-      height: sceneHeight,
-      left: 0,
-      right: 1_000,
-      top: 0,
-      width: 1_000,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    }));
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frameCallback = callback;
-      return 19;
-    });
-
-    const view = render(<BootSignalMotionClient rootId="boot-signal-layout-growth" />);
-    expect(gsapHarness.triggers).toHaveLength(1);
-
-    sceneHeight = 1_000;
-    TestResizeObserver.instances[0]?.resize();
-    frameCallback?.(0);
-
     expect(root.dataset.bootMotionMode).toBe("static");
-    expect(gsapHarness.triggers).toHaveLength(0);
-
-    view.unmount();
   });
 
-  it("refreshes an active pin after settled geometry remains eligible", () => {
-    const root = mountStaticNarrative("boot-signal-stable-layout");
-    let frameCallback: FrameRequestCallback | undefined;
+  it("keeps missing, incomplete and undefined-condition roots static", () => {
+    const missingView = render(<BootSignalMotionClient rootId="boot-signal-absent" />);
+    expect(gsapHarness.timelines).toHaveLength(0);
+    missingView.unmount();
 
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frameCallback = callback;
-      return 23;
-    });
+    const incomplete = document.createElement("section");
+    incomplete.id = "boot-signal-incomplete";
+    incomplete.dataset.bootMotionMode = "static";
+    document.body.append(incomplete);
+    const incompleteView = render(<BootSignalMotionClient rootId="boot-signal-incomplete" />);
+    expect(gsapHarness.timelines).toHaveLength(0);
+    expect(incomplete.dataset.bootMotionMode).toBe("static");
+    incompleteView.unmount();
 
-    const view = render(<BootSignalMotionClient rootId="boot-signal-stable-layout" />);
-    const resizeObserver = TestResizeObserver.instances[0];
-
-    if (!resizeObserver) {
-      throw new Error("Expected the stable-layout resize observer to exist.");
-    }
-
-    resizeObserver.resize();
-
-    if (!frameCallback) {
-      throw new Error("Expected stable layout to schedule one refresh frame.");
-    }
-
-    frameCallback(0);
-
-    expect(root.dataset.bootMotionMode).toBe("wide");
-    expect(gsapHarness.refresh).toHaveBeenCalledWith(true);
-    expect(gsapHarness.triggers).toHaveLength(1);
-
-    view.unmount();
-  });
-
-  it("declines pinning when expanded content cannot fit the visible scene", () => {
-    const root = mountStaticNarrative("boot-signal-expanded");
-    const scene = root.querySelector<HTMLElement>("[data-boot-signal-scene]");
-    let frameCallback: FrameRequestCallback | undefined;
-
-    if (!scene) {
-      throw new Error("Expected the static narrative scene to exist.");
-    }
-
-    vi.spyOn(scene, "getBoundingClientRect").mockReturnValue({
-      bottom: 1_000,
-      height: 1_000,
-      left: 0,
-      right: 1_000,
-      top: 0,
-      width: 1_000,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
-      frameCallback = callback;
-      return 29;
-    });
-
-    const view = render(<BootSignalMotionClient rootId="boot-signal-expanded" />);
-
+    gsapHarness.conditions = undefined;
+    const root = mountStaticNarrative("boot-signal-no-conditions");
+    const undefinedView = render(<BootSignalMotionClient rootId="boot-signal-no-conditions" />);
+    expect(gsapHarness.timelines).toHaveLength(0);
     expect(root.dataset.bootMotionMode).toBe("static");
-    expect(gsapHarness.triggers).toHaveLength(0);
-    expect(gsapHarness.set).toHaveBeenCalledTimes(2);
+    undefinedView.unmount();
+  });
 
-    const resizeObserver = TestResizeObserver.instances[0];
+  it("preserves unrelated pre-existing inline styles after settlement", () => {
+    const root = mountStaticNarrative("boot-signal-inline-style");
+    const hardware = root.querySelector<HTMLElement>("[data-boot-hardware-context]");
 
-    if (!resizeObserver) {
-      throw new Error("Expected the expanded-layout resize observer to exist.");
+    if (!hardware) {
+      throw new Error("Expected the hardware context.");
     }
 
-    resizeObserver.resize();
+    hardware.style.color = "rgb(1, 2, 3)";
+    const originalStyle = hardware.getAttribute("style");
+    const view = render(<BootSignalMotionClient rootId="boot-signal-inline-style" />);
+    const timeline = gsapHarness.timelines[0];
 
-    if (!frameCallback) {
-      throw new Error("Expected expanded layout to schedule one settlement frame.");
+    if (!timeline) {
+      throw new Error("Expected the finite timeline.");
     }
 
-    frameCallback(0);
-    expect(gsapHarness.refresh).not.toHaveBeenCalled();
-
+    timeline.complete();
+    expect(hardware.getAttribute("style")).toBe(originalStyle);
     view.unmount();
+    expect(hardware.getAttribute("style")).toBe(originalStyle);
   });
 });
