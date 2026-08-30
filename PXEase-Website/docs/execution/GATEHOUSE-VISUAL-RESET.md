@@ -38,6 +38,8 @@ same bordered card or column pattern for every kind of information.
 - one restrained amber edge for a publication gate or current decision;
 - semantic status colours only where the state requires them;
 - useful-scale, truth-labelled product evidence;
+- an interchangeable family of Mac-context silhouettes: desktop display/iMac,
+  Mac mini, Mac Studio, and laptop-scale Mac forms;
 - ruled registers, boundary bands, evidence dockets, and technical annotations;
 - deliberate scene changes between answer, evidence, operating model, and next
   action;
@@ -58,6 +60,7 @@ same bordered card or column pattern for every kind of information.
 - decorative mono text that carries required instructions or status;
 - generic icon circles, fake metrics, fabricated product states, partner marks,
   badges, testimonials, or customer data;
+- phone mock-ups or mobile-device frames;
 - display text clipped into fixed-height or fixed-aspect-ratio containers;
 - animation that hides content or supplies the only explanation.
 
@@ -85,6 +88,23 @@ Cyan and packet blue remain inside the canonical IPXEase mark geometry. A
 truth-labelled evidence figure may additionally use cyan for a current or reached
 signal or active packet marker. Pending links, page rails, dividers, boundaries,
 and decorative traces remain neutral.
+
+### Light, dark, and mixed scenes
+
+The page deliberately alternates explanation and product/evidence scenes; it is
+not one continuous pale page or one continuous black page.
+
+- In light mode, warm bone carries editorial explanation and graphite carries
+  decisive product, evidence, and publication moments.
+- In dark mode, the page canvas remains near-black and large explanatory scenes
+  become warm charcoal rather than inverted white slabs. Bone remains available
+  for bounded dossier, caption, or evidence-paper surfaces where the contrast is
+  intentional and not glare-heavy.
+- Theme changes do not swap status meaning, evidence state, or hierarchy.
+- Every scene has an authored light and dark pairing. Automatic browser/system
+  fallbacks are not accepted as a dark-mode design.
+- Ordinary light, ordinary dark, increased contrast, and forced colours are
+  independently validated.
 
 The final token values belong to the design-token owner and must pass ordinary
 light, ordinary dark, increased contrast, and forced-colour modes. Every visual
@@ -144,6 +164,25 @@ customer data, device identifier, credential, licence key, TOTP seed, or recover
 code may be invented or exposed. Decorative graphics are hidden from assistive
 technology and contain no exclusive product claim.
 
+### Mac-context outline family
+
+Mac silhouettes are an art-direction frame, not compatibility evidence. They may
+identify the desktop hardware context but cannot imply that every model, year,
+architecture, firmware, or operating-system version is qualified.
+
+- Use original, simplified line geometry rather than copied product renders,
+  marketing photography, or Apple interface chrome.
+- Alternate desktop display/iMac, Mac mini, Mac Studio, and laptop-scale forms
+  only where the surrounding copy makes their role truthful.
+- Keep a visible generic context label when a silhouette might otherwise read as
+  a support claim.
+- Decorative outlines are `aria-hidden`; any embedded approved product media is
+  still a labelled `figure` with its own caption and text equivalent.
+- Compact layouts use one appropriate outline in normal flow. They do not shrink
+  a desktop composition into an unreadable device thumbnail.
+- No phone silhouette or phone-shaped product mock-up belongs in the visual
+  system.
+
 ## Route grammar
 
 ### Home
@@ -156,6 +195,11 @@ Home is a concise product introduction, not a second copy of Product or Workflow
 4. one optional diagnostic boot trace;
 5. three product truths presented as distinct editorial moments;
 6. a compact route to Workflow, Pricing, Security, and the current release action.
+
+The primary evidence scene may interchange the approved Mac-context outlines to
+show preparation, publication, and observation in a desktop environment. The
+outline change is decorative; the adjacent product statement and evidence remain
+stable.
 
 The boot trace is an optional enhancement. Static HTML contains the complete
 explanation. Reduced motion, touch, short-height, no-JavaScript, observer failure,
@@ -215,6 +259,43 @@ unavailable states have one useful recovery path and product-specific language.
 - Motion code must remain absent from unrelated, authentication, and account
   initial bundles.
 - No new runtime or animation dependency is authorised by this reset.
+
+### Hardware-outline motion
+
+Outline changes should feel like equipment being routed through a controlled
+bench, not a carousel of consumer devices.
+
+- Use a finite cut, mask, line-acquisition, or short planar translation between
+  silhouettes. Do not use 3D spins, floating phones, elastic morphs, or an
+  infinite autoplay loop.
+- The frame may change; product copy, status, evidence, and actions remain stable
+  and readable.
+- Server HTML presents a complete default silhouette and all required content.
+- Reduced motion presents the final static form immediately.
+- Off-screen or hidden silhouettes are removed from the accessibility tree and do
+  not duplicate text, IDs, controls, or product media.
+- Animation runs only after the initial content and LCP-critical path; it must not
+  introduce a new dependency or initial chunk.
+
+### Navigation behaviour
+
+The public navigation begins as a generous, integrated top rail and contracts
+into a refined pill after meaningful scroll progress.
+
+- The contraction changes containment and spacing, not the available routes or
+  reading order.
+- Primary targets remain at least 44 CSS pixels high on touch layouts.
+- The pill never obscures focused content, the skip target, headings, or browser
+  zoom/reflow content.
+- Keyboard focus is never clipped during or after the transition.
+- Without JavaScript or scroll-animation support, the full navigation remains
+  usable and visually complete.
+- Reduced motion uses an immediate state change or a stable compact state with no
+  animated interpolation.
+- The transition creates no layout shift; the sticky reserve is fixed before
+  scroll.
+- Compact navigation is a real navigation pattern, not a logo plus inaccessible
+  hover-only links.
 
 ## Shared component migration
 
