@@ -11,6 +11,7 @@ enum StudioUITestWindowCommandPolicy {
     private static let notificationPrefix = "dev.pxestudio.ui-test.set-window-size."
     private static let detailWidthKey = "detailWidth"
     private static let sidebarVisibleKey = "sidebarVisible"
+    private static let fullScreenKey = "fullScreen"
     static let supportedDetailWidths: Set<Int> = [995, 996, 1_019, 1_020]
 
     static func token(in arguments: [String]) -> String? {
@@ -73,6 +74,14 @@ enum StudioUITestWindowCommandPolicy {
         )
     }
 
+    static func requestFullScreen(_ isFullScreen: Bool, token: String) {
+        NotificationCenter.default.post(
+            name: notificationName(for: token),
+            object: nil,
+            userInfo: [fullScreenKey: isFullScreen]
+        )
+    }
+
     static func detailWidthTarget(from notification: Notification) -> CGFloat? {
         guard let number = notification.userInfo?[detailWidthKey] as? NSNumber else {
             return nil
@@ -84,6 +93,10 @@ enum StudioUITestWindowCommandPolicy {
 
     static func sidebarVisibilityTarget(from notification: Notification) -> Bool? {
         notification.userInfo?[sidebarVisibleKey] as? Bool
+    }
+
+    static func fullScreenTarget(from notification: Notification) -> Bool? {
+        notification.userInfo?[fullScreenKey] as? Bool
     }
 }
 
@@ -102,25 +115,38 @@ enum StudioUITestPerformanceScenario: String, CaseIterable, Sendable {
 struct StudioUITestPresentationConfiguration: Equatable, Sendable {
     let appearance: StudioAppearancePreference?
     let accessibilityProfile: StudioUITestAccessibilityProfile?
+    let inspectorPresented: Bool?
 }
 
 enum StudioUITestPresentationPolicy {
     static let appearanceArgument = "-PXEaseUITestAppearance"
     static let accessibilityArgument = "-PXEaseUITestAccessibility"
+    static let inspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
     static let performanceScenarioArgument = "-PXEaseUITestPerformanceScenario"
 
     static func configuration(in arguments: [String]) -> StudioUITestPresentationConfiguration {
         guard StudioUITestWindowCommandPolicy.token(in: arguments) != nil else {
             return StudioUITestPresentationConfiguration(
                 appearance: nil,
-                accessibilityProfile: nil
+                accessibilityProfile: nil,
+                inspectorPresented: nil
             )
         }
         return StudioUITestPresentationConfiguration(
             appearance: uniqueValue(after: appearanceArgument, in: arguments)
                 .flatMap(StudioAppearancePreference.init(rawValue:)),
             accessibilityProfile: uniqueValue(after: accessibilityArgument, in: arguments)
-                .flatMap(StudioUITestAccessibilityProfile.init(rawValue:))
+                .flatMap(StudioUITestAccessibilityProfile.init(rawValue:)),
+            inspectorPresented: uniqueValue(
+                after: inspectorPresentedArgument,
+                in: arguments
+            ).flatMap { value in
+                switch value.lowercased() {
+                case "true": true
+                case "false": false
+                default: nil
+                }
+            }
         )
     }
 
@@ -151,10 +177,28 @@ struct PXEaseApp: App {
     init() {
         NSWindow.allowsAutomaticWindowTabbing = false
         PXEaseLegacyIdentity.migrateUserDefaults()
-        uiTestPresentationConfiguration = StudioUITestPresentationPolicy.configuration(
+        let presentationConfiguration = StudioUITestPresentationPolicy.configuration(
             in: ProcessInfo.processInfo.arguments
         )
+        uiTestPresentationConfiguration = presentationConfiguration
+        let persistentPreferences = UserDefaultsStudioPreferencesStore()
+        let preferencesStore: any StudioPreferencesStoring
+        if StudioUITestWindowCommandPolicy.token(
+            in: ProcessInfo.processInfo.arguments
+        ) != nil {
+            var testPreferences = persistentPreferences.load()
+            if let inspectorPresented = presentationConfiguration.inspectorPresented {
+                testPreferences.inspectorVisible = inspectorPresented
+            }
+            // UI automation must begin from explicit launch authority without
+            // rewriting the user's durable Settings choices while it toggles
+            // presentation state during a test.
+            preferencesStore = VolatileStudioPreferencesStore(testPreferences)
+        } else {
+            preferencesStore = persistentPreferences
+        }
         _model = State(initialValue: StudioAppModel(
+            preferencesStore: preferencesStore,
             catalogPresentationCache: StudioCatalogPresentationCache()
         ))
     }
@@ -292,6 +336,21 @@ struct PXEaseApp: App {
                     }
                     .keyboardShortcut(
                         "s",
+                        modifiers: [.command, .option, .control, .shift]
+                    )
+
+                    Divider()
+
+                    Button("Enter Full Screen") {
+                        StudioUITestWindowCommandPolicy.requestFullScreen(true, token: token)
+                    }
+                    .keyboardShortcut("f", modifiers: [.command, .option, .control])
+
+                    Button("Exit Full Screen") {
+                        StudioUITestWindowCommandPolicy.requestFullScreen(false, token: token)
+                    }
+                    .keyboardShortcut(
+                        "f",
                         modifiers: [.command, .option, .control, .shift]
                     )
                 }
@@ -449,6 +508,10 @@ private final class StudioWindowConfigurationView: NSView {
         if window.identifier != StudioWindowIdentity.main {
             window.identifier = StudioWindowIdentity.main
         }
+        if let contentView = window.contentView {
+            contentView.setAccessibilityLabel("PXEase workspace")
+            contentView.setAccessibilityIdentifier(StudioControlID.Shell.workspace)
+        }
         registerUITestWindowCommandIfRequested()
         applyUITestWindowConfigurationIfRequested(to: window)
     }
@@ -473,7 +536,21 @@ private final class StudioWindowConfigurationView: NSView {
 
     @objc private func applyUITestWindowSizeCommand(_ notification: Notification) {
         guard notification.name == uiTestWindowCommandName,
-              let window,
+              let window else {
+            return
+        }
+
+        if let fullScreenTarget = StudioUITestWindowCommandPolicy.fullScreenTarget(
+            from: notification
+        ) {
+            let isFullScreen = window.styleMask.contains(.fullScreen)
+            if isFullScreen != fullScreenTarget {
+                window.toggleFullScreen(nil)
+            }
+            return
+        }
+
+        guard
               let width = (notification.userInfo?["width"] as? NSNumber)?.doubleValue,
               let height = (notification.userInfo?["height"] as? NSNumber)?.doubleValue,
               width >= 900,

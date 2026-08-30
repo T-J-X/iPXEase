@@ -97,6 +97,21 @@ protocol StudioPreferencesStoring: AnyObject {
 }
 
 @MainActor
+final class VolatileStudioPreferencesStore: StudioPreferencesStoring {
+    private var preferences: StudioPreferences
+
+    init(_ preferences: StudioPreferences) {
+        self.preferences = preferences.validated
+    }
+
+    func load() -> StudioPreferences { preferences }
+
+    func save(_ preferences: StudioPreferences) {
+        self.preferences = preferences.validated
+    }
+}
+
+@MainActor
 final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
     static let payloadKey = PXEasePreferenceKeys.payload
     static let legacyPayloadKey = PXEaseLegacyIdentity.preferencePayload

@@ -17,7 +17,7 @@ struct StudioDownloadsSettingsView: View {
                 LabeledContent("Download history", value: "\(model.downloadListing.jobs.count)")
 
                 Button("Open Downloads", systemImage: "arrow.down.circle", action: openDownloads)
-                    .accessibilityIdentifier("settings.openDownloads")
+                    .accessibilityIdentifier(StudioControlID.Settings.openDownloads)
 
                 Text("Catalog browsing, verified downloads, automatic import choice, transfer controls, and history now live in the main Downloads workspace.")
                     .font(.caption)

@@ -33,6 +33,10 @@ struct StudioControlAvailability: Equatable, Sendable {
 }
 
 enum StudioControlID {
+    enum Sidebar {
+        static let navigation = "sidebar.navigation"
+    }
+
     enum Toolbar {
         static let inspector = "toolbar.inspector"
         static let operations = "toolbar.operations"
@@ -40,8 +44,11 @@ enum StudioControlID {
     }
 
     enum Shell {
+        static let workspace = "workspace.root"
+        static let openDiagnostics = "shell.status.openDiagnostics"
         static let runPreflight = "shell.status.runPreflight"
         static let retryDiagnostics = "shell.status.retryDiagnostics"
+        static let settings = "sidebar.settings"
     }
 
     enum Overview {
@@ -106,6 +113,8 @@ enum StudioControlID {
         static let copyDiagnostics = "settings.diagnostics.copy"
         static let onboarding = "settings.onboarding.show"
         static let advancedMode = "settings.advancedMode"
+        static let openDownloads = "settings.openDownloads"
+        static let aboutGitHub = "settings.about.github"
 
         static func section(_ id: String) -> String {
             "settings.section.\(id)"
@@ -306,11 +315,16 @@ enum StudioControlID {
     }
 
     enum Images {
+        static let screen = "screen.images"
         static let search = "images.search"
         static let clearSearch = "images.search.clear"
         static let filter = "images.filter"
         static let sort = "images.sort"
         static let layout = "images.layout"
+        static let compactView = "images.view.compact"
+        static let compactViewPopover = "images.view.compact.popover"
+        static let compactManage = "images.manage.compact"
+        static let compactManagePopover = "images.manage.compact.popover"
         static let organize = "images.organize"
         static let manageLocations = "images.locations.manage"
         static let manageSources = "images.manageSources"
@@ -375,11 +389,24 @@ enum StudioControlID {
     }
 
     enum LibrarySources {
+        static let libraryManager = "images.sources"
+        static let settingsManager = "settings.librarySources"
+        static let onboardingManager = "onboarding.librarySources"
+        static let addLibraryFolder = "images.isoFolders.addFolder"
+        static let addSettingsFolder = "settings.librarySources.addFolder"
+        static let addOnboardingFolder = "onboarding.addSourceFolder"
+        static let retryLibraryRefresh = "images.isoFolders.refresh.retry"
+        static let retrySettingsRefresh = "settings.librarySources.refresh.retry"
+        static let retryOnboardingRefresh = "onboarding.librarySources.refresh.retry"
         static let removalConfirm = "librarySources.remove.confirm"
         static let removalCancel = "librarySources.remove.cancel"
         static let releaseConfirm = "librarySources.release.confirm"
         static let releaseCancel = "librarySources.release.cancel"
         static let pickerErrorOK = "librarySources.pickerError.ok"
+
+        static func row(id: UUID) -> String {
+            "librarySource.\(id.uuidString.lowercased())"
+        }
 
         static func control(_ operation: String, id: UUID) -> String {
             "librarySource.\(id.uuidString.lowercased()).\(operation)"

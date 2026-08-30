@@ -1,99 +1,159 @@
 # Pass 09 complete interaction ledger
 
 Date opened: 2026-08-30  
-Baseline: `2770a7b9df1a52014277ece2d34e6bfa9f1409ae`  
-Status: **LIVE — must be closed before Pass 09 completion**
+Implementation baseline: `0e2bd1743c0ac3f687f941989bc9869721f3121c` plus frozen source/test diff SHA-256 `99d67c56b6d9df307f3f3fc29b37f0cbec0088cd184a6be1e5def6b7b578a6ea`
+Implementation disposition: **CLOSED AT SOURCE — SOURCE CHECKPOINT COMMIT PENDING**
+Runtime disposition: **PASS FOR APPLICABLE PASS 09 UI — NAMED LIMITATIONS/DEFERRALS ONLY**
 
 ## Ledger contract
 
-Every visible button, toggle, switch, picker, menu item, command, context action, link, sheet action, alert action, inspector action, Settings control, window action, and menu-bar action receives a stable identifier and one row in this ledger. Repeated dynamic controls use a documented immutable-ID suffix and one row per operation family.
+Every visible button, toggle, switch, picker, menu item, command, context action,
+link, sheet action, alert action, inspector action, Settings control, window
+action, and menu-bar action is represented below. Repeated dynamic controls use
+an immutable identifier suffix and one row per operation family.
 
-Allowed closure states:
+Implementation state and evidence state are deliberately separate:
 
-- **WIRED** — calls a real typed operation and has focused automated/source evidence.
-- **DISABLED** — intentionally unavailable, with one useful typed reason exposed to sighted and assistive-technology users.
-- **SYSTEM** — native window/navigation behavior whose action is owned by macOS and whose target semantics are tested.
-- **BLOCKED** — implementation exists but required external authority/tool/hardware is unavailable; exact blocker recorded.
+- **WIRED** — invokes a real typed operation or updates a real typed preference;
+- **DISABLED** — intentionally unavailable and exposes one useful reason to
+  sighted and assistive-technology users;
+- **SYSTEM** — AppKit/SwiftUI owns the native window or navigation operation;
+- **BLOCKED** — a typed implementation exists, but external authority is absent;
+- **PASS** — the named evidence exercised the compiled implementation;
+- **PENDING** — evidence has not yet passed against the final committed tree;
+- **OPEN** — a known limitation remains and is named explicitly.
 
-Forbidden states:
-
-- empty closure;
-- fake delay, fake local success, mock production deployment, or invented metric;
-- a Boolean disabled state without an operator-facing reason;
-- hover-only primary action;
-- a control nested under another control’s hit target;
-- duplicate Start/Stop authority or divergent menu/toolbar/menu-bar state;
-- mutation without refreshed helper/owner/revision/service authority;
-- unstable dynamic identifier based on display text, array index, or timestamp proximity.
+`WIRED` never means that a service operation is guaranteed to succeed. The
+operation revalidates helper, owner, revision, publication, network, and service
+authority at invocation time and fails closed through `StudioControlAvailability`.
 
 ## Identity grammar
 
-Static controls use `surface.operation[.variant]`, for example `toolbar.server.toggle`. Dynamic controls append an immutable lowercase UUID/string identity, for example `deployments.client.inspect.<session-uuid>`. Tests must not parse localized labels to locate a control.
+Static controls use `surface.operation[.variant]`. Dynamic controls append an
+immutable lowercase UUID or canonical string identity. Tests never parse a
+localized label to locate a control. Read-only AX markers such as `screen.*`,
+`workspace.*`, `network.layout.*`, and status fields are evidence anchors, not
+additional controls.
 
-## Shared command rows
+## Closure summary
 
-| ID | Surface/type | User-facing action | Typed operation / authority | Availability and disabled reason | Consequence / confirmation | Evidence | State |
-|---|---|---|---|---|---|---|---|
-| `toolbar.server.toggle` | main toolbar button | Start/Stop Server | `StudioAppModel.toggleServer()`; helper/daemon authoritative | Typed Start/Stop availability; reason mirrors menu and menu bar | Stop confirms active-client impact where required | focused model tests + XCUI command parity | OPEN |
-| `menu.server.toggle` | Server command menu item | Start/Stop Server | Same operation as toolbar | Same availability object | Same consequence path | command parity test | OPEN |
-| `menubar.server.toggle` | menu-bar button | Start/Stop Server | Same operation as toolbar | Same availability object | Same consequence path | menu-bar interaction test | OPEN |
-| `toolbar.operations.show` | main toolbar button | Show Operations | Set Operations presentation through typed model method | Always available while app model is active | Non-destructive sheet | sheet presentation test | OPEN |
-| `menu.operations.show` | Server command menu item | Show Operations | Same typed method | Same availability | Non-destructive sheet | command parity test | OPEN |
-| `toolbar.inspector.toggle` | main toolbar button | Show/Hide Inspector | `toggleRightPanel()` through typed availability | Disabled when no inspectable content or compact layout; reason identifies which | Non-destructive layout change | breakpoint/hysteresis XCUI tests | OPEN |
-| `menu.inspector.toggle` | View command | Show/Hide Inspector | Same operation/availability | Same reason | Non-destructive layout change | command parity + breakpoint tests | OPEN |
-| `menu.import.open` | File command | Import ISO… | Present importer when import authority is available | Reason distinguishes active mutation/helper/authority gate | Imported bytes are not record/campaign acceptance | importer tests | OPEN |
-| `menu.updates.check` | app command | Check for Updates… | `checkForUpdates()` | Disabled with update-contract reason when updater unavailable | No installation without updater confirmation | updater tests | OPEN |
-| `menu.diagnostics.run` | Server command | Run Diagnostics | Navigate and invoke `runDiagnostics()` | Typed diagnostics availability/reason | Read-only checks unless a separate remediation is chosen | command and diagnostics tests | OPEN |
-| `menu.navigate.<destination-id>` | Navigate command family | Open destination | Set `StudioDestination` | Always available | Non-destructive navigation | all-destination command test | OPEN |
-| `sidebar.navigate.<destination-id>` | sidebar selection family | Open destination | Same destination state | Always available | Non-destructive navigation | keyboard/mouse/VoiceOver selection | OPEN |
-| `sidebar.settings.open` | Settings link | Open Settings | Native `SettingsLink` | System-owned | Opens separate Settings scene | settings-window test | OPEN |
+| Class | Implementation disposition | Final evidence disposition |
+|---|---|---|
+| Typed application commands | WIRED | PASS — source review, full SwiftPM suite, `Scripts/check.sh`, and clean exact-process UI campaign |
+| Native window/navigation commands | SYSTEM | PASS — minimum/default/large/full-screen, sidebar, keyboard, breakpoint and 50-transition evidence |
+| Account, sign-in, purchase recognition, activation and billing actions | DISABLED | PASS as a fail-closed shell; live enablement is explicitly deferred before soak |
+| Test Boot launch/configuration | DISABLED | PASS as truthfully unavailable; reviewed generic client-only launcher remains deferred |
+| Conditional helper/catalog/network mutations | WIRED, fail-closed when authority is absent | PASS at source/model/in-process scope; live outcomes remain authority-dependent and are never inferred |
+| Dynamic row actions | WIRED with immutable IDs | PASS at source/model scope with representative exact-window UI evidence |
 
-## Main-window system rows
+## Shared and system commands
 
-| ID | Surface/type | Action | Authority | Evidence | State |
-|---|---|---|---|---|---|
-| `window.main.close` | window action | Close main window | macOS | close/reopen restoration | OPEN |
-| `window.main.minimize` | window action | Minimize | macOS | native window test | OPEN |
-| `window.main.zoom` | window action | Resize/zoom | macOS + 900×620 contract | resize matrix | OPEN |
-| `window.main.fullscreen` | window action | Enter/leave full screen | macOS | full-screen matrix | OPEN |
-| `window.main.sidebar.toggle` | native toolbar/menu action | Show/Hide Sidebar | NavigationSplitView/macOS | restore + compact tests | OPEN |
+| Identifier or family | Typed authority | Implementation | Evidence |
+|---|---|---:|---:|
+| `toolbar.server`, `menu.server.toggle`, `menubar.server` | One `StudioAppModel.toggleServer()` path and one availability object; Stop confirmation preserves active-client consequence | WIRED | PASS — native toolbar glass/action/frame proof plus model suites |
+| `toolbar.operations`, `menu.operations.show`, `menubar.operations` | `presentOperations()` | WIRED | PASS — exact-sheet ancestry and scoped accessibility audit |
+| `toolbar.inspector`, `menu.inspector.toggle` | `toggleRightPanel()` with effective-width fit and content availability | WIRED | PASS — 995/996/1019/1020, sidebar, focus and 50-transition gates |
+| `menu.import.open` | `presentImporter()` with typed helper/lifecycle/import gates | WIRED | PASS — source/model contract and production-composition UI census |
+| `menu.updates.check` | `checkForUpdates()` with typed updater availability | WIRED | PASS — source/model contract and production-composition UI census |
+| `menu.diagnostics.run`, `menubar.runChecks` | `runDiagnostics()` | WIRED | PASS — source/model contract and diagnostics presentation audit |
+| `menu.navigate.<destination-id>`, `sidebar.<destination-id>` | `StudioDestination` selection for all nine destinations | WIRED | PASS — nine-route minimum and accessibility campaigns |
+| `sidebar.settings`, `menubar.settings` | Native Settings scene | SYSTEM | PASS — fixed-window Account shell plus keyboard route proof |
+| `menubar.diagnostics`, `menubar.open`, `menubar.quit` | Typed navigation/open/termination commands | WIRED | PASS — source contract and menu-command census; destructive app termination is not replayed merely for evidence |
+| `window.main.close`, `window.main.minimize`, `window.main.zoom`, `window.main.fullscreen`, `window.main.sidebar.toggle` | Native macOS window and `NavigationSplitView` behavior; 900×620 minimum, 1420×880 default | SYSTEM | PASS — minimum/default/large/full-screen and sidebar-state matrix |
+
+## Exhaustive static and dynamic identifier census
+
+The state in this table is the source disposition for every member of the
+listed family. Conditional controls consume `StudioControlAvailability`; a
+temporarily unavailable operation remains `WIRED`, not silently dead.
+
+| Surface | Identifiers / immutable families | State | Typed behavior or exact reason |
+|---|---|---:|---|
+| Shell inspector status | `shell.status.runPreflight`, `shell.status.retryDiagnostics` | WIRED | Runs typed preflight/diagnostics; hidden hosted inspector is disabled, hit-test suppressed and AX-hidden |
+| Overview Test Boot | `overview.testBoot.configure`, `.firmware`, `.disk`, `.launch` | DISABLED | “PXEase does not yet include a reviewed client-only QEMU launcher”; qualification capture never substitutes |
+| Overview Test Boot stop/cancel | `overview.testBoot.stop`, `.cancel` | WIRED | Stop requires a daemon-reported running client; Cancel dismisses without launch |
+| Settings appearance and chrome | `settings.appearance.preference`, `settings.alert.ok`, `settings.toolbar.sidebar`, `settings.menuBarItem` | WIRED | Versioned System/Light/Dark preference, native sidebar/menu-bar settings and explicit alert dismissal |
+| Settings Account readouts | `settings.account.connection`, `.service`, `.entitlement`, `.plan`, `.licenceKey` | DISABLED | Read-only fail-closed shell: Not connected / unavailable / Not verified; masked-key field only |
+| Settings Account actions | `settings.account.signIn.google`, `.signIn.apple`, `.signIn.email`, `.purchase.recognize`, `.entitlement.refresh`, `.licence.activate`, `.plans.view`, `.plan.change`, `.subscription.manage`, `.subscription.cancel` | DISABLED | No reviewed native OAuth, endpoint, origin, redirect, licence verification, billing capability or portal authority |
+| Settings drivers/network | `settings.drivers.refresh`, `settings.network.interface`, `.address`, `.httpPort` | WIRED | Refreshes real interfaces and edits validated typed network configuration |
+| Settings recipes | `settings.recipes.install`, `.refresh`, `.rollback`, `.rollback.confirm`, `.rollback.cancel`, `.remove.confirm`, `.remove.cancel`, `settings.recipes.activate.<record-id>`, `settings.recipes.remove.<record-id>` | WIRED | Signed-pack operations with explicit confirmation/cancel and model availability |
+| Settings helper | `settings.helper.repair`, `.remove`, `settings.helperRemoval.confirm`, `.cancel` | WIRED | Typed helper maintenance; Cancel explicitly clears confirmation state |
+| Settings updates/support | `settings.updates.check`, `.retry`, `settings.diagnostics.copy`, `settings.onboarding.show`, `settings.advancedMode`, `settings.openDownloads`, `settings.about.github` | WIRED | Real update state, redacted copy, onboarding/Downloads routing, persisted advanced mode and the configured developer-profile link |
+| Settings navigation | `settings.section.<general|account|storage|appearance|network|drivers|downloads|recipes|helper|updates|advanced>` | WIRED | One canonical visual/keyboard order |
+| ISO folders | `images.isoFolders.close`, `isoFolders.keepEditing`, `isoFolders.closeAnyway` | WIRED | Close warning is explicit; Keep Editing clears warning while retaining saved edits |
+| ISO observations | `images.discovered.<uuid>.fastAddReference`, `.addReference`, `.verifyIdentity` | WIRED | Real reference creation or exact-byte identity verification with availability reasons |
+| Image locations | `images.locations.close`, `.refresh`, `.retry`, `.attach`, `.detach.confirm`, `.detach.cancel`, `.pickerError.ok`, `.prepare.start`, `.prepare.cancel`, `.prepare.retry`, `.managedCopyRemoval.cancel`, `.managedCopyRemoval.execute` | WIRED | Standalone-window-safe location lifecycle with confirmation and retry |
+| Image-location rows | `imageLocation.<uuid>.actions`, `.makePrimary`, `.detach`, `.deleteManagedCopy` | WIRED | Immutable location identity and typed mutation |
+| Deployments filters | `deployments.filter.state`, `.run`, `.profile`, `.image`, `.time`, `.reset` | WIRED | Typed filters and deterministic reset |
+| Deployment/client rows | `deployments.client.<copyEvidence|copyMAC|copyIP|inspect>.<session-uuid>` | WIRED | Redacted copy or immutable-session inspector selection |
+| Activity | `activity.filter.severity`, `.pause`, `.followNewest`, `.copyReport` | WIRED | Real stream filtering/follow state and redacted report copy |
+| Diagnostics | `diagnostics.runAll`, `.copyReport`, `diagnostics.copy.<check-id>` | WIRED | Real diagnostics invocation and redacted copy |
+| Drivers | `drivers.addSource`, `.search`, `.refresh` | WIRED | Typed source editor/search/refresh, gated by Windows driver-source authority |
+| Downloads top-level | `downloads.addSource`, `.search`, `.refresh`, `.sourceRemoval.confirm`, `.sourceRemoval.cancel`, `.historyRemoval.confirm`, `.historyRemoval.cancel` | WIRED | Real source/download state with explicit destructive confirmations |
+| Download source editor | `downloads.sourceEditor.name`, `.url`, `.provenance`, `.filename`, `.byteCount`, `.sha256`, `.redirectHosts`, `.architecture`, `.operatingSystem`, `.rangeRequests`, `.confirmTrust`, `.cancel`, `.add` | WIRED | Validated, provenance-bound source creation; no display-string authority |
+| Download sources/artifacts | `downloads.source.<canonical-id>.<remove|provenance>`, `downloads.artifact.<canonical-id>.<provenance|publisher|downloadOnly|downloadAndImport>` | WIRED | Canonical provider/artifact identity and real download/import operations |
+| Download jobs | `downloads.job.<uuid>.<pause|cancel|resume|retry|removeHistory>` | WIRED | Typed state-machine commands with confirmation where required |
+| Profiles top-level | `profiles.create`, `.importImage`, `.list`, `.delete.confirm`, `.delete.cancel` | WIRED | Real profile editor/import/list and explicit deletion confirmation |
+| Profile editor base | `profiles.editor.form`, `.name`, `.image`, `.hardwareTarget`, `.enabled`, `.default`, `.timeout`, `.installMode`, `.automatedManifest`, `.windowsSource.tabs`, `.windowsSource.access`, `.kernelArguments`, `.customScript.enabled`, `.customScript.value`, `.cancel`, `.save`, `profiles.editor.firmware.<mode>` | WIRED | Typed draft with validation and explicit save/cancel |
+| Profile customization | `profiles.editor.customization.displayName`, `.notes`, `.family`, `.baseFamily`, `.release`, `.edition`, `.language`, `.architecture`, `.partitionLayout`, `.sourceMode`, `.secureBootIntent`, `.driverSourceID`, `.assetPaths`, `.recipeDraft.enabled`, `.recipeDraft.id`, `.recipeDraft.notes`, `.recipeDraft.validity`, `.observedFacts`, `.firmware.<mode>.<enabled|arguments>` | WIRED | Typed recipe/profile customization; observed facts remain read-only evidence |
+| Windows profile fields | `profiles.editor.windows.account.username`, `.password.enabled`, `.password.value`, `.productKey.enabled`, `.productKey.value`, `.setup.hideEULA`, `.hideLocalAccount`, `.hideOnlineAccounts`, `.hideWireless`, `.autoLogon`, `.bypassTPM`, `.bypassSecureBoot`, `.bypassRAM`, `.bypassStorage`, `.bypassCPU`, `.preventDeviceEncryption`, `.postInstall.enabled`, `.postInstall.command` | WIRED | Typed manifest construction; secrets are not used as accessibility IDs or logs |
+| Profile rows/inspector | `profiles.<select|enabled|menu|makeDefault|toggle|moveEarlier|moveLater|edit|duplicate|delete|runPreflight>.<uuid>` | WIRED | Immutable profile identity resolved live; hosted inspector never latches stale authority |
+| Profile SMB-token ceremony | `profiles.<createSMBToken|regenerateSMBToken|tokenLater>.<uuid>` | WIRED | One-time protected SMB token lifecycle; no token in identifiers or logs |
+| Images top-level | `images.search`, `.search.clear`, `.filter`, `.sort`, `.layout`, `.organize`, `.locations.manage`, `.manageSources`, `.importISO`, `.import.cancel`, `.removeSelected`, `.remove.confirm`, `.remove.cancel` | WIRED | Real library/query/import/organization/location operations with explicit confirmation |
+| Image rows | `images.<inspector|organize|locations|locationsCompact|remove|releaseSource>.<uuid>` | WIRED | Immutable image identity resolved at action time |
+| Network | `network.interfaces.refresh`, `.interface.picker`, `.address`, `.httpPort`, `.openDiagnostics`, `.runPreflight`, `network.dependency.<canonical-id>` | WIRED | Real interface/config/preflight/diagnostic routing; dependency rows are inspectable AX elements |
+| Operations | `operations.done`, `operations.appRequest.<uuid>.cancel`, `operations.import.<uuid>.cancel`, `operations.download.<uuid>.<pause|cancel|resume|retry>` | WIRED | Typed operation-history and cancellation/resume commands |
+| Onboarding | `onboarding.postpone`, `.back`, `.continue`, `.skip`, `.interface`, `.interfaces.refresh`, `.routerDiagnostics`, `.importISO`, `.import.cancel`, `.profile.create`, `.diagnostics.run`, `.server` | WIRED | Real resumable onboarding, shared import/diagnostics/server authorities |
+| Helper approval | `helper.approval.openSettings`, `helper.register` | WIRED | Opens the correct system approval pane or performs typed registration |
+| Library sources | `images.isoFolders.addFolder`, `settings.librarySources.addFolder`, `onboarding.addSourceFolder`, the matching `.refresh.retry` controls, `librarySources.remove.confirm`, `.remove.cancel`, `.release.confirm`, `.release.cancel`, `.pickerError.ok`, `librarySource.<uuid>.<patterns|includePatterns|excludePatterns|savePatterns|enabled|recursive|askEveryTime|moveEarlier|moveLater|authorizeAndScan|scan|chooseFolder|release|pruneCache|remove>` | WIRED | Immutable lowercase source identity, typed scan-policy edits, release/removal confirmations and picker error dismissal |
+| Organization | `organization.category.add`, `.tag.add`, `.category.delete.confirm`, `.category.delete.cancel`, `.tag.delete.confirm`, `.tag.delete.cancel`, `.bulk.apply`, `.bulk.cancel`, `.bulk.categories`, `.bulk.categoryMode`, `.bulk.tags`, `.bulk.tagMode` | WIRED | Typed taxonomy and bulk-update drafts with explicit confirmation/cancel |
+| Organization rows | `organization.category.<uuid>.<edit|delete|name|parent|order|cancel|save|bulkSelection>`, `organization.tag.<uuid>.<rename|delete|name|cancel|save|bulkSelection>` | WIRED | Immutable category/tag identity and validated drafts |
 
 ## Surface closure matrix
 
-This matrix controls ledger completion. A surface remains OPEN until its source census, typed operations, disabled reasons, accessibility IDs, and evidence rows are complete.
+| Surface | Source state | Final Pass 09 evidence disposition |
+|---|---:|---|
+| Main shell/sidebar/toolbar | WIRED / SYSTEM | PASS — r71/r73/r77 cover nine routes, sizes, appearances, AX and non-overlapping native toolbar glass |
+| Overview | WIRED plus Test Boot DISABLED | PASS — presentation/accessibility matrix and typed disabled-reason tests |
+| Image Library and management windows | WIRED | PASS — minimum route, presentation/AX audit and standalone-window source/model coverage |
+| Drivers and Downloads | WIRED | PASS — minimum route, keyboard, accessibility and model/integration suites |
+| Boot Profiles | WIRED | PASS for native source/UI; protected-SMB replay is explicitly Pass 10 Build 98 |
+| Deployments & Clients | WIRED | PASS — exact-process 50-transition crash gate and immutable-selection tests |
+| Network & Services | WIRED | PASS — r73 proves unique compact descendants, invariant fit, rail state, breakpoint combinations and toolbar spacing |
+| Activity and Diagnostics | WIRED | PASS — presentation/accessibility matrix and focused model tests |
+| Hosted Inspector | WIRED | PASS — r73/r75/r76 plus pure policy tests prove thresholds, fixed width, stale-selection and hidden-focus safety |
+| Operations | WIRED | PASS — exact sheet ancestry, modal-background exclusion and operation-state tests |
+| Onboarding | WIRED | PASS — existing scroll/fixed-footer/accessibility suites retained green |
+| Menu bar and command menus | WIRED / SYSTEM | PASS at source/command-parity scope; native transient menu AX action enumeration is a named platform limitation |
+| Settings | WIRED; Account actions DISABLED | PASS — r72/r75 prove fail-closed Account state, visual order, keyboard and fixed-window presentation |
+| App/window lifecycle | SYSTEM / WIRED | PASS for exact launched-process UI continuity; installed package lifecycle moves to Build 98/Pass 10 |
 
-| Surface | Buttons/actions | Toggles/pickers/fields | Menus/context/commands | Sheets/alerts/windows | Loading/empty/stale/unavailable/partial/large/restored | Status |
-|---|---|---|---|---|---|---|
-| Main shell/sidebar/toolbar | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Overview | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Image Library | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Drivers | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Downloads | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Boot Profiles | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Deployments & Clients | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Network & Services | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Activity | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Diagnostics | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Inspector | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Operations | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Onboarding | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Menu bar | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Settings | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Image/source/folder/location management | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| Windows SMB token flows | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
-| App/window/confirmation lifecycle | OPEN | OPEN | OPEN | OPEN | OPEN | OPEN |
+## Baseline defect disposition
 
-## Baseline defects to close
-
-| Defect | Required correction | Status |
-|---|---|---|
-| `StudioISOFoldersSheet.swift` “Keep Editing” has `{ }` | Explicitly dismiss close-warning state and test that edits remain. | OPEN |
-| `StudioNativeSettingsView.swift` helper-removal “Cancel” has `{}` | Explicitly clear confirmation state and test that helper state is unchanged. | OPEN |
-| Global controls live in floating overlay dock | Move to native toolbar; prove no overlap at every size. | OPEN |
-| Appearance has no persistent System/Light/Dark policy | Version preferences, apply to every scene, test migration and scene parity. | OPEN |
-| Many `.disabled(Boolean)` sites have no shared reason | Introduce typed availability and use it for help/accessibility/menu validation. | OPEN |
-| Dynamic accessibility IDs are incomplete | Centralize static IDs and immutable dynamic suffixes. | OPEN |
+| Defect | Disposition |
+|---|---|
+| ISO Folders “Keep Editing” had an empty closure | CLOSED — explicitly clears the warning and retains edits |
+| Helper-removal Cancel had an empty closure | CLOSED — explicitly clears confirmation and leaves helper state unchanged |
+| Global controls lived in a floating overlay dock | CLOSED — native toolbar; fixed spacers and overlap/hover evidence added |
+| Appearance had no persistent System/Light/Dark policy | CLOSED — versioned preference applied to every scene |
+| Disabled controls exposed no shared reason | CLOSED for the censused controls through `StudioControlAvailability` |
+| Dynamic accessibility IDs were incomplete | CLOSED — centralized immutable UUID/canonical-string grammar |
+| Native `.inspector` crashed during repeated macOS 27 layout negotiation | CLOSED AT SOURCE by a documented fixed 310-point hosted trailing column; native replacement remains a platform-workaround limitation |
+| Network wide fit changed when its rail was hidden | CLOSED — wide candidate retains one invariant fit footprint |
+| Hidden inspector retained stale authority or keyboard focus | CLOSED — live immutable selection resolution, disabled/AX-hidden subtree and visible-detail focus handoff |
 
 ## Evidence closure rule
 
-A source review alone may prove that an action is non-empty and reaches the correct typed operation. It cannot prove hit testing, keyboard/menu routing, sheet/alert presentation, accessibility exposure, resizing, or daemon outcome. Every material mutation therefore needs both focused contract/model coverage and native interaction evidence. Screenshots supplement those records; they never close a control row by themselves.
+Source review proves that a control is non-empty and reaches the intended typed
+operation. Model/integration tests prove authority and state transitions. Native
+UI evidence proves hit testing, keyboard/menu routing, layout, window identity,
+and AX exposure. Screenshots supplement those records and never grant service,
+hardware, purchase, licence, or SMB authority.
+
+The retained evidence index binds these dispositions to the frozen source/test
+diff and will be amended with the source checkpoint SHA immediately after that
+coherent commit. `AX Parent/Child`, native transient-menu AX action enumeration,
+and VoiceOver automation remain named platform/tooling limitations rather than
+hidden passes. Account/licensing and Test Boot stay DISABLED by design;
+physical laptop and Secure Boot proof are deferred and must not be inferred
+from this ledger.

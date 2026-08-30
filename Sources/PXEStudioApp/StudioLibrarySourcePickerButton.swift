@@ -57,7 +57,7 @@ struct StudioLibrarySourcePickerButton: View {
     private var resolvedAccessibilityIdentifier: String {
         if let accessibilityIdentifier { return accessibilityIdentifier }
         if let replacingSourceID {
-            return "librarySource.\(replacingSourceID.uuidString).chooseFolder"
+            return StudioControlID.LibrarySources.control("chooseFolder", id: replacingSourceID)
         }
         return "librarySource.chooseFolder"
     }

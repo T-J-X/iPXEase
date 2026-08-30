@@ -19,6 +19,8 @@ struct StudioImageLibraryView: View {
     @State private var isDropTargeted = false
     @State private var selectionAnchor: UUID?
     @State private var isShowingISOFolders = false
+    @State private var isShowingCompactView = false
+    @State private var isShowingCompactManage = false
 
     private var filteredImages: [StudioBootImage] {
         StudioImageLibraryQuery.results(
@@ -32,13 +34,26 @@ struct StudioImageLibraryView: View {
     var body: some View {
         @Bindable var model = model
 
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, StudioSpacing.xLarge)
-                .padding(.top, StudioSpacing.xLarge)
-                .padding(.bottom, StudioSpacing.large)
-
+        GeometryReader { geometry in
             content
+                // Reserve the page chrome as a real top inset instead of
+                // asking a native Table to negotiate a sibling's height.
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    header
+                        .padding(.horizontal, StudioSpacing.xLarge)
+                        .padding(.top, StudioSpacing.xLarge)
+                        .padding(.bottom, StudioSpacing.large)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                // A macOS 27 Table can report an ideal height larger than the
+                // compact window and expand the surrounding split view. Bind
+                // it to this exact detail proposal so only its rows scroll.
+                .frame(
+                    width: geometry.size.width,
+                    height: geometry.size.height,
+                    alignment: .topLeading
+                )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { dropBackground }
@@ -61,6 +76,11 @@ struct StudioImageLibraryView: View {
                 isDropTargeted = false
             }
         }
+        // The drag/drop hosting wrapper can otherwise orphan the page header
+        // from the main window's AX subtree on macOS 27. Make the rendered
+        // page an explicit containing group and keep one stable screen marker
+        // that exact-window automation and assistive technologies can reach.
+        .accessibilityElement(children: .contain)
         .sheet(isPresented: Binding(
             get: { model.imageRemovalPreflight != nil },
             set: { isPresented in
@@ -281,7 +301,7 @@ struct StudioImageLibraryView: View {
                 title: "Image Library",
                 subtitle: "Validated operating-system media and generated boot assets.",
                 symbol: StudioDestination.images.symbol,
-                accessibilityIdentifier: "screen.images"
+                accessibilityIdentifier: StudioControlID.Images.screen
             )
             // Keep search out of title/toolbar negotiation. This dedicated row
             // remains stable while the right inspector opens, closes, or the
@@ -366,15 +386,13 @@ struct StudioImageLibraryView: View {
                 manageSourcesButton
                 importButton
             }
-            .accessibilityIdentifier("images.controls.wide")
 
             HStack(alignment: .center, spacing: StudioSpacing.small) {
-                compactViewMenu
+                compactViewButton
                 Spacer(minLength: 0)
-                compactManageMenu
+                compactManageButton
                 importButton
             }
-            .accessibilityIdentifier("images.controls.compact")
         }
     }
 
@@ -405,57 +423,100 @@ struct StudioImageLibraryView: View {
         .accessibilityIdentifier(StudioControlID.Images.layout)
     }
 
-    private var compactViewMenu: some View {
-        Menu("View", systemImage: "line.3.horizontal.decrease.circle") {
-            Picker("Filter", selection: $filter) {
-                ForEach(StudioImageLibraryFilter.allCases) { option in Text(option.rawValue).tag(option) }
-            }
-            .accessibilityIdentifier("images.filter")
+    private var compactViewButton: some View {
+        Button("View", systemImage: "line.3.horizontal.decrease.circle") {
+            isShowingCompactView = true
+        }
+        .popover(isPresented: $isShowingCompactView, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                Text("View options")
+                    .font(StudioTypography.sectionTitle)
+                    .accessibilityIdentifier(StudioControlID.Images.compactViewPopover)
 
-            Picker("Sort", selection: $sort) {
-                ForEach(StudioImageLibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
-            }
-            .accessibilityIdentifier("images.sort")
-
-            Picker("Layout", selection: $layout) {
-                ForEach(StudioImageLibraryLayout.allCases) { option in
-                    Label(option.title, systemImage: option.symbol).tag(option)
+                Picker("Filter", selection: $filter) {
+                    ForEach(StudioImageLibraryFilter.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
                 }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier(StudioControlID.Images.filter)
+
+                Picker("Sort", selection: $sort) {
+                    ForEach(StudioImageLibrarySort.allCases) { option in
+                        Text(option.rawValue).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier(StudioControlID.Images.sort)
+
+                Picker("Layout", selection: $layout) {
+                    ForEach(StudioImageLibraryLayout.allCases) { option in
+                        Label(option.title, systemImage: option.symbol).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier(StudioControlID.Images.layout)
             }
-            .accessibilityIdentifier("images.layout")
+            .padding(StudioSpacing.large)
+            .frame(width: 280, alignment: .leading)
         }
         .help("Choose the library filter, sort order, and layout")
+        .accessibilityIdentifier(StudioControlID.Images.compactView)
     }
 
     private var manageSourcesButton: some View {
         StudioManageISOFoldersButton(action: showISOFolders)
     }
 
-    private var compactManageMenu: some View {
-        Menu("Manage", systemImage: "ellipsis.circle") {
-            if !model.selectedImageIDs.isEmpty {
-                Button("Organize Selection…", systemImage: "tag") {
-                    model.bulkImageMetadataResult = nil
-                    model.isShowingBulkOrganizer = true
+    private var compactManageButton: some View {
+        Button("Manage", systemImage: "ellipsis.circle") {
+            isShowingCompactManage = true
+        }
+        .popover(isPresented: $isShowingCompactManage, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                Text("Manage images")
+                    .font(StudioTypography.sectionTitle)
+                    .accessibilityIdentifier(StudioControlID.Images.compactManagePopover)
+
+                if !model.selectedImageIDs.isEmpty {
+                    Button("Organize Selection…", systemImage: "tag") {
+                        isShowingCompactManage = false
+                        model.bulkImageMetadataResult = nil
+                        model.isShowingBulkOrganizer = true
+                    }
+                    .studioControlAvailability(imageOrganizationAvailability)
+                    .accessibilityIdentifier(StudioControlID.Images.organize)
                 }
-                .studioControlAvailability(imageOrganizationAvailability)
-                .accessibilityIdentifier(StudioControlID.Images.organize)
-            }
 
-            removeSelectedButton
+                if let selected = model.selectedImage {
+                    Button("Remove Image", systemImage: "trash", role: .destructive) {
+                        isShowingCompactManage = false
+                        model.prepareImageRemoval(for: selected.id)
+                    }
+                    .studioControlAvailability(imageRemovalAvailability(selected))
+                    .accessibilityIdentifier(StudioControlID.Images.remove)
 
-            if let selected = model.selectedImage {
-                Button("Image Locations…", systemImage: "internaldrive") {
-                    model.openImageLocationManager(for: selected.id)
+                    Button("Image Locations…", systemImage: "internaldrive") {
+                        isShowingCompactManage = false
+                        model.openImageLocationManager(for: selected.id)
+                    }
+                    .studioControlAvailability(imageLocationAvailability(selected))
+                    .accessibilityIdentifier(StudioControlID.Images.control("locationsCompact", id: selected.id))
                 }
-                .studioControlAvailability(imageLocationAvailability(selected))
-                .accessibilityIdentifier(StudioControlID.Images.control("locationsCompact", id: selected.id))
-            }
 
-            StudioManageISOFoldersButton(action: showISOFolders)
+                Button("Source Folders…", systemImage: "folder.badge.gearshape") {
+                    isShowingCompactManage = false
+                    showISOFolders()
+                }
+                .help("Add, scan, replace, or remove read-only ISO source folders")
+                .accessibilityIdentifier(StudioControlID.Images.manageSources)
+            }
+            .buttonStyle(.borderless)
+            .padding(StudioSpacing.large)
+            .frame(width: 280, alignment: .leading)
         }
         .help("Organize images and manage their storage locations or discovery folders")
-        .accessibilityIdentifier("images.manage.compact")
+        .accessibilityIdentifier(StudioControlID.Images.compactManage)
     }
 
     @ViewBuilder
@@ -670,8 +731,12 @@ struct StudioImageLibraryView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(image.presentationTitle).font(StudioTypography.groupTitle)
                         Text(image.metadataSummary)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            // Native Table selection changes the row backdrop;
+                            // caption2 + secondary is only borderline there.
+                            // Preserve hierarchy with caption sizing while
+                            // keeping the metadata legible in either state.
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.primary)
                     }
                 } icon: {
                     Image(systemName: image.family.symbol).foregroundStyle(familyTint(image.family))

@@ -135,10 +135,10 @@ struct StudioOperationsView: View {
                    model.libraryTaxonomy.operations.isEmpty,
                    model.libraryTaxonomyFailure == nil,
                    daemonImportJobs.isEmpty {
-                    ContentUnavailableView(
-                        "No operations yet",
-                        systemImage: "clock.arrow.circlepath",
-                        description: Text("Durable imports, downloads, catalog operations, and app requests appear here.")
+                    StudioEmptyState(
+                        symbol: "clock.arrow.circlepath",
+                        title: "No operations yet",
+                        detail: "Durable imports, downloads, catalog operations, and app requests appear here."
                     )
                 }
             }

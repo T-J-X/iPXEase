@@ -124,30 +124,45 @@ struct StudioRootView: View {
                     StudioSidebar(selection: $model.destination)
                         .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 260)
                 } detail: {
-                    StudioDestinationHost(destination: model.destination)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .accessibilityIdentifier("workspace.detailHost")
-                        .focusable()
-                        .focused($detailHostFocused)
-                        .focusEffectDisabled()
-                        .toolbar {
-                            StudioPrimaryToolbar()
-                        }
-                        .onGeometryChange(for: StudioDetailGeometrySample.self) { geometry in
-                            StudioDetailGeometrySample(
-                                renderedWidth: geometry.size.width,
-                                inspectorPresented: inspectorPresentedForGeometry
+                    GeometryReader { geometry in
+                        StudioDestinationHost(destination: model.destination)
+                            // Long native Tables and ScrollViews must consume
+                            // this detail proposal, never enlarge the enclosing
+                            // NavigationSplitView with a stale route's ideal
+                            // height during destination replacement.
+                            .frame(
+                                width: geometry.size.width,
+                                height: geometry.size.height,
+                                alignment: .topLeading
                             )
-                        } action: { sample in
-                            let normalizedWidth = sample.normalizedWidth
-                            if StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
-                                from: detailColumnWidth,
-                                to: normalizedWidth
-                            ) {
-                                detailColumnWidth = normalizedWidth
-                                scheduleLayoutReconcile()
-                            }
+                    }
+                    .accessibilityIdentifier("workspace.detailHost")
+                    .accessibilityValue(
+                        uiTestWindowCommandToken == nil
+                            ? ""
+                            : (detailHostFocused ? "keyboardFocused" : "keyboardNotFocused")
+                    )
+                    .focusable()
+                    .focused($detailHostFocused)
+                    .focusEffectDisabled()
+                    .toolbar {
+                        StudioPrimaryToolbar()
+                    }
+                    .onGeometryChange(for: StudioDetailGeometrySample.self) { geometry in
+                        StudioDetailGeometrySample(
+                            renderedWidth: geometry.size.width,
+                            inspectorPresented: inspectorPresentedForGeometry
+                        )
+                    } action: { sample in
+                        let normalizedWidth = sample.normalizedWidth
+                        if StudioWorkspaceLayoutPolicy.shouldRecordGeometryUpdate(
+                            from: detailColumnWidth,
+                            to: normalizedWidth
+                        ) {
+                            detailColumnWidth = normalizedWidth
+                            scheduleLayoutReconcile()
                         }
+                    }
                 }
                 .navigationSplitViewStyle(.balanced)
 
@@ -282,8 +297,8 @@ struct StudioRootView: View {
                 inspectorPresentedInWorkspace = true
             }
         } else if inspectorPresentedInWorkspace {
+            transferInspectorKeyboardFocusToDetail()
             inspectorPresentedInWorkspace = false
-            detailHostFocused = true
         }
         // Width only controls effective presentation. The user's persisted
         // preference remains intact while the detail column is compact and is
@@ -299,6 +314,27 @@ struct StudioRootView: View {
         )
         guard model.inspectorFitsCurrentWindow != effectiveFits else { return }
         model.inspectorFitsCurrentWindow = effectiveFits
+    }
+
+    /// AppKit can retain the first responder inside a SwiftUI subtree after
+    /// that subtree becomes clipped, disabled, and AX-hidden. Explicitly
+    /// resign it from the one identified main window before collapsing the
+    /// hosted inspector, then focus visible detail after SwiftUI commits the
+    /// new hierarchy. This prevents Space or Return from reaching a hidden
+    /// operational control on macOS 27.
+    private func transferInspectorKeyboardFocusToDetail() {
+        detailHostFocused = false
+        let mainWindows = NSApp.windows.filter {
+            $0.identifier == StudioWindowIdentity.main && $0.isVisible
+        }
+        if mainWindows.count == 1 {
+            _ = mainWindows[0].makeFirstResponder(nil)
+        }
+        Task { @MainActor in
+            await Task.yield()
+            guard !inspectorPresentedInWorkspace else { return }
+            detailHostFocused = true
+        }
     }
 
     private var uiTestWindowCommandPublisher: NotificationCenter.Publisher {
@@ -450,7 +486,10 @@ private struct StudioPrioritizedPrimaryToolbar: ToolbarContent {
         ToolbarSpacer(.fixed)
 
         ToolbarItem {
-            StudioServerToggle(minimumWidth: 104)
+            StudioServerToggle(
+                minimumWidth: 104,
+                usesSystemToolbarStyle: true
+            )
                 .accessibilityIdentifier(StudioControlID.Toolbar.server)
         }
         .visibilityPriority(.high)
@@ -476,7 +515,10 @@ private struct StudioFallbackPrimaryToolbar: ToolbarContent {
         ToolbarSpacer(.fixed)
 
         ToolbarItem {
-            StudioServerToggle(minimumWidth: 104)
+            StudioServerToggle(
+                minimumWidth: 104,
+                usesSystemToolbarStyle: true
+            )
                 .accessibilityIdentifier(StudioControlID.Toolbar.server)
         }
 
@@ -587,6 +629,7 @@ private struct StudioSidebar: View {
                 StudioSidebarSectionHeader("Observe")
             }
         }
+        .accessibilityIdentifier(StudioControlID.Sidebar.navigation)
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
         .background {
@@ -602,8 +645,13 @@ private struct StudioSidebar: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(model.shellStatus.title).font(StudioTypography.status)
                         Text(serviceLocation)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
+                            .font(StudioTypography.caption.monospaced())
+                            // This text sits over the translucent sidebar
+                            // chrome. `secondary` and caption2 fall below the
+                            // macOS audit threshold in Dark appearance.
+                            // Typography already supplies the hierarchy, so
+                            // retain full semantic label contrast here.
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -636,7 +684,7 @@ private struct StudioSidebar: View {
                             style: .continuous
                         ))
                 }
-                .accessibilityIdentifier("sidebar.settings")
+                .accessibilityIdentifier(StudioControlID.Shell.settings)
                 .buttonStyle(.plain)
                 .font(.callout)
                 .help("Open PXEase Settings")
@@ -645,7 +693,11 @@ private struct StudioSidebar: View {
             .padding(.horizontal, StudioSpacing.medium)
             .padding(.vertical, StudioSpacing.small)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background { StudioSidebarChromeSurface(tintOpacity: 0.68) }
+            // Keep status evidence on an opaque semantic surface. The body of
+            // the sidebar remains material-backed, while this small footer
+            // needs a deterministic background for caption-size contrast in
+            // Light, Dark, Reduce Transparency, and Increased Contrast.
+            .background { StudioPalette.sidebarSurface }
             .overlay(alignment: .top) {
                 Rectangle()
                     .fill(StudioPalette.interactiveTiffany.opacity(0.18))
@@ -835,6 +887,11 @@ struct StudioInspectorView: View {
 
 private struct StudioServerInspector: View {
     @Environment(StudioAppModel.self) private var model
+    @FocusState private var openDiagnosticsFocused: Bool
+
+    private let reportsUITestFocus = StudioUITestWindowCommandPolicy.token(
+        in: ProcessInfo.processInfo.arguments
+    ) != nil
 
     private var blockers: [StudioDiagnosticCheck] {
         model.snapshot.diagnostics.filter { $0.status == .failed || $0.status == .warning }
@@ -915,12 +972,25 @@ private struct StudioServerInspector: View {
                         actionTitle: "Diagnostics"
                     ) { model.destination = .diagnostics }
                 } else {
-                    Button("Run Preflight") {
-                        model.destination = .diagnostics
-                        model.runDiagnostics()
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        Button("Open Diagnostics", systemImage: "stethoscope") {
+                            model.destination = .diagnostics
+                        }
+                        .focused($openDiagnosticsFocused)
+                        .accessibilityIdentifier(StudioControlID.Shell.openDiagnostics)
+                        .accessibilityValue(
+                            reportsUITestFocus
+                                ? (openDiagnosticsFocused ? "keyboardFocused" : "keyboardNotFocused")
+                                : ""
+                        )
+
+                        Button("Run Preflight") {
+                            model.destination = .diagnostics
+                            model.runDiagnostics()
+                        }
+                        .studioControlAvailability(model.diagnosticsControlAvailability)
+                        .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
                     }
-                    .studioControlAvailability(model.diagnosticsControlAvailability)
-                    .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
                 }
             }
         case .starting:

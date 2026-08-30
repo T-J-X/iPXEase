@@ -7,6 +7,24 @@ import Testing
 @Suite("Library source refresh", .serialized)
 @MainActor
 struct SourceRefreshTests {
+    @Test("library source controls use one immutable lowercase UUID grammar")
+    func librarySourceControlIdentifiersAreCanonical() throws {
+        let id = try #require(UUID(uuidString: "ABCDEFAB-1234-5678-9ABC-DEF012345678"))
+        let canonicalID = "abcdefab-1234-5678-9abc-def012345678"
+
+        #expect(StudioControlID.LibrarySources.row(id: id) == "librarySource.\(canonicalID)")
+        for operation in [
+            "patterns", "includePatterns", "excludePatterns", "savePatterns",
+            "enabled", "recursive", "askEveryTime", "moveEarlier", "moveLater",
+            "authorizeAndScan", "scan", "chooseFolder", "release", "pruneCache", "remove",
+        ] {
+            #expect(
+                StudioControlID.LibrarySources.control(operation, id: id)
+                    == "librarySource.\(canonicalID).\(operation)"
+            )
+        }
+    }
+
     @Test("descriptor retry classification excludes logical helper failures")
     func descriptorRetryClassification() {
         let busy = ServiceErrorDTO(

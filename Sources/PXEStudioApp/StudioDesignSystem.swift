@@ -938,7 +938,14 @@ struct StudioNotice: View {
             }
         }
         .padding(StudioSpacing.medium)
-        .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                .fill(StudioPalette.groupedSurface)
+                .overlay {
+                    RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+                        .fill(tint.opacity(0.07))
+                }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
                 .strokeBorder(tint.opacity(0.18), lineWidth: 1)
@@ -956,7 +963,11 @@ struct StudioNotice: View {
                 Text(title).font(StudioTypography.groupTitle)
                 Text(detail)
                     .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
+                    // Notices sit on a semantic tinted fill. Secondary label
+                    // color can become borderline against cyan/amber/rose in
+                    // Dark appearance; caption sizing already communicates
+                    // the hierarchy without sacrificing readable contrast.
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1039,12 +1050,12 @@ struct StudioEmptyState: View {
             Image(systemName: symbol)
                 .font(.system(size: 28, weight: .medium))
                 .foregroundStyle(StudioPalette.cyan)
-                .symbolRenderingMode(.hierarchical)
+                .symbolRenderingMode(.monochrome)
                 .accessibilityHidden(true)
             Text(title).font(StudioTypography.sectionTitle)
             Text(detail)
                 .font(StudioTypography.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             if let actionTitle, let action {
@@ -1106,6 +1117,7 @@ struct StudioServerToggle: View {
     @Environment(StudioAppModel.self) private var model
     var fillsWidth = false
     var minimumWidth: CGFloat = 116
+    var usesSystemToolbarStyle = false
 
     private var accent: StudioServerActionAccent {
         .resolve(
@@ -1119,7 +1131,7 @@ struct StudioServerToggle: View {
         return model.shouldOfferServerStop ? "Stopping…" : "Starting…"
     }
 
-    var body: some View {
+    private var button: some View {
         Button(action: model.toggleServer) {
             HStack(spacing: StudioSpacing.small) {
                 if model.isServerCommandRunning {
@@ -1132,7 +1144,23 @@ struct StudioServerToggle: View {
             }
             .frame(minWidth: minimumWidth, maxWidth: fillsWidth ? .infinity : nil)
         }
-        .buttonStyle(StudioPorcelainCommandButtonStyle())
+    }
+
+    @ViewBuilder
+    private var styledButton: some View {
+        if usesSystemToolbarStyle {
+            // A ToolbarItem is composited into the window's shared Liquid
+            // Glass chrome by AppKit/SwiftUI. Applying the standalone
+            // `.glass` button style here creates a second, visually distinct
+            // glass capsule instead of matching neighbouring toolbar items.
+            button
+        } else {
+            button.buttonStyle(StudioPorcelainCommandButtonStyle())
+        }
+    }
+
+    var body: some View {
+        styledButton
         .controlSize(.regular)
         .foregroundStyle(accent.commandColor)
         .studioControlAvailability(model.serverControlAvailability)
@@ -1230,12 +1258,17 @@ struct StudioLiveDot: View {
     let isLive: Bool
 
     var body: some View {
+        let statusColor = isLive ? StudioPalette.mint : Color.primary.opacity(0.72)
+
         ZStack {
             Circle()
-                .strokeBorder((isLive ? StudioPalette.mint : Color.secondary).opacity(0.32), lineWidth: 1)
+                // The ring is part of the combined visual status element. A
+                // low-opacity decorative stroke fails contrast even when its
+                // semantic child is AX-hidden, so keep both marks legible.
+                .strokeBorder(statusColor, lineWidth: 1)
                 .frame(width: 10, height: 10)
             Circle()
-                .fill(isLive ? StudioPalette.mint : Color.secondary)
+                .fill(statusColor)
                 .frame(width: 6, height: 6)
         }
         .accessibilityHidden(true)

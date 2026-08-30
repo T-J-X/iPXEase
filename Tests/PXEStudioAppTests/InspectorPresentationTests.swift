@@ -67,9 +67,12 @@ struct InspectorPresentationTests {
             "dark",
             StudioUITestPresentationPolicy.accessibilityArgument,
             "reduce-motion",
+            StudioUITestPresentationPolicy.inspectorPresentedArgument,
+            "true",
         ])
         #expect(configured.appearance == .dark)
         #expect(configured.accessibilityProfile == .reduceMotion)
+        #expect(configured.inspectorPresented == true)
 
         #expect(StudioUITestPresentationPolicy.configuration(in: [
             StudioUITestPresentationPolicy.appearanceArgument,
@@ -89,6 +92,26 @@ struct InspectorPresentationTests {
             StudioUITestPresentationPolicy.accessibilityArgument,
             "unknown",
         ]).accessibilityProfile == nil)
+        #expect(StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.inspectorPresentedArgument,
+            "false",
+        ]).inspectorPresented == false)
+        #expect(StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.inspectorPresentedArgument,
+            "YES",
+        ]).inspectorPresented == nil)
+        #expect(StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.inspectorPresentedArgument,
+            "true",
+            StudioUITestPresentationPolicy.inspectorPresentedArgument,
+            "false",
+        ]).inspectorPresented == nil)
 
         #expect(StudioUITestPresentationPolicy.performanceScenario(in: [
             StudioUITestWindowCommandPolicy.tokenArgument,
@@ -143,6 +166,26 @@ struct InspectorPresentationTests {
         #expect(StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(from: visible) == true)
         #expect(StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(from: hidden) == false)
         #expect(StudioUITestWindowCommandPolicy.sidebarVisibilityTarget(from: malformed) == nil)
+    }
+
+    @Test("full-screen UI-test commands accept only an explicit Boolean target")
+    func uiTestFullScreenPolicy() {
+        let enter = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["fullScreen": true]
+        )
+        let exit = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["fullScreen": false]
+        )
+        let malformed = Notification(
+            name: Notification.Name("test"),
+            userInfo: ["fullScreen": "true"]
+        )
+
+        #expect(StudioUITestWindowCommandPolicy.fullScreenTarget(from: enter) == true)
+        #expect(StudioUITestWindowCommandPolicy.fullScreenTarget(from: exit) == false)
+        #expect(StudioUITestWindowCommandPolicy.fullScreenTarget(from: malformed) == nil)
     }
 
     @Test("geometry normalization uses the presentation epoch carried by its sample")

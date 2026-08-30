@@ -120,17 +120,25 @@ struct StudioLibrarySourcesManager: View {
 
     private var addButtonIdentifier: String {
         switch presentation {
-        case .library: "images.isoFolders.addFolder"
-        case .settings: "settings.librarySources.addFolder"
-        case .onboarding: "onboarding.addSourceFolder"
+        case .library: StudioControlID.LibrarySources.addLibraryFolder
+        case .settings: StudioControlID.LibrarySources.addSettingsFolder
+        case .onboarding: StudioControlID.LibrarySources.addOnboardingFolder
         }
     }
 
     private var managerIdentifier: String {
         switch presentation {
-        case .library: "images.sources"
-        case .settings: "settings.librarySources"
-        case .onboarding: "onboarding.librarySources"
+        case .library: StudioControlID.LibrarySources.libraryManager
+        case .settings: StudioControlID.LibrarySources.settingsManager
+        case .onboarding: StudioControlID.LibrarySources.onboardingManager
+        }
+    }
+
+    private var retryIdentifier: String {
+        switch presentation {
+        case .library: StudioControlID.LibrarySources.retryLibraryRefresh
+        case .settings: StudioControlID.LibrarySources.retrySettingsRefresh
+        case .onboarding: StudioControlID.LibrarySources.retryOnboardingRefresh
         }
     }
 
@@ -248,6 +256,7 @@ struct StudioLibrarySourcesManager: View {
                         ? .disabled("Wait for the source-folder refresh to finish.")
                         : .enabled("Retry the current source-folder listing through the privileged helper.")
                 )
+                .accessibilityIdentifier(retryIdentifier)
             }
         }
         .accessibilityElement(children: .combine)
@@ -409,7 +418,7 @@ private struct StudioLibrarySourceRow: View {
             .studioControlAvailability(
                 mutationAvailability("Edit bounded filename include and exclude patterns.")
             )
-            .accessibilityIdentifier("librarySource.\(source.id.uuidString).patterns")
+            .accessibilityIdentifier(StudioControlID.LibrarySources.control("patterns", id: source.id))
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.small) {
@@ -422,7 +431,7 @@ private struct StudioLibrarySourceRow: View {
             .buttonStyle(.bordered)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("librarySource.\(source.id.uuidString)")
+        .accessibilityIdentifier(StudioControlID.LibrarySources.row(id: source.id))
         .onChange(of: source.revision) { _, _ in
             includePatternsText = source.includePatterns.joined(separator: "\n")
             excludePatternsText = source.excludePatterns.joined(separator: "\n")
@@ -440,12 +449,12 @@ private struct StudioLibrarySourceRow: View {
             TextField("Include patterns (for example, *.iso)", text: $includePatternsText, axis: .vertical)
                 .lineLimit(1...3)
                 .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("librarySource.\(source.id.uuidString).includePatterns")
+                .accessibilityIdentifier(StudioControlID.LibrarySources.control("includePatterns", id: source.id))
 
             TextField("Exclude patterns (optional)", text: $excludePatternsText, axis: .vertical)
                 .lineLimit(1...3)
                 .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("librarySource.\(source.id.uuidString).excludePatterns")
+                .accessibilityIdentifier(StudioControlID.LibrarySources.control("excludePatterns", id: source.id))
 
             if let patternError {
                 Label(patternError, systemImage: "exclamationmark.triangle.fill")
@@ -460,7 +469,7 @@ private struct StudioLibrarySourceRow: View {
                     .studioControlAvailability(
                         mutationAvailability("Validate and save these bounded filename patterns.")
                     )
-                    .accessibilityIdentifier("librarySource.\(source.id.uuidString).savePatterns")
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("savePatterns", id: source.id))
                 Text("Scan now to apply the new patterns.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -494,7 +503,7 @@ private struct StudioLibrarySourceRow: View {
                 set: { isEnabled in setEnabled(isEnabled) }
             )
         )
-        .accessibilityIdentifier("librarySource.\(source.id.uuidString).enabled")
+        .accessibilityIdentifier(StudioControlID.LibrarySources.control("enabled", id: source.id))
         Toggle(
             "Include subfolders",
             isOn: Binding(
@@ -502,7 +511,7 @@ private struct StudioLibrarySourceRow: View {
                 set: { isRecursive in setRecursive(isRecursive) }
             )
         )
-        .accessibilityIdentifier("librarySource.\(source.id.uuidString).recursive")
+        .accessibilityIdentifier(StudioControlID.LibrarySources.control("recursive", id: source.id))
         Toggle(
             "Ask Every Time",
             isOn: Binding(
@@ -512,7 +521,7 @@ private struct StudioLibrarySourceRow: View {
                 }
             )
         )
-        .accessibilityIdentifier("librarySource.\(source.id.uuidString).askEveryTime")
+        .accessibilityIdentifier(StudioControlID.LibrarySources.control("askEveryTime", id: source.id))
     }
 
     @ViewBuilder
@@ -529,7 +538,7 @@ private struct StudioLibrarySourceRow: View {
             )
         )
         .accessibilityLabel("Move \(source.name) earlier")
-        .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveEarlier")
+        .accessibilityIdentifier(StudioControlID.LibrarySources.control("moveEarlier", id: source.id))
         Button(action: moveLater) {
             Label("Move later", systemImage: "chevron.down")
                 .labelStyle(.iconOnly)
@@ -542,7 +551,7 @@ private struct StudioLibrarySourceRow: View {
             )
         )
         .accessibilityLabel("Move \(source.name) later")
-        .accessibilityIdentifier("librarySource.\(source.id.uuidString).moveLater")
+        .accessibilityIdentifier(StudioControlID.LibrarySources.control("moveLater", id: source.id))
         if source.accessPolicy == .askEveryTime {
             StudioLibrarySourcePickerButton(
                 title: "Authorize & scan…",
@@ -555,7 +564,7 @@ private struct StudioLibrarySourceRow: View {
                     enabledHelp: "Authorize this Ask Every Time source and run one bounded scan."
                 )
             )
-            .accessibilityIdentifier("librarySource.\(source.id.uuidString).authorizeAndScan")
+            .accessibilityIdentifier(StudioControlID.LibrarySources.control("authorizeAndScan", id: source.id))
         } else {
             Button("Scan now", action: scan)
                 .studioControlAvailability(
@@ -564,7 +573,7 @@ private struct StudioLibrarySourceRow: View {
                         enabledHelp: "Scan this enabled folder for safe regular ISO files now."
                     )
                 )
-                .accessibilityIdentifier("librarySource.\(source.id.uuidString).scan")
+                .accessibilityIdentifier(StudioControlID.LibrarySources.control("scan", id: source.id))
         }
         StudioLibrarySourcePickerButton(
             title: source.bookmarkIsStale ? "Repair bookmark…" : "Replace folder…",
@@ -580,13 +589,13 @@ private struct StudioLibrarySourceRow: View {
                     enabledHelp: "Review release of this folder grant while retaining catalog history."
                 )
             )
-            .accessibilityIdentifier("librarySource.\(source.id.uuidString).release")
+            .accessibilityIdentifier(StudioControlID.LibrarySources.control("release", id: source.id))
         Button("Prune derived cache", action: pruneCache)
             .studioControlAvailability(mutationAvailability("Remove only disposable discovery cache derived from this folder."))
-            .accessibilityIdentifier("librarySource.\(source.id.uuidString).pruneCache")
+            .accessibilityIdentifier(StudioControlID.LibrarySources.control("pruneCache", id: source.id))
         Button("Remove", role: .destructive, action: remove)
             .studioControlAvailability(mutationAvailability("Review removal of this folder grant and its discovery records."))
-            .accessibilityIdentifier("librarySource.\(source.id.uuidString).remove")
+            .accessibilityIdentifier(StudioControlID.LibrarySources.control("remove", id: source.id))
     }
 
     private var availabilityTitle: String {

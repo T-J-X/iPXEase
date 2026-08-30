@@ -1048,7 +1048,7 @@ struct StudioSettingsView: View {
                             .font(StudioTypography.body)
                             .accessibilityLabel("\(StudioBrand.githubUsername) on GitHub")
                             .help("Open the developer profile in your default browser")
-                            .accessibilityIdentifier("settings.about.github")
+                            .accessibilityIdentifier(StudioControlID.Settings.aboutGitHub)
                         Text("Made in \(StudioBrand.creationYear)")
                             .font(StudioTypography.caption)
                             .foregroundStyle(.secondary)

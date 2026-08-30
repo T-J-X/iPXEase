@@ -265,6 +265,11 @@ struct StudioDevicesView: View {
                 .accessibilityIdentifier("deployments.table")
             }
         }
+        // The toolbar-hosted searchable wrapper can otherwise collapse the
+        // page header into the detail host's AX element on macOS 27. Preserve
+        // one containing boundary so the visible screen marker and controls
+        // remain descendants of the exact main window.
+        .accessibilityElement(children: .contain)
         .searchable(
             text: $searchQuery,
             placement: .toolbar,
@@ -290,8 +295,8 @@ struct StudioDevicesView: View {
             }
 
             Text("PXEase observes clients only through its selected local wired data plane. It does not report switch ports, VLAN authority, switch health, or remote-node state.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .font(StudioTypography.caption)
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, StudioSpacing.small)
         } label: {
@@ -506,10 +511,10 @@ struct StudioDevicesView: View {
 
     private var emptyHistory: some View {
         ScrollView {
-            ContentUnavailableView(
-                emptyHistoryTitle,
-                systemImage: emptyHistorySymbol,
-                description: Text(emptyHistoryDetail)
+            StudioEmptyState(
+                symbol: emptyHistorySymbol,
+                title: emptyHistoryTitle,
+                detail: emptyHistoryDetail
             )
             .frame(maxWidth: .infinity, minHeight: 260, alignment: .top)
             .padding(StudioSpacing.xLarge)

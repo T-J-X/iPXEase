@@ -462,8 +462,8 @@ struct StudioBootProfilesView: View {
 
                 if presentation.entries.isEmpty {
                     Text(presentation.state == .none ? "No entries are currently advertised." : "No immutable entries are available to display.")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(StudioPalette.amber)
+                        .font(StudioTypography.body.monospaced().weight(.medium))
+                        .foregroundStyle(.primary)
                         .padding(.vertical, StudioSpacing.small)
                 } else {
                     VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
@@ -496,6 +496,10 @@ struct StudioBootProfilesView: View {
                 }
             }
         }
+        .background(
+            StudioPalette.groupedSurface,
+            in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
+        )
         .accessibilityIdentifier("profiles.activeClientMenu")
         .accessibilityElement(children: .contain)
     }

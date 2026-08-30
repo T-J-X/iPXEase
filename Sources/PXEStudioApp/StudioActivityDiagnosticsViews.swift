@@ -112,6 +112,9 @@ struct StudioActivityView: View {
                 }
             }
         }
+        // Keep the searchable toolbar wrapper from merging the visible page
+        // header into the ancestor detail-host AX element on macOS 27.
+        .accessibilityElement(children: .contain)
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search activity")
     }
 
@@ -243,10 +246,10 @@ struct StudioDiagnosticsView: View {
                 if model.snapshot.diagnostics.isEmpty {
                     GroupBox {
                         VStack(spacing: StudioSpacing.medium) {
-                            ContentUnavailableView(
-                                "Preflight has not run",
-                                systemImage: "stethoscope",
-                                description: Text("Run checks to inspect the selected interface, router DHCP, service ports, helper, firewall, and managed storage.")
+                            StudioEmptyState(
+                                symbol: "stethoscope",
+                                title: "Preflight has not run",
+                                detail: "Run checks to inspect the selected interface, router DHCP, service ports, helper, firewall, and managed storage."
                             )
                             StudioRunChecksButton(
                                 accessibilityIdentifier: StudioControlID.Diagnostics.runAll

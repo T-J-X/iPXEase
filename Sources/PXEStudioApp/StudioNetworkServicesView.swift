@@ -305,8 +305,8 @@ struct StudioNetworkServicesView: View {
                                 )
                         }
                         Text("Last checked \(dependency.lastCheck)")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.primary)
                     }
                 }
 
