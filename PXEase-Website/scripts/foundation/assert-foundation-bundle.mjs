@@ -17,7 +17,7 @@ const approvedSourcePaths = Object.freeze({
   narrative: "src/components/motion/BootSignalNarrative.tsx",
 });
 
-const gsapPackageSpecifiers = new Set(["@gsap/react", "gsap", "gsap/ScrollTrigger"]);
+const gsapPackageSpecifiers = new Set(["@gsap/react", "gsap"]);
 const gsapBundlePattern = /ScrollTrigger|\bgsap(?:\.min)?\b/u;
 
 function isGsapPackageSpecifier(specifier) {
@@ -195,7 +195,7 @@ async function assertApprovedBootSignalSourceBoundary() {
       .some((specifier, index) => specifier !== expectedPackageImports[index])
   ) {
     throw new Error(
-      `GSAP package imports must be the three reviewed imports in ${approvedSourcePaths.gsapBoundary}.`,
+      `GSAP package imports must be the two reviewed imports in ${approvedSourcePaths.gsapBoundary}.`,
     );
   }
 
@@ -228,13 +228,11 @@ async function assertApprovedBootSignalSourceBoundary() {
   const loaderConsumers = imports.filter((entry) => entry.specifier.endsWith("BootSignalLoader"));
   if (
     loaderConsumers.length !== 1 ||
-    loaderConsumers[0]?.file !== approvedSourcePaths.narrative ||
+    loaderConsumers[0]?.file !== approvedSourcePaths.homeRoute ||
     loaderConsumers[0]?.kind !== "static" ||
-    loaderConsumers[0]?.specifier !== "./BootSignalLoader"
+    loaderConsumers[0]?.specifier !== "@/components/motion/BootSignalLoader"
   ) {
-    throw new Error(
-      `${approvedSourcePaths.loader} must be consumed only by the Boot Signal narrative.`,
-    );
+    throw new Error(`${approvedSourcePaths.loader} must be consumed only by the Home route.`);
   }
 
   const narrativeConsumers = imports.filter((entry) =>
