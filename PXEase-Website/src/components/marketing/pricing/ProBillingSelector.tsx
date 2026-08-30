@@ -16,7 +16,7 @@ export function ProBillingSelector({
   annualComparison,
 }: ProBillingSelectorProps) {
   return (
-    <form className={styles.termForm} action="/pricing#plans" method="get">
+    <form className={styles.termForm} action="/pricing#pro-plan" method="get">
       <RadioGroup
         defaultValue={billingTerm}
         id="pro-billing-term"

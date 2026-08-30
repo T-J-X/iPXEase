@@ -1,14 +1,18 @@
-import { PricePreviewLoading } from "@/components/marketing/pricing/PricePreviewStatus";
+import { PricingExperienceLoading } from "@/components/marketing/pricing/PricingExperience";
 import { PricingPageShell } from "@/components/marketing/pricing/PricingPageShell";
 import { pricingPageContent } from "@/components/marketing/pricing/commercial-content";
+import { buildPricingPageViewModel } from "@/components/marketing/pricing/pricing-view-model";
 
 export default function PricingLoading() {
+  const fallbackViewModel = buildPricingPageViewModel(
+    pricingPageContent,
+    { checkoutMode: "disabled", state: "fallback" },
+    "annual",
+  );
+
   return (
-    <PricingPageShell billingTerm="annual" content={pricingPageContent}>
-      <PricePreviewLoading
-        message={pricingPageContent.previewMessages.loading}
-        taxDisclosure={pricingPageContent.fallbackTaxDisclosure}
-      />
+    <PricingPageShell content={pricingPageContent}>
+      <PricingExperienceLoading viewModel={fallbackViewModel} />
     </PricingPageShell>
   );
 }

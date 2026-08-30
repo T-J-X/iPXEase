@@ -1,36 +1,90 @@
+import type { ReactNode } from "react";
+
+import { Container } from "@/components/ui/Container";
+import { NearBlackScene } from "@/components/ui/editorial/Scene";
+
 import { CommercialFaq } from "./CommercialFaq";
 import { CommercialTerms } from "./CommercialTerms";
-import { PlanComparison } from "./PlanComparison";
 import { PlanSelection } from "./PlanSelection";
-import { PricePreviewStatus } from "./PricePreviewStatus";
-import type { PlanId, PricingPageContent, PricingPageViewModel } from "./pricing-view-model";
+import { PricePreviewLoading, PricePreviewStatus } from "./PricePreviewStatus";
+import type { PricingPageViewModel } from "./pricing-view-model";
+import styles from "./commercial-experience.module.css";
 
-function planNames(content: PricingPageContent): Readonly<Record<PlanId, string>> {
-  const names: Record<PlanId, string> = {
-    business: "",
-    personal: "",
-    pro: "",
-    trial: "",
-  };
+function PricingScenes({
+  preview,
+  viewModel,
+}: {
+  preview: ReactNode;
+  viewModel: PricingPageViewModel;
+}) {
+  const availabilityDescriptionId = "commercial-register-availability";
 
-  for (const plan of content.plans) {
-    names[plan.id] = plan.name;
-  }
+  return (
+    <>
+      <NearBlackScene
+        aria-labelledby="commercial-register-title"
+        className={styles.decisionScene}
+        purpose="decision"
+      >
+        <Container size="wide">
+          <header className={styles.registerHeader}>
+            <div>
+              <p className={styles.eyebrow}>Commercial register</p>
+              <h2 className={styles.sectionTitle} id="commercial-register-title">
+                {viewModel.content.comparison.title}
+              </h2>
+              <p className={styles.sectionIntroduction}>
+                {viewModel.content.comparison.introduction}
+              </p>
+            </div>
+            <p className={styles.availabilityGate} id={availabilityDescriptionId}>
+              <span className={styles.dataLabel}>Availability</span>
+              {viewModel.content.commerceUnavailableReason}
+            </p>
+          </header>
 
-  return names;
+          {preview}
+
+          <PlanSelection
+            availabilityDescriptionId={availabilityDescriptionId}
+            viewModel={viewModel}
+          />
+        </Container>
+
+        <section
+          aria-labelledby="commercial-terms-title"
+          className={styles.authorityScene}
+          data-purpose="authority"
+        >
+          <Container size="wide">
+            <CommercialTerms terms={viewModel.content.terms} />
+            <CommercialFaq faq={viewModel.content.faq} headingId="pricing-faq-title" />
+          </Container>
+        </section>
+      </NearBlackScene>
+    </>
+  );
 }
 
 export function PricingExperience({ viewModel }: { viewModel: PricingPageViewModel }) {
   return (
-    <>
-      <PricePreviewStatus preview={viewModel.preview} />
-      <PlanSelection viewModel={viewModel} />
-      <PlanComparison
-        comparison={viewModel.content.comparison}
-        planNames={planNames(viewModel.content)}
-      />
-      <CommercialTerms terms={viewModel.content.terms} />
-      <CommercialFaq faq={viewModel.content.faq} headingId="pricing-faq-title" />
-    </>
+    <PricingScenes
+      preview={<PricePreviewStatus preview={viewModel.preview} />}
+      viewModel={viewModel}
+    />
+  );
+}
+
+export function PricingExperienceLoading({ viewModel }: { viewModel: PricingPageViewModel }) {
+  return (
+    <PricingScenes
+      preview={
+        <PricePreviewLoading
+          message={viewModel.content.previewMessages.loading}
+          taxDisclosure={viewModel.content.fallbackTaxDisclosure}
+        />
+      }
+      viewModel={viewModel}
+    />
   );
 }

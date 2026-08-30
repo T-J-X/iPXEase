@@ -3,6 +3,8 @@ import type { ReactElement } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { publicProductContext } from "@/content/copy";
+
 const routeMocks = vi.hoisted(() => ({
   businessProjection: vi.fn<(props: Readonly<Record<string, unknown>>) => ReactElement>(() => (
     <div data-testid="business-projection" />
@@ -37,7 +39,6 @@ describe("commercial route modules", () => {
       }),
     );
 
-    expect(screen.getByRole("radio", { name: /^Monthly/u })).toBeChecked();
     expect(screen.getByTestId("pricing-projection")).toHaveAttribute(
       "data-billing-term",
       "monthly",
@@ -49,8 +50,8 @@ describe("commercial route modules", () => {
         searchParams: Promise.resolve({ billing: "weekly" }),
       }),
     );
-    expect(screen.getByRole("radio", { name: /^Annual/u })).toBeChecked();
     expect(screen.getByTestId("pricing-projection")).toHaveAttribute("data-billing-term", "annual");
+    expect(screen.getByRole("heading", { name: publicProductContext.heading })).toBeVisible();
     expect(pricingMetadata).toHaveProperty("alternates.canonical");
   });
 
@@ -71,6 +72,7 @@ describe("commercial route modules", () => {
 
     expect(screen.getByTestId("business-projection")).toBeVisible();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(businessPageContent.title);
+    expect(screen.getByRole("heading", { name: publicProductContext.heading })).toBeVisible();
     expect(businessPageMetadata).toHaveProperty("alternates.canonical");
   });
 

@@ -1,7 +1,9 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 // cspell:words ausgewiesen einmalig enthält Jahr Monat Steuer Steuern wird
+
+import { publicProductContext } from "@/content/copy";
 
 import { BusinessPageShell } from "../../business/BusinessPageShell";
 import { BusinessPrice, BusinessPriceLoading } from "../../business/BusinessPrice";
@@ -12,7 +14,6 @@ import { PricingPageShell } from "../PricingPageShell";
 import { businessContentFixture, pricingContentFixture } from "../__fixtures__/commercial-content";
 import {
   buildPricingPageViewModel,
-  type BusinessPageContent,
   type PublicPricingProjection,
   type ResolvedPlanAction,
 } from "../pricing-view-model";
@@ -54,7 +55,7 @@ describe("commercial route composition", () => {
       "annual",
     );
     const view = render(
-      <PricingPageShell billingTerm="annual" content={pricingContentFixture}>
+      <PricingPageShell content={pricingContentFixture}>
         <PricingExperience viewModel={viewModel} />
       </PricingPageShell>,
     );
@@ -65,7 +66,20 @@ describe("commercial route composition", () => {
         name: pricingContentFixture.title,
       }),
     ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: publicProductContext.heading }),
+    ).toBeVisible();
+    for (const boundary of publicProductContext.boundaries) {
+      expect(screen.getByText(boundary.body)).toBeVisible();
+    }
+    expect(view.container.textContent).not.toContain("claim-");
+
     expect(screen.getByRole("radio", { name: /^Annual/u })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Monthly/u })).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: /^Annual/u }).closest("form")).toHaveAttribute(
+      "action",
+      "/pricing#pro-plan",
+    );
     expect(view.container.querySelector('[data-preview-state="fallback"]')).not.toBeNull();
     expect(screen.getByText(pricingContentFixture.previewMessages.fallback.message)).toBeVisible();
     expect(screen.queryByText(/Pricing locale:/u)).toBeNull();
@@ -80,15 +94,48 @@ describe("commercial route composition", () => {
       "/support/contact",
     );
 
-    const comparison = screen.getByRole("table", {
-      name: pricingContentFixture.comparison.caption,
-    });
-    expect(within(comparison).getByRole("rowheader", { name: "Commercial rights" })).toBeVisible();
-    expect(screen.getAllByText("Planned base").length).toBeGreaterThan(1);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(
+      view.container.querySelectorAll('dl[aria-label$="primary licence boundaries"]'),
+    ).toHaveLength(4);
+    expect(
+      view.container.querySelectorAll('dl[aria-label$="additional licence boundaries"]'),
+    ).toHaveLength(4);
+    expect(
+      view.container.querySelectorAll('ol[aria-label="Plans and licence boundaries"]'),
+    ).toHaveLength(1);
+
+    const proPlan = view.container.querySelector("#pro-plan");
+    if (!(proPlan instanceof HTMLElement)) {
+      throw new TypeError("Expected the Pro register record to render.");
+    }
+    expect(within(proPlan).getByText("Commercial rights")).toBeVisible();
+    expect(within(proPlan).getByText("Included")).toBeVisible();
+    expect(within(proPlan).getByText("Annual comparison")).toBeVisible();
+    for (const supportLabel of within(proPlan).getAllByText("Support")) {
+      expect(supportLabel).not.toBeVisible();
+    }
+    fireEvent.click(within(proPlan).getByText("Full Pro rights and terms"));
+    for (const supportLabel of within(proPlan).getAllByText("Support")) {
+      expect(supportLabel).toBeVisible();
+    }
+    expect(within(proPlan).getByText("Standard email; no promised response time")).toBeVisible();
+    expect(screen.getAllByText("Planned base")).toHaveLength(2);
+
+    expect(screen.getAllByText(pricingContentFixture.commerceUnavailableReason)).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Buy Personal" })).toHaveAttribute(
+      "aria-describedby",
+      "commercial-register-availability",
+    );
+
+    expect(view.container.querySelectorAll("details")).toHaveLength(12);
+    expect(screen.getByText("Commercial use by one person.")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Read Personal version right"));
     expect(screen.getByRole("link", { name: "Read the draft EULA status" })).toHaveAttribute(
       "href",
       "/legal/eula",
     );
+    fireEvent.click(screen.getByText("When does the 14-day trial start?"));
     expect(screen.getByRole("link", { name: "Open Licensing Help" })).toHaveAttribute(
       "href",
       "/support/licensing",
@@ -212,30 +259,15 @@ describe("commercial route composition", () => {
   });
 
   it("renders Business narrative, loading, optional detail, and fallback tax states", () => {
-    const firstValue = businessContentFixture.values.items[0];
-    const contentWithoutOneDescription: BusinessPageContent = {
-      ...businessContentFixture,
-      values: {
-        ...businessContentFixture.values,
-        items: [
-          {
-            id: firstValue.id,
-            label: firstValue.label,
-            title: firstValue.title,
-          },
-          ...businessContentFixture.values.items.slice(1),
-        ],
-      },
-    };
     const viewModel = buildPricingPageViewModel(
       pricingContentFixture,
       { checkoutMode: "disabled", state: "fallback" },
       "annual",
     );
     const view = render(
-      <BusinessPageShell content={contentWithoutOneDescription}>
+      <BusinessPageShell content={businessContentFixture}>
         <BusinessPrice
-          businessContent={contentWithoutOneDescription}
+          businessContent={businessContentFixture}
           pricingContent={pricingContentFixture}
           viewModel={viewModel}
         />
@@ -248,10 +280,17 @@ describe("commercial route composition", () => {
         name: businessContentFixture.title,
       }),
     ).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: publicProductContext.heading }),
+    ).toBeVisible();
     expect(view.container.textContent).toContain("from£749");
-    expect(screen.queryByText(firstValue.description)).toBeNull();
-    expect(screen.getByText(businessContentFixture.values.items[1].description)).toBeVisible();
+    expect(view.container.textContent).not.toContain("claim-");
+    expect(screen.getByText(businessContentFixture.controlLedger.rows[0].value)).toBeVisible();
+    expect(screen.queryByText(businessContentFixture.values.items[0].description)).toBeNull();
     expect(screen.getByText(businessContentFixture.offline.limitation)).toBeVisible();
+    expect(
+      screen.getByRole("heading", { level: 2, name: businessContentFixture.procurement.title }),
+    ).toBeVisible();
     expect(screen.getByRole("link", { name: businessContentFixture.cta.label })).toHaveAttribute(
       "href",
       businessContentFixture.cta.href,

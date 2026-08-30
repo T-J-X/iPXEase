@@ -1,3 +1,11 @@
+import { StatusLabel, type StatusState } from "@/components/ui/StatusLabel";
+import {
+  BoundaryBand,
+  BoundaryBandDetail,
+  BoundaryBandRow,
+  BoundaryBandTerm,
+} from "@/components/ui/editorial/BoundaryBand";
+
 import type { DisplayPrice, PreviewMessage, PricingPageViewModel } from "./pricing-view-model";
 import styles from "./commercial-experience.module.css";
 
@@ -9,25 +17,45 @@ interface PriceLineProps {
   price: DisplayPrice;
 }
 
+const previewStates: Readonly<Record<PricingPageViewModel["preview"]["state"], StatusState>> = {
+  authoritative: "qualified",
+  error: "failure",
+  fallback: "info",
+  "unsupported-locale": "failure",
+};
+
 export function PricePreviewStatus({ preview }: PricePreviewStatusProps) {
   return (
-    <div className={styles.preview} data-preview-state={preview.state}>
-      <p className={styles.statusLabel}>{preview.label}</p>
-      <div>
-        <p className={styles.previewMessage}>{preview.message}</p>
-        <div className={styles.previewMeta}>
-          {preview.locale ? (
-            <p className={styles.locale}>
-              Pricing locale: <bdi translate="no">{preview.locale}</bdi>
-            </p>
-          ) : null}
-          <p className={styles.previewTax}>{preview.taxDisclosure}</p>
-        </div>
-        <output aria-atomic="true" aria-live="polite" className="ipx-sr-only">
-          {preview.announcement}
-        </output>
-      </div>
-    </div>
+    <BoundaryBand
+      aria-label="Price preview authority"
+      className={styles.preview}
+      data-preview-state={preview.state}
+      purpose="authority"
+    >
+      <BoundaryBandRow>
+        <BoundaryBandTerm>
+          <StatusLabel label={preview.label} state={previewStates[preview.state]} />
+        </BoundaryBandTerm>
+        <BoundaryBandDetail>
+          <p className={styles.previewMessage}>{preview.message}</p>
+          <output aria-atomic="true" aria-live="polite" className="ipx-sr-only">
+            {preview.announcement}
+          </output>
+        </BoundaryBandDetail>
+      </BoundaryBandRow>
+      {preview.locale ? (
+        <BoundaryBandRow>
+          <BoundaryBandTerm>Pricing locale</BoundaryBandTerm>
+          <BoundaryBandDetail>
+            <bdi translate="no">{preview.locale}</bdi>
+          </BoundaryBandDetail>
+        </BoundaryBandRow>
+      ) : null}
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Tax and total</BoundaryBandTerm>
+        <BoundaryBandDetail>{preview.taxDisclosure}</BoundaryBandDetail>
+      </BoundaryBandRow>
+    </BoundaryBand>
   );
 }
 
@@ -39,16 +67,29 @@ export function PricePreviewLoading({
   taxDisclosure: string;
 }) {
   return (
-    <div className={styles.preview} data-preview-state="loading">
-      <p className={styles.statusLabel}>{message.label}</p>
-      <div>
-        <p className={styles.previewMessage}>{message.message}</p>
-        <p className={styles.previewTax}>{taxDisclosure}</p>
-        <output aria-atomic="true" aria-live="polite" className="ipx-sr-only">
-          {message.announcement}
-        </output>
-      </div>
-    </div>
+    <BoundaryBand
+      aria-label="Price preview authority"
+      aria-busy="true"
+      className={styles.preview}
+      data-preview-state="loading"
+      purpose="authority"
+    >
+      <BoundaryBandRow>
+        <BoundaryBandTerm>
+          <StatusLabel label={message.label} state="current" />
+        </BoundaryBandTerm>
+        <BoundaryBandDetail>
+          <p className={styles.previewMessage}>{message.message}</p>
+          <output aria-atomic="true" aria-live="polite" className="ipx-sr-only">
+            {message.announcement}
+          </output>
+        </BoundaryBandDetail>
+      </BoundaryBandRow>
+      <BoundaryBandRow>
+        <BoundaryBandTerm>Tax and total</BoundaryBandTerm>
+        <BoundaryBandDetail>{taxDisclosure}</BoundaryBandDetail>
+      </BoundaryBandRow>
+    </BoundaryBand>
   );
 }
 

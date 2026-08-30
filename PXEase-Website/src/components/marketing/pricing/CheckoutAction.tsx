@@ -11,6 +11,7 @@ interface CheckoutActionProps {
   approvedCheckoutAction?: ApprovedCheckoutAction;
   integrationUnavailableReason: string;
   planId: PlanId;
+  sharedUnavailableDescriptionId?: string;
 }
 
 export function CheckoutAction({
@@ -18,6 +19,7 @@ export function CheckoutAction({
   approvedCheckoutAction,
   integrationUnavailableReason,
   planId,
+  sharedUnavailableDescriptionId,
 }: CheckoutActionProps) {
   const descriptionId = `${planId}-action-description`;
 
@@ -42,20 +44,23 @@ export function CheckoutAction({
 
   if (action.kind === "disabled" || !approvedCheckoutAction) {
     const reason = action.kind === "disabled" ? action.reason : integrationUnavailableReason;
+    const unavailableDescriptionId = sharedUnavailableDescriptionId ?? descriptionId;
 
     return (
       <div className={styles.planAction}>
         <PrimaryButton
-          aria-describedby={descriptionId}
+          aria-describedby={unavailableDescriptionId}
           className={styles.actionControl}
           disabled
           type="button"
         >
           {action.label}
         </PrimaryButton>
-        <p className={styles.actionReason} id={descriptionId}>
-          {reason}
-        </p>
+        {sharedUnavailableDescriptionId ? null : (
+          <p className={styles.actionReason} id={descriptionId}>
+            {reason}
+          </p>
+        )}
       </div>
     );
   }
