@@ -159,7 +159,7 @@ export function isOrganisationRole(value: unknown): value is OrganisationRole {
   return typeof value === "string" && ROLE_SET.has(value);
 }
 
-export function isSecurityPermission(value: unknown): value is SecurityPermission {
+function isSecurityPermission(value: unknown): value is SecurityPermission {
   return typeof value === "string" && PERMISSION_SET.has(value);
 }
 
@@ -222,11 +222,12 @@ export function authorizePermission(
     return Object.freeze({ allowed: false, reason: "invalid_principal" });
 
   const allowed =
-    principal.role === undefined
+    isSecurityPermission(permission) &&
+    (principal.role === undefined
       ? (PERSONAL_ACCOUNT_PERMISSIONS as readonly SecurityPermission[]).includes(permission)
       : (ROLE_PERMISSION_MATRIX[principal.role] as readonly SecurityPermission[]).includes(
           permission,
-        );
+        ));
   return allowed
     ? Object.freeze({ allowed: true, principal })
     : Object.freeze({ allowed: false, reason: "permission_denied" });

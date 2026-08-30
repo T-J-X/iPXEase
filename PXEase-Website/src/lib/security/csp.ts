@@ -264,7 +264,7 @@ export function buildContentSecurityPolicy(
   });
 }
 
-export const CSP_EVALUATOR_FINDINGS = Object.freeze([
+const CSP_EVALUATOR_FINDINGS = Object.freeze([
   "missing_default_src",
   "missing_object_src_none",
   "missing_frame_ancestors_none",
