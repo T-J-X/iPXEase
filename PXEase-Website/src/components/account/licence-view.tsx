@@ -14,6 +14,47 @@ import { LicenceSecretControls } from "./licence-secret-controls";
 import { formatAccountDateTime, getSafeMaskedSecret } from "./presentation";
 import type { AccountFormAction, LicenceViewModel } from "./types";
 
+const LICENCE_STATUS_PRESENTATIONS = {
+  active: [
+    "Active",
+    "positive",
+    "The licensing authority currently reports this licence as active.",
+  ],
+  provisioning: [
+    "Provisioning",
+    "warning",
+    "Licence setup is still reconciling. No success is assumed yet.",
+  ],
+  expired: ["Expired", "neutral", "This licence is outside its active period."],
+  past_due_grace: [
+    "Payment needs attention",
+    "warning",
+    "The authoritative projection reports a bounded grace period.",
+  ],
+  cancel_scheduled: [
+    "Cancellation scheduled",
+    "warning",
+    "Access remains available until the confirmed end date.",
+  ],
+  refunded: [
+    "Refunded",
+    "neutral",
+    "The authoritative projection records this entitlement as refunded.",
+  ],
+  chargeback_hold: [
+    "Payment under review",
+    "warning",
+    "Privileged licence changes are paused while payment is reviewed.",
+  ],
+  revoked: ["Revoked", "danger", "This licence cannot grant product access."],
+  manual_review: [
+    "Manual review",
+    "warning",
+    "The licence needs review before privileged actions can continue.",
+  ],
+  unavailable: ["Unavailable", "neutral", "No licence is attached to the current entitlement."],
+} as const;
+
 export interface AccountLicenceProps {
   readonly licence: LicenceViewModel;
   readonly rotateRequestKey: string;
@@ -161,47 +202,7 @@ export function AccountLicence({
 }
 
 function LicenceStatus({ state }: { readonly state: LicenceViewModel["state"] }) {
-  const presentations = {
-    active: [
-      "Active",
-      "positive",
-      "The licensing authority currently reports this licence as active.",
-    ],
-    provisioning: [
-      "Provisioning",
-      "warning",
-      "Licence setup is still reconciling. No success is assumed yet.",
-    ],
-    expired: ["Expired", "neutral", "This licence is outside its active period."],
-    past_due_grace: [
-      "Payment needs attention",
-      "warning",
-      "The authoritative projection reports a bounded grace period.",
-    ],
-    cancel_scheduled: [
-      "Cancellation scheduled",
-      "warning",
-      "Access remains available until the confirmed end date.",
-    ],
-    refunded: [
-      "Refunded",
-      "neutral",
-      "The authoritative projection records this entitlement as refunded.",
-    ],
-    chargeback_hold: [
-      "Payment under review",
-      "warning",
-      "Privileged licence changes are paused while payment is reviewed.",
-    ],
-    revoked: ["Revoked", "danger", "This licence cannot grant product access."],
-    manual_review: [
-      "Manual review",
-      "warning",
-      "The licence needs review before privileged actions can continue.",
-    ],
-    unavailable: ["Unavailable", "neutral", "No licence is attached to the current entitlement."],
-  } as const;
-  const [label, tone, summary] = presentations[state];
+  const [label, tone, summary] = LICENCE_STATUS_PRESENTATIONS[state];
 
   return (
     <AccountStatus label={label} tone={tone}>

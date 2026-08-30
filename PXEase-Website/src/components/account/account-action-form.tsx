@@ -14,8 +14,8 @@ import {
 import type { ReactElement, ReactNode } from "react";
 
 import { DangerButton, PrimaryButton, QuietButton } from "@/components/ui/Button";
-import type { SafeFieldErrorCode } from "@/lib/security/safe-problem";
 
+import { fieldIssueMessage, fieldIssueText } from "./account-action-field-errors";
 import styles from "./account.module.css";
 import { getActionAnnouncement } from "./presentation";
 import type { AccountActionResult, AccountFormAction, AccountReturnPath } from "./types";
@@ -198,11 +198,11 @@ export function ActionFeedback({
               <li key={`${field}-${issue}`}>
                 {presentation.id ? (
                   <Link className={styles.textLink} href={`#${presentation.id}`} prefetch={false}>
-                    {presentation.label}: {FIELD_ISSUE_MESSAGES[issue]}
+                    {presentation.label}: {fieldIssueText(issue)}
                   </Link>
                 ) : (
                   <>
-                    {presentation.label}: {FIELD_ISSUE_MESSAGES[issue]}
+                    {presentation.label}: {fieldIssueText(issue)}
                   </>
                 )}
               </li>
@@ -255,16 +255,6 @@ function ActionRequestReference({ requestId }: { readonly requestId: string }) {
   );
 }
 
-const FIELD_ISSUE_MESSAGES: Readonly<Record<SafeFieldErrorCode, string>> = {
-  already_used: "That value is already in use.",
-  invalid: "Enter a valid value.",
-  mismatch: "The values do not match.",
-  required: "Complete this required field.",
-  too_long: "Use a shorter value.",
-  too_short: "Use a longer value.",
-  unsupported: "That value is not supported.",
-};
-
 const FIELD_PRESENTATIONS = {
   displayName: { id: "display-name", label: "Display name" },
   productUpdatesEnabled: {
@@ -307,16 +297,6 @@ function validationIssues<T>(result: AccountActionResult<T>) {
       presentation: FIELD_PRESENTATIONS[field],
     }));
   });
-}
-
-export function fieldIssueMessage(
-  issues: readonly SafeFieldErrorCode[] | undefined,
-): string | undefined {
-  if (issues === undefined || issues.length === 0) {
-    return undefined;
-  }
-
-  return [...new Set(issues)].map((issue) => FIELD_ISSUE_MESSAGES[issue]).join(" ");
 }
 
 function withFieldErrors(

@@ -19,7 +19,8 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ refresh: mocks.refresh }),
 }));
 
-import { AccountActionForm, fieldIssueMessage } from "../account-action-form";
+import { fieldIssueMessage } from "../account-action-field-errors";
+import { AccountActionForm } from "../account-action-form";
 import { CancellationPreviewControl, PlanChangePreviewControl } from "../billing-preview-controls";
 import type {
   AccountFormAction,

@@ -11,6 +11,18 @@ import {
 import { formatAccountDateTime } from "./presentation";
 import type { AccountFormAction, DevicesViewModel, DeviceViewModel } from "./types";
 
+const DEVICE_STATUS_PRESENTATION = {
+  active: ["Active", "positive", "This activation currently counts towards the limit."],
+  deactivating: [
+    "Deactivation pending",
+    "warning",
+    "The licensing authority is still reconciling this deactivation.",
+  ],
+  deactivated: ["Deactivated", "neutral", "This record no longer counts as an active device."],
+  blocked: ["Blocked", "danger", "This activation cannot currently validate the licence."],
+  unknown: ["State unavailable", "warning", "The activation state could not be confirmed."],
+} as const;
+
 export interface AccountDevicesProps {
   readonly model: DevicesViewModel;
   readonly deactivateDeviceAction: AccountFormAction;
@@ -152,18 +164,7 @@ function DeviceRecord({
 }
 
 function DeviceStatus({ state }: { readonly state: DeviceViewModel["state"] }) {
-  const presentation = {
-    active: ["Active", "positive", "This activation currently counts towards the limit."],
-    deactivating: [
-      "Deactivation pending",
-      "warning",
-      "The licensing authority is still reconciling this deactivation.",
-    ],
-    deactivated: ["Deactivated", "neutral", "This record no longer counts as an active device."],
-    blocked: ["Blocked", "danger", "This activation cannot currently validate the licence."],
-    unknown: ["State unavailable", "warning", "The activation state could not be confirmed."],
-  } as const;
-  const [label, tone, summary] = presentation[state];
+  const [label, tone, summary] = DEVICE_STATUS_PRESENTATION[state];
 
   return (
     <AccountStatus label={label} tone={tone}>

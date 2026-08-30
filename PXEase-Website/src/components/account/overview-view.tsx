@@ -21,6 +21,35 @@ import type {
   CompactReleaseViewModel,
 } from "./types";
 
+const COMPACT_LICENCE_PRESENTATION = {
+  active: ["Active", "positive"],
+  provisioning: ["Provisioning", "warning"],
+  expired: ["Expired", "neutral"],
+  past_due_grace: ["Payment needs attention", "warning"],
+  cancel_scheduled: ["Cancellation scheduled", "warning"],
+  refunded: ["Refunded", "neutral"],
+  chargeback_hold: ["Payment under review", "warning"],
+  revoked: ["Revoked", "danger"],
+  manual_review: ["Manual review", "warning"],
+} as const;
+
+const COMPACT_RELEASE_PRESENTATION = {
+  available: ["Available", "positive", "A verified release is available."],
+  paused: ["Paused", "warning", "This release is temporarily unavailable."],
+  recalled: ["Recalled", "danger", "This release is no longer offered."],
+  no_compatible_release: [
+    "No compatible release",
+    "neutral",
+    "No approved release matches this account context.",
+  ],
+  ineligible: ["Not eligible", "neutral", "The current entitlement does not grant this download."],
+  degraded: [
+    "Temporarily unavailable",
+    "warning",
+    "Live release eligibility could not be checked.",
+  ],
+} as const;
+
 export function AccountOverview({ overview }: { readonly overview: AccountOverviewViewModel }) {
   return (
     <>
@@ -161,18 +190,7 @@ function CompactLicence({ licence }: { readonly licence: CompactLicenceViewModel
     );
   }
 
-  const presentation = {
-    active: ["Active", "positive"],
-    provisioning: ["Provisioning", "warning"],
-    expired: ["Expired", "neutral"],
-    past_due_grace: ["Payment needs attention", "warning"],
-    cancel_scheduled: ["Cancellation scheduled", "warning"],
-    refunded: ["Refunded", "neutral"],
-    chargeback_hold: ["Payment under review", "warning"],
-    revoked: ["Revoked", "danger"],
-    manual_review: ["Manual review", "warning"],
-  } as const;
-  const [label, tone] = presentation[licence.state];
+  const [label, tone] = COMPACT_LICENCE_PRESENTATION[licence.state];
 
   return (
     <div className={styles.section}>
@@ -195,27 +213,7 @@ function CompactRelease({ release }: { readonly release: CompactReleaseViewModel
     );
   }
 
-  const presentation = {
-    available: ["Available", "positive", "A verified release is available."],
-    paused: ["Paused", "warning", "This release is temporarily unavailable."],
-    recalled: ["Recalled", "danger", "This release is no longer offered."],
-    no_compatible_release: [
-      "No compatible release",
-      "neutral",
-      "No approved release matches this account context.",
-    ],
-    ineligible: [
-      "Not eligible",
-      "neutral",
-      "The current entitlement does not grant this download.",
-    ],
-    degraded: [
-      "Temporarily unavailable",
-      "warning",
-      "Live release eligibility could not be checked.",
-    ],
-  } as const;
-  const [label, tone, summary] = presentation[release.availability];
+  const [label, tone, summary] = COMPACT_RELEASE_PRESENTATION[release.availability];
 
   return (
     <div className={styles.section}>

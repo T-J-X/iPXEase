@@ -9,7 +9,7 @@ import {
   parseLicenceRevealResponse,
   readBoundedUtf8ResponseBody,
   requestReveal,
-} from "../licence-secret-controls";
+} from "../licence-secret-transport";
 
 const now = new Date("2030-01-15T10:30:00.000Z");
 

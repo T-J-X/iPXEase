@@ -20,6 +20,31 @@ import type {
   PlanChangePreviewViewModel,
 } from "./types";
 
+const BILLING_STATUS_PRESENTATION = {
+  unavailable: ["Unavailable", "neutral", "Live billing status could not be checked."],
+  none: ["No plan", "neutral", "No Paddle billing relationship is projected."],
+  trial: ["Product trial", "neutral", "This no-card trial is not a Paddle subscription."],
+  active: ["Active", "positive", "The subscription is active."],
+  past_due: [
+    "Payment needs attention",
+    "warning",
+    "The subscription is in a bounded past-due state.",
+  ],
+  paused: ["Paused", "warning", "The billing authority reports this subscription as paused."],
+  cancel_scheduled: [
+    "Cancellation scheduled",
+    "warning",
+    "The subscription will not renew after the confirmed end date.",
+  ],
+  cancelled: ["Cancelled", "neutral", "The subscription no longer renews."],
+  refunded: ["Refunded", "neutral", "The payment projection records a refund."],
+  manual_review: [
+    "Manual review",
+    "warning",
+    "Billing needs review before another change can be made.",
+  ],
+} as const;
+
 export interface AccountBillingProps {
   readonly model: BillingViewModel;
   readonly openCustomerPortalAction: AccountFormAction;
@@ -175,31 +200,7 @@ export function AccountBilling({
 }
 
 function BillingStatus({ status }: { readonly status: BillingViewModel["status"] }) {
-  const presentation = {
-    unavailable: ["Unavailable", "neutral", "Live billing status could not be checked."],
-    none: ["No plan", "neutral", "No Paddle billing relationship is projected."],
-    trial: ["Product trial", "neutral", "This no-card trial is not a Paddle subscription."],
-    active: ["Active", "positive", "The subscription is active."],
-    past_due: [
-      "Payment needs attention",
-      "warning",
-      "The subscription is in a bounded past-due state.",
-    ],
-    paused: ["Paused", "warning", "The billing authority reports this subscription as paused."],
-    cancel_scheduled: [
-      "Cancellation scheduled",
-      "warning",
-      "The subscription will not renew after the confirmed end date.",
-    ],
-    cancelled: ["Cancelled", "neutral", "The subscription no longer renews."],
-    refunded: ["Refunded", "neutral", "The payment projection records a refund."],
-    manual_review: [
-      "Manual review",
-      "warning",
-      "Billing needs review before another change can be made.",
-    ],
-  } as const;
-  const [label, tone, summary] = presentation[status];
+  const [label, tone, summary] = BILLING_STATUS_PRESENTATION[status];
 
   return (
     <AccountStatus label={label} tone={tone}>

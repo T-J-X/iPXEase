@@ -130,7 +130,7 @@ function waitForOperation<T>(
   });
 }
 
-export function RecoveryCodesControl() {
+function useRecoveryCodesCeremony() {
   const router = useRouter();
   const {
     beginRecoveryCodesReveal,
@@ -479,6 +479,42 @@ export function RecoveryCodesControl() {
   }
 
   const preparationFailure = preparation?.state === "success" ? null : preparation;
+
+  return {
+    checkStatus,
+    codesSaved,
+    controls,
+    feedbackId,
+    generate,
+    generateButton,
+    helpId,
+    isPending,
+    isStatusPending,
+    preparationFailure,
+    revealedControl,
+    state,
+    unknownOutcomeNotice,
+    visibilityStatus,
+  };
+}
+
+export function RecoveryCodesControl() {
+  const {
+    checkStatus,
+    codesSaved,
+    controls,
+    feedbackId,
+    generate,
+    generateButton,
+    helpId,
+    isPending,
+    isStatusPending,
+    preparationFailure,
+    revealedControl,
+    state,
+    unknownOutcomeNotice,
+    visibilityStatus,
+  } = useRecoveryCodesCeremony();
 
   if (state.state === "revealed") {
     const copyValue = state.recoveryCodes.map(({ value }) => value).join("\n");

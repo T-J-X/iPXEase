@@ -5,7 +5,8 @@ import { useActionState, useId } from "react";
 import { DangerButton, QuietButton } from "@/components/ui/Button";
 import { RadioGroup } from "@/components/ui/RadioGroup";
 
-import { AccountActionForm, ActionFeedback, fieldIssueMessage } from "./account-action-form";
+import { fieldIssueMessage } from "./account-action-field-errors";
+import { AccountActionForm, ActionFeedback } from "./account-action-form";
 import { AccountDefinitionList, AccountNotice } from "./account-frame";
 import styles from "./account.module.css";
 import { formatAccountDateTime } from "./presentation";
