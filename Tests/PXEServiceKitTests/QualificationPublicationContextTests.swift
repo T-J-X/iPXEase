@@ -5,8 +5,8 @@ import Testing
 
 @Suite("Qualification publication context")
 struct QualificationPublicationContextTests {
-    @Test("context expands declared firmware and keeps Secure Boot distinct")
-    func expandsExactFirmwareDimensions() throws {
+    @Test("context derives one exact profile route and keeps Secure Boot distinct")
+    func derivesExactProfileRoute() throws {
         let image = ManagedBootImage(
             id: UUID(),
             originalFilename: "Ubuntu.iso",
@@ -29,18 +29,49 @@ struct QualificationPublicationContextTests {
             recipeManifestSHA256: String(repeating: "b", count: 64),
             appBuild: "0.1.0+1",
             helperBuild: "0.1.0+1",
+            sourceCommit: String(repeating: "1", count: 40),
+            packageSHA256: String(repeating: "2", count: 64),
+            appSHA256: String(repeating: "3", count: 64),
+            helperSHA256: String(repeating: "4", count: 64),
             toolchainSHA256: String(repeating: "c", count: 64),
             machineIdentifier: "MacBookPro",
             topologySHA256: String(repeating: "d", count: 64)
         )
+        let profile = PXECore.BootProfile(
+            name: "Ubuntu Manual",
+            imageID: image.id,
+            allowedFirmware: [.legacyBIOS, .uefiX64],
+            installMode: .manual,
+            createdAt: Date(timeIntervalSince1970: 10),
+            updatedAt: Date(timeIntervalSince1970: 20)
+        )
         let generationID = UUID()
-        let dimensions = context.dimensions(for: image, generationID: generationID)
+        let ordinary = try context.routeIdentity(
+            for: image,
+            profile: profile,
+            firmware: .uefiX64,
+            secureBoot: false,
+            publicationGenerationID: generationID
+        )
+        let secure = try context.routeIdentity(
+            for: image,
+            profile: profile,
+            firmware: .uefiX64,
+            secureBoot: true,
+            publicationGenerationID: generationID
+        )
+        let expectedProfileSHA256 = try QualificationPublicationContext.profileSHA256(profile)
 
-        #expect(dimensions.count == 3)
-        #expect(dimensions.map(\.firmware) == [.legacyBIOS, .uefiX64, .uefiX64])
-        #expect(dimensions.map(\.secureBoot) == [false, false, true])
-        #expect(dimensions.allSatisfy { $0.imageSHA256 == image.sha256 })
-        #expect(dimensions.allSatisfy { $0.generationID == generationID })
-        #expect(dimensions.allSatisfy { $0.recipeManifestSHA256 == String(repeating: "b", count: 64) })
+        #expect(ordinary.profileID == profile.id)
+        #expect(ordinary.profileRevision == profile.revision)
+        #expect(ordinary.profileSHA256 == expectedProfileSHA256)
+        #expect(ordinary.installMode == .manual)
+        #expect(ordinary.unattendedBundleSHA256 == nil)
+        #expect(ordinary.imageFamily == .ubuntu)
+        #expect(ordinary.imageSHA256 == image.sha256)
+        #expect(ordinary.recipeManifestSHA256 == String(repeating: "b", count: 64))
+        #expect(!ordinary.secureBoot)
+        #expect(secure.secureBoot)
+        #expect(ordinary != secure)
     }
 }

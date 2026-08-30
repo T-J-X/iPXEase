@@ -77,9 +77,14 @@ struct BootGenerationMenuEntry: Codable, Sendable, Equatable {
     }
 }
 
+enum BootGenerationKind: String, Codable, Sendable, Equatable {
+    case normal
+    case qualificationCapture
+}
+
 struct BootGenerationManifest: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 3
-    static let supportedSchemaVersions: Set<Int> = [2, 3]
+    static let currentSchemaVersion = 4
+    static let supportedSchemaVersions: Set<Int> = [2, 3, 4]
 
     let schemaVersion: Int
     let generationID: UUID
@@ -94,12 +99,22 @@ struct BootGenerationManifest: Codable, Sendable, Equatable {
     /// profile-authored generation with an intentionally empty client menu.
     let profileIDs: [UUID]?
     /// Immutable menu metadata generated from the exact entries rendered into
-    /// `menu.ipxe`. This is present on schema-v3 generations only; retained
-    /// schema-v2 generations remain readable but intentionally report no menu
-    /// metadata rather than reconstructing it from mutable catalog state.
+    /// `menu.ipxe`. This is present on schema-v3 and later generations;
+    /// retained schema-v2 generations remain readable but intentionally report
+    /// no menu metadata rather than reconstructing it from mutable catalog state.
     let menuEntries: [BootGenerationMenuEntry]?
     let menuDefaultEntryID: String?
     let menuTimeoutMilliseconds: Int?
+    /// Present on schema-v4 generations. Capture and normal publication are
+    /// distinct immutable artifacts; a capture menu never carries durable
+    /// campaign admissions.
+    let publicationKind: BootGenerationKind?
+    /// Exact profile IDs for which helper campaign admission was required when
+    /// this schema-v4 generation was built.
+    let qualificationRequiredProfileIDs: [UUID]?
+    /// Route-level helper admissions for normal publication. Nil identifies a
+    /// retained schema-v2/v3 generation, not an inferred admission set.
+    let qualificationAdmissions: [PXECore.QualificationPublicationAdmission]?
     let scripts: [BootGenerationScript]
     let assets: [BootGenerationAsset]
 }

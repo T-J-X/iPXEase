@@ -19,8 +19,17 @@ public actor BootScriptPublisher {
     private let windowsMediaQualifications: [WindowsMediaQualification]
     private let publicationBlockReasonForFamily: @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason?
     private var qualificationRecords: [PXECore.QualificationEvidenceRecord]
+    private var qualificationCampaigns: [PXECore.QualificationCampaignRecord]
     private let qualificationGenerationID: UUID?
     private let qualificationDimensionsForImage: @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
+    private let qualificationRouteIdentityForProfile: @Sendable (
+        ManagedBootImage,
+        PXECore.BootProfile,
+        PXECore.FirmwareMode,
+        Bool,
+        UUID
+    ) throws -> PXECore.QualificationRouteIdentity?
+    private let qualificationRuntimeIdentity: QualificationRuntimeCandidateIdentity?
     private let qualificationCaptureImageID: UUID?
     private let qualificationCaptureProfileID: UUID?
     private let qualificationCaptureFirmware: PXECore.FirmwareMode?
@@ -39,8 +48,17 @@ public actor BootScriptPublisher {
         windowsPublicationContexts: [UUID: WindowsBootPublicationContext] = [:],
         windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
         qualificationRecords: [PXECore.QualificationEvidenceRecord] = [],
+        qualificationCampaigns: [PXECore.QualificationCampaignRecord] = [],
         qualificationGenerationID: UUID? = nil,
         qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
+        qualificationRouteIdentityForProfile: @escaping @Sendable (
+            ManagedBootImage,
+            PXECore.BootProfile,
+            PXECore.FirmwareMode,
+            Bool,
+            UUID
+        ) throws -> PXECore.QualificationRouteIdentity? = { _, _, _, _, _ in nil },
+        qualificationRuntimeIdentity: QualificationRuntimeCandidateIdentity? = nil,
         qualificationCaptureImageID: UUID? = nil,
         qualificationCaptureProfileID: UUID? = nil,
         qualificationCaptureFirmware: PXECore.FirmwareMode? = nil,
@@ -68,8 +86,11 @@ public actor BootScriptPublisher {
         self.windowsMediaQualifications = windowsMediaQualifications
         self.publicationBlockReasonForFamily = PXECore.BootClientPublicationPolicy.blockReason
         self.qualificationRecords = qualificationRecords
+        self.qualificationCampaigns = qualificationCampaigns
         self.qualificationGenerationID = qualificationGenerationID
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
+        self.qualificationRouteIdentityForProfile = qualificationRouteIdentityForProfile
+        self.qualificationRuntimeIdentity = qualificationRuntimeIdentity
         self.qualificationCaptureImageID = qualificationCaptureImageID
         self.qualificationCaptureProfileID = qualificationCaptureProfileID
         self.qualificationCaptureFirmware = qualificationCaptureFirmware
@@ -92,8 +113,17 @@ public actor BootScriptPublisher {
         windowsMediaQualifications: [WindowsMediaQualification] = WindowsMediaQualificationCatalog.builtIn,
         publicationBlockReasonForFamily: @escaping @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason? = PXECore.BootClientPublicationPolicy.blockReason,
         qualificationRecords: [PXECore.QualificationEvidenceRecord] = [],
+        qualificationCampaigns: [PXECore.QualificationCampaignRecord] = [],
         qualificationGenerationID: UUID? = nil,
         qualificationDimensionsForImage: @escaping @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions] = { _, _ in [] },
+        qualificationRouteIdentityForProfile: @escaping @Sendable (
+            ManagedBootImage,
+            PXECore.BootProfile,
+            PXECore.FirmwareMode,
+            Bool,
+            UUID
+        ) throws -> PXECore.QualificationRouteIdentity? = { _, _, _, _, _ in nil },
+        qualificationRuntimeIdentity: QualificationRuntimeCandidateIdentity? = nil,
         qualificationCaptureImageID: UUID? = nil,
         qualificationCaptureProfileID: UUID? = nil,
         qualificationCaptureFirmware: PXECore.FirmwareMode? = nil,
@@ -114,8 +144,11 @@ public actor BootScriptPublisher {
         self.windowsMediaQualifications = windowsMediaQualifications
         self.publicationBlockReasonForFamily = publicationBlockReasonForFamily
         self.qualificationRecords = qualificationRecords
+        self.qualificationCampaigns = qualificationCampaigns
         self.qualificationGenerationID = qualificationGenerationID
         self.qualificationDimensionsForImage = qualificationDimensionsForImage
+        self.qualificationRouteIdentityForProfile = qualificationRouteIdentityForProfile
+        self.qualificationRuntimeIdentity = qualificationRuntimeIdentity
         self.qualificationCaptureImageID = qualificationCaptureImageID
         self.qualificationCaptureProfileID = qualificationCaptureProfileID
         self.qualificationCaptureFirmware = qualificationCaptureFirmware
@@ -149,6 +182,14 @@ public actor BootScriptPublisher {
         _ records: [PXECore.QualificationEvidenceRecord]
     ) {
         qualificationRecords = records
+    }
+
+    public func updateQualificationAuthority(
+        records: [PXECore.QualificationEvidenceRecord],
+        campaigns: [PXECore.QualificationCampaignRecord]
+    ) {
+        qualificationRecords = records
+        qualificationCampaigns = campaigns
     }
 
     /// Installs a short-lived, lease-backed source projection for one
@@ -441,12 +482,9 @@ public actor BootScriptPublisher {
                 )
             }
         }
-        let recordGenerationIDs = Set(qualificationRecords.map(\.dimensions.generationID))
         let generationID: UUID
         if let qualificationGenerationID {
             generationID = qualificationGenerationID
-        } else if recordGenerationIDs.count == 1, let recordGenerationID = recordGenerationIDs.first {
-            generationID = recordGenerationID
         } else {
             generationID = UUID()
         }
@@ -628,6 +666,7 @@ public actor BootScriptPublisher {
         var manifestMenuEntries: [BootGenerationMenuEntry] = []
         var scripts: [BootGenerationScript] = []
         var assets: [BootGenerationAsset] = []
+        var qualificationAdmissions: [PXECore.QualificationPublicationAdmission] = []
         var imageIDs: [UUID] = []
         var profileIDs: [UUID]?
         var defaultEntryID: String?
@@ -680,9 +719,6 @@ public actor BootScriptPublisher {
                 // separate gates. An enabled Windows profile may be retained
                 // for local or qualification use while its image is still
                 // excluded from the durable production menu.
-                guard publicationBlockReason(for: image, generationID: generationID) == nil else {
-                    continue
-                }
                 let readiness = readinessValidator().assess(
                     image: image,
                     libraryRoot: libraryRoot,
@@ -813,6 +849,22 @@ public actor BootScriptPublisher {
                     profileID: profile.id,
                     imageID: image.id
                 ))
+                if qualificationCaptureImageID == nil,
+                   publicationBlockReasonForFamily(image.classification.family.coreFamily) != nil {
+                    for firmware in profile.allowedFirmware {
+                        guard let admission = try qualificationAdmission(
+                            for: profile,
+                            image: image,
+                            firmware: firmware,
+                            generationID: generationID
+                        ) else {
+                            throw ServiceError.invalidConfiguration(
+                                "A profile qualification admission changed while its immutable generation was built."
+                            )
+                        }
+                        qualificationAdmissions.append(admission)
+                    }
+                }
                 if profile.isDefault {
                     defaultEntryID = entryID
                     timeoutMilliseconds = profile.timeoutSeconds * 1_000
@@ -920,6 +972,15 @@ public actor BootScriptPublisher {
         ))
         scripts.sort { $0.route < $1.route }
         assets.sort { $0.route < $1.route }
+        qualificationAdmissions.sort { lhs, rhs in
+            if lhs.profileID != rhs.profileID {
+                return lhs.profileID.uuidString < rhs.profileID.uuidString
+            }
+            if lhs.campaignID != rhs.campaignID {
+                return lhs.campaignID.uuidString < rhs.campaignID.uuidString
+            }
+            return lhs.routeIdentitySHA256 < rhs.routeIdentitySHA256
+        }
         imageIDs.sort { $0.uuidString < $1.uuidString }
         try requireUniqueRoutes(scripts: scripts, assets: assets)
 
@@ -937,6 +998,10 @@ public actor BootScriptPublisher {
             menuEntries: manifestMenuEntries,
             menuDefaultEntryID: defaultEntryID,
             menuTimeoutMilliseconds: timeoutMilliseconds,
+            publicationKind: qualificationCaptureImageID == nil ? .normal : .qualificationCapture,
+            qualificationRequiredProfileIDs: Array(Set(qualificationAdmissions.map(\.profileID)))
+                .sorted { $0.uuidString < $1.uuidString },
+            qualificationAdmissions: qualificationAdmissions,
             scripts: scripts,
             assets: assets
         )
@@ -964,11 +1029,18 @@ public actor BootScriptPublisher {
         struct PublicationInput: Encodable {
             var catalog: ImageCatalog
             var profiles: [PXECore.BootProfile]?
+            var qualificationRecords: [PXECore.QualificationEvidenceRecord]
+            var qualificationCampaigns: [PXECore.QualificationCampaignRecord]
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(PublicationInput(catalog: catalog, profiles: profiles))
+        let data = try encoder.encode(PublicationInput(
+            catalog: catalog,
+            profiles: profiles,
+            qualificationRecords: qualificationRecords.sorted { $0.id.uuidString < $1.id.uuidString },
+            qualificationCampaigns: qualificationCampaigns.sorted { $0.id.uuidString < $1.id.uuidString }
+        ))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -1017,8 +1089,7 @@ public actor BootScriptPublisher {
             // enabled non-Ready mutations are rejected by CatalogMetadataStore,
             // but an already-active profile must be omitted here so a retry can
             // publish a reduced (or empty) generation and revoke its old route.
-            guard publicationBlockReason(for: image, generationID: generationID) == nil,
-                  image.state == .ready else { continue }
+            guard image.state == .ready else { continue }
             let supported = Set(image.classification.supportedFirmware.compactMap { firmware -> PXECore.FirmwareMode? in
                 switch firmware {
                 case .bios: .legacyBIOS
@@ -1030,7 +1101,21 @@ public actor BootScriptPublisher {
                     "A boot profile enables firmware that its image has not validated."
                 )
             }
-            eligible.append(profile)
+            if captureScoped || publicationBlockReasonForFamily(image.classification.family.coreFamily) == nil {
+                eligible.append(profile)
+                continue
+            }
+            var admittedProfile = profile
+            admittedProfile.allowedFirmware = try profile.allowedFirmware.filter { firmware in
+                try qualificationAdmission(
+                    for: profile,
+                    image: image,
+                    firmware: firmware,
+                    generationID: generationID
+                ) != nil
+            }
+            guard !admittedProfile.allowedFirmware.isEmpty else { continue }
+            eligible.append(admittedProfile)
         }
         if !eligible.isEmpty, !eligible.contains(where: \.isDefault) {
             eligible[0].isDefault = true
@@ -1077,6 +1162,52 @@ public actor BootScriptPublisher {
             qualificationRecords: qualificationRecords,
             dimensions: qualificationDimensionsForImage(image, generationID),
             now: Date()
+        )
+    }
+
+    private func qualificationAdmission(
+        for profile: PXECore.BootProfile,
+        image: ManagedBootImage,
+        firmware: PXECore.FirmwareMode,
+        generationID: UUID,
+        now: Date = Date()
+    ) throws -> PXECore.QualificationPublicationAdmission? {
+        let supportedFirmware = Set(image.classification.supportedFirmware)
+        let secureBoot = firmware == .uefiX64
+            && supportedFirmware.contains(.secureBootX64)
+            && !supportedFirmware.contains(.uefiX64)
+        let explicitIdentity = try qualificationRouteIdentityForProfile(
+            image,
+            profile,
+            firmware,
+            secureBoot,
+            generationID
+        )
+        let identity: PXECore.QualificationRouteIdentity?
+        if let explicitIdentity {
+            identity = explicitIdentity
+        } else if let qualificationRuntimeIdentity {
+            identity = try QualificationPublicationContext.acceptedRouteIdentity(
+                for: image,
+                profile: profile,
+                firmware: firmware,
+                secureBoot: secureBoot,
+                activeRecipeManifestSHA256: recipePackManifestSHA256,
+                runtimeIdentity: qualificationRuntimeIdentity,
+                records: qualificationRecords,
+                campaigns: qualificationCampaigns,
+                now: now
+            )
+        } else {
+            identity = nil
+        }
+        guard let identity else { return nil }
+        return PXECore.QualificationCampaignAdmissionPolicy.admission(
+            for: identity,
+            publicationGenerationID: generationID,
+            records: qualificationRecords,
+            campaigns: qualificationCampaigns,
+            now: now
         )
     }
 
@@ -2162,6 +2293,7 @@ public actor BootScriptPublisher {
         }
 
         try validateMenuMetadata(manifest, profileIDs: profileIDs, imageIDs: imageIDs)
+        try validateQualificationAdmissions(manifest, profileIDs: profileIDs)
     }
 
     private func validateMenuMetadata(
@@ -2169,7 +2301,7 @@ public actor BootScriptPublisher {
         profileIDs: Set<UUID>?,
         imageIDs: Set<UUID>
     ) throws {
-        guard manifest.schemaVersion == 2 || manifest.schemaVersion == 3 else {
+        guard BootGenerationManifest.supportedSchemaVersions.contains(manifest.schemaVersion) else {
             throw ServiceError.invalidConfiguration("A boot-generation manifest has an unsupported schema.")
         }
         guard manifest.schemaVersion == 2 || manifest.menuEntries != nil else {
@@ -2239,6 +2371,81 @@ public actor BootScriptPublisher {
             }
         } else if !entries.isEmpty {
             throw ServiceError.invalidConfiguration("A non-empty immutable boot menu must identify its default entry.")
+        }
+    }
+
+    private func validateQualificationAdmissions(
+        _ manifest: BootGenerationManifest,
+        profileIDs: Set<UUID>?
+    ) throws {
+        guard manifest.schemaVersion >= 4 else {
+            guard manifest.publicationKind == nil,
+                  manifest.qualificationRequiredProfileIDs == nil,
+                  manifest.qualificationAdmissions == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A legacy schema-\(manifest.schemaVersion) boot generation unexpectedly carries campaign admission metadata (current schema \(BootGenerationManifest.currentSchemaVersion))."
+                )
+            }
+            return
+        }
+        guard let kind = manifest.publicationKind,
+              let requiredProfileIDs = manifest.qualificationRequiredProfileIDs,
+              let admissions = manifest.qualificationAdmissions,
+              requiredProfileIDs.count <= 10_000,
+              Set(requiredProfileIDs).count == requiredProfileIDs.count else {
+            throw ServiceError.invalidConfiguration(
+                "A schema-v4 boot generation is missing bounded qualification metadata."
+            )
+        }
+        switch kind {
+        case .qualificationCapture:
+            guard requiredProfileIDs.isEmpty, admissions.isEmpty else {
+                throw ServiceError.invalidConfiguration(
+                    "A qualification-capture generation cannot carry normal publication admissions."
+                )
+            }
+        case .normal:
+            if requiredProfileIDs.isEmpty {
+                guard admissions.isEmpty else {
+                    throw ServiceError.invalidConfiguration(
+                        "A normal generation has admissions without qualification-required profiles."
+                    )
+                }
+                return
+            }
+            guard let profileIDs,
+                  Set(requiredProfileIDs).isSubset(of: profileIDs) else {
+                throw ServiceError.invalidConfiguration(
+                    "A normal generation has qualification authority for an absent profile."
+                )
+            }
+            let menuEntries = manifest.menuEntries ?? []
+            let menuByProfile = Dictionary(uniqueKeysWithValues: menuEntries.compactMap { entry in
+                entry.profileID.map { ($0, entry) }
+            })
+            var admissionKeys = Set<String>()
+            let admissionsByProfile = Dictionary(grouping: admissions, by: \.profileID)
+            for admission in admissions {
+                try admission.validate()
+                guard admission.publicationGenerationID == manifest.generationID,
+                      requiredProfileIDs.contains(admission.profileID),
+                      menuByProfile[admission.profileID] != nil,
+                      admissionKeys.insert(
+                          "\(admission.profileID.uuidString):\(admission.routeIdentitySHA256)"
+                      ).inserted else {
+                    throw ServiceError.invalidConfiguration(
+                        "A boot-generation campaign admission is orphaned, duplicated, or bound to another generation."
+                    )
+                }
+            }
+            for profileID in requiredProfileIDs {
+                guard let entry = menuByProfile[profileID],
+                      admissionsByProfile[profileID]?.count == entry.allowedFirmware.count else {
+                    throw ServiceError.invalidConfiguration(
+                        "A qualified profile does not have exactly one admission per published firmware branch."
+                    )
+                }
+            }
         }
     }
 

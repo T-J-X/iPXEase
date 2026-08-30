@@ -1330,6 +1330,60 @@ struct ManagementAuthorizationTests {
         #expect(acceptedRecord == record)
         try accepted.validate(for: acceptRequest)
 
+        var q1Record = record
+        q1Record.id = UUID()
+        q1Record.gate = .q1
+        q1Record.dimensions.generationID = UUID()
+        let acceptQ1Request = DaemonXPCRequest(payload: .acceptQualificationEvidence(.init(
+            record: q1Record
+        )))
+        let acceptedQ1 = await runtime.handle(acceptQ1Request, client: owner)
+        guard case .success(.qualificationEvidenceAccepted) = acceptedQ1.result else {
+            Issue.record("Expected the second exact campaign gate to be accepted.")
+            return
+        }
+
+        let campaign = QualificationCampaignRecord(
+            id: try #require(record.dimensions.campaignID),
+            displayName: "Owner-gated Ubuntu campaign",
+            evidenceRecordIDs: [record.id, q1Record.id],
+            authorityID: "helper"
+        )
+        let acceptCampaignRequest = DaemonXPCRequest(payload: .acceptQualificationCampaign(.init(
+            campaign: campaign
+        )))
+        let rejectedCampaign = await runtime.handle(acceptCampaignRequest, client: other)
+        #expect(rejectedCampaign.failure?.code == "managementOwnerMismatch")
+        let acceptedCampaign = await runtime.handle(acceptCampaignRequest, client: owner)
+        guard case .success(.qualificationCampaignAccepted(let campaignResult)) = acceptedCampaign.result else {
+            Issue.record("Expected owner-authorized campaign acceptance.")
+            return
+        }
+        #expect(campaignResult == campaign)
+        try acceptedCampaign.validate(for: acceptCampaignRequest)
+
+        let listRequest = DaemonXPCRequest(payload: .listQualificationAuthority(.init()))
+        let listed = await runtime.handle(listRequest, client: owner)
+        guard case .success(.qualificationAuthorityListed(let authoritySnapshot)) = listed.result else {
+            Issue.record("Expected a typed qualification authority snapshot.")
+            return
+        }
+        #expect(authoritySnapshot.records.count == 2)
+        #expect(authoritySnapshot.campaigns == [campaign])
+        try listed.validate(for: listRequest)
+
+        let revokeCampaignRequest = DaemonXPCRequest(payload: .revokeQualificationCampaign(.init(
+            id: campaign.id,
+            reason: "Campaign route withdrawn."
+        )))
+        let revokedCampaignResponse = await runtime.handle(revokeCampaignRequest, client: owner)
+        guard case .success(.qualificationCampaignRevoked(let revokedCampaign)) = revokedCampaignResponse.result else {
+            Issue.record("Expected owner-authorized campaign revocation.")
+            return
+        }
+        #expect(revokedCampaign.status == .revoked)
+        try revokedCampaignResponse.validate(for: revokeCampaignRequest)
+
         let revokeRequest = DaemonXPCRequest(payload: .revokeQualificationEvidence(.init(
             id: record.id,
             reason: "The qualification generation was superseded."
@@ -1345,16 +1399,25 @@ struct ManagementAuthorizationTests {
         let reopened = try QualificationEvidenceAuthority(
             databaseURL: root.appendingPathComponent("State/qualification-evidence.json")
         )
-        let persisted = try #require(await reopened.list().first)
+        let persisted = try #require(await reopened.list().first(where: { $0.id == revokedRecord.id }))
         #expect(persisted.id == revokedRecord.id)
         #expect(persisted.status == .revoked)
         #expect(persisted.revocationReason == revokedRecord.revocationReason)
         #expect(persisted.dimensions == revokedRecord.dimensions)
+        #expect(await reopened.listCampaigns().first?.status == .revoked)
         #expect(try await store.auditLog().contains(where: {
             $0.operationID == acceptRequest.commandID && $0.operation == .manageQualificationEvidence
         }))
         #expect(try await store.auditLog().contains(where: {
             $0.operationID == revokeRequest.commandID && $0.operation == .manageQualificationEvidence
+        }))
+        #expect(try await store.auditLog().contains(where: {
+            $0.operationID == acceptCampaignRequest.commandID
+                && $0.operation == .manageQualificationEvidence
+        }))
+        #expect(try await store.auditLog().contains(where: {
+            $0.operationID == revokeCampaignRequest.commandID
+                && $0.operation == .manageQualificationEvidence
         }))
     }
 }
@@ -1455,6 +1518,8 @@ private func qualificationEvidenceFixture() throws -> QualificationEvidenceRecor
         classification: .restrictedRawCapture
     )
     let dimensions = QualificationEvidenceDimensions(
+        campaignID: UUID(),
+        imageFamily: .ubuntu,
         imageSHA256: digest,
         imageByteCount: 4_096,
         providerID: "ubuntu",
@@ -1463,8 +1528,16 @@ private func qualificationEvidenceFixture() throws -> QualificationEvidenceRecor
         recipeManifestSHA256: digest,
         appBuild: "0.1.0+1",
         helperBuild: "0.1.0+1",
+        sourceCommit: String(repeating: "1", count: 40),
+        packageSHA256: digest,
+        appSHA256: digest,
+        helperSHA256: digest,
         toolchainSHA256: digest,
+        profileID: UUID(),
+        profileRevision: 1,
+        profileSHA256: digest,
         generationID: UUID(),
+        captureGenerationManifestSHA256: digest,
         firmware: .uefiX64,
         secureBoot: false,
         machineIdentifier: "qemu-q35-tcg",

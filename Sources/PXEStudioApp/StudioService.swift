@@ -61,6 +61,21 @@ protocol StudioServiceFacade: AnyObject {
     func claimManagementOwner(proof: Data) async throws
     func listLibrarySources() async throws -> StudioLibrarySourceListing
     func listRecipePacks() async throws -> PXECore.RecipePackListing
+    func listQualificationAuthority() async throws -> PXECore.QualificationAuthoritySnapshot
+    func acceptQualificationEvidence(
+        _ record: PXECore.QualificationEvidenceRecord
+    ) async throws -> PXECore.QualificationEvidenceRecord
+    func revokeQualificationEvidence(
+        id: UUID,
+        reason: String
+    ) async throws -> PXECore.QualificationEvidenceRecord
+    func acceptQualificationCampaign(
+        _ campaign: PXECore.QualificationCampaignRecord
+    ) async throws -> PXECore.QualificationCampaignRecord
+    func revokeQualificationCampaign(
+        id: UUID,
+        reason: String
+    ) async throws -> PXECore.QualificationCampaignRecord
     func listDownloads() async throws -> PXECore.DownloadListing
     func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord]
     func upsertWindowsDriverSource(_ record: PXECore.WindowsDriverSourceRecord) async throws
@@ -453,6 +468,74 @@ final class ProductionStudioService: StudioServiceFacade {
         }
         try listing.validate()
         return listing
+    }
+
+    func listQualificationAuthority() async throws -> PXECore.QualificationAuthoritySnapshot {
+        try await connect()
+        let response = try await client.send(payload: .listQualificationAuthority(.init()))
+        guard case .qualificationAuthorityListed(let snapshot) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try snapshot.validate()
+        return snapshot
+    }
+
+    func acceptQualificationEvidence(
+        _ record: PXECore.QualificationEvidenceRecord
+    ) async throws -> PXECore.QualificationEvidenceRecord {
+        try await connect()
+        let response = try await client.send(payload: .acceptQualificationEvidence(.init(record: record)))
+        guard case .qualificationEvidenceAccepted(let accepted) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try accepted.validate()
+        return accepted
+    }
+
+    func revokeQualificationEvidence(
+        id: UUID,
+        reason: String
+    ) async throws -> PXECore.QualificationEvidenceRecord {
+        try await connect()
+        let response = try await client.send(payload: .revokeQualificationEvidence(.init(
+            id: id,
+            reason: reason
+        )))
+        guard case .qualificationEvidenceRevoked(let revoked) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try revoked.validate()
+        return revoked
+    }
+
+    func acceptQualificationCampaign(
+        _ campaign: PXECore.QualificationCampaignRecord
+    ) async throws -> PXECore.QualificationCampaignRecord {
+        try await connect()
+        let response = try await client.send(payload: .acceptQualificationCampaign(.init(
+            campaign: campaign
+        )))
+        guard case .qualificationCampaignAccepted(let accepted) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try accepted.validate()
+        return accepted
+    }
+
+    func revokeQualificationCampaign(
+        id: UUID,
+        reason: String
+    ) async throws -> PXECore.QualificationCampaignRecord {
+        try await connect()
+        let response = try await client.send(payload: .revokeQualificationCampaign(.init(
+            id: id,
+            reason: reason
+        )))
+        guard case .qualificationCampaignRevoked(let revoked) = response else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try revoked.validate()
+        return revoked
     }
 
     func listDownloads() async throws -> PXECore.DownloadListing {

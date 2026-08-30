@@ -381,6 +381,7 @@ struct AutomatedInstallModelTests {
             capturedAt: Date(timeIntervalSince1970: 1_000)
         )
         return QualificationEvidenceRecord(
+            schemaVersion: 1,
             gate: gate,
             status: .passed,
             dimensions: dimensions,

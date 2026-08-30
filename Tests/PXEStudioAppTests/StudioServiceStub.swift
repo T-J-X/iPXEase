@@ -48,6 +48,7 @@ final class StudioServiceStub: StudioServiceFacade {
         expectedCatalogRevision: UInt64
     )] = []
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
+    var qualificationAuthoritySnapshot = QualificationAuthoritySnapshot(records: [], campaigns: [])
     var windowsDriverSourceResults: [Result<[WindowsDriverSourceRecord], any Error>] = []
     var upsertedWindowsDriverSources: [WindowsDriverSourceRecord] = []
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
@@ -178,6 +179,36 @@ final class StudioServiceStub: StudioServiceFacade {
     func listRecipePacks() async throws -> RecipePackListing {
         guard !recipePackListingResults.isEmpty else { return .init() }
         return try recipePackListingResults.removeFirst().get()
+    }
+
+    func listQualificationAuthority() async throws -> QualificationAuthoritySnapshot {
+        qualificationAuthoritySnapshot
+    }
+
+    func acceptQualificationEvidence(
+        _ record: QualificationEvidenceRecord
+    ) async throws -> QualificationEvidenceRecord {
+        record
+    }
+
+    func revokeQualificationEvidence(
+        id _: UUID,
+        reason _: String
+    ) async throws -> QualificationEvidenceRecord {
+        throw StubError.unimplemented
+    }
+
+    func acceptQualificationCampaign(
+        _ campaign: QualificationCampaignRecord
+    ) async throws -> QualificationCampaignRecord {
+        campaign
+    }
+
+    func revokeQualificationCampaign(
+        id _: UUID,
+        reason _: String
+    ) async throws -> QualificationCampaignRecord {
+        throw StubError.unimplemented
     }
 
     func listDownloads() async throws -> DownloadListing {

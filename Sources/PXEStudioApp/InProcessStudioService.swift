@@ -46,12 +46,22 @@ final class InProcessStudioService: StudioServiceFacade {
         // explicitly (the daemon-lane sibling heuristic does not apply).
         let bundledHTTPHelper = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Library/LaunchServices/PXEHTTPServer")
+        let bundledThirdPartyRoot = Bundle.main.resourceURL?
+            .appendingPathComponent("ThirdParty", isDirectory: true)
         let windowsSMBAdmissionProvider = PrivilegedWindowsSMBSessionAdmissionProvider()
         self.runtime = DaemonServiceRuntime(
             baseRoot: self.baseRoot,
+            thirdPartyRoot: bundledThirdPartyRoot,
             httpExecutableURL: FileManager.default.isExecutableFile(
                 atPath: bundledHTTPHelper.path
             ) ? bundledHTTPHelper : nil,
+            // Keep the in-process production lane on the same advisory-only
+            // Gemma failure-insight tier as the daemon lane. The runtime still
+            // owns every deterministic session fact; this source can attach
+            // only a host-validated diagnosis after a failed session.
+            failureInsightSource: CoreMLGemmaEvidenceClassifier(
+                locator: GemmaModelLocator(bundle: Bundle.main)
+            ),
             windowsSMBAdmissionProvider: windowsSMBAdmissionProvider
         )
     }
@@ -616,6 +626,61 @@ final class InProcessStudioService: StudioServiceFacade {
         }
         try listing.validate()
         return listing
+    }
+
+    func listQualificationAuthority() async throws -> PXECore.QualificationAuthoritySnapshot {
+        let payload = try await execute(.listQualificationAuthority(.init()))
+        guard case .qualificationAuthorityListed(let snapshot) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try snapshot.validate()
+        return snapshot
+    }
+
+    func acceptQualificationEvidence(
+        _ record: PXECore.QualificationEvidenceRecord
+    ) async throws -> PXECore.QualificationEvidenceRecord {
+        let payload = try await execute(.acceptQualificationEvidence(.init(record: record)))
+        guard case .qualificationEvidenceAccepted(let accepted) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try accepted.validate()
+        return accepted
+    }
+
+    func revokeQualificationEvidence(
+        id: UUID,
+        reason: String
+    ) async throws -> PXECore.QualificationEvidenceRecord {
+        let payload = try await execute(.revokeQualificationEvidence(.init(id: id, reason: reason)))
+        guard case .qualificationEvidenceRevoked(let revoked) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try revoked.validate()
+        return revoked
+    }
+
+    func acceptQualificationCampaign(
+        _ campaign: PXECore.QualificationCampaignRecord
+    ) async throws -> PXECore.QualificationCampaignRecord {
+        let payload = try await execute(.acceptQualificationCampaign(.init(campaign: campaign)))
+        guard case .qualificationCampaignAccepted(let accepted) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try accepted.validate()
+        return accepted
+    }
+
+    func revokeQualificationCampaign(
+        id: UUID,
+        reason: String
+    ) async throws -> PXECore.QualificationCampaignRecord {
+        let payload = try await execute(.revokeQualificationCampaign(.init(id: id, reason: reason)))
+        guard case .qualificationCampaignRevoked(let revoked) = payload else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        try revoked.validate()
+        return revoked
     }
 
     func listDownloads() async throws -> PXECore.DownloadListing {

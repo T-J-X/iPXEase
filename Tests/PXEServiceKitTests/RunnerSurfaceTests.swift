@@ -33,8 +33,10 @@ struct RunnerSurfaceTests {
             .pruneLibrarySourceDerivedCache, .installRecipePack,
             .activateRecipePack, .rollbackRecipePack, .removeRecipePack,
             .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
-            .createDownloadJob, .controlDownloadJob, .acceptQualificationEvidence,
-            .revokeQualificationEvidence, .launchTestClient, .stopTestClient,
+            .createDownloadJob, .controlDownloadJob, .listQualificationAuthority,
+            .acceptQualificationEvidence, .revokeQualificationEvidence,
+            .acceptQualificationCampaign, .revokeQualificationCampaign,
+            .launchTestClient, .stopTestClient,
             .testClientStatus, .diagnostics, .migrateDataRoot,
             .installMiniTFTPPayload, .clearMiniTFTPPayload,
         ]

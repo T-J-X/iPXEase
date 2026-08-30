@@ -55,9 +55,141 @@ struct QualificationEvidenceAuthorityTests {
         }
     }
 
+    @Test("campaign admits exact route across real capture generations and revocation removes it")
+    func campaignAdmissionAcrossCaptureGenerations() async throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let authority = try QualificationEvidenceAuthority(databaseURL: fixture.databaseURL)
+        let firstGeneration = UUID()
+        let secondGeneration = UUID()
+        let q0 = try fixture.record(gate: .q0, generationID: firstGeneration)
+        let q1 = try fixture.record(gate: .q1, generationID: secondGeneration)
+        _ = try await authority.accept(q0)
+        _ = try await authority.accept(q1)
+        let campaign = QualificationCampaignRecord(
+            id: fixture.campaignID,
+            displayName: "Ubuntu Manual campaign",
+            evidenceRecordIDs: [q0.id, q1.id],
+            authorityID: "helper"
+        )
+        _ = try await authority.acceptCampaign(campaign)
+
+        let publicationGenerationID = UUID()
+        let admission = try #require(await authority.publicationAdmission(
+            for: q0.dimensions.routeIdentity,
+            publicationGenerationID: publicationGenerationID
+        ))
+        #expect(admission.publicationGenerationID == publicationGenerationID)
+        #expect(Set(admission.captureGenerationIDs) == [firstGeneration, secondGeneration])
+        #expect(Set(admission.evidenceRecordIDs) == [q0.id, q1.id])
+
+        var wrongMode = q0.dimensions
+        wrongMode.installMode = .automated
+        wrongMode.unattendedBundleSHA256 = String(repeating: "f", count: 64)
+        #expect(await authority.publicationAdmission(
+            for: wrongMode.routeIdentity,
+            publicationGenerationID: UUID()
+        ) == nil)
+
+        _ = try await authority.revoke(id: q1.id, reason: "Q1 route withdrawn")
+        #expect(await authority.publicationAdmission(
+            for: q0.dimensions.routeIdentity,
+            publicationGenerationID: UUID()
+        ) == nil)
+    }
+
+    @Test("schema-1 migration preserves legacy exact authority without inventing a campaign")
+    func schemaOneMigrationIsFailClosed() async throws {
+        struct LegacyState: Encodable {
+            var schemaVersion = 1
+            var records: [QualificationEvidenceRecord]
+        }
+
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var legacy = try fixture.record()
+        legacy.schemaVersion = 1
+        legacy.dimensions.campaignID = nil
+        legacy.dimensions.imageFamily = nil
+        legacy.dimensions.sourceCommit = nil
+        legacy.dimensions.packageSHA256 = nil
+        legacy.dimensions.appSHA256 = nil
+        legacy.dimensions.helperSHA256 = nil
+        legacy.dimensions.profileID = nil
+        legacy.dimensions.profileRevision = nil
+        legacy.dimensions.profileSHA256 = nil
+        legacy.dimensions.captureGenerationManifestSHA256 = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        try FileManager.default.createDirectory(
+            at: fixture.databaseURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: fixture.databaseURL.deletingLastPathComponent().path
+        )
+        try encoder.encode(LegacyState(records: [legacy])).write(to: fixture.databaseURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: fixture.databaseURL.path
+        )
+
+        let authority = try QualificationEvidenceAuthority(databaseURL: fixture.databaseURL)
+        #expect(await authority.listCampaigns().isEmpty)
+        #expect(await authority.list().first?.schemaVersion == 1)
+        #expect(await authority.admittedRecord(for: .q0, dimensions: legacy.dimensions) != nil)
+        await #expect(throws: QualificationEvidenceAuthorityError.self) {
+            _ = try await authority.accept(legacy)
+        }
+
+        let object = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: fixture.databaseURL)) as? [String: Any]
+        )
+        #expect(object["schemaVersion"] as? Int == 2)
+        #expect((object["campaigns"] as? [Any])?.isEmpty == true)
+    }
+
+    @Test("authority rejects a store whose owner-only mode was weakened")
+    func rejectsPermissiveStoreMode() async throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let authority = try QualificationEvidenceAuthority(databaseURL: fixture.databaseURL)
+        _ = try await authority.accept(fixture.record())
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644],
+            ofItemAtPath: fixture.databaseURL.path
+        )
+
+        #expect(throws: QualificationEvidenceAuthorityError.self) {
+            _ = try QualificationEvidenceAuthority(databaseURL: fixture.databaseURL)
+        }
+    }
+
+    @Test("failed durable replacement does not mutate actor authority")
+    func persistenceFailureRollsBackMemory() async throws {
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let authority = try QualificationEvidenceAuthority(databaseURL: fixture.databaseURL)
+        let first = try fixture.record(gate: .q0)
+        let second = try fixture.record(gate: .q1)
+        _ = try await authority.accept(first)
+
+        try FileManager.default.removeItem(at: fixture.databaseURL)
+        try FileManager.default.createDirectory(at: fixture.databaseURL, withIntermediateDirectories: false)
+        await #expect(throws: QualificationEvidenceAuthorityError.self) {
+            _ = try await authority.accept(second)
+        }
+
+        #expect(await authority.list() == [first])
+    }
+
     private struct Fixture {
         let root: URL
         let databaseURL: URL
+        let campaignID = UUID()
+        let profileID = UUID()
 
         init() throws {
             root = FileManager.default.temporaryDirectory
@@ -66,7 +198,10 @@ struct QualificationEvidenceAuthorityTests {
             databaseURL = root.appendingPathComponent("State/qualification.json")
         }
 
-        func record() throws -> QualificationEvidenceRecord {
+        func record(
+            gate: QualificationGate = .q0,
+            generationID: UUID = UUID()
+        ) throws -> QualificationEvidenceRecord {
             let digest = String(repeating: "a", count: 64)
             let capturedAt = Date()
             let artifact = QualificationEvidenceArtifact(
@@ -76,6 +211,8 @@ struct QualificationEvidenceAuthorityTests {
                 classification: .headerOnlyCapture
             )
             let dimensions = QualificationEvidenceDimensions(
+                campaignID: campaignID,
+                imageFamily: .ubuntu,
                 imageSHA256: digest,
                 imageByteCount: 4_096,
                 providerID: "ubuntu",
@@ -84,8 +221,16 @@ struct QualificationEvidenceAuthorityTests {
                 recipeManifestSHA256: digest,
                 appBuild: "0.1.0+1",
                 helperBuild: "0.1.0+1",
+                sourceCommit: String(repeating: "1", count: 40),
+                packageSHA256: digest,
+                appSHA256: digest,
+                helperSHA256: digest,
                 toolchainSHA256: digest,
-                generationID: UUID(),
+                profileID: profileID,
+                profileRevision: 1,
+                profileSHA256: digest,
+                generationID: generationID,
+                captureGenerationManifestSHA256: digest,
                 firmware: .uefiX64,
                 secureBoot: false,
                 machineIdentifier: "qemu-q35-tcg",
@@ -101,7 +246,7 @@ struct QualificationEvidenceAuthorityTests {
                 capturedAt: capturedAt
             )
             let record = QualificationEvidenceRecord(
-                gate: .q0,
+                gate: gate,
                 status: .passed,
                 dimensions: dimensions,
                 bootEvidence: bootEvidence,

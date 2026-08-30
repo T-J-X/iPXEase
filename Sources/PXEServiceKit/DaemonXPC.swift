@@ -37,8 +37,11 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable {
     case removeUserTrustedDownloadSource
     case createDownloadJob
     case controlDownloadJob
+    case listQualificationAuthority
     case acceptQualificationEvidence
     case revokeQualificationEvidence
+    case acceptQualificationCampaign
+    case revokeQualificationCampaign
     case launchTestClient
     case stopTestClient
     case testClientStatus
@@ -217,7 +220,29 @@ public struct DaemonQualificationEvidenceAcceptPayload: Codable, Sendable, Equat
     }
 }
 
+public struct DaemonQualificationAuthorityListRequest: Codable, Sendable, Equatable {
+    public init() {}
+}
+
 public struct DaemonQualificationEvidenceRevokePayload: Codable, Sendable, Equatable {
+    public var id: UUID
+    public var reason: String
+
+    public init(id: UUID, reason: String) {
+        self.id = id
+        self.reason = reason
+    }
+}
+
+public struct DaemonQualificationCampaignAcceptPayload: Codable, Sendable, Equatable {
+    public var campaign: PXECore.QualificationCampaignRecord
+
+    public init(campaign: PXECore.QualificationCampaignRecord) {
+        self.campaign = campaign
+    }
+}
+
+public struct DaemonQualificationCampaignRevokePayload: Codable, Sendable, Equatable {
     public var id: UUID
     public var reason: String
 
@@ -261,8 +286,11 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case removeUserTrustedDownloadSource(PXECore.UserTrustedDownloadSourceRemovalRequest)
     case createDownloadJob(PXECore.DownloadJobCreationRequest)
     case controlDownloadJob(PXECore.DownloadJobControlRequest)
+    case listQualificationAuthority(DaemonQualificationAuthorityListRequest)
     case acceptQualificationEvidence(DaemonQualificationEvidenceAcceptPayload)
     case revokeQualificationEvidence(DaemonQualificationEvidenceRevokePayload)
+    case acceptQualificationCampaign(DaemonQualificationCampaignAcceptPayload)
+    case revokeQualificationCampaign(DaemonQualificationCampaignRevokePayload)
     case launchTestClient(DaemonTestClientLaunchPayload)
     case stopTestClient(DaemonTestClientStopPayload)
     case testClientStatus(DaemonTestClientStatusRequest)
@@ -309,8 +337,11 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .removeUserTrustedDownloadSource: .removeUserTrustedDownloadSource
         case .createDownloadJob: .createDownloadJob
         case .controlDownloadJob: .controlDownloadJob
+        case .listQualificationAuthority: .listQualificationAuthority
         case .acceptQualificationEvidence: .acceptQualificationEvidence
         case .revokeQualificationEvidence: .revokeQualificationEvidence
+        case .acceptQualificationCampaign: .acceptQualificationCampaign
+        case .revokeQualificationCampaign: .revokeQualificationCampaign
         case .launchTestClient: .launchTestClient
         case .stopTestClient: .stopTestClient
         case .testClientStatus: .testClientStatus
@@ -374,8 +405,11 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case userTrustedDownloadSourceRemoved(PXECore.DownloadSourceMutationResult)
     case downloadJobCreated(PXECore.DownloadJobMutationResult)
     case downloadJobControlled(PXECore.DownloadJobMutationResult)
+    case qualificationAuthorityListed(PXECore.QualificationAuthoritySnapshot)
     case qualificationEvidenceAccepted(PXECore.QualificationEvidenceRecord)
     case qualificationEvidenceRevoked(PXECore.QualificationEvidenceRecord)
+    case qualificationCampaignAccepted(PXECore.QualificationCampaignRecord)
+    case qualificationCampaignRevoked(PXECore.QualificationCampaignRecord)
     case testClientLaunched(PXECore.TestClientStatus)
     case testClientStopped(PXECore.TestClientStatus)
     case testClientStatus(PXECore.TestClientStatus)
@@ -422,8 +456,11 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .userTrustedDownloadSourceRemoved: .removeUserTrustedDownloadSource
         case .downloadJobCreated: .createDownloadJob
         case .downloadJobControlled: .controlDownloadJob
+        case .qualificationAuthorityListed: .listQualificationAuthority
         case .qualificationEvidenceAccepted: .acceptQualificationEvidence
         case .qualificationEvidenceRevoked: .revokeQualificationEvidence
+        case .qualificationCampaignAccepted: .acceptQualificationCampaign
+        case .qualificationCampaignRevoked: .revokeQualificationCampaign
         case .testClientLaunched: .launchTestClient
         case .testClientStopped: .stopTestClient
         case .testClientStatus: .testClientStatus
@@ -531,8 +568,12 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .removeUserTrustedDownloadSource(let request): try request.validate()
         case .createDownloadJob(let request): try request.validate()
         case .controlDownloadJob(let request): try request.validate()
+        case .listQualificationAuthority:
+            break
         case .acceptQualificationEvidence(let payload): try payload.validate()
         case .revokeQualificationEvidence(let payload): try payload.validate()
+        case .acceptQualificationCampaign(let payload): try payload.validate()
+        case .revokeQualificationCampaign(let payload): try payload.validate()
         case .claimManagementOwner(let request): try request.validate()
         case .start(let payload): try payload.validate()
         case .stop(let payload): try payload.validate()
@@ -726,8 +767,23 @@ private extension DaemonStartPayload {
 
 private extension DaemonQualificationEvidenceAcceptPayload {
     func validate() throws {
+        guard record.schemaVersion == PXECore.QualificationEvidenceRecord.currentSchema else {
+            throw ServiceError.invalidConfiguration(
+                "New qualification acceptance requires a schema-2 record."
+            )
+        }
         do {
             try record.validate()
+        } catch let error as PXECore.QualificationEvidenceContractError {
+            throw ServiceError.invalidConfiguration(error.localizedDescription)
+        }
+    }
+}
+
+private extension DaemonQualificationCampaignAcceptPayload {
+    func validate() throws {
+        do {
+            try campaign.validate()
         } catch let error as PXECore.QualificationEvidenceContractError {
             throw ServiceError.invalidConfiguration(error.localizedDescription)
         }
@@ -739,6 +795,15 @@ private extension DaemonQualificationEvidenceRevokePayload {
         guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               reason.utf8.count <= 4_096 else {
             throw ServiceError.invalidConfiguration("The qualification revocation reason is invalid.")
+        }
+    }
+}
+
+private extension DaemonQualificationCampaignRevokePayload {
+    func validate() throws {
+        guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reason.utf8.count <= 4_096 else {
+            throw ServiceError.invalidConfiguration("The qualification campaign revocation reason is invalid.")
         }
     }
 }
@@ -923,6 +988,36 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
             case (.createDownloadJob, .downloadJobCreated(let result)),
                  (.controlDownloadJob, .downloadJobControlled(let result)):
                 try result.validate(commandID: request.commandID)
+            case (.listQualificationAuthority, .qualificationAuthorityListed(let snapshot)):
+                try snapshot.validate()
+            case (
+                .acceptQualificationEvidence(let acceptance),
+                .qualificationEvidenceAccepted(let record)
+            ):
+                guard record == acceptance.record else { throw DaemonXPCContractError.kindMismatch }
+                try record.validate()
+            case (
+                .revokeQualificationEvidence(let revocation),
+                .qualificationEvidenceRevoked(let record)
+            ):
+                guard record.id == revocation.id, record.status == .revoked else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                try record.validate()
+            case (
+                .acceptQualificationCampaign(let acceptance),
+                .qualificationCampaignAccepted(let campaign)
+            ):
+                guard campaign == acceptance.campaign else { throw DaemonXPCContractError.kindMismatch }
+                try campaign.validate()
+            case (
+                .revokeQualificationCampaign(let revocation),
+                .qualificationCampaignRevoked(let campaign)
+            ):
+                guard campaign.id == revocation.id, campaign.status == .revoked else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+                try campaign.validate()
             case (.preflightImageRemoval, .imageRemovalPrepared(let result)):
                 try result.validate(for: request.payload)
             case (.removeImage, .imageRemoved(let result)):
@@ -1537,7 +1632,8 @@ extension DaemonXPCRequestKind {
         switch self {
         case .stop: .shutdown
         case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks, .listDownloads,
-             .listImageLocations, .listCatalogMetadata, .heartbeat: .control
+             .listImageLocations, .listCatalogMetadata, .listQualificationAuthority,
+             .heartbeat: .control
         case .diagnostics: .diagnostics
         case .importImage, .attachImageLocation, .reconcileLibrarySourceObservation,
              .prepareReferencedImage: .importDescriptor
@@ -1550,6 +1646,7 @@ extension DaemonXPCRequestKind {
              .installUserTrustedDownloadSource, .removeUserTrustedDownloadSource,
              .createDownloadJob, .controlDownloadJob,
              .acceptQualificationEvidence, .revokeQualificationEvidence,
+             .acceptQualificationCampaign, .revokeQualificationCampaign,
              .launchTestClient, .stopTestClient, .migrateDataRoot,
              .installMiniTFTPPayload, .clearMiniTFTPPayload,
              .prepareWindowsSMBSession, .completeWindowsSMBSession,

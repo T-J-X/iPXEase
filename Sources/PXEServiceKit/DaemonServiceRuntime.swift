@@ -664,6 +664,21 @@ public actor DaemonServiceRuntime {
                         client: client
                     ))
                 )
+            case .listQualificationAuthority:
+                _ = try await ensureManagementPolicy().authorize(
+                    operationID: request.commandID,
+                    operation: .manageQualificationEvidence,
+                    target: "qualification-authority-listing",
+                    client: client
+                )
+                let authority = try ensureQualificationEvidenceAuthority()
+                response = .success(
+                    for: request,
+                    payload: .qualificationAuthorityListed(.init(
+                        records: await authority.list(),
+                        campaigns: await authority.listCampaigns()
+                    ))
+                )
             case .acceptQualificationEvidence(let payload):
                 let accepted = try await acceptQualificationEvidence(
                     payload.record,
@@ -684,6 +699,27 @@ public actor DaemonServiceRuntime {
                 response = .success(
                     for: request,
                     payload: .qualificationEvidenceRevoked(revoked)
+                )
+            case .acceptQualificationCampaign(let payload):
+                let accepted = try await acceptQualificationCampaign(
+                    payload.campaign,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(
+                    for: request,
+                    payload: .qualificationCampaignAccepted(accepted)
+                )
+            case .revokeQualificationCampaign(let payload):
+                let revoked = try await revokeQualificationCampaign(
+                    id: payload.id,
+                    reason: payload.reason,
+                    operationID: request.commandID,
+                    client: client
+                )
+                response = .success(
+                    for: request,
+                    payload: .qualificationCampaignRevoked(revoked)
                 )
             case .launchTestClient(let payload):
                 let status = try await launchTestClient(
@@ -1637,6 +1673,7 @@ public actor DaemonServiceRuntime {
             )
         }
         let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
+        let qualificationCampaigns = try await ensureQualificationEvidenceAuthority().listCampaigns()
         let publisher = BootScriptPublisher(
             libraryRoot: libraryRoot,
             trustedReaderGroupID: serviceIdentity.groupID,
@@ -1648,7 +1685,10 @@ public actor DaemonServiceRuntime {
             windowsWimbootURL: tftpRoot.appendingPathComponent("wimboot"),
             windowsPublicationContexts: windowsPublicationContexts,
             qualificationRecords: qualificationRecords,
+            qualificationCampaigns: qualificationCampaigns,
             qualificationDimensionsForImage: qualificationDimensionsProvider(),
+            qualificationRouteIdentityForProfile: qualificationRouteIdentityProvider(),
+            qualificationRuntimeIdentity: try qualificationRuntimeCandidateIdentity(),
             qualificationCaptureImageID: qualificationCapture?.imageID,
             qualificationCaptureProfileID: qualificationCapture?.profileID,
             qualificationCaptureFirmware: qualificationCapture?.firmware,
@@ -2642,6 +2682,7 @@ public actor DaemonServiceRuntime {
         let active = try await library.activeRecipePack()
         let contexts = await windowsInstallSessions?.activeContexts() ?? []
         let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
+        let qualificationCampaigns = try await ensureQualificationEvidenceAuthority().listCampaigns()
         let replacement = BootScriptPublisher(
             libraryRoot: library.root,
             trustedReaderGroupID: currentPublisher.trustedReaderGroupID,
@@ -2654,7 +2695,10 @@ public actor DaemonServiceRuntime {
                 .appendingPathComponent("wimboot"),
             windowsPublicationContexts: Dictionary(uniqueKeysWithValues: contexts.map { ($0.imageID, $0) }),
             qualificationRecords: qualificationRecords,
-            qualificationDimensionsForImage: qualificationDimensionsProvider()
+            qualificationCampaigns: qualificationCampaigns,
+            qualificationDimensionsForImage: qualificationDimensionsProvider(),
+            qualificationRouteIdentityForProfile: qualificationRouteIdentityProvider(),
+            qualificationRuntimeIdentity: try qualificationRuntimeCandidateIdentity()
         )
         let publication = try await Self.publishOperation(
             publisher: replacement,
@@ -4410,16 +4454,50 @@ public actor DaemonServiceRuntime {
     private func refreshPublisherQualificationRecords() async throws {
         guard let publisher else { return }
         let records = try await ensureQualificationEvidenceAuthority().list()
-        await publisher.updateQualificationRecords(records)
+        let campaigns = try await ensureQualificationEvidenceAuthority().listCampaigns()
+        await publisher.updateQualificationAuthority(records: records, campaigns: campaigns)
     }
 
     private func qualificationDimensionsProvider()
         -> @Sendable (ManagedBootImage, UUID) -> [PXECore.QualificationEvidenceDimensions]
     {
+        { _, _ in [] }
+    }
+
+    private func qualificationRouteIdentityProvider()
+        -> @Sendable (
+            ManagedBootImage,
+            PXECore.BootProfile,
+            PXECore.FirmwareMode,
+            Bool,
+            UUID
+        ) throws -> PXECore.QualificationRouteIdentity?
+    {
         let context = qualificationPublicationContext
-        return { image, generationID in
-            context?.dimensions(for: image, generationID: generationID) ?? []
+        return { image, profile, firmware, secureBoot, generationID in
+            try context?.routeIdentity(
+                for: image,
+                profile: profile,
+                firmware: firmware,
+                secureBoot: secureBoot,
+                publicationGenerationID: generationID
+            )
         }
+    }
+
+    /// Production publication re-measures the enclosing app/helper executable
+    /// pair. Test and standalone runtimes without an application bundle retain
+    /// the deliberate nil/fail-closed behavior unless they inject an explicit
+    /// qualification context.
+    private func qualificationRuntimeCandidateIdentity()
+        throws -> QualificationRuntimeCandidateIdentity?
+    {
+        guard qualificationPublicationContext == nil else { return nil }
+        let candidateRoot = thirdPartyRoot ?? Bundle.main.resourceURL?
+            .appendingPathComponent("ThirdParty", isDirectory: true)
+        return try QualificationRuntimeCandidateIdentity.resolve(
+            thirdPartyRoot: candidateRoot
+        )
     }
 
     private func acceptQualificationEvidence(
@@ -4433,6 +4511,7 @@ public actor DaemonServiceRuntime {
             target: "qualification-accept:\(record.id.uuidString)",
             client: client
         )
+        try requireOfflineQualificationAuthorityMutation()
         let accepted = try await ensureQualificationEvidenceAuthority().accept(record)
         try await refreshPublisherQualificationRecords()
         revision &+= 1
@@ -4452,6 +4531,7 @@ public actor DaemonServiceRuntime {
             target: "qualification-revoke:\(id.uuidString)",
             client: client
         )
+        try requireOfflineQualificationAuthorityMutation()
         let revoked = try await ensureQualificationEvidenceAuthority().revoke(
             id: id,
             reason: reason
@@ -4460,6 +4540,56 @@ public actor DaemonServiceRuntime {
         revision &+= 1
         await recordRevisionChange()
         return revoked
+    }
+
+    private func acceptQualificationCampaign(
+        _ campaign: PXECore.QualificationCampaignRecord,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.QualificationCampaignRecord {
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageQualificationEvidence,
+            target: "qualification-campaign-accept:\(campaign.id.uuidString)",
+            client: client
+        )
+        try requireOfflineQualificationAuthorityMutation()
+        let accepted = try await ensureQualificationEvidenceAuthority().acceptCampaign(campaign)
+        try await refreshPublisherQualificationRecords()
+        revision &+= 1
+        await recordRevisionChange()
+        return accepted
+    }
+
+    private func revokeQualificationCampaign(
+        id: UUID,
+        reason: String,
+        operationID: UUID,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.QualificationCampaignRecord {
+        _ = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .manageQualificationEvidence,
+            target: "qualification-campaign-revoke:\(id.uuidString)",
+            client: client
+        )
+        try requireOfflineQualificationAuthorityMutation()
+        let revoked = try await ensureQualificationEvidenceAuthority().revokeCampaign(
+            id: id,
+            reason: reason
+        )
+        try await refreshPublisherQualificationRecords()
+        revision &+= 1
+        await recordRevisionChange()
+        return revoked
+    }
+
+    private func requireOfflineQualificationAuthorityMutation() throws {
+        guard serviceConfiguration == nil, publisher == nil else {
+            throw ServiceError.invalidConfiguration(
+                "Stop the server before accepting or revoking qualification authority so no stale admitted menu can remain externally reachable."
+            )
+        }
     }
 
     // MARK: - App-driven test client

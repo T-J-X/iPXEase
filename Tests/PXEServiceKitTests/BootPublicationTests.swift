@@ -24,23 +24,45 @@ struct BootPublicationTests {
         let manifest = PXECore.BootRecipeManifest(
             recipes: [PublicationFixture.recipeManifest.recipes[0], ubuntuRecipe]
         )
-        let generationID = UUID()
-        let dimensions = PXECore.QualificationEvidenceDimensions(
-            imageSHA256: image.sha256 ?? "",
-            imageByteCount: image.byteCount,
-            recipeID: image.classification.recipeID,
-            recipeManifestSHA256: String(repeating: "a", count: 64),
-            appBuild: "test-app",
-            helperBuild: "test-helper",
-            toolchainSHA256: String(repeating: "b", count: 64),
-            generationID: generationID,
-            firmware: .legacyBIOS,
-            secureBoot: false,
-            machineIdentifier: "test-machine",
-            topologySHA256: String(repeating: "c", count: 64),
-            clientArchitecture: .x86_64,
-            installMode: .manual
+        let profile = PXECore.BootProfile(
+            name: "Ubuntu qualified Manual",
+            imageID: image.id,
+            isDefault: true,
+            allowedFirmware: [.legacyBIOS],
+            installMode: .manual,
+            createdAt: Date(timeIntervalSince1970: 100),
+            updatedAt: Date(timeIntervalSince1970: 100)
         )
+        let campaignID = UUID()
+        let profileSHA256 = try QualificationPublicationContext.profileSHA256(profile)
+        func dimensions(generationID: UUID) -> PXECore.QualificationEvidenceDimensions {
+            PXECore.QualificationEvidenceDimensions(
+                campaignID: campaignID,
+                imageFamily: .ubuntu,
+                imageSHA256: image.sha256 ?? "",
+                imageByteCount: image.byteCount,
+                recipeID: image.classification.recipeID,
+                recipeManifestSHA256: String(repeating: "a", count: 64),
+                appBuild: "test-app",
+                helperBuild: "test-helper",
+                sourceCommit: String(repeating: "1", count: 40),
+                packageSHA256: String(repeating: "2", count: 64),
+                appSHA256: String(repeating: "3", count: 64),
+                helperSHA256: String(repeating: "4", count: 64),
+                toolchainSHA256: String(repeating: "b", count: 64),
+                profileID: profile.id,
+                profileRevision: profile.revision,
+                profileSHA256: profileSHA256,
+                generationID: generationID,
+                captureGenerationManifestSHA256: String(repeating: "5", count: 64),
+                firmware: .legacyBIOS,
+                secureBoot: false,
+                machineIdentifier: "test-machine",
+                topologySHA256: String(repeating: "c", count: 64),
+                clientArchitecture: .x86_64,
+                installMode: .manual
+            )
+        }
         let artifact = PXECore.QualificationEvidenceArtifact(
             relativePath: "evidence/manifest.json",
             sha256: String(repeating: "d", count: 64),
@@ -53,30 +75,48 @@ struct BootPublicationTests {
             artifacts: [artifact],
             capturedAt: Date()
         )
-        let records = PXECore.QualificationGate.allCases
-            .filter { $0 == .q0 || $0 == .q1 }
-            .map { gate in
-                PXECore.QualificationEvidenceRecord(
-                    gate: gate,
-                    status: .passed,
-                    dimensions: dimensions,
-                    bootEvidence: evidence,
-                    retainedArtifacts: [artifact],
-                    authorityID: "test-authority"
-                )
-            }
-
+        let records = [
+            PXECore.QualificationEvidenceRecord(
+                gate: .q0,
+                status: .passed,
+                dimensions: dimensions(generationID: UUID()),
+                bootEvidence: evidence,
+                retainedArtifacts: [artifact],
+                authorityID: "test-authority"
+            ),
+            PXECore.QualificationEvidenceRecord(
+                gate: .q1,
+                status: .passed,
+                dimensions: dimensions(generationID: UUID()),
+                bootEvidence: evidence,
+                retainedArtifacts: [artifact],
+                authorityID: "test-authority"
+            ),
+        ]
+        let campaign = PXECore.QualificationCampaignRecord(
+            id: campaignID,
+            displayName: "Ubuntu qualified Manual",
+            evidenceRecordIDs: records.map(\.id),
+            authorityID: "test-authority"
+        )
         let publisher = BootScriptPublisher(
             libraryRoot: fixture.root,
             faultInjector: { _, _ in },
             recipeManifest: manifest,
+            recipePackManifestSHA256: String(repeating: "a", count: 64),
             publicationBlockReasonForFamily: PXECore.BootClientPublicationPolicy.blockReason,
             qualificationRecords: records,
-            qualificationGenerationID: generationID,
-            qualificationDimensionsForImage: { _, _ in [dimensions] }
+            qualificationCampaigns: [campaign],
+            qualificationRuntimeIdentity: QualificationRuntimeCandidateIdentity(
+                appBuild: "test-app",
+                helperBuild: "test-helper",
+                appSHA256: String(repeating: "3", count: 64),
+                helperSHA256: String(repeating: "4", count: 64)
+            )
         )
         let publication = try await publisher.publish(
             catalog: ImageCatalog(revision: 1, images: [image]),
+            profiles: [profile],
             serverAddress: "192.0.2.80",
             httpPort: 8080
         )
@@ -84,7 +124,31 @@ struct BootPublicationTests {
             contentsOf: publication.generationURL.appendingPathComponent("menu.ipxe"),
             encoding: .utf8
         )
-        #expect(menu.contains(image.id.uuidString.lowercased()))
+        #expect(menu.contains(profile.id.uuidString.lowercased()))
+        let generationManifest = try JSONDecoder().decode(
+            BootGenerationManifest.self,
+            from: Data(contentsOf: publication.generationURL.appendingPathComponent("manifest.json"))
+        )
+        #expect(generationManifest.publicationKind == .normal)
+        #expect(generationManifest.qualificationAdmissions?.count == 1)
+        #expect(Set(generationManifest.qualificationAdmissions?.first?.captureGenerationIDs ?? []).count == 2)
+
+        let revokedQ1 = try records[1].revoked(reason: "Q1 route withdrawn")
+        await publisher.updateQualificationAuthority(
+            records: [records[0], revokedQ1],
+            campaigns: [campaign]
+        )
+        let reduced = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [image]),
+            profiles: [profile],
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+        let reducedMenu = try String(
+            contentsOf: reduced.generationURL.appendingPathComponent("menu.ipxe"),
+            encoding: .utf8
+        )
+        #expect(!reducedMenu.contains(profile.id.uuidString.lowercased()))
     }
 
     @Test("qualification capture publishes only the exact Ubuntu image and firmware")
@@ -1834,6 +1898,9 @@ private func rewriteAsSchemaV2Generation(_ generationURL: URL) throws {
     object.removeValue(forKey: "menuEntries")
     object.removeValue(forKey: "menuDefaultEntryID")
     object.removeValue(forKey: "menuTimeoutMilliseconds")
+    object.removeValue(forKey: "publicationKind")
+    object.removeValue(forKey: "qualificationRequiredProfileIDs")
+    object.removeValue(forKey: "qualificationAdmissions")
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     try data.write(to: manifestURL)
     let digest = publicationDigest(data) + "\n"

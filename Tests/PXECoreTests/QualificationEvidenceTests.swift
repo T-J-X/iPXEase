@@ -90,9 +90,246 @@ struct QualificationEvidenceTests {
         #expect(decoded == record)
     }
 
+    @Test("campaign policy admits multiple families from distinct capture generations route by route")
+    func multiFamilyCampaignAdmission() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let campaignID = UUID()
+        let ubuntu = try campaignDimensions(
+            campaignID: campaignID,
+            family: .ubuntu,
+            profileID: UUID(),
+            imageDigest: String(repeating: "1", count: 64),
+            generationID: UUID()
+        )
+        let windows = try campaignDimensions(
+            campaignID: campaignID,
+            family: .windows,
+            profileID: UUID(),
+            imageDigest: String(repeating: "2", count: 64),
+            generationID: UUID()
+        )
+        let records = [
+            try makePassedRecord(gate: .q0, dimensions: ubuntu, capturedAt: now.addingTimeInterval(-100)),
+            try makePassedRecord(
+                gate: .q1,
+                dimensions: replacingGeneration(in: ubuntu, with: UUID()),
+                capturedAt: now.addingTimeInterval(-90)
+            ),
+            try makePassedRecord(gate: .q0, dimensions: windows, capturedAt: now.addingTimeInterval(-80)),
+            try makePassedRecord(
+                gate: .q2,
+                dimensions: replacingGeneration(in: windows, with: UUID()),
+                capturedAt: now.addingTimeInterval(-70)
+            ),
+        ]
+        let campaign = QualificationCampaignRecord(
+            id: campaignID,
+            displayName: "Ubuntu and Windows exact routes",
+            evidenceRecordIDs: records.map(\.id),
+            authorityID: "helper",
+            acceptedAt: now.addingTimeInterval(-60),
+            expiresAt: now.addingTimeInterval(600)
+        )
+
+        let ubuntuAdmission = try #require(QualificationCampaignAdmissionPolicy.admission(
+            for: ubuntu.routeIdentity,
+            publicationGenerationID: UUID(),
+            records: records,
+            campaigns: [campaign],
+            now: now
+        ))
+        let windowsAdmission = try #require(QualificationCampaignAdmissionPolicy.admission(
+            for: windows.routeIdentity,
+            publicationGenerationID: UUID(),
+            records: records,
+            campaigns: [campaign],
+            now: now
+        ))
+        #expect(ubuntuAdmission.profileID == ubuntu.profileID)
+        #expect(windowsAdmission.profileID == windows.profileID)
+        #expect(Set(ubuntuAdmission.captureGenerationIDs).count == 2)
+        #expect(Set(windowsAdmission.captureGenerationIDs).count == 2)
+
+        let revokedWindowsQ2 = try records[3].revoked(
+            at: now.addingTimeInterval(1),
+            reason: "Windows answer route withdrawn"
+        )
+        let afterRevocation = [records[0], records[1], records[2], revokedWindowsQ2]
+        #expect(QualificationCampaignAdmissionPolicy.admission(
+            for: windows.routeIdentity,
+            publicationGenerationID: UUID(),
+            records: afterRevocation,
+            campaigns: [campaign],
+            now: now.addingTimeInterval(2)
+        ) == nil)
+        #expect(QualificationCampaignAdmissionPolicy.admission(
+            for: ubuntu.routeIdentity,
+            publicationGenerationID: UUID(),
+            records: afterRevocation,
+            campaigns: [campaign],
+            now: now.addingTimeInterval(2)
+        ) != nil)
+    }
+
+    @Test("campaign policy rejects profile mode answer recipe firmware candidate and topology drift")
+    func campaignDimensionMismatchMatrix() throws {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let campaignID = UUID()
+        let dimensions = try campaignDimensions(
+            campaignID: campaignID,
+            family: .windows,
+            profileID: UUID(),
+            imageDigest: String(repeating: "3", count: 64),
+            generationID: UUID(),
+            installMode: .automated,
+            unattendedBundleSHA256: String(repeating: "4", count: 64)
+        )
+        let records = [
+            try makePassedRecord(gate: .q0, dimensions: dimensions, capturedAt: now.addingTimeInterval(-20)),
+            try makePassedRecord(gate: .q2, dimensions: dimensions, capturedAt: now.addingTimeInterval(-10)),
+        ]
+        let campaign = QualificationCampaignRecord(
+            id: campaignID,
+            displayName: "Windows Automated exact route",
+            evidenceRecordIDs: records.map(\.id),
+            authorityID: "helper",
+            acceptedAt: now.addingTimeInterval(-5),
+            expiresAt: now.addingTimeInterval(100)
+        )
+        #expect(QualificationCampaignAdmissionPolicy.admission(
+            for: dimensions.routeIdentity,
+            publicationGenerationID: UUID(),
+            records: records,
+            campaigns: [campaign],
+            now: now
+        ) != nil)
+
+        var variants: [QualificationEvidenceDimensions] = []
+        var wrong = dimensions
+        wrong.imageSHA256 = String(repeating: "5", count: 64)
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.profileID = UUID()
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.installMode = .manual
+        wrong.unattendedBundleSHA256 = nil
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.unattendedBundleSHA256 = String(repeating: "6", count: 64)
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.recipeManifestSHA256 = String(repeating: "7", count: 64)
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.firmware = .legacyBIOS
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.secureBoot = true
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.packageSHA256 = String(repeating: "8", count: 64)
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.toolchainSHA256 = String(repeating: "9", count: 64)
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.topologySHA256 = String(repeating: "0", count: 64)
+        variants.append(wrong)
+        wrong = dimensions
+        wrong.driverSetSHA256 = String(repeating: "b", count: 64)
+        variants.append(wrong)
+
+        for variant in variants {
+            #expect(QualificationCampaignAdmissionPolicy.admission(
+                for: variant.routeIdentity,
+                publicationGenerationID: UUID(),
+                records: records,
+                campaigns: [campaign],
+                now: now
+            ) == nil)
+        }
+        #expect(QualificationCampaignAdmissionPolicy.admission(
+            for: dimensions.routeIdentity,
+            publicationGenerationID: UUID(),
+            records: records,
+            campaigns: [campaign],
+            now: campaign.expiresAt ?? now
+        ) == nil)
+    }
+
+    @Test("schema-2 records reject incomplete manifests and impossible firmware tuples")
+    func schemaTwoCrossFieldValidation() throws {
+        let dimensions = try makeDimensions()
+
+        var invalid = dimensions
+        invalid.recipeManifestSHA256 = nil
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try invalid.validate(requireCampaignBinding: true)
+        }
+
+        invalid = dimensions
+        invalid.providerManifestSHA256 = nil
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try invalid.validate(requireCampaignBinding: true)
+        }
+
+        invalid = dimensions
+        invalid.secureBoot = true
+        invalid.firmware = .legacyBIOS
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try invalid.validate(requireCampaignBinding: true)
+        }
+
+        invalid = dimensions
+        invalid.clientArchitecture = .arm64
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try invalid.validate(requireCampaignBinding: true)
+        }
+    }
+
+    @Test("passed record binds its boot manifest to retained artifacts and capture time")
+    func recordBindsBootManifest() throws {
+        let dimensions = try makeDimensions()
+        let capturedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let bootArtifact = QualificationEvidenceArtifact(
+            relativePath: "capture.pcap",
+            sha256: String(repeating: "b", count: 64),
+            byteCount: 512,
+            classification: .headerOnlyCapture
+        )
+        let unrelatedArtifact = QualificationEvidenceArtifact(
+            relativePath: "serial.log",
+            sha256: String(repeating: "c", count: 64),
+            byteCount: 128,
+            classification: .serialLog
+        )
+        let boot = BootEvidenceManifest(
+            captureFilter: "udp port 67",
+            terminalOutcome: "DHCP observed",
+            artifacts: [bootArtifact],
+            capturedAt: capturedAt
+        )
+        let record = QualificationEvidenceRecord(
+            gate: .q0,
+            status: .passed,
+            dimensions: dimensions,
+            bootEvidence: boot,
+            retainedArtifacts: [unrelatedArtifact],
+            authorityID: "helper",
+            capturedAt: capturedAt
+        )
+
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try record.validate(now: capturedAt)
+        }
+    }
+
     private func makeDimensions() throws -> QualificationEvidenceDimensions {
         let value = String(repeating: "a", count: 64)
         let dimensions = QualificationEvidenceDimensions(
+            campaignID: UUID(),
+            imageFamily: .ubuntu,
             imageSHA256: value,
             imageByteCount: 4_096,
             providerID: "ubuntu",
@@ -101,8 +338,16 @@ struct QualificationEvidenceTests {
             recipeManifestSHA256: value,
             appBuild: "27.0.0+1",
             helperBuild: "27.0.0+1",
+            sourceCommit: String(repeating: "1", count: 40),
+            packageSHA256: value,
+            appSHA256: value,
+            helperSHA256: value,
             toolchainSHA256: value,
+            profileID: UUID(),
+            profileRevision: 1,
+            profileSHA256: value,
             generationID: UUID(),
+            captureGenerationManifestSHA256: value,
             firmware: .uefiX64,
             secureBoot: false,
             machineIdentifier: "qemu-q35-tcg",
@@ -115,8 +360,9 @@ struct QualificationEvidenceTests {
     }
 
     private func makePassedRecord(
+        gate: QualificationGate = .q0,
         dimensions: QualificationEvidenceDimensions,
-        capturedAt: Date = Date(timeIntervalSince1970: 1_900_000_000),
+        capturedAt: Date = Date(timeIntervalSince1970: 1_700_000_000),
         expiresAt: Date? = nil
     ) throws -> QualificationEvidenceRecord {
         let artifact = QualificationEvidenceArtifact(
@@ -133,7 +379,7 @@ struct QualificationEvidenceTests {
             capturedAt: capturedAt
         )
         let record = QualificationEvidenceRecord(
-            gate: .q0,
+            gate: gate,
             status: .passed,
             dimensions: dimensions,
             bootEvidence: boot,
@@ -144,5 +390,58 @@ struct QualificationEvidenceTests {
         )
         try record.validate(now: capturedAt)
         return record
+    }
+
+    private func campaignDimensions(
+        campaignID: UUID,
+        family: OperatingSystemFamily,
+        profileID: UUID,
+        imageDigest: String,
+        generationID: UUID,
+        installMode: BootInstallMode = .manual,
+        unattendedBundleSHA256: String? = nil
+    ) throws -> QualificationEvidenceDimensions {
+        let digest = String(repeating: "a", count: 64)
+        let dimensions = QualificationEvidenceDimensions(
+            campaignID: campaignID,
+            imageFamily: family,
+            imageSHA256: imageDigest,
+            imageByteCount: 4_096,
+            providerID: family.rawValue,
+            providerManifestSHA256: digest,
+            recipeID: "\(family.rawValue)-recipe",
+            recipeManifestSHA256: digest,
+            appBuild: "0.1.0+98",
+            helperBuild: "0.1.0+98",
+            sourceCommit: String(repeating: "1", count: 40),
+            packageSHA256: digest,
+            appSHA256: digest,
+            helperSHA256: digest,
+            toolchainSHA256: digest,
+            profileID: profileID,
+            profileRevision: 7,
+            profileSHA256: digest,
+            generationID: generationID,
+            captureGenerationManifestSHA256: digest,
+            firmware: .uefiX64,
+            secureBoot: false,
+            machineIdentifier: "qemu-q35-tcg",
+            topologySHA256: digest,
+            clientArchitecture: .x86_64,
+            installMode: installMode,
+            unattendedBundleSHA256: unattendedBundleSHA256
+        )
+        try dimensions.validate(requireCampaignBinding: true)
+        return dimensions
+    }
+
+    private func replacingGeneration(
+        in dimensions: QualificationEvidenceDimensions,
+        with generationID: UUID
+    ) -> QualificationEvidenceDimensions {
+        var copy = dimensions
+        copy.generationID = generationID
+        copy.captureGenerationManifestSHA256 = String(repeating: "e", count: 64)
+        return copy
     }
 }
