@@ -32,6 +32,8 @@ import type {
 
 const RELEASE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const MACOS_VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+const CURRENT_DOWNLOAD_INPUT_KEYS = new Set(["target"]);
+const ISSUE_DOWNLOAD_INPUT_KEYS = new Set(["releaseId", "target"]);
 
 function degraded(retryAfterSeconds?: number): Extract<AccountDownloadDTO, { state: "degraded" }> {
   return Object.freeze({
@@ -47,8 +49,8 @@ function isRecord(input: unknown): input is Record<string, unknown> {
 
 function validInput(input: unknown, allowReleaseId = false): input is CurrentAccountDownloadInput {
   if (!isRecord(input)) return false;
-  const allowedKeys = allowReleaseId ? ["releaseId", "target"] : ["target"];
-  if (!Object.keys(input).every((key) => allowedKeys.includes(key))) return false;
+  const allowedKeys = allowReleaseId ? ISSUE_DOWNLOAD_INPUT_KEYS : CURRENT_DOWNLOAD_INPUT_KEYS;
+  if (!Object.keys(input).every((key) => allowedKeys.has(key))) return false;
   const target = input.target;
   if (target === undefined) return true;
   if (

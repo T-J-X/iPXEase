@@ -38,45 +38,38 @@ export async function getVerifiedReleaseCatalogue(
   const contentCheckedAt = runtime.now();
   for (const candidate of snapshot.manifests) {
     const validated = validateReleaseManifest(candidate);
-    if (
-      !validated.valid ||
-      validated.manifest.state === "draft" ||
-      validated.manifest.state === "candidate"
-    ) {
+    if (!validated.valid) {
       continue;
     }
-    if (validated.manifest.releaseId !== canonical?.release.id) {
-      if (!isReleaseId(validated.manifest.releaseId)) {
+    const manifest = validated.manifest;
+    if (manifest.state === "draft" || manifest.state === "candidate") {
+      continue;
+    }
+    if (manifest.releaseId !== canonical?.release.id) {
+      if (!isReleaseId(manifest.releaseId)) {
         throw new Error("Published release projection has no canonical identity");
       }
       // oxlint-disable-next-line no-await-in-loop -- Each historical identity is verified before its content projection.
-      const canonicalRelease = await runtime.persistence.releases.getById(
-        validated.manifest.releaseId,
-      );
+      const canonicalRelease = await runtime.persistence.releases.getById(manifest.releaseId);
       if (
         canonicalRelease === undefined ||
         !validateCanonicalReleaseManifest(canonicalRelease).valid ||
-        !canonicalReleaseMatchesInternal(canonicalRelease, validated.manifest)
+        !canonicalReleaseMatchesInternal(canonicalRelease, manifest)
       ) {
         throw new Error("Published release projection failed canonical binding");
       }
     }
-    if (
-      verifyCanonicalReleasePublicationContent(validated.manifest, contentCheckedAt) !== "verified"
-    ) {
+    if (verifyCanonicalReleasePublicationContent(manifest, contentCheckedAt) !== "verified") {
       throw new Error("Published release content is not approved");
     }
-    if (validated.manifest.state === "paused" || validated.manifest.state === "recalled") {
-      const notice =
-        validated.manifest.state === "paused"
-          ? validated.manifest.pause
-          : validated.manifest.recall;
+    if (manifest.state === "paused" || manifest.state === "recalled") {
+      const notice = manifest.state === "paused" ? manifest.pause : manifest.recall;
       if (
         notice === undefined ||
         verifyCanonicalReleaseStateNotice(
           {
-            releaseId: validated.manifest.releaseId,
-            state: validated.manifest.state,
+            releaseId: manifest.releaseId,
+            state: manifest.state,
             noticeId: notice.noticeId,
             reasonCode: notice.reasonCode,
             effectiveAt: notice.changedAt,

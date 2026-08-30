@@ -12,7 +12,7 @@ import {
 } from "../storage/artifact-integrity";
 import type { ReleaseArtifactAccess } from "../storage/release-artifact-access";
 
-export const RELEASE_ADMIN_ACTIONS = ["publish", "pause", "recall", "rollback"] as const;
+const RELEASE_ADMIN_ACTIONS = ["publish", "pause", "recall", "rollback"] as const;
 export type ReleaseAdminAction = (typeof RELEASE_ADMIN_ACTIONS)[number];
 
 export interface ReleaseCommandPrincipal {

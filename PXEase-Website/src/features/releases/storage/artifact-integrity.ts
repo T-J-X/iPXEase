@@ -4,7 +4,7 @@ import { expectedArtifactContentDisposition } from "./release-artifact-access";
 import type { ReleaseArtifactIdentity } from "../domain/release-manifest";
 import type { StoredArtifactMetadata, StoredArtifactRead } from "./release-artifact-access";
 
-export const ARTIFACT_INTEGRITY_FAILURES = [
+const ARTIFACT_INTEGRITY_FAILURES = [
   "address_mismatch",
   "size_mismatch",
   "content_type_mismatch",

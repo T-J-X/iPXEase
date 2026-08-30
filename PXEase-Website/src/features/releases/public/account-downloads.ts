@@ -1,6 +1,6 @@
 import type { MacArchitecture, ReleaseManifest } from "../domain/release-manifest";
 
-export const ACCOUNT_DOWNLOAD_STATES = [
+const ACCOUNT_DOWNLOAD_STATES = [
   "available",
   "paused",
   "recalled",

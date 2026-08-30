@@ -5,6 +5,7 @@ import {
   ARTIFACT_CONTENT_TYPES,
   buildImmutableArtifactKey,
   computeReleaseApprovalPayloadSha256,
+  DOWNLOAD_ELIGIBLE_ENTITLEMENT_STATES,
   MAC_ARCHITECTURES,
   MAX_RELEASE_ARTIFACT_SIZE_BYTES,
   RELEASE_CHANNELS,
@@ -17,7 +18,7 @@ import {
   type ReleaseStateNotice,
 } from "./release-manifest";
 
-export const MANIFEST_VALIDATION_CODES = [
+const MANIFEST_VALIDATION_CODES = [
   "invalid_type",
   "missing_field",
   "unknown_field",
@@ -1275,7 +1276,7 @@ export function validateReleaseManifest(input: unknown): ManifestValidationResul
         !entitlementStates.every(
           (entitlementState) =>
             typeof entitlementState === "string" &&
-            ["active", "past_due_grace", "cancel_scheduled"].some(
+            DOWNLOAD_ELIGIBLE_ENTITLEMENT_STATES.some(
               (eligibleState) => eligibleState === entitlementState,
             ),
         )

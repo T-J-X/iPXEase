@@ -4,13 +4,7 @@ import {
 } from "../domain/release-selection";
 import type { MacArchitecture, ReleaseManifest } from "../domain/release-manifest";
 
-export const PUBLIC_RELEASE_STATES = [
-  "prelaunch",
-  "available",
-  "paused",
-  "recalled",
-  "degraded",
-] as const;
+const PUBLIC_RELEASE_STATES = ["prelaunch", "available", "paused", "recalled", "degraded"] as const;
 export type PublicReleaseState = (typeof PUBLIC_RELEASE_STATES)[number];
 
 export interface PublicReleaseEvidence {

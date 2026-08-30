@@ -86,11 +86,8 @@ export function entitlementAllowsRelease(
   entitlement: Extract<DownloadEntitlementDecision, { state: "eligible" }>,
   release: ReleaseManifest,
 ): boolean {
-  if (
-    !release.eligibility.productKeys.some((productKey) =>
-      entitlement.productCodes.includes(productKey),
-    )
-  )
+  const entitledProductCodes = new Set(entitlement.productCodes);
+  if (!release.eligibility.productKeys.some((productKey) => entitledProductCodes.has(productKey)))
     return false;
   if (!release.eligibility.entitlementStates.includes(entitlement.entitlementState)) return false;
   if (!entitlement.channels.includes(release.channel)) return false;
