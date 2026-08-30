@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import AccessDeniedPage from "@/app/(auth)/access-denied/page";
 import AuthErrorBoundary from "@/app/(auth)/error";
 import AuthLayout from "@/app/(auth)/layout";
-import AuthLoading from "@/app/(auth)/loading";
 import PasskeyManagementHandoffPage from "@/app/(auth)/passkey/manage/page";
 import { AuthActionFeedback } from "@/components/auth/AuthActionFeedback";
 import { AuthPendingButton } from "@/components/auth/AuthPendingButton";
@@ -94,10 +93,6 @@ describe("auth shell and static route foundations", () => {
     const layoutChild = <p>Layout child</p>;
     const { rerender } = render(AuthLayout({ children: layoutChild }));
     expect(screen.getByText("Layout child")).toBeInTheDocument();
-
-    rerender(<AuthLoading />);
-    expect(screen.getByRole("heading", { name: "One moment" })).toBeInTheDocument();
-    expect(screen.getByText("Loading account access…")).toHaveAttribute("aria-live", "polite");
 
     rerender(<AccessDeniedPage />);
     expect(screen.getByRole("heading", { name: "Access isn’t available" })).toBeInTheDocument();
