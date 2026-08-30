@@ -21,45 +21,37 @@ export const claimDisclosureSchema = z.enum([
 ]);
 
 const evidenceLocationSchema = z.discriminatedUnion("kind", [
-  z
-    .object({
-      kind: z.literal("repository"),
-      path: repositoryPathSchema,
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("official-web"),
-      url: httpsUrlSchema,
-    })
-    .strict(),
+  z.strictObject({
+    kind: z.literal("repository"),
+    path: repositoryPathSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("official-web"),
+    url: httpsUrlSchema,
+  }),
 ]);
 
-export const evidenceRecordSchema = z
-  .object({
-    id: evidenceIdSchema,
-    title: nonEmptyStringSchema,
-    authority: z.enum(["planning-contract", "native-evidence", "official-guidance"]),
-    location: evidenceLocationSchema,
-    sourceRevision: nonEmptyStringSchema.nullable(),
-    observedAt: isoDateTimeSchema,
-    reviewedAt: isoDateTimeSchema,
-    expiresAt: isoDateTimeSchema,
-    summary: nonEmptyStringSchema,
-  })
-  .strict();
+export const evidenceRecordSchema = z.strictObject({
+  id: evidenceIdSchema,
+  title: nonEmptyStringSchema,
+  authority: z.enum(["planning-contract", "native-evidence", "official-guidance"]),
+  location: evidenceLocationSchema,
+  sourceRevision: nonEmptyStringSchema.nullable(),
+  observedAt: isoDateTimeSchema,
+  reviewedAt: isoDateTimeSchema,
+  expiresAt: isoDateTimeSchema,
+  summary: nonEmptyStringSchema,
+});
 
 export type EvidenceRecord = z.infer<typeof evidenceRecordSchema>;
 
-const reviewerSchema = z
-  .object({
-    name: nonEmptyStringSchema,
-    role: nonEmptyStringSchema,
-  })
-  .strict();
+const reviewerSchema = z.strictObject({
+  name: nonEmptyStringSchema,
+  role: nonEmptyStringSchema,
+});
 
 export const productClaimSchema = z
-  .object({
+  .strictObject({
     id: claimIdSchema,
     short: nonEmptyStringSchema,
     detail: nonEmptyStringSchema,
@@ -72,7 +64,6 @@ export const productClaimSchema = z
     expiresAt: isoDateTimeSchema,
     allowedRoutes: z.array(routeIdSchema).min(1),
   })
-  .strict()
   .superRefine((claim, context) => {
     if (claim.status === "verified" && claim.disclosure === "limitation") {
       context.addIssue({

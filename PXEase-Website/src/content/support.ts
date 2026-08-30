@@ -4,17 +4,15 @@ import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claim
 import { routeIdSchema } from "./route-ids";
 import { claimBoundCopySchema, claimIdSchema, faqIdSchema, nonEmptyStringSchema } from "./schema";
 
-const routeCardSchema = z
-  .object({
-    title: nonEmptyStringSchema,
-    body: nonEmptyStringSchema,
-    routeId: routeIdSchema,
-    ctaLabel: nonEmptyStringSchema,
-  })
-  .strict();
+const routeCardSchema = z.strictObject({
+  title: nonEmptyStringSchema,
+  body: nonEmptyStringSchema,
+  routeId: routeIdSchema,
+  ctaLabel: nonEmptyStringSchema,
+});
 
 export const securityPageContent = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -26,7 +24,6 @@ export const securityPageContent = z
     reportingRouteId: routeIdSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Trust boundaries",
     headline: "Security claims need current evidence",
@@ -65,7 +62,7 @@ export const securityPageContent = z
   });
 
 export const supportIndexContent = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -73,7 +70,6 @@ export const supportIndexContent = z
     releaseNotice: nonEmptyStringSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Support",
     headline: "Start with the boundary you can see",
@@ -115,7 +111,7 @@ export const supportIndexContent = z
   });
 
 export const licensingSupportContent = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     intro: nonEmptyStringSchema,
@@ -123,7 +119,6 @@ export const licensingSupportContent = z
     accountRouteId: routeIdSchema,
     contactRouteId: routeIdSchema,
   })
-  .strict()
   .parse({
     eyebrow: "Licensing help",
     headline: "Activation starts rights; it does not erase your work",
@@ -156,7 +151,7 @@ export const licensingSupportContent = z
   });
 
 export const supportContactContent = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -167,7 +162,6 @@ export const supportContactContent = z
     responseNotice: nonEmptyStringSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Contact support",
     headline: "Describe the boundary, not your secrets",
@@ -193,15 +187,13 @@ export const supportContactContent = z
 
 export const supportFaq = z
   .array(
-    z
-      .object({
-        id: faqIdSchema,
-        question: nonEmptyStringSchema,
-        answer: nonEmptyStringSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-        routeId: routeIdSchema,
-      })
-      .strict(),
+    z.strictObject({
+      id: faqIdSchema,
+      question: nonEmptyStringSchema,
+      answer: nonEmptyStringSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+      routeId: routeIdSchema,
+    }),
   )
   .parse([
     {

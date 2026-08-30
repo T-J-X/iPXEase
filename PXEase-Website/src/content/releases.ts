@@ -31,24 +31,22 @@ export const releaseStateSchema = z.enum([
 ]);
 export type ReleaseState = z.infer<typeof releaseStateSchema>;
 
-export const releaseCtaSchema = z
-  .object({
-    state: releaseStateSchema,
-    label: nonEmptyStringSchema,
-    description: nonEmptyStringSchema,
-    action: z.enum([
-      "trial-list",
-      "request-access",
-      "start-trial",
-      "download",
-      "release-updates",
-      "security-notice",
-    ]),
-    routeId: routeIdSchema,
-    requiresAccount: z.boolean(),
-    requiresApprovedRelease: z.boolean(),
-  })
-  .strict();
+export const releaseCtaSchema = z.strictObject({
+  state: releaseStateSchema,
+  label: nonEmptyStringSchema,
+  description: nonEmptyStringSchema,
+  action: z.enum([
+    "trial-list",
+    "request-access",
+    "start-trial",
+    "download",
+    "release-updates",
+    "security-notice",
+  ]),
+  routeId: routeIdSchema,
+  requiresAccount: z.boolean(),
+  requiresApprovedRelease: z.boolean(),
+});
 
 export type ReleaseCta = z.infer<typeof releaseCtaSchema>;
 
@@ -120,15 +118,13 @@ export const releaseCtas = z.record(releaseStateSchema, releaseCtaSchema).parse(
   },
 });
 
-const releaseGateSchema = z
-  .object({
-    hash: z.literal("passed"),
-    signing: z.literal("passed"),
-    notarisation: z.literal("passed"),
-    malwareScan: z.literal("passed"),
-    cleanInstallAndLaunch: z.literal("passed"),
-  })
-  .strict();
+const releaseGateSchema = z.strictObject({
+  hash: z.literal("passed"),
+  signing: z.literal("passed"),
+  notarisation: z.literal("passed"),
+  malwareScan: z.literal("passed"),
+  cleanInstallAndLaunch: z.literal("passed"),
+});
 
 export const approvedReleaseArtifactContentTypeSchema = z.enum([
   "application/zip",
@@ -153,53 +149,48 @@ function compareThreePartVersions(left: string, right: string): number {
   return 0;
 }
 
-export const approvedReleaseCompatibilitySchema = z
-  .object({
-    macOS: z
-      .object({
-        minimum: threePartMacosVersionSchema,
-        maximum: threePartMacosVersionSchema.optional(),
-      })
-      .strict()
-      .superRefine((compatibility, context) => {
-        if (
-          compatibility.maximum !== undefined &&
-          compareThreePartVersions(compatibility.minimum, compatibility.maximum) > 0
-        ) {
-          context.addIssue({
-            code: "custom",
-            message: "Maximum macOS version cannot be lower than minimum",
-            path: ["maximum"],
-          });
-        }
-      }),
-  })
-  .strict();
+export const approvedReleaseCompatibilitySchema = z.strictObject({
+  macOS: z
+    .strictObject({
+      minimum: threePartMacosVersionSchema,
+      maximum: threePartMacosVersionSchema.optional(),
+    })
+    .superRefine((compatibility, context) => {
+      if (
+        compatibility.maximum !== undefined &&
+        compareThreePartVersions(compatibility.minimum, compatibility.maximum) > 0
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "Maximum macOS version cannot be lower than minimum",
+          path: ["maximum"],
+        });
+      }
+    }),
+});
 
-export const approvedReleaseManifestSchema = z
-  .object({
-    version: nonEmptyStringSchema,
-    buildVersion: bundleBuildVersionSchema,
-    state: z.enum(["available", "paused", "recalled"]),
-    publishedAt: isoDateSchema,
-    compatibility: approvedReleaseCompatibilitySchema,
-    architectures: z.array(z.enum(["arm64", "x86_64"])).min(1),
-    artifactObjectVersionId: nonEmptyStringSchema,
-    artifactSizeBytes: z.number().int().positive(),
-    artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
-    artifactContentType: approvedReleaseArtifactContentTypeSchema,
-    appleTeamIdentity: nonEmptyStringSchema,
-    notarisationEvidence: nonEmptyStringSchema,
-    releaseNotesSlug: nonEmptyStringSchema,
-    knownLimitationIds: z.array(releaseLimitationIdSchema).min(1),
-    // This is the sole W05 eligibility.productKeys member, not a second entitlement key.
-    minimumEntitlement: nonEmptyStringSchema,
-    approvedBy: nonEmptyStringSchema,
-    approvalDate: isoDateSchema,
-    rollbackPredecessor: nonEmptyStringSchema.nullable(),
-    gates: releaseGateSchema,
-  })
-  .strict();
+export const approvedReleaseManifestSchema = z.strictObject({
+  version: nonEmptyStringSchema,
+  buildVersion: bundleBuildVersionSchema,
+  state: z.enum(["available", "paused", "recalled"]),
+  publishedAt: isoDateSchema,
+  compatibility: approvedReleaseCompatibilitySchema,
+  architectures: z.array(z.enum(["arm64", "x86_64"])).min(1),
+  artifactObjectVersionId: nonEmptyStringSchema,
+  artifactSizeBytes: z.number().int().positive(),
+  artifactSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  artifactContentType: approvedReleaseArtifactContentTypeSchema,
+  appleTeamIdentity: nonEmptyStringSchema,
+  notarisationEvidence: nonEmptyStringSchema,
+  releaseNotesSlug: nonEmptyStringSchema,
+  knownLimitationIds: z.array(releaseLimitationIdSchema).min(1),
+  // This is the sole W05 eligibility.productKeys member, not a second entitlement key.
+  minimumEntitlement: nonEmptyStringSchema,
+  approvedBy: nonEmptyStringSchema,
+  approvalDate: isoDateSchema,
+  rollbackPredecessor: nonEmptyStringSchema.nullable(),
+  gates: releaseGateSchema,
+});
 
 export type ApprovedReleaseManifest = z.infer<typeof approvedReleaseManifestSchema>;
 
@@ -208,14 +199,13 @@ export type ApprovedReleaseManifest = z.infer<typeof approvedReleaseManifestSche
 export const currentApprovedRelease: ApprovedReleaseManifest | null = null;
 
 export const currentReleaseState = z
-  .object({
+  .strictObject({
     state: z.literal("prelaunch"),
     effectiveDate: isoDateSchema,
     claimIds: z.array(claimIdSchema).min(1),
     approvedRelease: z.null(),
     mailingActionStatus: z.literal("pending-double-opt-in-integration"),
   })
-  .strict()
   .parse({
     state: "prelaunch",
     effectiveDate: "2026-08-29",
@@ -225,7 +215,7 @@ export const currentReleaseState = z
   });
 
 export const releaseDownloadCopy = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -237,7 +227,6 @@ export const releaseDownloadCopy = z
     secondaryRouteId: routeIdSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Release status",
     headline: "IPXEase is not available to download yet",
@@ -266,17 +255,15 @@ export const releaseDownloadCopy = z
 
 export const releaseNoteStatusSchema = z.enum(["draft", "approved", "withdrawn"]);
 
-export const reviewedReleaseLimitationSchema = z
-  .object({
-    id: releaseLimitationIdSchema,
-    copy: nonEmptyStringSchema,
-    claimId: claimIdSchema,
-    evidenceIds: z.array(evidenceIdSchema).min(1),
-    reviewStatus: z.literal("reviewed"),
-    reviewedAt: isoDateTimeSchema,
-    expiresAt: isoDateTimeSchema,
-  })
-  .strict();
+export const reviewedReleaseLimitationSchema = z.strictObject({
+  id: releaseLimitationIdSchema,
+  copy: nonEmptyStringSchema,
+  claimId: claimIdSchema,
+  evidenceIds: z.array(evidenceIdSchema).min(1),
+  reviewStatus: z.literal("reviewed"),
+  reviewedAt: isoDateTimeSchema,
+  expiresAt: isoDateTimeSchema,
+});
 
 export type ReviewedReleaseLimitation = z.infer<typeof reviewedReleaseLimitationSchema>;
 
@@ -367,42 +354,35 @@ const RELEASE_STATE_NOTICE_IDENTITY = {
   >
 >;
 
-const releaseStateNoticeCopySchema = z
-  .object({
-    eyebrow: nonEmptyStringSchema,
-    heading: nonEmptyStringSchema,
-    summary: nonEmptyStringSchema,
-    detail: nonEmptyStringSchema,
-    nextAction: nonEmptyStringSchema,
-  })
-  .strict();
+const releaseStateNoticeCopySchema = z.strictObject({
+  eyebrow: nonEmptyStringSchema,
+  heading: nonEmptyStringSchema,
+  summary: nonEmptyStringSchema,
+  detail: nonEmptyStringSchema,
+  nextAction: nonEmptyStringSchema,
+});
 
 export const reviewedReleaseStateNoticeSchema = z
-  .object({
+  .strictObject({
     noticeId: releaseStateNoticeIdSchema,
     state: z.enum(["paused", "recalled"]),
     reasonCode: releaseStateNoticeReasonCodeSchema,
     copy: releaseStateNoticeCopySchema,
-    seo: z
-      .object({
-        title: nonEmptyStringSchema,
-        description: nonEmptyStringSchema,
-        index: z.literal(false),
-      })
-      .strict(),
+    seo: z.strictObject({
+      title: nonEmptyStringSchema,
+      description: nonEmptyStringSchema,
+      index: z.literal(false),
+    }),
     claimIds: z.array(claimIdSchema).min(1),
     evidenceIds: z.array(evidenceIdSchema).min(1),
     reviewStatus: z.literal("reviewed"),
-    reviewer: z
-      .object({
-        name: nonEmptyStringSchema,
-        role: nonEmptyStringSchema,
-      })
-      .strict(),
+    reviewer: z.strictObject({
+      name: nonEmptyStringSchema,
+      role: nonEmptyStringSchema,
+    }),
     reviewedAt: isoDateTimeSchema,
     expiresAt: isoDateTimeSchema,
   })
-  .strict()
   .superRefine((notice, context) => {
     const identity = RELEASE_STATE_NOTICE_IDENTITY[notice.noticeId];
     if (notice.state !== identity.state || notice.reasonCode !== identity.reasonCode) {
@@ -563,15 +543,13 @@ export function getReviewedReleaseStateNotice(
   return notice;
 }
 
-export const releaseStateNoticeReferenceSchema = z
-  .object({
-    noticeId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
-    releaseId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
-    state: z.enum(["paused", "recalled"]),
-    reasonCode: z.string().regex(/^[a-z][a-z0-9_.-]{0,95}$/),
-    effectiveAt: isoDateTimeSchema,
-  })
-  .strict();
+export const releaseStateNoticeReferenceSchema = z.strictObject({
+  noticeId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  releaseId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  state: z.enum(["paused", "recalled"]),
+  reasonCode: z.string().regex(/^[a-z][a-z0-9_.-]{0,95}$/),
+  effectiveAt: isoDateTimeSchema,
+});
 
 export type ReleaseStateNoticeReference = Readonly<{
   noticeId: string;
@@ -582,7 +560,7 @@ export type ReleaseStateNoticeReference = Readonly<{
 }>;
 
 export const releaseNoteEntrySchema = z
-  .object({
+  .strictObject({
     slug: z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/),
     version: nonEmptyStringSchema,
     title: nonEmptyStringSchema,
@@ -594,15 +572,12 @@ export const releaseNoteEntrySchema = z
     evidenceIds: z.array(evidenceIdSchema).min(1),
     knownLimitationIds: z.array(releaseLimitationIdSchema).min(1),
     knownLimitations: z.array(nonEmptyStringSchema).min(1),
-    seo: z
-      .object({
-        title: nonEmptyStringSchema,
-        description: nonEmptyStringSchema,
-        index: z.boolean(),
-      })
-      .strict(),
+    seo: z.strictObject({
+      title: nonEmptyStringSchema,
+      description: nonEmptyStringSchema,
+      index: z.boolean(),
+    }),
   })
-  .strict()
   .superRefine((entry, context) => {
     if (entry.status === "approved" && (!entry.releaseDate || !entry.seo.index)) {
       context.addIssue({
@@ -689,23 +664,18 @@ export const releaseNoteEntries = z.array(releaseNoteEntrySchema).parse([
 ]);
 
 export const releaseSeoMetadata = z
-  .object({
-    download: z
-      .object({
-        title: nonEmptyStringSchema,
-        description: nonEmptyStringSchema,
-        canonicalPath: z.literal("/download"),
-      })
-      .strict(),
-    releaseNotes: z
-      .object({
-        title: nonEmptyStringSchema,
-        description: nonEmptyStringSchema,
-        canonicalPath: z.literal("/release-notes"),
-      })
-      .strict(),
+  .strictObject({
+    download: z.strictObject({
+      title: nonEmptyStringSchema,
+      description: nonEmptyStringSchema,
+      canonicalPath: z.literal("/download"),
+    }),
+    releaseNotes: z.strictObject({
+      title: nonEmptyStringSchema,
+      description: nonEmptyStringSchema,
+      canonicalPath: z.literal("/release-notes"),
+    }),
   })
-  .strict()
   .parse({
     download: {
       title: "Download IPXEase | Release status",
@@ -723,13 +693,11 @@ export const releaseSeoMetadata = z
 
 export const releaseEvidenceLabels = z
   .array(
-    z
-      .object({
-        evidenceId: evidenceIdSchema,
-        label: nonEmptyStringSchema,
-        sourceTitle: nonEmptyStringSchema,
-      })
-      .strict(),
+    z.strictObject({
+      evidenceId: evidenceIdSchema,
+      label: nonEmptyStringSchema,
+      sourceTitle: nonEmptyStringSchema,
+    }),
   )
   .parse([
     {
@@ -791,11 +759,10 @@ export function getReleaseNoteByVersion(
 }
 
 export const releasePublicationContentReferenceSchema = z
-  .object({
+  .strictObject({
     releaseNotesSlug: nonEmptyStringSchema,
     knownLimitationIds: z.array(nonEmptyStringSchema).min(1),
   })
-  .strict()
   .superRefine((reference, context) => {
     if (new Set(reference.knownLimitationIds).size !== reference.knownLimitationIds.length) {
       context.addIssue({
@@ -1026,7 +993,10 @@ export function verifyReleasePublicationContent(
   at: Date = new Date(),
 ): VerifiedReleasePublicationContent {
   return verifyReleasePublicationContentAgainstLedger(
-    { releaseNotes: releaseNoteEntries, limitations: reviewedReleaseLimitations },
+    {
+      releaseNotes: releaseNoteEntries,
+      limitations: reviewedReleaseLimitations,
+    },
     reference,
     at,
   );

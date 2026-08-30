@@ -15,7 +15,6 @@ export const isoDateTimeSchema = z
   .regex(ISO_DATE_TIME_PATTERN, "Expected an ISO 8601 timestamp with an offset");
 
 export const httpsUrlSchema = z
-  .string()
   .url()
   .refine((value) => value.startsWith("https://"), "Expected an HTTPS URL");
 
@@ -41,12 +40,10 @@ export const evidenceIdSchema = z.string().regex(/^evidence-[a-z0-9]+(?:-[a-z0-9
 export const mediaIdSchema = z.string().regex(/^media-[a-z0-9]+(?:-[a-z0-9]+)*$/);
 export const faqIdSchema = z.string().regex(/^faq-[a-z0-9]+(?:-[a-z0-9]+)*$/);
 
-export const claimBoundCopySchema = z
-  .object({
-    text: nonEmptyStringSchema,
-    claimIds: z.array(claimIdSchema).min(1),
-  })
-  .strict();
+export const claimBoundCopySchema = z.strictObject({
+  text: nonEmptyStringSchema,
+  claimIds: z.array(claimIdSchema).min(1),
+});
 
 export type ClaimBoundCopy = z.infer<typeof claimBoundCopySchema>;
 

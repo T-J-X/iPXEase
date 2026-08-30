@@ -8,17 +8,15 @@ export type LegalDocumentSlug = z.infer<typeof legalDocumentSlugSchema>;
 
 export const legalDocumentStatusSchema = z.enum(["draft", "approved", "expired"]);
 
-const qualifiedApproverSchema = z
-  .object({
-    name: nonEmptyStringSchema,
-    role: nonEmptyStringSchema,
-    qualification: nonEmptyStringSchema,
-    approvedAt: isoDateSchema,
-  })
-  .strict();
+const qualifiedApproverSchema = z.strictObject({
+  name: nonEmptyStringSchema,
+  role: nonEmptyStringSchema,
+  qualification: nonEmptyStringSchema,
+  approvedAt: isoDateSchema,
+});
 
 export const legalDocumentSchema = z
-  .object({
+  .strictObject({
     slug: legalDocumentSlugSchema,
     routeId: routeIdSchema,
     title: nonEmptyStringSchema,
@@ -31,7 +29,6 @@ export const legalDocumentSchema = z
     qualifiedApprover: qualifiedApproverSchema.nullable(),
     approvalRequirement: nonEmptyStringSchema,
   })
-  .strict()
   .superRefine((document, context) => {
     if (document.status === "approved") {
       if (!document.effectiveDate || !document.lastReviewedDate || !document.nextReviewDate) {

@@ -17,16 +17,14 @@ import {
   nonEmptyStringSchema,
 } from "./schema";
 
-const productSectionSchema = z
-  .object({
-    eyebrow: nonEmptyStringSchema,
-    title: nonEmptyStringSchema,
-    copy: z.array(claimBoundCopySchema).min(1),
-  })
-  .strict();
+const productSectionSchema = z.strictObject({
+  eyebrow: nonEmptyStringSchema,
+  title: nonEmptyStringSchema,
+  copy: z.array(claimBoundCopySchema).min(1),
+});
 
 export const productStatement = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -34,7 +32,6 @@ export const productStatement = z
     mediaId: mediaIdSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Native network-boot control for macOS",
     headline: "Make network boot make sense",
@@ -91,15 +88,13 @@ export const productEvidenceRibbon = z.array(claimBoundCopySchema).parse([
 
 export const productSituations = z
   .array(
-    z
-      .object({
-        id: z.string().regex(/^situation-[a-z0-9]+(?:-[a-z0-9]+)*$/),
-        title: nonEmptyStringSchema,
-        situation: nonEmptyStringSchema,
-        productResponse: nonEmptyStringSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-      })
-      .strict(),
+    z.strictObject({
+      id: z.string().regex(/^situation-[a-z0-9]+(?:-[a-z0-9]+)*$/),
+      title: nonEmptyStringSchema,
+      situation: nonEmptyStringSchema,
+      productResponse: nonEmptyStringSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+    }),
   )
   .parse([
     {
@@ -140,13 +135,11 @@ export const productSituations = z
 
 export const productControlBoundaries = z
   .array(
-    z
-      .object({
-        owner: z.enum(["ipxease", "router", "silent-never"]),
-        label: nonEmptyStringSchema,
-        facts: z.array(claimBoundCopySchema).min(1),
-      })
-      .strict(),
+    z.strictObject({
+      owner: z.enum(["ipxease", "router", "silent-never"]),
+      label: nonEmptyStringSchema,
+      facts: z.array(claimBoundCopySchema).min(1),
+    }),
   )
   .parse([
     {
@@ -199,24 +192,34 @@ export const productControlBoundaries = z
 
 export const productCapabilityIndex = z
   .array(
-    z
-      .object({
-        order: z.number().int().positive(),
-        claimId: claimIdSchema,
-        routeId: routeIdSchema,
-      })
-      .strict(),
+    z.strictObject({
+      order: z.number().int().positive(),
+      claimId: claimIdSchema,
+      routeId: routeIdSchema,
+    }),
   )
   .parse([
     { order: 1, claimId: "claim-native-macos-app", routeId: "product" },
-    { order: 2, claimId: "claim-proxydhcp-router-authority", routeId: "product" },
+    {
+      order: 2,
+      claimId: "claim-proxydhcp-router-authority",
+      routeId: "product",
+    },
     { order: 3, claimId: "claim-explicit-service-control", routeId: "product" },
-    { order: 4, claimId: "claim-discovery-is-not-admission", routeId: "product" },
+    {
+      order: 4,
+      claimId: "claim-discovery-is-not-admission",
+      routeId: "product",
+    },
     { order: 5, claimId: "claim-managed-preparation", routeId: "product" },
     { order: 6, claimId: "claim-immutable-active-menu", routeId: "product" },
     { order: 7, claimId: "claim-current-evidence-only", routeId: "product" },
     { order: 8, claimId: "claim-user-media-preserved", routeId: "product" },
-    { order: 9, claimId: "claim-unqualified-paths-fail-closed", routeId: "product" },
+    {
+      order: 9,
+      claimId: "claim-unqualified-paths-fail-closed",
+      routeId: "product",
+    },
   ]);
 
 export function selectProductCapabilities(at: Date = new Date()): PublicProductClaim[] {
@@ -224,11 +227,10 @@ export function selectProductCapabilities(at: Date = new Date()): PublicProductC
 }
 
 export const productRequirements = z
-  .object({
+  .strictObject({
     heading: nonEmptyStringSchema,
     facts: z.array(claimBoundCopySchema).min(1),
   })
-  .strict()
   .parse({
     heading: "Requirements remain release-specific",
     facts: [
@@ -249,16 +251,14 @@ export const productRequirements = z
 
 export const productLimitationsAndRecovery = z
   .array(
-    z
-      .object({
-        id: z.string().regex(/^limitation-[a-z0-9]+(?:-[a-z0-9]+)*$/),
-        title: nonEmptyStringSchema,
-        limitation: nonEmptyStringSchema,
-        nextAction: nonEmptyStringSchema,
-        nextRouteId: routeIdSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-      })
-      .strict(),
+    z.strictObject({
+      id: z.string().regex(/^limitation-[a-z0-9]+(?:-[a-z0-9]+)*$/),
+      title: nonEmptyStringSchema,
+      limitation: nonEmptyStringSchema,
+      nextAction: nonEmptyStringSchema,
+      nextRouteId: routeIdSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+    }),
   )
   .parse([
     {
@@ -308,15 +308,13 @@ export const productLimitationsAndRecovery = z
 
 export const productFaq = z
   .array(
-    z
-      .object({
-        id: faqIdSchema,
-        question: nonEmptyStringSchema,
-        answer: nonEmptyStringSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-        nextRouteId: routeIdSchema.nullable(),
-      })
-      .strict(),
+    z.strictObject({
+      id: faqIdSchema,
+      question: nonEmptyStringSchema,
+      answer: nonEmptyStringSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+      nextRouteId: routeIdSchema.nullable(),
+    }),
   )
   .parse([
     {

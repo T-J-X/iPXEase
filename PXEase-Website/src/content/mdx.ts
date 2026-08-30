@@ -2,15 +2,13 @@ import { z } from "zod";
 
 import { claimIdSchema, evidenceIdSchema, nonEmptyStringSchema } from "./schema";
 
-export const releaseNoteFrontmatterSchema = z
-  .object({
-    slug: z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/),
-    title: nonEmptyStringSchema,
-    status: z.enum(["draft", "approved", "withdrawn"]),
-    claimIds: z.array(claimIdSchema).min(1),
-    evidenceIds: z.array(evidenceIdSchema).min(1),
-  })
-  .strict();
+export const releaseNoteFrontmatterSchema = z.strictObject({
+  slug: z.string().regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/),
+  title: nonEmptyStringSchema,
+  status: z.enum(["draft", "approved", "withdrawn"]),
+  claimIds: z.array(claimIdSchema).min(1),
+  evidenceIds: z.array(evidenceIdSchema).min(1),
+});
 
 export type ReleaseNoteFrontmatter = z.infer<typeof releaseNoteFrontmatterSchema>;
 

@@ -9,41 +9,35 @@ export type PlanId = z.infer<typeof planIdSchema>;
 
 export const billingCadenceSchema = z.enum(["trial", "one-time", "month", "year"]);
 
-const fallbackPriceSchema = z
-  .object({
-    key: nonEmptyStringSchema,
-    amountMinor: z.number().int().nonnegative(),
-    currency: z.literal("GBP"),
-    displayAmount: nonEmptyStringSchema,
-    cadence: billingCadenceSchema,
-    cadenceLabel: nonEmptyStringSchema,
-    qualifier: nonEmptyStringSchema,
-  })
-  .strict();
+const fallbackPriceSchema = z.strictObject({
+  key: nonEmptyStringSchema,
+  amountMinor: z.number().int().nonnegative(),
+  currency: z.literal("GBP"),
+  displayAmount: nonEmptyStringSchema,
+  cadence: billingCadenceSchema,
+  cadenceLabel: nonEmptyStringSchema,
+  qualifier: nonEmptyStringSchema,
+});
 
-export const planRightSchema = z
-  .object({
-    key: nonEmptyStringSchema,
-    label: nonEmptyStringSchema,
-    detail: nonEmptyStringSchema,
-    delivery: z.enum(["included", "planned", "not-included"]),
-  })
-  .strict();
+export const planRightSchema = z.strictObject({
+  key: nonEmptyStringSchema,
+  label: nonEmptyStringSchema,
+  detail: nonEmptyStringSchema,
+  delivery: z.enum(["included", "planned", "not-included"]),
+});
 
-export const pricingPlanSchema = z
-  .object({
-    id: planIdSchema,
-    name: nonEmptyStringSchema,
-    eyebrow: nonEmptyStringSchema,
-    bestFor: nonEmptyStringSchema,
-    summary: nonEmptyStringSchema,
-    fallbackPrices: z.array(fallbackPriceSchema).min(1),
-    rights: z.array(planRightSchema).min(1),
-    claimIds: z.array(claimIdSchema).min(1),
-    legalStatus: z.literal("owner-approved-pending-qualified-review"),
-    checkoutEnabled: z.literal(false),
-  })
-  .strict();
+export const pricingPlanSchema = z.strictObject({
+  id: planIdSchema,
+  name: nonEmptyStringSchema,
+  eyebrow: nonEmptyStringSchema,
+  bestFor: nonEmptyStringSchema,
+  summary: nonEmptyStringSchema,
+  fallbackPrices: z.array(fallbackPriceSchema).min(1),
+  rights: z.array(planRightSchema).min(1),
+  claimIds: z.array(claimIdSchema).min(1),
+  legalStatus: z.literal("owner-approved-pending-qualified-review"),
+  checkoutEnabled: z.literal(false),
+});
 
 export type PricingPlan = z.infer<typeof pricingPlanSchema>;
 export type PricingPlanRight = z.infer<typeof planRightSchema>;
@@ -54,13 +48,12 @@ const BUSINESS_TAX_QUALIFIER =
   "Business tax treatment is pending catalogue and qualified legal review. Paddle PricePreview will show the applicable tax and checkout total.";
 
 export const pricingPlans = z
-  .object({
+  .strictObject({
     trial: pricingPlanSchema,
     personal: pricingPlanSchema,
     pro: pricingPlanSchema,
     business: pricingPlanSchema,
   })
-  .strict()
   .parse({
     trial: {
       id: "trial",
@@ -302,7 +295,7 @@ export const pricingPlanList = [
 ] as const;
 
 export const proAnnualComparison = z
-  .object({
+  .strictObject({
     method: z.literal("source-authored-owner-decision"),
     monthlyEquivalentAnnualAmountMinor: z.literal(18000),
     annualAmountMinor: z.literal(15000),
@@ -312,7 +305,6 @@ export const proAnnualComparison = z
     savingPercentDisplay: z.literal("16.7%"),
     statement: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     method: "source-authored-owner-decision",
     monthlyEquivalentAnnualAmountMinor: 18000,
@@ -324,29 +316,23 @@ export const proAnnualComparison = z
     statement: "Pay annually and save £30, an explicit 16.7% against 12 monthly payments.",
   });
 
-const paddleReferenceSchema = z
-  .object({
-    environment: z.enum(["sandbox", "live"]),
-    productId: z.null(),
-    productIdPlaceholder: nonEmptyStringSchema,
-    priceId: z.null(),
-    priceIdPlaceholder: nonEmptyStringSchema,
-    catalogueStatus: z.literal("not-configured"),
-  })
-  .strict();
+const paddleReferenceSchema = z.strictObject({
+  environment: z.enum(["sandbox", "live"]),
+  productId: z.null(),
+  productIdPlaceholder: nonEmptyStringSchema,
+  priceId: z.null(),
+  priceIdPlaceholder: nonEmptyStringSchema,
+  catalogueStatus: z.literal("not-configured"),
+});
 
-const paddleCatalogueItemSchema = z
-  .object({
-    key: z.enum(["personal-one-time", "pro-monthly", "pro-annual", "business-annual-base"]),
-    planId: planIdSchema,
-    references: z
-      .object({
-        sandbox: paddleReferenceSchema,
-        live: paddleReferenceSchema,
-      })
-      .strict(),
-  })
-  .strict();
+const paddleCatalogueItemSchema = z.strictObject({
+  key: z.enum(["personal-one-time", "pro-monthly", "pro-annual", "business-annual-base"]),
+  planId: planIdSchema,
+  references: z.strictObject({
+    sandbox: paddleReferenceSchema,
+    live: paddleReferenceSchema,
+  }),
+});
 
 function emptyPaddleReference(
   environment: "sandbox" | "live",
@@ -381,7 +367,7 @@ export const paddleCataloguePlaceholders = z.array(paddleCatalogueItemSchema).pa
 );
 
 export const priceDisplayAuthority = z
-  .object({
+  .strictObject({
     fallbackPurpose: z.literal("pre-checkout GBP planning anchor"),
     liveAuthority: z.literal("Paddle PricePreview"),
     rule: nonEmptyStringSchema,
@@ -389,7 +375,6 @@ export const priceDisplayAuthority = z
     taxCategory: z.null(),
     taxCategoryStatus: z.literal("pending-qualified-review"),
   })
-  .strict()
   .parse({
     fallbackPurpose: "pre-checkout GBP planning anchor",
     liveAuthority: "Paddle PricePreview",
@@ -401,13 +386,11 @@ export const priceDisplayAuthority = z
 
 export const pricingComparisonRows = z
   .array(
-    z
-      .object({
-        key: nonEmptyStringSchema,
-        label: nonEmptyStringSchema,
-        values: z.record(planIdSchema, nonEmptyStringSchema),
-      })
-      .strict(),
+    z.strictObject({
+      key: nonEmptyStringSchema,
+      label: nonEmptyStringSchema,
+      values: z.record(planIdSchema, nonEmptyStringSchema),
+    }),
   )
   .parse([
     {
@@ -513,12 +496,11 @@ export const pricingComparisonRows = z
   ]);
 
 export const pricingDestinations = z
-  .object({
+  .strictObject({
     legal: z.array(routeIdSchema).min(1),
     account: z.array(routeIdSchema).min(1),
     help: z.array(routeIdSchema).min(1),
   })
-  .strict()
   .parse({
     legal: ["legal-terms", "legal-eula", "legal-refunds", "legal-privacy"],
     account: ["account-billing", "account-organisation-billing"],
@@ -526,7 +508,7 @@ export const pricingDestinations = z
   });
 
 export const pricingPageCopy = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -536,7 +518,6 @@ export const pricingPageCopy = z
     planCtaLabels: z.record(planIdSchema, nonEmptyStringSchema),
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Owner-approved launch pricing",
     headline: "Choose the rights that match how you work",
@@ -562,7 +543,7 @@ export const pricingPageCopy = z
   });
 
 export const pricePreviewCopy = z
-  .object({
+  .strictObject({
     loading: nonEmptyStringSchema,
     success: nonEmptyStringSchema,
     fallback: nonEmptyStringSchema,
@@ -571,7 +552,6 @@ export const pricePreviewCopy = z
     taxAuthority: nonEmptyStringSchema,
     retryLabel: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     loading: "Checking the local price and applicable tax…",
     success: "Paddle supplied this local price and checkout total.",
@@ -588,16 +568,14 @@ export const pricePreviewCopy = z
 
 export const pricingTermsCopy = z
   .array(
-    z
-      .object({
-        key: z.enum(["trial", "perpetual", "tax", "cancellation", "refunds", "upgrades"]),
-        heading: nonEmptyStringSchema,
-        body: nonEmptyStringSchema,
-        status: z.enum(["owner-approved", "pending-qualified-review"]),
-        claimIds: z.array(claimIdSchema).min(1),
-        routeId: routeIdSchema,
-      })
-      .strict(),
+    z.strictObject({
+      key: z.enum(["trial", "perpetual", "tax", "cancellation", "refunds", "upgrades"]),
+      heading: nonEmptyStringSchema,
+      body: nonEmptyStringSchema,
+      status: z.enum(["owner-approved", "pending-qualified-review"]),
+      claimIds: z.array(claimIdSchema).min(1),
+      routeId: routeIdSchema,
+    }),
   )
   .parse([
     {
@@ -651,7 +629,7 @@ export const pricingTermsCopy = z
   ]);
 
 export const businessPageCopy = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
@@ -665,7 +643,6 @@ export const businessPageCopy = z
     ctaUnavailableLabel: nonEmptyStringSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "Business plan direction",
     headline: "Organisation ownership without hidden authority",
@@ -697,13 +674,12 @@ export const businessPageCopy = z
   });
 
 export const businessNarrative = z
-  .object({
+  .strictObject({
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
     boundaries: z.array(nonEmptyStringSchema).min(1),
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     headline: "A planned organisation licence with explicit boundaries",
     summary:
@@ -725,15 +701,13 @@ export const businessNarrative = z
 
 export const businessFaq = z
   .array(
-    z
-      .object({
-        id: faqIdSchema,
-        question: nonEmptyStringSchema,
-        answer: nonEmptyStringSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-        linkRouteIds: z.array(routeIdSchema),
-      })
-      .strict(),
+    z.strictObject({
+      id: faqIdSchema,
+      question: nonEmptyStringSchema,
+      answer: nonEmptyStringSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+      linkRouteIds: z.array(routeIdSchema),
+    }),
   )
   .parse([
     {
@@ -790,18 +764,16 @@ export function getPublishablePlanRights(planId: PlanId): PricingPlanRight[] {
 export const pricingOfferViewSchema = z.enum(["home-summary", "pricing-full", "business-summary"]);
 export type PricingOfferView = z.infer<typeof pricingOfferViewSchema>;
 
-export const pricingOfferSummarySchema = z
-  .object({
-    id: planIdSchema,
-    name: nonEmptyStringSchema,
-    bestFor: nonEmptyStringSchema,
-    summary: nonEmptyStringSchema,
-    displayPrice: nonEmptyStringSchema,
-    cadenceLabel: nonEmptyStringSchema,
-    checkoutEnabled: z.literal(false),
-    claimIds: z.array(claimIdSchema).min(1),
-  })
-  .strict();
+export const pricingOfferSummarySchema = z.strictObject({
+  id: planIdSchema,
+  name: nonEmptyStringSchema,
+  bestFor: nonEmptyStringSchema,
+  summary: nonEmptyStringSchema,
+  displayPrice: nonEmptyStringSchema,
+  cadenceLabel: nonEmptyStringSchema,
+  checkoutEnabled: z.literal(false),
+  claimIds: z.array(claimIdSchema).min(1),
+});
 
 export type PricingOfferSummary = z.infer<typeof pricingOfferSummarySchema>;
 

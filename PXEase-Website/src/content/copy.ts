@@ -3,16 +3,14 @@ import { z } from "zod";
 import { routeIdSchema } from "./route-ids";
 import { nonEmptyStringSchema } from "./schema";
 
-export const pageCopyBriefSchema = z
-  .object({
-    routeId: routeIdSchema,
-    pageJob: nonEmptyStringSchema,
-    audienceQuestion: nonEmptyStringSchema,
-    requiredSections: z.array(nonEmptyStringSchema).min(1),
-    proofRule: nonEmptyStringSchema,
-    prohibitedContent: z.array(nonEmptyStringSchema).min(1),
-  })
-  .strict();
+export const pageCopyBriefSchema = z.strictObject({
+  routeId: routeIdSchema,
+  pageJob: nonEmptyStringSchema,
+  audienceQuestion: nonEmptyStringSchema,
+  requiredSections: z.array(nonEmptyStringSchema).min(1),
+  proofRule: nonEmptyStringSchema,
+  prohibitedContent: z.array(nonEmptyStringSchema).min(1),
+});
 
 export type PageCopyBrief = z.infer<typeof pageCopyBriefSchema>;
 
@@ -186,39 +184,30 @@ export const pageCopyBriefs = z.array(pageCopyBriefSchema).parse([
 ]);
 
 export const errorStateCopy = z
-  .object({
-    notFound: z
-      .object({
-        heading: nonEmptyStringSchema,
-        body: nonEmptyStringSchema,
-        actions: z.array(routeIdSchema).min(1),
-      })
-      .strict(),
-    globalError: z
-      .object({
-        heading: nonEmptyStringSchema,
-        body: nonEmptyStringSchema,
-        requestIdLabel: nonEmptyStringSchema,
-        retryLabel: nonEmptyStringSchema,
-        supportRouteId: routeIdSchema,
-      })
-      .strict(),
-    sessionExpired: z
-      .object({
-        heading: nonEmptyStringSchema,
-        body: nonEmptyStringSchema,
-        actionRouteId: routeIdSchema,
-      })
-      .strict(),
-    accessDenied: z
-      .object({
-        heading: nonEmptyStringSchema,
-        body: nonEmptyStringSchema,
-        actionRouteId: routeIdSchema,
-      })
-      .strict(),
+  .strictObject({
+    notFound: z.strictObject({
+      heading: nonEmptyStringSchema,
+      body: nonEmptyStringSchema,
+      actions: z.array(routeIdSchema).min(1),
+    }),
+    globalError: z.strictObject({
+      heading: nonEmptyStringSchema,
+      body: nonEmptyStringSchema,
+      requestIdLabel: nonEmptyStringSchema,
+      retryLabel: nonEmptyStringSchema,
+      supportRouteId: routeIdSchema,
+    }),
+    sessionExpired: z.strictObject({
+      heading: nonEmptyStringSchema,
+      body: nonEmptyStringSchema,
+      actionRouteId: routeIdSchema,
+    }),
+    accessDenied: z.strictObject({
+      heading: nonEmptyStringSchema,
+      body: nonEmptyStringSchema,
+      actionRouteId: routeIdSchema,
+    }),
   })
-  .strict()
   .parse({
     notFound: {
       heading: "No boot route for this address",

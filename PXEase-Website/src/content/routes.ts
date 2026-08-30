@@ -29,19 +29,17 @@ export const routeAuthenticationSchema = z.enum([
 export const routeIndexPolicySchema = z.enum(["index", "noindex", "approved-content-only"]);
 export const sitemapPolicySchema = z.enum(["static", "approved-records", "excluded"]);
 
-export const routeRecordSchema = z
-  .object({
-    id: routeIdSchema,
-    path: publicPathSchema,
-    family: routeFamilySchema,
-    label: nonEmptyStringSchema,
-    purpose: nonEmptyStringSchema,
-    primaryAction: nonEmptyStringSchema.nullable(),
-    authentication: routeAuthenticationSchema,
-    indexPolicy: routeIndexPolicySchema,
-    sitemapPolicy: sitemapPolicySchema,
-  })
-  .strict();
+export const routeRecordSchema = z.strictObject({
+  id: routeIdSchema,
+  path: publicPathSchema,
+  family: routeFamilySchema,
+  label: nonEmptyStringSchema,
+  purpose: nonEmptyStringSchema,
+  primaryAction: nonEmptyStringSchema.nullable(),
+  authentication: routeAuthenticationSchema,
+  indexPolicy: routeIndexPolicySchema,
+  sitemapPolicy: sitemapPolicySchema,
+});
 
 export type RouteRecord = z.infer<typeof routeRecordSchema>;
 
@@ -516,12 +514,10 @@ export function resolveRoutePath(
 
 export const headerNavigation = z
   .array(
-    z
-      .object({
-        routeId: routeIdSchema,
-        label: nonEmptyStringSchema,
-      })
-      .strict(),
+    z.strictObject({
+      routeId: routeIdSchema,
+      label: nonEmptyStringSchema,
+    }),
   )
   .parse([
     { routeId: "product", label: "Product" },
@@ -532,12 +528,10 @@ export const headerNavigation = z
 
 export const utilityNavigation = z
   .array(
-    z
-      .object({
-        routeId: routeIdSchema,
-        label: nonEmptyStringSchema,
-      })
-      .strict(),
+    z.strictObject({
+      routeId: routeIdSchema,
+      label: nonEmptyStringSchema,
+    }),
   )
   .parse([
     { routeId: "download", label: "Download" },
@@ -547,21 +541,17 @@ export const utilityNavigation = z
 
 export const footerNavigation = z
   .array(
-    z
-      .object({
-        label: nonEmptyStringSchema,
-        links: z
-          .array(
-            z
-              .object({
-                routeId: routeIdSchema,
-                label: nonEmptyStringSchema,
-              })
-              .strict(),
-          )
-          .min(1),
-      })
-      .strict(),
+    z.strictObject({
+      label: nonEmptyStringSchema,
+      links: z
+        .array(
+          z.strictObject({
+            routeId: routeIdSchema,
+            label: nonEmptyStringSchema,
+          }),
+        )
+        .min(1),
+    }),
   )
   .parse([
     {
@@ -597,12 +587,10 @@ export const footerNavigation = z
 
 export const accountNavigation = z
   .array(
-    z
-      .object({
-        routeId: routeIdSchema,
-        label: nonEmptyStringSchema,
-      })
-      .strict(),
+    z.strictObject({
+      routeId: routeIdSchema,
+      label: nonEmptyStringSchema,
+    }),
   )
   .parse([
     { routeId: "account", label: "Summary" },

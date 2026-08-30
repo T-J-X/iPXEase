@@ -9,7 +9,7 @@ export const mediaKindSchema = z.enum(["product-preview", "verified-screenshot"]
 export const mediaReviewStatusSchema = z.enum(["placeholder", "reviewed", "expired"]);
 
 export const productMediaSchema = z
-  .object({
+  .strictObject({
     id: mediaIdSchema,
     chapterId: z.string().regex(/^chapter-[a-z0-9]+(?:-[a-z0-9]+)*$/),
     kind: mediaKindSchema,
@@ -21,12 +21,11 @@ export const productMediaSchema = z
     nativeVersion: nonEmptyStringSchema.nullable(),
     uiGeneration: nonEmptyStringSchema,
     reviewStatus: mediaReviewStatusSchema,
-    reviewedAt: z.string().datetime({ offset: true }).nullable(),
-    expiresAt: z.string().datetime({ offset: true }).nullable(),
+    reviewedAt: z.iso.datetime({ offset: true }).nullable(),
+    expiresAt: z.iso.datetime({ offset: true }).nullable(),
     claimIds: z.array(claimIdSchema).min(1),
     allowedRoutes: z.array(routeIdSchema).min(1),
   })
-  .strict()
   .superRefine((item, context) => {
     if (item.kind === "product-preview" && item.approvalScope !== "concept-only") {
       context.addIssue({
@@ -169,21 +168,43 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
   },
 ]);
 
-export const mediaPlacementSchema = z
-  .object({
-    routeId: routeIdSchema,
-    placement: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    mediaId: mediaIdSchema,
-  })
-  .strict();
+export const mediaPlacementSchema = z.strictObject({
+  routeId: routeIdSchema,
+  placement: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  mediaId: mediaIdSchema,
+});
 
 export const mediaPlacements = z.array(mediaPlacementSchema).parse([
-  { routeId: "home", placement: "home-primary", mediaId: "media-control-room-preview" },
-  { routeId: "product", placement: "product-primary", mediaId: "media-control-room-preview" },
-  { routeId: "workflow", placement: "workflow-discover", mediaId: "media-discover-preview" },
-  { routeId: "workflow", placement: "workflow-prepare", mediaId: "media-prepare-preview" },
-  { routeId: "workflow", placement: "workflow-publish", mediaId: "media-publish-preview" },
-  { routeId: "workflow", placement: "workflow-observe", mediaId: "media-observe-preview" },
+  {
+    routeId: "home",
+    placement: "home-primary",
+    mediaId: "media-control-room-preview",
+  },
+  {
+    routeId: "product",
+    placement: "product-primary",
+    mediaId: "media-control-room-preview",
+  },
+  {
+    routeId: "workflow",
+    placement: "workflow-discover",
+    mediaId: "media-discover-preview",
+  },
+  {
+    routeId: "workflow",
+    placement: "workflow-prepare",
+    mediaId: "media-prepare-preview",
+  },
+  {
+    routeId: "workflow",
+    placement: "workflow-publish",
+    mediaId: "media-publish-preview",
+  },
+  {
+    routeId: "workflow",
+    placement: "workflow-observe",
+    mediaId: "media-observe-preview",
+  },
   {
     routeId: "workflow",
     placement: "workflow-diagnose-recover",
@@ -240,11 +261,10 @@ export function getApprovedMediaForRoute(
 }
 
 export const mediaUnavailableContent = z
-  .object({
+  .strictObject({
     label: nonEmptyStringSchema,
     body: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     label: "Product media unavailable",
     body: "No current reviewed Product preview or verified screenshot is approved for this placement. Render the copy without inventing a product state.",
@@ -252,7 +272,11 @@ export const mediaUnavailableContent = z
 
 export type MediaPresentation =
   | { status: "approved"; media: ProductMedia }
-  | { status: "unavailable"; media: null; content: typeof mediaUnavailableContent };
+  | {
+      status: "unavailable";
+      media: null;
+      content: typeof mediaUnavailableContent;
+    };
 
 export function getMediaPresentationForRoute(
   routePath: string,
@@ -261,7 +285,11 @@ export function getMediaPresentationForRoute(
 ): MediaPresentation {
   const media = getApprovedMediaForRoute(routePath, placement, at);
   if (media) return { status: "approved", media };
-  return { status: "unavailable", media: null, content: mediaUnavailableContent };
+  return {
+    status: "unavailable",
+    media: null,
+    content: mediaUnavailableContent,
+  };
 }
 
 for (const item of productMediaManifest) {

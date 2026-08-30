@@ -13,35 +13,32 @@ export const workflowStageIdSchema = z.enum([
 ]);
 export type WorkflowStageId = z.infer<typeof workflowStageIdSchema>;
 
-export const workflowLedgerRecordSchema = z
-  .object({
-    id: workflowStageIdSchema,
-    order: z.number().int().min(1).max(5),
-    title: nonEmptyStringSchema,
-    purpose: nonEmptyStringSchema,
-    input: nonEmptyStringSchema,
-    authority: nonEmptyStringSchema,
-    action: nonEmptyStringSchema,
-    evidence: nonEmptyStringSchema,
-    blockedState: nonEmptyStringSchema,
-    degradedState: nonEmptyStringSchema,
-    nextAction: nonEmptyStringSchema,
-    mediaChapterId: z.string().regex(/^chapter-[a-z0-9]+(?:-[a-z0-9]+)*$/),
-    claimIds: z.array(claimIdSchema).min(1),
-  })
-  .strict();
+export const workflowLedgerRecordSchema = z.strictObject({
+  id: workflowStageIdSchema,
+  order: z.number().int().min(1).max(5),
+  title: nonEmptyStringSchema,
+  purpose: nonEmptyStringSchema,
+  input: nonEmptyStringSchema,
+  authority: nonEmptyStringSchema,
+  action: nonEmptyStringSchema,
+  evidence: nonEmptyStringSchema,
+  blockedState: nonEmptyStringSchema,
+  degradedState: nonEmptyStringSchema,
+  nextAction: nonEmptyStringSchema,
+  mediaChapterId: z.string().regex(/^chapter-[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  claimIds: z.array(claimIdSchema).min(1),
+});
 
 export type WorkflowLedgerRecord = z.infer<typeof workflowLedgerRecordSchema>;
 
 export const workflowIntroduction = z
-  .object({
+  .strictObject({
     eyebrow: nonEmptyStringSchema,
     headline: nonEmptyStringSchema,
     summary: nonEmptyStringSchema,
     stateRule: nonEmptyStringSchema,
     claimIds: z.array(claimIdSchema).min(1),
   })
-  .strict()
   .parse({
     eyebrow: "An evidence-led operating path",
     headline: "Discover, prepare, publish, observe, then diagnose",

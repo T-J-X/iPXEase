@@ -7,17 +7,15 @@ import { routeIdSchema, type RouteId } from "./route-ids";
 import { claimIdSchema, faqIdSchema, nonEmptyStringSchema } from "./schema";
 import { supportFaq } from "./support";
 
-export const faqRecordSchema = z
-  .object({
-    id: faqIdSchema,
-    category: z.enum(["product", "pricing", "business", "release", "support"]),
-    question: nonEmptyStringSchema,
-    answer: nonEmptyStringSchema,
-    claimIds: z.array(claimIdSchema).min(1),
-    routes: z.array(routeIdSchema).min(1),
-    structuredDataEligible: z.literal(false),
-  })
-  .strict();
+export const faqRecordSchema = z.strictObject({
+  id: faqIdSchema,
+  category: z.enum(["product", "pricing", "business", "release", "support"]),
+  question: nonEmptyStringSchema,
+  answer: nonEmptyStringSchema,
+  claimIds: z.array(claimIdSchema).min(1),
+  routes: z.array(routeIdSchema).min(1),
+  structuredDataEligible: z.literal(false),
+});
 
 export type FaqRecord = z.infer<typeof faqRecordSchema>;
 
@@ -109,13 +107,12 @@ export const faqRecords = z.array(faqRecordSchema).parse([
 ]);
 
 export const faqStructuredDataPolicy = z
-  .object({
+  .strictObject({
     enabled: z.literal(false),
     reviewedAt: z.literal("2026-08-29"),
     authority: z.literal("Google Search Central FAQ structured data guidance"),
     reason: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     enabled: false,
     reviewedAt: "2026-08-29",

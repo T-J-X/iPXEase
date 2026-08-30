@@ -8,12 +8,10 @@ import { httpsUrlSchema, nonEmptyStringSchema, publicPathSchema } from "./schema
 
 export const canonicalOrigin = "https://pxease.com" as const;
 
-const publicMetadataSourceSchema = z
-  .object({
-    title: nonEmptyStringSchema,
-    description: z.string().trim().min(50).max(170),
-  })
-  .strict();
+const publicMetadataSourceSchema = z.strictObject({
+  title: nonEmptyStringSchema,
+  description: z.string().trim().min(50).max(170),
+});
 
 const publicMetadataSources = z
   .record(z.enum(DOCUMENTED_PUBLIC_ROUTE_IDS), publicMetadataSourceSchema)
@@ -102,29 +100,23 @@ const publicMetadataSources = z
 
 const publicMetadataByRouteId = new Map(Object.entries(publicMetadataSources));
 
-export const routeMetadataSchema = z
-  .object({
-    routeId: routeIdSchema,
+export const routeMetadataSchema = z.strictObject({
+  routeId: routeIdSchema,
+  title: nonEmptyStringSchema,
+  description: nonEmptyStringSchema,
+  canonical: httpsUrlSchema.nullable(),
+  canonicalTemplate: nonEmptyStringSchema.nullable(),
+  robots: z.strictObject({
+    index: z.boolean(),
+    follow: z.boolean(),
+  }),
+  openGraph: z.strictObject({
     title: nonEmptyStringSchema,
     description: nonEmptyStringSchema,
-    canonical: httpsUrlSchema.nullable(),
-    canonicalTemplate: nonEmptyStringSchema.nullable(),
-    robots: z
-      .object({
-        index: z.boolean(),
-        follow: z.boolean(),
-      })
-      .strict(),
-    openGraph: z
-      .object({
-        title: nonEmptyStringSchema,
-        description: nonEmptyStringSchema,
-        type: z.enum(["website", "article"]),
-        image: z.null(),
-      })
-      .strict(),
-  })
-  .strict();
+    type: z.enum(["website", "article"]),
+    image: z.null(),
+  }),
+});
 
 export type RouteMetadataSource = z.infer<typeof routeMetadataSchema>;
 
@@ -187,7 +179,10 @@ export function getReleaseNoteMetadata(entry: ReleaseNoteEntry): RouteMetadataSo
     description: entry.seo.description,
     canonical: approved ? `${canonicalOrigin}/release-notes/${entry.slug}` : null,
     canonicalTemplate: null,
-    robots: { index: approved && entry.seo.index, follow: approved && entry.seo.index },
+    robots: {
+      index: approved && entry.seo.index,
+      follow: approved && entry.seo.index,
+    },
     openGraph: {
       title: entry.seo.title,
       description: entry.seo.description,
@@ -198,13 +193,12 @@ export function getReleaseNoteMetadata(entry: ReleaseNoteEntry): RouteMetadataSo
 }
 
 export const openGraphImagePolicy = z
-  .object({
+  .strictObject({
     publishDefaultImage: z.literal(false),
     reviewedAssetPath: z.null(),
     alt: z.null(),
     reason: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     publishDefaultImage: false,
     reviewedAssetPath: null,
@@ -213,14 +207,13 @@ export const openGraphImagePolicy = z
   });
 
 export const robotsSource = z
-  .object({
+  .strictObject({
     userAgent: z.literal("*"),
     allow: z.array(publicPathSchema),
     disallow: z.array(publicPathSchema),
     sitemap: httpsUrlSchema,
     host: httpsUrlSchema,
   })
-  .strict()
   .parse({
     userAgent: "*",
     allow: ["/"],
@@ -268,14 +261,13 @@ export function buildSitemapEntries(at: Date = new Date()): SitemapEntry[] {
 }
 
 export const websiteJsonLd = z
-  .object({
+  .strictObject({
     "@context": z.literal("https://schema.org"),
     "@type": z.literal("WebSite"),
     name: z.literal("IPXEase"),
     url: httpsUrlSchema,
     description: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     "@context": "https://schema.org",
     "@type": "WebSite",
@@ -286,7 +278,7 @@ export const websiteJsonLd = z
   });
 
 export const structuredDataPolicy = z
-  .object({
+  .strictObject({
     softwareApplication: z.literal(false),
     product: z.literal(false),
     offer: z.literal(false),
@@ -296,7 +288,6 @@ export const structuredDataPolicy = z
     reviewedAt: z.literal("2026-08-29"),
     reason: nonEmptyStringSchema,
   })
-  .strict()
   .parse({
     softwareApplication: false,
     product: false,

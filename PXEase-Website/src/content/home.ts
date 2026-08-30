@@ -7,17 +7,15 @@ import { routeIdSchema } from "./route-ids";
 import { claimBoundCopySchema, claimIdSchema, mediaIdSchema, nonEmptyStringSchema } from "./schema";
 
 export const homePageCopy = z
-  .object({
-    hero: z
-      .object({
-        eyebrow: nonEmptyStringSchema,
-        headline: nonEmptyStringSchema,
-        summary: nonEmptyStringSchema,
-        releaseNotice: nonEmptyStringSchema,
-        mediaId: mediaIdSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-      })
-      .strict(),
+  .strictObject({
+    hero: z.strictObject({
+      eyebrow: nonEmptyStringSchema,
+      headline: nonEmptyStringSchema,
+      summary: nonEmptyStringSchema,
+      releaseNotice: nonEmptyStringSchema,
+      mediaId: mediaIdSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+    }),
     primaryCta: z.object({
       label: nonEmptyStringSchema,
       routeId: routeIdSchema,
@@ -26,21 +24,16 @@ export const homePageCopy = z
       label: nonEmptyStringSchema,
       routeId: routeIdSchema,
     }),
-    pointOfView: z
-      .object({
-        heading: nonEmptyStringSchema,
-        copy: z.array(claimBoundCopySchema).min(1),
-      })
-      .strict(),
-    closing: z
-      .object({
-        heading: nonEmptyStringSchema,
-        body: nonEmptyStringSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-      })
-      .strict(),
+    pointOfView: z.strictObject({
+      heading: nonEmptyStringSchema,
+      copy: z.array(claimBoundCopySchema).min(1),
+    }),
+    closing: z.strictObject({
+      heading: nonEmptyStringSchema,
+      body: nonEmptyStringSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+    }),
   })
-  .strict()
   .parse({
     hero: {
       eyebrow: "Native network-boot control for macOS",
@@ -60,7 +53,10 @@ export const homePageCopy = z
       label: releaseCtas.prelaunch.label,
       routeId: releaseCtas.prelaunch.routeId,
     },
-    secondaryCta: { label: "See how the workflow fits together", routeId: "workflow" },
+    secondaryCta: {
+      label: "See how the workflow fits together",
+      routeId: "workflow",
+    },
     pointOfView: {
       heading: "Authority should stay visible",
       copy: [
@@ -110,14 +106,12 @@ export const homeProofSequence = z.array(claimBoundCopySchema).parse([
 
 export const homeObjections = z
   .array(
-    z
-      .object({
-        question: nonEmptyStringSchema,
-        answer: nonEmptyStringSchema,
-        claimIds: z.array(claimIdSchema).min(1),
-        routeId: routeIdSchema,
-      })
-      .strict(),
+    z.strictObject({
+      question: nonEmptyStringSchema,
+      answer: nonEmptyStringSchema,
+      claimIds: z.array(claimIdSchema).min(1),
+      routeId: routeIdSchema,
+    }),
   )
   .parse([
     {
@@ -151,24 +145,22 @@ export const homeObjections = z
 export const homePageContent = homePageCopy;
 
 export const homePageLoadingContent = z
-  .object({
+  .strictObject({
     label: nonEmptyStringSchema,
     preserveLayout: z.literal(true),
   })
-  .strict()
   .parse({
     label: "Loading current release evidence…",
     preserveLayout: true,
   });
 
 export const homePageErrorContent = z
-  .object({
+  .strictObject({
     heading: nonEmptyStringSchema,
     body: nonEmptyStringSchema,
     retryLabel: nonEmptyStringSchema,
     fallbackRouteId: routeIdSchema,
   })
-  .strict()
   .parse({
     heading: "Current release evidence is unavailable",
     body: "No download or trial availability will be inferred. Try again or read the support guidance.",

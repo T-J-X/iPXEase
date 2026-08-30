@@ -2,14 +2,12 @@ import { z } from "zod";
 
 import { nonEmptyStringSchema } from "./schema";
 
-export const terminologyEntrySchema = z
-  .object({
-    term: nonEmptyStringSchema,
-    definition: nonEmptyStringSchema,
-    use: nonEmptyStringSchema,
-    avoid: z.array(nonEmptyStringSchema),
-  })
-  .strict();
+export const terminologyEntrySchema = z.strictObject({
+  term: nonEmptyStringSchema,
+  definition: nonEmptyStringSchema,
+  use: nonEmptyStringSchema,
+  avoid: z.array(nonEmptyStringSchema),
+});
 
 export const terminologyDictionary = z.array(terminologyEntrySchema).parse([
   {
@@ -58,14 +56,12 @@ export const terminologyDictionary = z.array(terminologyEntrySchema).parse([
 
 export const forbiddenCustomerClaims = z
   .array(
-    z
-      .object({
-        id: nonEmptyStringSchema,
-        pattern: nonEmptyStringSchema,
-        reason: nonEmptyStringSchema,
-        historicalCitationAllowed: z.boolean(),
-      })
-      .strict(),
+    z.strictObject({
+      id: nonEmptyStringSchema,
+      pattern: nonEmptyStringSchema,
+      reason: nonEmptyStringSchema,
+      historicalCitationAllowed: z.boolean(),
+    }),
   )
   .parse([
     {
