@@ -47,10 +47,6 @@ export const claimBoundCopySchema = z.strictObject({
 
 export type ClaimBoundCopy = z.infer<typeof claimBoundCopySchema>;
 
-export function isAfter(left: string, right: string): boolean {
-  return Date.parse(left) > Date.parse(right);
-}
-
 export function isExpired(expiresAt: string, at: Date): boolean {
   return Date.parse(expiresAt) <= at.getTime();
 }
