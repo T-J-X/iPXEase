@@ -70,6 +70,32 @@ const outcomeSentence: Record<EvidenceOutcome, string> = {
   proven: "proven",
 };
 
+const horizontalPositions: Record<BootSignalStage, number> = {
+  discover: 112,
+  prepare: 357,
+  publish: 602,
+  observe: 848,
+};
+
+const horizontalLinks = [
+  [112, 357],
+  [357, 602],
+  [602, 848],
+] as const;
+
+const compactPositions: Record<BootSignalStage, number> = {
+  discover: 92,
+  prepare: 252,
+  publish: 412,
+  observe: 572,
+};
+
+const compactLinks = [
+  [92, 252],
+  [252, 412],
+  [412, 572],
+] as const;
+
 function stateForStation(index: number, stage: BootSignalStage, outcome: EvidenceOutcome) {
   if (index < stageOrder[stage]) return "reached";
   if (index > stageOrder[stage]) return "pending";
@@ -110,21 +136,10 @@ function StationGlyph({ id }: { id: BootSignalStage }) {
 }
 
 function HorizontalTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage">) {
-  const positions: Record<BootSignalStage, number> = {
-    discover: 112,
-    prepare: 357,
-    publish: 602,
-    observe: 848,
-  };
-  const links = [
-    [112, 357],
-    [357, 602],
-    [602, 848],
-  ] as const;
   return (
     <>
       <rect className={styles.traceField} width="960" height="240" rx="18" />
-      {links.map(([start, end], index) => (
+      {horizontalLinks.map(([start, end], index) => (
         <line
           className={styles.traceLink}
           data-state={index < stageOrder[stage] ? "reached" : "pending"}
@@ -143,7 +158,7 @@ function HorizontalTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage
             data-stage={station.id}
             data-state={state}
             key={station.id}
-            transform={`translate(${positions[station.id]} 96)`}
+            transform={`translate(${horizontalPositions[station.id]} 96)`}
           >
             <circle className={styles.traceNode} r="24" />
             <StationGlyph id={station.id} />
@@ -161,21 +176,10 @@ function HorizontalTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage
 }
 
 function CompactTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage">) {
-  const positions: Record<BootSignalStage, number> = {
-    discover: 92,
-    prepare: 252,
-    publish: 412,
-    observe: 572,
-  };
-  const links = [
-    [92, 252],
-    [252, 412],
-    [412, 572],
-  ] as const;
   return (
     <>
       <rect className={styles.traceField} width="320" height="680" rx="18" />
-      {links.map(([start, end], index) => (
+      {compactLinks.map(([start, end], index) => (
         <line
           className={styles.traceLink}
           data-state={index < stageOrder[stage] ? "reached" : "pending"}
@@ -194,7 +198,7 @@ function CompactTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage">)
             data-stage={station.id}
             data-state={state}
             key={station.id}
-            transform={`translate(72 ${positions[station.id]})`}
+            transform={`translate(72 ${compactPositions[station.id]})`}
           >
             <circle className={styles.traceNode} r="22" />
             <StationGlyph id={station.id} />
