@@ -24,4 +24,4 @@ Mode attributes support deterministic catalogue and test rendering:
 
 The corresponding media queries remain authoritative for real user preferences. Forced-colour mode maps semantic colours to system colour keywords.
 
-The fallback faces use metric overrides to bound layout movement while Instrument Sans Variable and Geist Mono Variable load or fail. Phase B screenshots must recheck these overrides against the exact W01 font files at compact, tablet, and desktop widths.
+The pinned Fontsource imports in `typography.css` establish module and build reachability. The semantic stacks bind distinct `IPXEase Instrument Sans` and `IPXEase Geist Mono` faces directly to the self-hosted Latin variable files with `font-display: optional`; the package-provided `* Variable` swap families are not semantic targets. Fast or cached visits receive the authored faces, while a constrained first visit keeps visible metric-adjusted fallback text rather than performing a late font swap. Recheck both paths at compact, tablet, and desktop widths whenever the locked font files change.

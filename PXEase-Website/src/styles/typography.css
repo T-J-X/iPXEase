@@ -1,9 +1,25 @@
-/* cspell:ignore nums */
+/* cspell:ignore fontsource nums wght woff */
+
+@import "@fontsource-variable/instrument-sans/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
+
+@font-face {
+  font-family: "IPXEase Instrument Sans";
+  src: url("@fontsource-variable/instrument-sans/files/instrument-sans-latin-wght-normal.woff2");
+  font-display: optional;
+  font-weight: 400 700;
+}
+
+@font-face {
+  font-family: "IPXEase Geist Mono";
+  src: url("@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2");
+  font-display: optional;
+  font-weight: 100 900;
+}
 
 @font-face {
   font-family: "IPXEase Sans Fallback";
   src: local("Arial"), local("Liberation Sans"), local("Helvetica");
-  size-adjust: 100%;
   ascent-override: 96%;
   descent-override: 24%;
   line-gap-override: 0%;
@@ -20,9 +36,8 @@
 
 @layer ipxease.tokens {
   :root {
-    --ipx-font-sans:
-      "Instrument Sans Variable", "Instrument Sans", "IPXEase Sans Fallback", Arial, sans-serif;
-    --ipx-font-mono: "Geist Mono Variable", "Geist Mono", "IPXEase Mono Fallback", Menlo, monospace;
+    --ipx-font-sans: "IPXEase Instrument Sans", "IPXEase Sans Fallback", Arial, sans-serif;
+    --ipx-font-mono: "IPXEase Geist Mono", "IPXEase Mono Fallback", Menlo, monospace;
 
     --ipx-type-display-size: clamp(3rem, 1.9rem + 5.5vw, 7.75rem);
     --ipx-type-display-leading: 0.89;
