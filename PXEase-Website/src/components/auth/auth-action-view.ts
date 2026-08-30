@@ -109,6 +109,7 @@ const actionStates: Record<string, AuthActionView["problem"]> = {
 };
 
 const fieldErrorCodeSet = new Set<string>(Object.keys(genericFieldIssueCopy));
+const retryAfterSecondsFormatter = new Intl.NumberFormat("en-GB");
 
 function isSafeFieldErrorCode(value: string): value is SafeFieldErrorCode {
   return fieldErrorCodeSet.has(value);
@@ -209,7 +210,7 @@ export function authProblemCopy(view: AuthActionView): string | undefined {
       return "This secure step is no longer valid. Start the recovery process again.";
     case "rate-limited":
       return view.retryAfterSeconds
-        ? `Too many attempts. Try again in ${new Intl.NumberFormat("en-GB").format(view.retryAfterSeconds)} seconds.`
+        ? `Too many attempts. Try again in ${retryAfterSecondsFormatter.format(view.retryAfterSeconds)} seconds.`
         : "Too many attempts. Wait a moment, then try again.";
     case "challenge-required":
       return "One more security check is required. Complete it, then submit again.";

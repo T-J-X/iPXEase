@@ -48,6 +48,20 @@ describe("normaliseAuthActionResult", () => {
     expect(authProblemCopy(view)).toBe("Too many attempts. Try again in 32 seconds.");
   });
 
+  it("keeps en-GB grouping and fallback retry copy stable", () => {
+    expect(
+      authProblemCopy({
+        status: "error",
+        problem: "rate-limited",
+        fieldErrors: {},
+        retryAfterSeconds: 1_000,
+      }),
+    ).toBe("Too many attempts. Try again in 1,000 seconds.");
+    expect(authProblemCopy({ status: "error", problem: "rate-limited", fieldErrors: {} })).toBe(
+      "Too many attempts. Wait a moment, then try again.",
+    );
+  });
+
   it("fails closed for malformed or unknown responses", () => {
     const view = normaliseAuthActionResult({
       state: "vendor_specific_failure",
