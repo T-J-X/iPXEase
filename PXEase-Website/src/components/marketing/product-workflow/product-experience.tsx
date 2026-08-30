@@ -40,7 +40,7 @@ export function ProductExperience({ content }: ProductExperienceProps) {
   const leadAnswer = content.shortAnswer.items[0]!;
 
   return (
-    <main id="main-content" className={styles.experience} data-route={content.route}>
+    <main id="main-content" className={styles.experience} data-route={content.route} tabIndex={-1}>
       <ExperienceHeroBlock content={content.hero} />
 
       <section className={styles.shortAnswer} aria-labelledby={content.shortAnswer.id}>

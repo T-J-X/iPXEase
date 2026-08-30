@@ -26,7 +26,7 @@ export function TrustPageShell({
   title,
 }: TrustPageShellProps) {
   return (
-    <main className={styles.page} id="main-content">
+    <main className={styles.page} id="main-content" tabIndex={-1}>
       <header className={styles.hero}>
         <Container>
           <div className={styles.heroGrid}>

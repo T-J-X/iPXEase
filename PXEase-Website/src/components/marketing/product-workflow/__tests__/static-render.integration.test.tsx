@@ -14,6 +14,7 @@ describe("W09 production static route rendering", () => {
 
     expect(markup).toContain('data-route="/product"');
     expect(markup).toContain('<main id="main-content"');
+    expect(markup).toContain('tabindex="-1"');
     expect(markup).toContain('id="product-short-answer"');
     expect(markup).toContain('id="product-control-boundaries"');
     expect(markup).toContain('id="product-capability-index"');
@@ -36,6 +37,7 @@ describe("W09 production static route rendering", () => {
 
     expect(markup).toContain('data-route="/workflow"');
     expect(markup).toContain('<main id="main-content"');
+    expect(markup).toContain('tabindex="-1"');
     expect(stagePositions.every((position) => position >= 0)).toBe(true);
     expect(stagePositions).toEqual(stagePositions.toSorted((a, b) => a - b));
     for (const chapter of workflowRouteDocument.content.chapters) {

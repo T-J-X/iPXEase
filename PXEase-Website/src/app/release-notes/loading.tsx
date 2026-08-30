@@ -4,7 +4,7 @@ import { ContentStack } from "@/components/ui/Stack";
 
 export default function ReleaseNotesLoading() {
   return (
-    <main id="main-content" aria-busy="true" aria-label="Loading release notes">
+    <main aria-busy="true" aria-label="Loading release notes" id="main-content" tabIndex={-1}>
       <PageContainer>
         <ContentStack>
           <SkeletonText aria-hidden="true" />

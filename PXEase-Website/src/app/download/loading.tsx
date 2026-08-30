@@ -4,7 +4,7 @@ import { ContentStack } from "@/components/ui/Stack";
 
 export default function DownloadLoading() {
   return (
-    <main id="main-content" aria-busy="true" aria-label="Loading release status">
+    <main aria-busy="true" aria-label="Loading release status" id="main-content" tabIndex={-1}>
       <PageContainer>
         <ContentStack>
           <SkeletonText aria-hidden="true" />

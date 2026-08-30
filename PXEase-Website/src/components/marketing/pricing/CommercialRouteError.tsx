@@ -15,7 +15,7 @@ export function CommercialRouteError({
   title: string;
 }) {
   return (
-    <main className={styles.routeState} id="main-content">
+    <main className={styles.routeState} id="main-content" tabIndex={-1}>
       <div className={styles.routeStateInner}>
         <p className={styles.eyebrow}>Temporary interruption</p>
         <h1>{title}</h1>

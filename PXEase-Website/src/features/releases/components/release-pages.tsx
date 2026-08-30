@@ -207,7 +207,7 @@ export function DownloadExperience(
           : "signal";
 
   return (
-    <main id="main-content" className={styles.page}>
+    <main className={styles.page} id="main-content" tabIndex={-1}>
       <PageContainer>
         <SectionStack>
           <header className={styles.hero}>
@@ -274,7 +274,7 @@ export function ReleaseNotesIndex(
   }>,
 ) {
   return (
-    <main id="main-content" className={styles.page}>
+    <main className={styles.page} id="main-content" tabIndex={-1}>
       <PageContainer>
         <SectionStack>
           <header className={styles.hero}>
@@ -331,7 +331,7 @@ export function ReleaseNoteDetail(
 ) {
   const evidenceById = new Map(props.evidenceLabels.map((item) => [item.evidenceId, item]));
   return (
-    <main id="main-content" className={styles.page}>
+    <main className={styles.page} id="main-content" tabIndex={-1}>
       <ReadingContainer>
         <SectionStack>
           <header className={styles.hero}>

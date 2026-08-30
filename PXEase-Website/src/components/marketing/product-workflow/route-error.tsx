@@ -16,7 +16,7 @@ type RouteErrorProps = Readonly<{
 
 export function RouteError(props: RouteErrorProps) {
   return (
-    <main id="main-content" className={styles.routeError} role="alert">
+    <main className={styles.routeError} id="main-content" role="alert" tabIndex={-1}>
       <p className={styles.eyebrow}>The evidence route failed safely</p>
       <h1>{props.routeLabel} is temporarily unavailable</h1>
       <p>

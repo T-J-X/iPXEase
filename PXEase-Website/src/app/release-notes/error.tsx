@@ -6,7 +6,7 @@ import { Notice } from "@/components/ui/Notice";
 
 export default function ReleaseNotesError(props: Readonly<{ reset: () => void }>) {
   return (
-    <main id="main-content">
+    <main id="main-content" tabIndex={-1}>
       <PageContainer>
         <Notice
           action={<PrimaryButton onClick={props.reset}>Try again</PrimaryButton>}

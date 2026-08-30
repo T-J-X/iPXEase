@@ -15,7 +15,7 @@ export function BusinessPageShell({
   content: BusinessPageContent;
 }) {
   return (
-    <main className={styles.page} id="main-content">
+    <main className={styles.page} id="main-content" tabIndex={-1}>
       <Container size="wide">
         <header className={styles.hero}>
           <div className={styles.heroStatement}>

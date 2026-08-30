@@ -22,7 +22,7 @@ export default function FoundationSmokePage() {
   const runtime = resolveFoundationRuntimeMode(env.IPXEASE_VENDOR_MODE);
 
   return (
-    <main className="foundation-smoke" id="main-content">
+    <main className="foundation-smoke" id="main-content" tabIndex={-1}>
       <section aria-labelledby="foundation-smoke-title" className="foundation-smoke__panel">
         <p className="foundation-smoke__eyebrow">Private verification surface</p>
         <h1 id="foundation-smoke-title">IPXEase foundation</h1>
