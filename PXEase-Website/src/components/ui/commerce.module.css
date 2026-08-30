@@ -25,13 +25,10 @@
 .priceNote,
 .planDescription {
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  line-height: 1.45;
 }
 
 .priceLabel {
-  font-size: var(--ipx-type-label-size);
-  font-weight: 620;
+  font: 620 var(--ipx-type-label-size) / 1.45 var(--ipx-font-sans);
 }
 
 .priceLine {
@@ -43,11 +40,8 @@
 
 .priceAmount {
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: var(--ipx-type-title-size);
-  font-weight: 670;
+  font: 670 var(--ipx-type-title-size) / 1 var(--ipx-font-sans);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
   letter-spacing: -0.035em;
 }
 
@@ -62,15 +56,13 @@
 
 .priceCadence {
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: var(--ipx-type-body-size);
-  line-height: 1.4;
+  font: var(--ipx-type-body-size) / 1.4 var(--ipx-font-sans);
 }
 
 .priceNote,
 .planDescription {
   max-width: 58ch;
-  font-size: var(--ipx-type-body-size);
+  font: var(--ipx-type-body-size) / 1.45 var(--ipx-font-sans);
 }
 
 .planSummary {
@@ -80,10 +72,7 @@
 
 .planName {
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 1.125rem;
-  font-weight: 680;
-  line-height: 1.3;
+  font: 680 1.125rem / 1.3 var(--ipx-font-sans);
 }
 
 .comparisonLabel {
@@ -104,9 +93,7 @@
 .checkoutNote {
   margin: 0;
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: var(--ipx-type-body-size);
-  line-height: 1.45;
+  font: var(--ipx-type-body-size) / 1.45 var(--ipx-font-sans);
 }
 
 .checkoutSkeleton {

@@ -3,115 +3,103 @@
 @layer ipxease.tokens {
   :root,
   [data-theme] {
+    --ipx-color-page: light-dark(#ffffff, #080b12);
+    --ipx-color-page-raised: light-dark(#f6f8fb, #0e1218);
+    --ipx-color-surface: light-dark(#f6f8fb, #12171e);
+    --ipx-color-surface-raised: light-dark(#ffffff, #181e26);
+    --ipx-color-surface-hover: light-dark(#eaf6ff, #222a35);
+    --ipx-color-text: light-dark(#040b18, #f8fafc);
+    --ipx-color-text-muted: light-dark(#46566a, #c4cdd8);
+    --ipx-color-text-subtle: light-dark(#526275, #9ba6b4);
+    --ipx-color-rule-data: light-dark(#d5dce5, #303844);
+    --ipx-color-rule-boundary: light-dark(#778391, #8994a2);
     --ipx-color-border: var(--ipx-color-rule-data);
     --ipx-color-border-strong: var(--ipx-color-rule-boundary);
+    --ipx-color-focus: light-dark(#1672f9, #72c9ff);
+    --ipx-color-action: light-dark(#0c66e4, #3db5ff);
+    --ipx-color-action-hover: light-dark(#075bcb, #72c9ff);
+    --ipx-color-action-pressed: light-dark(#064ead, #1672f9);
+    --ipx-color-on-action: light-dark(#ffffff, #040b18);
     --ipx-color-link: var(--ipx-color-action);
-    --ipx-color-selection: var(--ipx-color-action);
+    --ipx-color-active-surface: light-dark(#eaf6ff, #0d263a);
+    --ipx-color-active-edge: light-dark(#0c66e4, #3db5ff);
+    --ipx-color-active-text: light-dark(#040b18, #f8fafc);
+    --ipx-color-selection: var(--ipx-color-active-edge);
     --ipx-color-on-selection: var(--ipx-color-on-action);
+
+    --ipx-color-scene-near-black: #040b18;
+    --ipx-color-scene-white: #ffffff;
+    --ipx-color-scene-light: #f6f8fb;
+    --ipx-color-scene-atmosphere: light-dark(#eaf6ff, #0d263a);
+    --ipx-color-on-scene-near-black: #f8fafc;
+    --ipx-color-on-scene-near-black-muted: #c4cdd8;
+    --ipx-color-on-scene-light: #040b18;
+    --ipx-color-on-scene-light-muted: #46566a;
+    --ipx-color-media-surface: #0b0f16;
+    --ipx-color-media-active-path: #3db5ff;
+    --ipx-color-earned-surface: light-dark(#ffffff, #12171e);
+    --ipx-color-dossier-elevated: light-dark(#ffffff, #12171e);
+    --ipx-color-frosted-surface: light-dark(rgb(255 255 255 / 84%), rgb(14 18 24 / 84%));
+    --ipx-color-frosted-edge: light-dark(rgb(4 11 24 / 14%), rgb(255 255 255 / 14%));
+    --ipx-color-frosted-surface-opaque: light-dark(#ffffff, #0e1218);
+
+    --ipx-color-status-info: light-dark(#46566a, #c4cdd8);
+    --ipx-color-process-indigo: light-dark(#4a38b8, #948fff);
+    --ipx-color-current-signal: light-dark(#006380, #40d1f2);
+    --ipx-color-qualified: light-dark(#006340, #4de0b3);
+    --ipx-color-action-required: light-dark(#7a4a00, #ffb854);
+    --ipx-color-failure: light-dark(#ad143d, #ff7899);
+    --ipx-color-on-failure: light-dark(#ffffff, #040b18);
+
     --ipx-color-publication-gate: var(--ipx-gate-amber);
-    --ipx-color-on-publication-gate: var(--ipx-ink-950);
-    --ipx-color-scene-graphite: var(--ipx-ink-950);
-    --ipx-color-scene-graphite-text: var(--ipx-paper-50);
-    --ipx-color-scene-graphite-muted: #b8bdb3;
-    --ipx-color-scene-bone-text: var(--ipx-color-text);
-    --ipx-color-scene-bone-muted: var(--ipx-color-text-muted);
-    --ipx-color-evidence-plate: var(--ipx-paper-50);
-    --ipx-color-evidence-plate-raised: var(--ipx-paper-raised);
-    --ipx-color-evidence-plate-text: var(--ipx-ink-950);
-    --ipx-color-evidence-plate-muted: #4c524d;
-    --ipx-color-success: var(--ipx-color-status-success);
-    --ipx-color-warning: var(--ipx-color-status-warning);
-    --ipx-color-danger: var(--ipx-color-status-danger);
+    --ipx-color-on-publication-gate: #0d100f;
+    --ipx-color-backdrop: light-dark(rgb(4 11 24 / 54%), rgb(3 6 10 / 72%));
+    --ipx-surface-translucent: var(--ipx-color-frosted-surface);
+    --ipx-field-autofill: light-dark(#eaf6ff, #0d263a);
+    --ipx-shadow-raised: light-dark(0 1rem 3rem rgb(4 11 24 / 10%), 0 1rem 3rem rgb(0 0 0 / 28%));
+    --ipx-shadow-dialog: light-dark(
+      0 1.5rem 5rem rgb(4 11 24 / 24%),
+      0 1.5rem 5rem rgb(0 0 0 / 48%)
+    );
+    --ipx-shadow-earned-key: light-dark(
+      0 0.5rem 0.5rem -0.25rem rgb(4 11 24 / 8%),
+      0 0.75rem 1.125rem -0.625rem rgb(0 0 0 / 54%)
+    );
+    --ipx-shadow-earned-ambient: light-dark(
+      0 1.5rem 3rem -0.75rem rgb(4 11 24 / 17%),
+      0 2rem 3rem -1.25rem rgb(0 0 0 / 72%)
+    );
+    --ipx-shadow-earned-card: var(--ipx-shadow-earned-key), var(--ipx-shadow-earned-ambient);
+
+    --ipx-color-evidence-plate: var(--ipx-color-earned-surface);
+    --ipx-color-evidence-plate-raised: var(--ipx-color-surface-raised);
+    --ipx-color-evidence-plate-text: var(--ipx-color-text);
+    --ipx-color-evidence-plate-muted: var(--ipx-color-text-muted);
+    --ipx-color-status-observed: var(--ipx-color-current-signal);
+    --ipx-color-status-success: var(--ipx-color-qualified);
+    --ipx-color-status-warning: var(--ipx-color-action-required);
+    --ipx-color-status-danger: var(--ipx-color-failure);
+    --ipx-color-success: var(--ipx-color-qualified);
+    --ipx-color-warning: var(--ipx-color-action-required);
+    --ipx-color-danger: var(--ipx-color-failure);
+    --ipx-color-on-danger: var(--ipx-color-on-failure);
     --ipx-color-signal: var(--ipx-color-action);
     --ipx-color-on-signal: var(--ipx-color-on-action);
-    --ipx-color-atmosphere: var(--ipx-color-scene-graphite);
+    --ipx-color-atmosphere: var(--ipx-color-scene-atmosphere);
   }
 
   :root,
   [data-theme="dark"] {
     color-scheme: dark;
-    --ipx-color-page: var(--ipx-ink-950);
-    --ipx-color-page-raised: var(--ipx-ink-900);
-    --ipx-color-surface: var(--ipx-graphite-850);
-    --ipx-color-surface-raised: var(--ipx-graphite-750);
-    --ipx-color-surface-hover: var(--ipx-graphite-650);
-    --ipx-color-text: var(--ipx-paper-50);
-    --ipx-color-text-muted: #b8bdb3;
-    --ipx-color-text-subtle: #9da39a;
-    --ipx-color-rule-data: #394039;
-    --ipx-color-rule-boundary: #70786d;
-    --ipx-color-focus: var(--ipx-paper-raised);
-    --ipx-color-action: var(--ipx-paper-50);
-    --ipx-color-on-action: var(--ipx-ink-950);
-    --ipx-color-scene-bone: var(--ipx-graphite-850);
-    --ipx-color-status-info: #c6cbc1;
-    --ipx-color-status-observed: #b7afe9;
-    --ipx-color-status-success: #69d99b;
-    --ipx-color-status-warning: #ffc266;
-    --ipx-color-status-danger: #ff817a;
-    --ipx-color-on-danger: #1c0504;
-    --ipx-color-backdrop: rgb(3 6 10 / 72%);
-    --ipx-surface-translucent: rgb(37 38 32 / 88%);
-    --ipx-field-autofill: #262d28;
   }
 
   [data-theme="light"] {
     color-scheme: light;
-    --ipx-color-page: var(--ipx-paper-50);
-    --ipx-color-page-raised: var(--ipx-paper-raised);
-    --ipx-color-surface: var(--ipx-paper-100);
-    --ipx-color-surface-raised: var(--ipx-paper-raised);
-    --ipx-color-surface-hover: #cfd1c8;
-    --ipx-color-text: var(--ipx-ink-950);
-    --ipx-color-text-muted: #4c524d;
-    --ipx-color-text-subtle: #626962;
-    --ipx-color-rule-data: #b9bdb5;
-    --ipx-color-rule-boundary: #686f67;
-    --ipx-color-focus: var(--ipx-ink-950);
-    --ipx-color-action: var(--ipx-ink-950);
-    --ipx-color-on-action: var(--ipx-paper-50);
-    --ipx-color-scene-bone: var(--ipx-paper-50);
-    --ipx-color-status-info: #46534f;
-    --ipx-color-status-observed: #5e50c8;
-    --ipx-color-status-success: #087a43;
-    --ipx-color-status-warning: #874b00;
-    --ipx-color-status-danger: #b12622;
-    --ipx-color-on-danger: #ffffff;
-    --ipx-color-backdrop: rgb(7 9 12 / 54%);
-    --ipx-surface-translucent: rgb(238 239 232 / 90%);
-    --ipx-field-autofill: #dfe2d8;
-    --ipx-shadow-raised: 0 1rem 3rem rgb(20 29 40 / 10%);
-    --ipx-shadow-dialog: 0 1.5rem 5rem rgb(20 29 40 / 24%);
   }
 
   @media (prefers-color-scheme: light) {
     :root:not([data-theme]) {
       color-scheme: light;
-      --ipx-color-page: var(--ipx-paper-50);
-      --ipx-color-page-raised: var(--ipx-paper-raised);
-      --ipx-color-surface: var(--ipx-paper-100);
-      --ipx-color-surface-raised: var(--ipx-paper-raised);
-      --ipx-color-surface-hover: #cfd1c8;
-      --ipx-color-text: var(--ipx-ink-950);
-      --ipx-color-text-muted: #4c524d;
-      --ipx-color-text-subtle: #626962;
-      --ipx-color-rule-data: #b9bdb5;
-      --ipx-color-rule-boundary: #686f67;
-      --ipx-color-focus: var(--ipx-ink-950);
-      --ipx-color-action: var(--ipx-ink-950);
-      --ipx-color-on-action: var(--ipx-paper-50);
-      --ipx-color-scene-bone: var(--ipx-paper-50);
-      --ipx-color-status-info: #46534f;
-      --ipx-color-status-observed: #5e50c8;
-      --ipx-color-status-success: #087a43;
-      --ipx-color-status-warning: #874b00;
-      --ipx-color-status-danger: #b12622;
-      --ipx-color-on-danger: #ffffff;
-      --ipx-color-backdrop: rgb(7 9 12 / 54%);
-      --ipx-surface-translucent: rgb(238 239 232 / 90%);
-      --ipx-field-autofill: #dfe2d8;
-      --ipx-shadow-raised: 0 1rem 3rem rgb(20 29 40 / 10%);
-      --ipx-shadow-dialog: 0 1.5rem 5rem rgb(20 29 40 / 24%);
     }
   }
 
@@ -121,8 +109,14 @@
     --ipx-color-text-subtle: var(--ipx-color-text);
     --ipx-color-rule-data: var(--ipx-color-rule-boundary);
     --ipx-color-border: var(--ipx-color-rule-boundary);
-    --ipx-color-scene-graphite-muted: var(--ipx-color-scene-graphite-text);
-    --ipx-color-scene-bone-muted: var(--ipx-color-scene-bone-text);
+    --ipx-color-process-indigo: light-dark(#3b299e, #b3adff);
+    --ipx-color-current-signal: light-dark(#004d66, #75e6ff);
+    --ipx-color-qualified: light-dark(#004d2e, #75f2c7);
+    --ipx-color-action-required: light-dark(#613800, #ffd185);
+    --ipx-color-failure: light-dark(#8f052b, #ff9eb3);
+    --ipx-color-media-active-path: #75e6ff;
+    --ipx-color-on-scene-near-black-muted: var(--ipx-color-on-scene-near-black);
+    --ipx-color-on-scene-light-muted: var(--ipx-color-on-scene-light);
     --ipx-color-evidence-plate-muted: var(--ipx-color-evidence-plate-text);
   }
 
@@ -133,22 +127,30 @@
       --ipx-color-text-subtle: var(--ipx-color-text);
       --ipx-color-rule-data: var(--ipx-color-rule-boundary);
       --ipx-color-border: var(--ipx-color-rule-boundary);
-      --ipx-color-scene-graphite-muted: var(--ipx-color-scene-graphite-text);
-      --ipx-color-scene-bone-muted: var(--ipx-color-scene-bone-text);
+      --ipx-color-process-indigo: light-dark(#3b299e, #b3adff);
+      --ipx-color-current-signal: light-dark(#004d66, #75e6ff);
+      --ipx-color-qualified: light-dark(#004d2e, #75f2c7);
+      --ipx-color-action-required: light-dark(#613800, #ffd185);
+      --ipx-color-failure: light-dark(#8f052b, #ff9eb3);
+      --ipx-color-media-active-path: #75e6ff;
+      --ipx-color-on-scene-near-black-muted: var(--ipx-color-on-scene-near-black);
+      --ipx-color-on-scene-light-muted: var(--ipx-color-on-scene-light);
       --ipx-color-evidence-plate-muted: var(--ipx-color-evidence-plate-text);
     }
   }
 
   [data-transparency="reduced"],
   [data-transparency="reduced"] [data-theme] {
-    --ipx-surface-translucent: var(--ipx-color-surface);
+    --ipx-color-frosted-surface: var(--ipx-color-frosted-surface-opaque);
+    --ipx-surface-translucent: var(--ipx-color-frosted-surface-opaque);
     --ipx-color-backdrop: var(--ipx-color-page);
   }
 
   @media (prefers-reduced-transparency: reduce) {
     :root,
     [data-theme] {
-      --ipx-surface-translucent: var(--ipx-color-surface);
+      --ipx-color-frosted-surface: var(--ipx-color-frosted-surface-opaque);
+      --ipx-surface-translucent: var(--ipx-color-frosted-surface-opaque);
       --ipx-color-backdrop: var(--ipx-color-page);
     }
   }
@@ -162,52 +164,31 @@
     :root,
     [data-theme] {
       color-scheme: light dark;
-      --ipx-color-page: Canvas;
-      --ipx-color-page-raised: Canvas;
-      --ipx-color-surface: Canvas;
-      --ipx-color-surface-raised: Canvas;
-      --ipx-color-surface-hover: Highlight;
-      --ipx-color-text: CanvasText;
-      --ipx-color-text-muted: CanvasText;
-      --ipx-color-text-subtle: CanvasText;
-      --ipx-color-border: CanvasText;
-      --ipx-color-border-strong: CanvasText;
-      --ipx-color-rule-data: CanvasText;
-      --ipx-color-rule-boundary: CanvasText;
       --ipx-color-focus: Highlight;
-      --ipx-color-action: ButtonFace;
-      --ipx-color-on-action: ButtonText;
+      --ipx-color-action: Highlight;
+      --ipx-color-action-hover: Highlight;
+      --ipx-color-action-pressed: Highlight;
+      --ipx-color-on-action: HighlightText;
       --ipx-color-link: LinkText;
-      --ipx-color-selection: Highlight;
+      --ipx-color-active-surface: Highlight;
+      --ipx-color-active-edge: Highlight;
+      --ipx-color-active-text: HighlightText;
       --ipx-color-publication-gate: Highlight;
       --ipx-color-on-publication-gate: HighlightText;
-      --ipx-color-scene-graphite: Canvas;
-      --ipx-color-scene-graphite-text: CanvasText;
-      --ipx-color-scene-graphite-muted: CanvasText;
-      --ipx-color-scene-bone: Canvas;
-      --ipx-color-scene-bone-text: CanvasText;
-      --ipx-color-scene-bone-muted: CanvasText;
-      --ipx-color-evidence-plate: Canvas;
-      --ipx-color-evidence-plate-raised: Canvas;
-      --ipx-color-evidence-plate-text: CanvasText;
-      --ipx-color-evidence-plate-muted: CanvasText;
+      --ipx-color-media-active-path: Highlight;
       --ipx-color-status-info: CanvasText;
-      --ipx-color-status-observed: CanvasText;
-      --ipx-color-status-success: CanvasText;
-      --ipx-color-status-warning: CanvasText;
-      --ipx-color-status-danger: CanvasText;
-      --ipx-color-success: CanvasText;
-      --ipx-color-warning: CanvasText;
-      --ipx-color-danger: CanvasText;
-      --ipx-color-on-selection: HighlightText;
-      --ipx-color-on-danger: Canvas;
-      --ipx-color-signal: var(--ipx-color-action);
-      --ipx-color-on-signal: var(--ipx-color-on-action);
-      --ipx-color-atmosphere: Canvas;
+      --ipx-color-process-indigo: CanvasText;
+      --ipx-color-current-signal: CanvasText;
+      --ipx-color-qualified: CanvasText;
+      --ipx-color-action-required: CanvasText;
+      --ipx-color-failure: CanvasText;
+      --ipx-color-on-failure: Canvas;
       --ipx-color-backdrop: Canvas;
-      --ipx-surface-translucent: Canvas;
       --ipx-shadow-raised: none;
       --ipx-shadow-dialog: none;
+      --ipx-shadow-earned-key: none;
+      --ipx-shadow-earned-ambient: none;
+      --ipx-shadow-earned-card: none;
     }
   }
 }

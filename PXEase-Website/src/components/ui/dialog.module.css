@@ -44,10 +44,7 @@
 }
 
 .title {
-  font-family: var(--ipx-font-sans);
-  font-size: clamp(1.35rem, 1.2rem + 0.7vw, 1.75rem);
-  font-weight: 680;
-  line-height: 1.15;
+  font: 680 clamp(1.35rem, 1.2rem + 0.7vw, 1.75rem) / 1.15 var(--ipx-font-sans);
   letter-spacing: -0.02em;
   text-wrap: balance;
 }
@@ -55,9 +52,7 @@
 .description {
   max-width: 58ch;
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
-  line-height: 1.5;
+  font: 0.9375rem / 1.5 var(--ipx-font-sans);
 }
 
 .closeButton {
@@ -71,9 +66,7 @@
   border-radius: var(--ipx-radius-control);
   color: var(--ipx-color-text-muted);
   background: transparent;
-  font-family: var(--ipx-font-sans);
-  font-size: 0.8125rem;
-  font-weight: 650;
+  font: 650 0.8125rem / normal var(--ipx-font-sans);
 }
 
 .closeButton:hover {

@@ -148,7 +148,11 @@ describe("feedback and evidence states", () => {
         <WarningNotice title="Review required" />
         <DangerNotice live="assertive" title="Verification failed" />
         <StatusLabel label="Ready" state="info" />
-        <StatusLabel label="Observation current" state="observed" />
+        <StatusLabel label="Authority bounded" state="authority" />
+        <StatusLabel label="Observation current" state="current" />
+        <StatusLabel label="Route qualified" state="qualified" />
+        <StatusLabel label="Operator action required" state="action-required" />
+        <StatusLabel label="Route failed" state="failure" />
         <StatusLabel label="Legacy signal" state="signal" />
         <StatusLabel detail="Candidate rc.4" label="Qualified" live="polite" state="success" />
         <EvidenceList
@@ -178,7 +182,15 @@ describe("feedback and evidence states", () => {
     expect(screen.getByText("Ready").closest("[data-state]")).toHaveAttribute("data-state", "info");
     expect(screen.getByText("Observation current").closest("[data-state]")).toHaveAttribute(
       "data-state",
-      "observed",
+      "current",
+    );
+    expect(screen.getByText("Authority bounded").closest("[data-state]")).toHaveAttribute(
+      "data-state",
+      "authority",
+    );
+    expect(screen.getByText("Route qualified").closest("[data-state]")).toHaveAttribute(
+      "data-state",
+      "qualified",
     );
     expect(screen.getByText("Legacy signal").closest("[data-state]")).toHaveAttribute(
       "data-state",

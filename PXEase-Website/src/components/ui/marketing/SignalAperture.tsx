@@ -27,7 +27,7 @@ export function SignalAperture({
   const Heading = headingLevel;
 
   return (
-    <header className={styles.aperture} data-theme="dark">
+    <header className={styles.aperture} data-theme="light">
       <div className={styles.apertureCopy}>
         <p className={styles.eyebrow}>{eyebrow}</p>
         <Heading className={styles.apertureTitle}>{title}</Heading>

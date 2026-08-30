@@ -58,18 +58,13 @@
 
 .noticeTitle {
   margin: 0;
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  font-weight: 680;
-  line-height: 1.35;
+  font: 680 1rem / 1.35 var(--ipx-font-sans);
 }
 
 .noticeBody {
   margin: 0;
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  line-height: 1.5;
+  font: 1rem / 1.5 var(--ipx-font-sans);
   overflow-wrap: anywhere;
 }
 
@@ -83,10 +78,7 @@
   align-items: center;
   gap: var(--ipx-space-2);
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  font-weight: 650;
-  line-height: 1.35;
+  font: 650 1rem / 1.35 var(--ipx-font-sans);
 }
 
 .status[data-state="neutral"] {
@@ -98,20 +90,28 @@
   --ipx-status-tone: var(--ipx-color-status-info);
 }
 
+.status[data-state="authority"] {
+  --ipx-status-tone: var(--ipx-color-process-indigo);
+}
+
+.status[data-state="current"],
 .status[data-state="observed"] {
-  --ipx-status-tone: var(--ipx-color-status-observed);
+  --ipx-status-tone: var(--ipx-color-current-signal);
 }
 
+.status[data-state="qualified"],
 .status[data-state="success"] {
-  --ipx-status-tone: var(--ipx-color-status-success);
+  --ipx-status-tone: var(--ipx-color-qualified);
 }
 
+.status[data-state="action-required"],
 .status[data-state="warning"] {
-  --ipx-status-tone: var(--ipx-color-status-warning);
+  --ipx-status-tone: var(--ipx-color-action-required);
 }
 
+.status[data-state="failure"],
 .status[data-state="danger"] {
-  --ipx-status-tone: var(--ipx-color-status-danger);
+  --ipx-status-tone: var(--ipx-color-failure);
 }
 
 .statusSymbol {
@@ -144,9 +144,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--ipx-space-3);
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  line-height: 1.4;
+  font: 1rem / 1.4 var(--ipx-font-sans);
 }
 
 .progressLabel {

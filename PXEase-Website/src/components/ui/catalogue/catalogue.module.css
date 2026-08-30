@@ -9,8 +9,8 @@
 
 .masthead {
   padding-block: clamp(var(--ipx-space-7), 8vw, var(--ipx-space-9));
-  color: var(--ipx-color-scene-graphite-text);
-  background: var(--ipx-color-scene-graphite);
+  color: var(--ipx-color-on-scene-near-black);
+  background: var(--ipx-color-scene-near-black);
 }
 
 .eyebrow,
@@ -49,12 +49,11 @@
 
 .masthead .eyebrow,
 .mastheadDeck {
-  color: var(--ipx-color-scene-graphite-muted);
+  color: var(--ipx-color-on-scene-near-black-muted);
 }
 
 .mastheadDeck {
   max-width: 58ch;
-  color: var(--ipx-color-text-muted);
   font-family: var(--ipx-font-sans);
   font-size: var(--ipx-type-deck-size);
   letter-spacing: var(--ipx-type-deck-tracking);
@@ -77,7 +76,7 @@
 }
 
 .metadataItem dt {
-  color: var(--ipx-color-scene-graphite-muted);
+  color: var(--ipx-color-on-scene-near-black-muted);
   font-family: var(--ipx-font-sans);
   font-size: var(--ipx-type-label-size);
   font-weight: var(--ipx-type-label-weight);
@@ -350,7 +349,6 @@
 .objectDiagram,
 .objectEvidence {
   display: grid;
-  min-height: 100%;
   align-content: space-between;
   gap: var(--ipx-space-6);
   padding: clamp(var(--ipx-space-5), 5vw, var(--ipx-space-8));

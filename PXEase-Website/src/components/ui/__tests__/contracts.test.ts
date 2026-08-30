@@ -43,7 +43,9 @@ function selectorBlock(source: string, pattern: RegExp) {
   return match[1];
 }
 
-function resolveHex(name: string, variables: Map<string, string>): string {
+type ColourMode = "dark" | "light";
+
+function resolveHex(name: string, variables: Map<string, string>, mode: ColourMode): string {
   const value = variables.get(name);
 
   if (!value) {
@@ -53,7 +55,20 @@ function resolveHex(name: string, variables: Map<string, string>): string {
   const reference = value.match(/^var\((--[a-z0-9-]+)\)$/)?.[1];
 
   if (reference) {
-    return resolveHex(reference, variables);
+    return resolveHex(reference, variables, mode);
+  }
+
+  const authoredModes = value.match(/^light-dark\(\s*(#[0-9a-f]{6})\s*,\s*(#[0-9a-f]{6})\s*\)$/i);
+
+  if (authoredModes) {
+    const light = authoredModes[1];
+    const dark = authoredModes[2];
+
+    if (!light || !dark) {
+      throw new Error(`Could not resolve authored modes for ${name}`);
+    }
+
+    return mode === "light" ? light : dark;
   }
 
   if (!/^#[0-9a-f]{6}$/i.test(value)) {
@@ -146,8 +161,17 @@ describe("primitive source boundaries", () => {
     ].join("\n");
 
     expect(primitives).toMatch(/--ipx-gate-amber:\s*#a48635;/i);
+    expect(primitives).toMatch(/--ipx-white:\s*#ffffff;/i);
+    expect(primitives).toMatch(/--ipx-cool-50:\s*#f6f8fb;/i);
+    expect(primitives).toMatch(/--ipx-radius-media:\s*1\.5rem;/);
+    expect(primitives).toMatch(/--ipx-radius-earned-card:\s*1\.5rem;/);
+    expect(primitives).toMatch(/--ipx-radius-earned-feature:\s*2rem;/);
     expect(primitives).not.toMatch(/--ipx-(?:signal-cyan|packet-blue|violet-edge):/);
     expect(semantic).toMatch(/--ipx-color-publication-gate:\s*var\(--ipx-gate-amber\);/);
+    expect(semantic).toMatch(/--ipx-color-page:\s*light-dark\(#ffffff,\s*#080b12\);/);
+    expect(semantic).toMatch(/--ipx-color-scene-light:\s*#f6f8fb;/);
+    expect(semantic).not.toMatch(/--ipx-color-scene-(?:bone|graphite):/);
+    expect(semantic).toMatch(/--ipx-color-action:\s*light-dark\(#0c66e4,\s*#3db5ff\);/);
     expect(components).toMatch(/:root,\s*\[data-theme\]/);
     expect(redesignedCss).not.toMatch(/var\(--ipx-color-(?:signal|on-signal|atmosphere)\)/);
     expect(marketing).not.toMatch(/(?:linear|radial)-gradient\(|repeat\(5|aperture::before/);
@@ -157,14 +181,28 @@ describe("primitive source boundaries", () => {
     );
 
     const mediaCard = selectorBlock(editorial, /\.mediaObjectCard\s*\{([^}]*)\}/);
-    expect(mediaCard).toContain("border-radius: var(--ipx-radius-media)");
-    expect(mediaCard).toContain("box-shadow: var(--ipx-shadow-raised)");
-    expect(mediaCard).not.toMatch(/(?:^|\n)\s*border\s*:/);
+    const mediaSurface = selectorBlock(editorial, /\.mediaObjectSurface\s*\{([^}]*)\}/);
+    const media = selectorBlock(editorial, /\.mediaObjectMedia\s*\{([^}]*)\}/);
+    expect(mediaCard).toContain("border-radius: var(--ipx-radius-earned-card)");
+    expect(mediaCard).not.toContain("transform:");
+    expect(mediaSurface).toContain("box-shadow: var(--ipx-shadow-earned-card)");
+    expect(mediaSurface).toContain("border: var(--ipx-border-hairline)");
+    expect(media).not.toContain("min-height:");
+    expect(editorial).toMatch(
+      /\.mediaObjectActionSurface:is\(:hover, :focus-visible\)\s*\{[^}]*transform:/s,
+    );
+    expect(editorial).not.toMatch(/\.mediaObjectCard(?::|\[)[^{]*\{[^}]*transform:/s);
     expect(editorial).toMatch(
       /\.mediaObjectLayout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
     );
     expect(editorial).toMatch(
       /@media \(min-width: 64rem\)[\s\S]*\.mediaObjectLayout\s*\{[^}]*repeat\(12/,
+    );
+    expect(editorial).toMatch(
+      /data-media-layout="crop"[^}]*\.mediaObjectMedia\s*\{[^}]*aspect-ratio:/s,
+    );
+    expect(editorial).not.toMatch(
+      /data-media-layout="intrinsic"[^}]*\.mediaObjectMedia(?:\s*>\s*\*)?\s*\{[^}]*min-height:/s,
     );
     expect(editorial).not.toMatch(/(?:linear|radial)-gradient\(|--ipx-color-publication-gate/);
   });
@@ -190,10 +228,7 @@ describe("semantic colour contrast", () => {
   const component = declarationMap(
     selectorBlock(components, /:root,\s*\[data-theme\]\s*\{([^}]*)\}/),
   );
-  const modes = {
-    dark: declarationMap(selectorBlock(semantic, /:root,\s*\[data-theme="dark"\]\s*\{([^}]*)\}/)),
-    light: declarationMap(selectorBlock(semantic, /\[data-theme="light"\]\s*\{([^}]*)\}/)),
-  } as const;
+  const modes = ["dark", "light"] as const;
 
   const textPairs = [
     ["--ipx-color-text", "--ipx-color-page", 4.5],
@@ -203,17 +238,28 @@ describe("semantic colour contrast", () => {
     ["--ipx-color-warning", "--ipx-color-page", 4.5],
     ["--ipx-color-danger", "--ipx-color-page", 4.5],
     ["--ipx-color-on-action", "--ipx-color-action", 4.5],
+    ["--ipx-color-on-action", "--ipx-color-action-hover", 4.5],
+    ["--ipx-color-on-action", "--ipx-color-action-pressed", 4.5],
     ["--ipx-color-link", "--ipx-color-page", 4.5],
     ["--ipx-color-on-publication-gate", "--ipx-color-publication-gate", 4.5],
     ["--ipx-color-publication-gate", "--ipx-color-page", 3],
-    ["--ipx-color-scene-graphite-text", "--ipx-color-scene-graphite", 4.5],
-    ["--ipx-color-scene-graphite-muted", "--ipx-color-scene-graphite", 4.5],
-    ["--ipx-color-scene-bone-text", "--ipx-color-scene-bone", 4.5],
-    ["--ipx-color-scene-bone-muted", "--ipx-color-scene-bone", 4.5],
+    ["--ipx-color-on-scene-near-black", "--ipx-color-scene-near-black", 4.5],
+    ["--ipx-color-on-scene-near-black-muted", "--ipx-color-scene-near-black", 4.5],
+    ["--ipx-color-on-scene-light", "--ipx-color-scene-white", 4.5],
+    ["--ipx-color-on-scene-light", "--ipx-color-scene-light", 4.5],
+    ["--ipx-color-on-scene-light-muted", "--ipx-color-scene-white", 4.5],
+    ["--ipx-color-on-scene-light-muted", "--ipx-color-scene-light", 4.5],
+    ["--ipx-color-active-text", "--ipx-color-active-surface", 4.5],
+    ["--ipx-color-media-active-path", "--ipx-color-media-surface", 3],
     ["--ipx-color-evidence-plate-text", "--ipx-color-evidence-plate", 4.5],
     ["--ipx-color-evidence-plate-muted", "--ipx-color-evidence-plate", 4.5],
     ["--ipx-color-status-info", "--ipx-color-page", 4.5],
     ["--ipx-color-status-observed", "--ipx-color-page", 4.5],
+    ["--ipx-color-process-indigo", "--ipx-color-page", 4.5],
+    ["--ipx-color-current-signal", "--ipx-color-page", 4.5],
+    ["--ipx-color-qualified", "--ipx-color-page", 4.5],
+    ["--ipx-color-action-required", "--ipx-color-page", 4.5],
+    ["--ipx-color-failure", "--ipx-color-page", 4.5],
     ["--ipx-color-on-signal", "--ipx-color-signal", 4.5],
     ["--ipx-color-on-selection", "--ipx-color-selection", 4.5],
     ["--ipx-color-on-danger", "--ipx-color-danger", 4.5],
@@ -222,13 +268,13 @@ describe("semantic colour contrast", () => {
     ["--ipx-color-focus", "--ipx-color-page", 3],
   ] as const;
 
-  for (const [mode, modeVariables] of Object.entries(modes)) {
-    const variables = new Map([...raw, ...base, ...modeVariables, ...component]);
+  for (const mode of modes) {
+    const variables = new Map([...raw, ...base, ...component]);
 
     it.each(textPairs)(`${mode}: %s against %s meets %s:1`, (foreground, background, threshold) => {
       const ratio = contrastRatio(
-        resolveHex(foreground, variables),
-        resolveHex(background, variables),
+        resolveHex(foreground, variables, mode),
+        resolveHex(background, variables, mode),
       );
 
       expect(ratio).toBeGreaterThanOrEqual(threshold);

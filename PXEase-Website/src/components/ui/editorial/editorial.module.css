@@ -7,16 +7,28 @@
   background: var(--ipx-scene-bg);
 }
 
-.scene[data-tone="graphite"] {
-  --ipx-scene-bg: var(--ipx-color-scene-graphite);
-  --ipx-scene-text: var(--ipx-color-scene-graphite-text);
-  --ipx-scene-muted: var(--ipx-color-scene-graphite-muted);
+.scene[data-tone="near-black"] {
+  --ipx-scene-bg: var(--ipx-color-scene-near-black);
+  --ipx-scene-text: var(--ipx-color-on-scene-near-black);
+  --ipx-scene-muted: var(--ipx-color-on-scene-near-black-muted);
 }
 
-.scene[data-tone="bone"] {
-  --ipx-scene-bg: var(--ipx-color-scene-bone);
-  --ipx-scene-text: var(--ipx-color-scene-bone-text);
-  --ipx-scene-muted: var(--ipx-color-scene-bone-muted);
+.scene[data-tone="light"] {
+  --ipx-scene-bg: var(--ipx-color-scene-light);
+  --ipx-scene-text: var(--ipx-color-on-scene-light);
+  --ipx-scene-muted: var(--ipx-color-on-scene-light-muted);
+}
+
+.scene[data-tone="white"] {
+  --ipx-scene-bg: var(--ipx-color-scene-white);
+  --ipx-scene-text: var(--ipx-color-on-scene-light);
+  --ipx-scene-muted: var(--ipx-color-on-scene-light-muted);
+}
+
+.scene[data-tone="atmosphere"] {
+  --ipx-scene-bg: var(--ipx-color-scene-atmosphere);
+  --ipx-scene-text: var(--ipx-color-text);
+  --ipx-scene-muted: var(--ipx-color-text-muted);
 }
 
 .evidencePlate {
@@ -41,11 +53,9 @@
 
 .evidenceLabel {
   color: var(--ipx-color-evidence-plate-muted);
-  font-family: var(--ipx-font-mono);
-  font-size: var(--ipx-type-telemetry-size);
-  font-weight: var(--ipx-type-telemetry-weight);
+  font: var(--ipx-type-telemetry-weight) var(--ipx-type-telemetry-size) /
+    var(--ipx-type-telemetry-leading) var(--ipx-font-mono);
   letter-spacing: var(--ipx-type-telemetry-tracking);
-  line-height: var(--ipx-type-telemetry-leading);
   text-transform: uppercase;
 }
 
@@ -66,9 +76,8 @@
   max-width: var(--ipx-reading);
   margin: 0;
   color: var(--ipx-color-evidence-plate-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: var(--ipx-type-body-size);
-  line-height: var(--ipx-type-body-leading);
+  font: var(--ipx-type-body-weight) var(--ipx-type-body-size) / var(--ipx-type-body-leading)
+    var(--ipx-font-sans);
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -106,18 +115,15 @@
 
 .boundaryTerm {
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-mono);
-  font-size: var(--ipx-type-label-size);
-  font-weight: var(--ipx-type-label-weight);
+  font: var(--ipx-type-label-weight) var(--ipx-type-label-size) / var(--ipx-type-label-leading)
+    var(--ipx-font-mono);
   letter-spacing: var(--ipx-type-label-tracking);
-  line-height: var(--ipx-type-label-leading);
 }
 
 .boundaryDetail {
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: var(--ipx-type-body-size);
-  line-height: var(--ipx-type-body-leading);
+  font: var(--ipx-type-body-weight) var(--ipx-type-body-size) / var(--ipx-type-body-leading)
+    var(--ipx-font-sans);
 }
 
 .mediaObjectLayout {
@@ -128,14 +134,39 @@
 }
 
 .mediaObjectCard {
+  min-width: 0;
+  align-self: start;
+  border-radius: var(--ipx-radius-earned-card);
+}
+
+.mediaObjectSurface {
   display: grid;
   min-width: 0;
-  align-content: start;
-  overflow: hidden;
-  border-radius: var(--ipx-radius-media);
+  overflow: clip;
+  border: var(--ipx-border-hairline) solid var(--ipx-color-rule-data);
+  border-radius: inherit;
   color: var(--ipx-color-text);
-  background: var(--ipx-color-page-raised);
-  box-shadow: var(--ipx-shadow-raised);
+  background: var(--ipx-color-earned-surface);
+  box-shadow: var(--ipx-shadow-earned-card);
+}
+
+.mediaObjectCard[data-presentation="dossier"] .mediaObjectSurface {
+  background: var(--ipx-color-dossier-elevated);
+}
+
+.mediaObjectCard:not([data-purpose="action"]):focus-within .mediaObjectSurface {
+  outline: var(--ipx-border-emphasis) solid var(--ipx-color-active-edge);
+  outline-offset: var(--ipx-space-1);
+}
+
+.mediaObjectActionSurface {
+  color: inherit;
+  text-decoration: none;
+}
+
+.mediaObjectActionSurface:focus-visible {
+  outline: var(--ipx-border-emphasis) solid var(--ipx-color-focus);
+  outline-offset: var(--ipx-space-1);
 }
 
 .mediaObjectFigure {
@@ -147,17 +178,14 @@
 .mediaObjectMedia {
   display: grid;
   min-width: 0;
-  min-height: clamp(16rem, 32vw, 26rem);
-  background: var(--ipx-color-surface);
+  background: var(--ipx-color-media-surface);
 }
 
 .mediaObjectCaption {
   padding: var(--ipx-space-3) var(--ipx-space-5);
   border-block-start: var(--ipx-border-hairline) solid var(--ipx-color-rule-data);
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: var(--ipx-type-label-size);
-  line-height: var(--ipx-type-label-leading);
+  font: var(--ipx-type-label-size) / var(--ipx-type-label-leading) var(--ipx-font-sans);
   overflow-wrap: anywhere;
 }
 
@@ -171,7 +199,7 @@
 }
 
 .mediaObjectCard[data-media-layout="crop"][data-scale="feature"] .mediaObjectMedia {
-  aspect-ratio: 21 / 9;
+  aspect-ratio: 16 / 9;
 }
 
 .mediaObjectCard[data-media-layout="crop"] .mediaObjectMedia :where(img, picture, video),
@@ -185,10 +213,6 @@
 .mediaObjectCard[data-media-layout="crop"] .mediaObjectMedia picture > img {
   object-fit: cover;
   object-position: var(--ipx-object-position, center);
-}
-
-.mediaObjectCard[data-media-layout="intrinsic"] .mediaObjectMedia > * {
-  min-height: 100%;
 }
 
 .mediaObjectCard[data-crop="start"] {
@@ -206,6 +230,20 @@
   padding: clamp(var(--ipx-space-5), 4vw, var(--ipx-space-7));
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .mediaObjectActionSurface {
+    transition: transform 200ms var(--ipx-ease-standard);
+  }
+
+  .mediaObjectActionSurface:is(:hover, :focus-visible) {
+    transform: translate3d(0, -0.125rem, 0);
+  }
+
+  .mediaObjectActionSurface:active {
+    transform: translate3d(0, 0.0625rem, 0);
+  }
+}
+
 @media (min-width: 64rem) {
   .mediaObjectLayout {
     grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -217,6 +255,10 @@
 
   .mediaObjectCard[data-scale="wide"] {
     grid-column: span 7;
+  }
+
+  .mediaObjectCard:is([data-scale="wide"], [data-scale="feature"]) {
+    border-radius: var(--ipx-radius-earned-feature);
   }
 
   .mediaObjectCard[data-scale="feature"] {
@@ -231,9 +273,12 @@
   }
 }
 
-@media (forced-colors: active) {
-  .mediaObjectCard {
-    border: var(--ipx-border-hairline) solid CanvasText;
-    box-shadow: none;
+:global([data-motion="reduced"]) .mediaObjectActionSurface:is(:hover, :focus-visible, :active) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mediaObjectActionSurface:is(:hover, :focus-visible, :active) {
+    transform: none;
   }
 }

@@ -11,7 +11,7 @@ export type ShortAnswerSlabProps = {
 
 export function ShortAnswerSlab({ answer, detail, evidence, eyebrow }: ShortAnswerSlabProps) {
   return (
-    <div className={styles.shortAnswer}>
+    <div className={styles.shortAnswer} data-theme="dark">
       <div className={styles.sectionHeader}>
         <p className={styles.eyebrow}>{eyebrow}</p>
         <p className={styles.shortAnswerStatement}>{answer}</p>

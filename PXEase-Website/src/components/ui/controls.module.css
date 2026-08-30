@@ -11,19 +11,16 @@
   gap: var(--ipx-space-2);
   border: var(--ipx-border-hairline) solid transparent;
   border-radius: var(--ipx-radius-control);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
-  font-weight: 640;
-  line-height: 1.2;
+  font: 640 0.9375rem / 1.2 var(--ipx-font-sans);
   text-align: center;
   text-decoration: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color var(--ipx-duration-quick) var(--ipx-ease-standard),
-    border-color var(--ipx-duration-quick) var(--ipx-ease-standard),
-    color var(--ipx-duration-quick) var(--ipx-ease-standard),
-    transform var(--ipx-duration-quick) var(--ipx-ease-standard);
+    background-color var(--ipx-duration-base) var(--ipx-ease-standard),
+    border-color var(--ipx-duration-base) var(--ipx-ease-standard),
+    color var(--ipx-duration-base) var(--ipx-ease-standard),
+    transform var(--ipx-duration-base) var(--ipx-ease-standard);
 }
 
 .button,
@@ -51,7 +48,12 @@
 
 .button[data-appearance="primary"]:not(:disabled):hover,
 .linkButton[data-appearance="primary"]:not([aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--ipx-button-primary-bg) 84%, white);
+  background: var(--ipx-color-action-hover);
+}
+
+.button[data-appearance="primary"]:not(:disabled):active,
+.linkButton[data-appearance="primary"]:not([aria-disabled="true"]):active {
+  background: var(--ipx-color-action-pressed);
 }
 
 .button[data-appearance="secondary"],

@@ -10,8 +10,9 @@
   --color-action: var(--ipx-color-action);
   --color-link: var(--ipx-color-link);
   --color-publication-gate: var(--ipx-color-publication-gate);
-  --color-scene-graphite: var(--ipx-color-scene-graphite);
-  --color-scene-bone: var(--ipx-color-scene-bone);
+  --color-scene-near-black: var(--ipx-color-scene-near-black);
+  --color-scene-white: var(--ipx-color-scene-white);
+  --color-scene-light: var(--ipx-color-scene-light);
   --color-rule-boundary: var(--ipx-color-rule-boundary);
   --color-rule-data: var(--ipx-color-rule-data);
   --color-signal: var(--ipx-color-signal);

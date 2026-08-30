@@ -24,10 +24,7 @@
 
 .evidenceTerm {
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.875rem;
-  font-weight: 620;
-  line-height: 1.4;
+  font: 620 0.875rem / 1.4 var(--ipx-font-sans);
 }
 
 .evidenceContent {
@@ -38,17 +35,13 @@
 
 .evidenceValue {
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  line-height: 1.45;
+  font: 1rem / 1.45 var(--ipx-font-sans);
   overflow-wrap: anywhere;
 }
 
 .evidenceDetail {
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.875rem;
-  line-height: 1.45;
+  font: 0.875rem / 1.45 var(--ipx-font-sans);
   overflow-wrap: anywhere;
 }
 
@@ -61,9 +54,7 @@
   border-collapse: collapse;
   border-block-start: var(--ipx-border-hairline) solid var(--ipx-color-rule-boundary);
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  line-height: 1.45;
+  font: 1rem / 1.45 var(--ipx-font-sans);
 }
 
 .caption {

@@ -31,7 +31,7 @@ function EvidenceChapterBase({
     <article
       className={styles.chapter}
       data-order={order}
-      data-theme={order === "media-leading" ? "dark" : undefined}
+      data-theme={order === "media-leading" ? "dark" : "light"}
     >
       <div className={styles.chapterCopy}>
         <p className={styles.eyebrow}>{eyebrow}</p>

@@ -17,26 +17,19 @@
 .label,
 .legend {
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
-  font-weight: 620;
-  line-height: 1.35;
+  font: 620 0.9375rem / 1.35 var(--ipx-font-sans);
 }
 
 .optional {
   color: var(--ipx-color-text-subtle);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.8125rem;
-  line-height: 1.4;
+  font: 0.8125rem / 1.4 var(--ipx-font-sans);
 }
 
 .hint,
 .error,
 .optionDescription {
   margin: 0;
-  font-family: var(--ipx-font-sans);
-  font-size: 0.875rem;
-  line-height: 1.45;
+  font: 0.875rem / 1.45 var(--ipx-font-sans);
 }
 
 .hint,
@@ -74,12 +67,10 @@
   border-radius: var(--ipx-radius-control);
   color: var(--ipx-field-text);
   background: var(--ipx-field-bg);
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  line-height: 1.35;
+  font: 1rem / 1.35 var(--ipx-font-sans);
   transition:
-    border-color var(--ipx-duration-quick) var(--ipx-ease-standard),
-    background-color var(--ipx-duration-quick) var(--ipx-ease-standard);
+    border-color var(--ipx-duration-base) var(--ipx-ease-standard),
+    background-color var(--ipx-duration-base) var(--ipx-ease-standard);
 }
 
 .input {
@@ -150,9 +141,7 @@
   border-radius: calc(var(--ipx-radius-control) - 0.15rem);
   color: var(--ipx-color-text-muted);
   background: transparent;
-  font-family: var(--ipx-font-sans);
-  font-size: 0.8125rem;
-  font-weight: 640;
+  font: 640 0.8125rem / normal var(--ipx-font-sans);
   touch-action: manipulation;
 }
 
@@ -184,9 +173,7 @@
   display: grid;
   gap: var(--ipx-space-1);
   min-width: 0;
-  font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
-  line-height: 1.4;
+  font: 0.9375rem / 1.4 var(--ipx-font-sans);
 }
 
 .choice:has(input:disabled) {
@@ -220,10 +207,7 @@
 
 .summaryTitle {
   margin: 0;
-  font-family: var(--ipx-font-sans);
-  font-size: 1rem;
-  font-weight: 680;
-  line-height: 1.35;
+  font: 680 1rem / 1.35 var(--ipx-font-sans);
 }
 
 .summaryList {

@@ -44,7 +44,7 @@ import {
   EvidencePlateMedia,
 } from "../editorial/EvidencePlate";
 import { MediaObjectCard, MediaObjectLayout } from "../editorial/MediaObjectCard";
-import { BoneScene, GraphiteScene } from "../editorial/Scene";
+import { LightScene, NearBlackScene } from "../editorial/Scene";
 import { ControlBoundaryMatrix } from "../marketing/ControlBoundaryMatrix";
 import { CopyLeadingEvidenceChapter } from "../marketing/EvidenceChapter";
 import { OperationalLedger, OperationalLedgerStep } from "../marketing/OperationalLedger";
@@ -210,15 +210,16 @@ export function ComponentCatalogue() {
           <div className={styles.swatches}>
             <Swatch label="Page" token="--ipx-color-page" />
             <Swatch
-              label="Graphite scene"
-              text="--ipx-color-scene-graphite-text"
-              token="--ipx-color-scene-graphite"
+              label="Near-black scene"
+              text="--ipx-color-on-scene-near-black"
+              token="--ipx-color-scene-near-black"
             />
             <Swatch
-              label="Bone scene"
-              text="--ipx-color-scene-bone-text"
-              token="--ipx-color-scene-bone"
+              label="Light support scene"
+              text="--ipx-color-on-scene-light"
+              token="--ipx-color-scene-light"
             />
+            <Swatch label="Atmosphere" token="--ipx-color-scene-atmosphere" />
             <Swatch label="Action" text="--ipx-color-on-action" token="--ipx-color-action" />
             <Swatch
               label="Publication gate"
@@ -226,13 +227,19 @@ export function ComponentCatalogue() {
               token="--ipx-color-publication-gate"
             />
             <Swatch
-              label="Selection"
-              text="--ipx-color-on-selection"
-              token="--ipx-color-selection"
+              label="Active context"
+              text="--ipx-color-active-text"
+              token="--ipx-color-active-surface"
             />
-            <Swatch label="Success" text="--ipx-color-page" token="--ipx-color-success" />
-            <Swatch label="Warning" text="--ipx-color-page" token="--ipx-color-warning" />
-            <Swatch label="Danger" text="--ipx-color-page" token="--ipx-color-danger" />
+            <Swatch label="Authority" text="--ipx-color-page" token="--ipx-color-process-indigo" />
+            <Swatch label="Current" text="--ipx-color-page" token="--ipx-color-current-signal" />
+            <Swatch label="Qualified" text="--ipx-color-page" token="--ipx-color-qualified" />
+            <Swatch
+              label="Action required"
+              text="--ipx-color-page"
+              token="--ipx-color-action-required"
+            />
+            <Swatch label="Failure" text="--ipx-color-page" token="--ipx-color-failure" />
           </div>
         </Sample>
 
@@ -245,16 +252,16 @@ export function ComponentCatalogue() {
             <div className={styles.modePanel} data-theme="dark">
               <p className={styles.modeLabel}>Dark</p>
               <StatusLabel label="Preflight ready" state="info" />
-              <p className={styles.sampleCopy}>Warm charcoal scene with neutral boundaries.</p>
+              <p className={styles.sampleCopy}>Near-black scene with neutral boundaries.</p>
             </div>
             <div className={styles.modePanel} data-theme="light">
               <p className={styles.modeLabel}>Light</p>
-              <StatusLabel label="Evidence observed" state="observed" />
-              <p className={styles.sampleCopy}>Warm bone scene with technical graphite ink.</p>
+              <StatusLabel label="Evidence current" state="current" />
+              <p className={styles.sampleCopy}>Bounded light support with near-black ink.</p>
             </div>
             <div className={styles.modePanel} data-contrast="more" data-theme="dark">
               <p className={styles.modeLabel}>Increased contrast</p>
-              <StatusLabel label="Boundary visible" state="warning" />
+              <StatusLabel label="Action required" state="action-required" />
               <p className={styles.sampleCopy}>Muted copy rises to text colour.</p>
             </div>
             <div className={styles.modePanel} data-motion="reduced">
@@ -353,7 +360,7 @@ export function ComponentCatalogue() {
           title="Question-led editorial structures"
         >
           <div className={styles.sceneSpecimens}>
-            <GraphiteScene aria-labelledby="catalogue-evidence-scene-title" purpose="evidence">
+            <NearBlackScene aria-labelledby="catalogue-evidence-scene-title" purpose="evidence">
               <div className={styles.sceneInset}>
                 <h3 className={styles.sceneTitle} id="catalogue-evidence-scene-title">
                   What did the native control plane observe?
@@ -380,8 +387,8 @@ export function ComponentCatalogue() {
                   </EvidencePlateExplanation>
                 </EvidencePlate>
               </div>
-            </GraphiteScene>
-            <BoneScene aria-labelledby="catalogue-boundary-scene-title" purpose="authority">
+            </NearBlackScene>
+            <LightScene aria-labelledby="catalogue-boundary-scene-title" purpose="authority">
               <div className={styles.sceneInset}>
                 <h3 className={styles.sceneTitle} id="catalogue-boundary-scene-title">
                   Who owns each decision?
@@ -407,7 +414,7 @@ export function ComponentCatalogue() {
                   </BoundaryBandRow>
                 </BoundaryBand>
               </div>
-            </BoneScene>
+            </LightScene>
           </div>
         </Sample>
 
@@ -432,46 +439,44 @@ export function ComponentCatalogue() {
                 </div>
               }
               mediaLayout="intrinsic"
+              presentation="media"
               purpose="workflow"
               scale="wide"
-              tone="graphite"
             >
               <p className={styles.objectKicker}>Protected-source workflow</p>
               <h3 className={styles.objectTitle} id="catalogue-workflow-card-title">
                 Source access remains separate from serving.
               </h3>
               <p className={styles.objectCopy}>
-                The operator selects material, reviews preflight, starts explicitly, observes the
-                scoped path, and can stop it. The router keeps DHCP authority while a separate BIOS
-                or UEFI PC requests network boot. The card contains that workflow because the media
-                and ordered operation belong together.
+                The Mac owns scoped boot services and cleanup while the router keeps DHCP lease
+                authority and a separate x86 PC follows the admitted route.
               </p>
             </MediaObjectCard>
 
             <MediaObjectCard
-              aria-labelledby="catalogue-evidence-card-title"
-              caption="Synthetic catalogue fixture · one qualified UEFI client path, not a general hardware-support claim."
+              aria-labelledby="catalogue-profile-card-title"
+              caption="Conceptual boot profile · prepared is distinct from preflight, publication, and observed outcome."
               crop="end"
               media={
                 <div aria-hidden="true" className={styles.objectEvidence}>
-                  <span className={styles.objectTruth}>Synthetic evidence fixture</span>
-                  <strong>UEFI client path</strong>
-                  <span>Qualified · separate PC</span>
+                  <span className={styles.objectTruth}>Conceptual profile fixture</span>
+                  <strong>UEFI x86 route</strong>
+                  <span>Preflight not run</span>
                 </div>
               }
-              mediaLayout="crop"
-              purpose="evidence"
+              mediaLayout="intrinsic"
+              presentation="dossier"
+              purpose="action"
               scale="standard"
-              tone="bone"
+              href="#controls"
             >
-              <p className={styles.objectKicker}>One qualified object</p>
-              <h3 className={styles.objectTitle} id="catalogue-evidence-card-title">
-                Evidence stays attached to the path it proves.
+              <p className={styles.objectKicker}>One bounded decision</p>
+              <h3 className={styles.objectTitle} id="catalogue-profile-card-title">
+                A profile opens the route it governs.
               </h3>
               <p className={styles.objectCopy}>
-                A useful-scale capture or CAD figure can replace this synthetic fixture. Its visible
-                truth label and adjacent HTML must state what is current, historical, or conceptual;
-                this example describes one qualified path to a separate UEFI client.
+                The card-level link is honest because the whole surface opens this exact profile
+                decision; static product and evidence surfaces remain still.
               </p>
             </MediaObjectCard>
           </MediaObjectLayout>
@@ -664,10 +669,11 @@ export function ComponentCatalogue() {
           <Cluster>
             <StatusLabel label="Neutral" state="neutral" />
             <StatusLabel label="Informational" state="info" />
-            <StatusLabel label="Observed" state="observed" />
-            <StatusLabel label="Qualified" state="success" />
-            <StatusLabel label="Open" state="warning" />
-            <StatusLabel label="Failed" state="danger" />
+            <StatusLabel label="Authority" state="authority" />
+            <StatusLabel label="Current" state="current" />
+            <StatusLabel label="Qualified" state="qualified" />
+            <StatusLabel label="Action required" state="action-required" />
+            <StatusLabel label="Failed" state="failure" />
           </Cluster>
         </Sample>
 
@@ -775,7 +781,7 @@ export function ComponentCatalogue() {
           <ShortAnswerSlab
             answer="No. IPXEase does not become the LAN’s general DHCP authority."
             detail="The product contract separates its boot response from router-owned address assignment."
-            evidence={<StatusLabel label="Boundary stated" state="success" />}
+            evidence={<StatusLabel label="Boundary stated" state="qualified" />}
             eyebrow="Short answer"
           />
           <OperationalLedger
@@ -845,7 +851,7 @@ export function ComponentCatalogue() {
             headingLevel="h3"
             primaryAction={<PrimaryLinkButton href="#tokens">Inspect tokens</PrimaryLinkButton>}
             secondaryAction={<QuietLinkButton href="#forms">Review fields</QuietLinkButton>}
-            status={<StatusLabel label="Reviewed decision" state="observed" />}
+            status={<StatusLabel label="Reviewed decision" state="authority" />}
             title="Publish the reviewed interface contract"
           />
         </div>

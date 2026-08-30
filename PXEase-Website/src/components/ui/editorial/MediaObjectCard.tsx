@@ -6,7 +6,7 @@ import styles from "./editorial.module.css";
 
 export type MediaObjectPurpose = "action" | "evidence" | "product" | "workflow";
 export type MediaObjectScale = "feature" | "standard" | "wide";
-export type MediaObjectTone = "bone" | "graphite";
+export type MediaObjectPresentation = "dossier" | "media";
 export type MediaObjectCrop = "center" | "end" | "start";
 export type MediaObjectMediaLayout = "crop" | "intrinsic";
 
@@ -23,46 +23,76 @@ export function MediaObjectLayout({ children, className, ...props }: MediaObject
   );
 }
 
-export type MediaObjectCardProps = Omit<ComponentPropsWithRef<"article">, "children"> & {
+type MediaObjectBaseProps = Omit<ComponentPropsWithRef<"article">, "children" | "onClick"> & {
   "aria-labelledby": string;
   caption: ReactNode;
   children: ReactNode;
   crop?: MediaObjectCrop;
   media: ReactNode;
   mediaLayout: MediaObjectMediaLayout;
-  purpose: MediaObjectPurpose;
+  presentation: MediaObjectPresentation;
   scale: MediaObjectScale;
-  tone: MediaObjectTone;
 };
 
-export function MediaObjectCard({
-  caption,
-  children,
-  className,
-  crop = "center",
-  media,
-  mediaLayout,
-  purpose,
-  scale,
-  tone,
-  ...props
-}: MediaObjectCardProps) {
-  return (
-    <article
-      {...props}
-      className={clsx(styles.mediaObjectCard, className)}
-      data-crop={crop}
-      data-media-layout={mediaLayout}
-      data-purpose={purpose}
-      data-scale={scale}
-      data-theme={tone === "graphite" ? "dark" : "light"}
-      data-tone={tone}
-    >
+type StaticMediaObjectProps = MediaObjectBaseProps & {
+  href?: never;
+  purpose: Exclude<MediaObjectPurpose, "action">;
+};
+
+type ActionMediaObjectProps = MediaObjectBaseProps & {
+  href: string;
+  purpose: "action";
+};
+
+export type MediaObjectCardProps = ActionMediaObjectProps | StaticMediaObjectProps;
+
+export function MediaObjectCard(props: MediaObjectCardProps) {
+  const {
+    caption,
+    children,
+    className,
+    crop = "center",
+    href,
+    media,
+    mediaLayout,
+    presentation,
+    purpose,
+    scale,
+    ...articleProps
+  } = props;
+  const labelledBy = props["aria-labelledby"];
+
+  const content = (
+    <>
       <figure className={styles.mediaObjectFigure}>
         <div className={styles.mediaObjectMedia}>{media}</div>
         <figcaption className={styles.mediaObjectCaption}>{caption}</figcaption>
       </figure>
       <div className={styles.mediaObjectBody}>{children}</div>
+    </>
+  );
+
+  return (
+    <article
+      {...articleProps}
+      className={clsx(styles.mediaObjectCard, className)}
+      data-crop={crop}
+      data-media-layout={mediaLayout}
+      data-presentation={presentation}
+      data-purpose={purpose}
+      data-scale={scale}
+    >
+      {purpose === "action" ? (
+        <a
+          aria-labelledby={labelledBy}
+          className={clsx(styles.mediaObjectSurface, styles.mediaObjectActionSurface)}
+          href={href}
+        >
+          {content}
+        </a>
+      ) : (
+        <div className={styles.mediaObjectSurface}>{content}</div>
+      )}
     </article>
   );
 }

@@ -18,14 +18,12 @@
   color: var(--ipx-color-text);
   background: var(--ipx-color-surface-raised);
   box-shadow: var(--ipx-shadow-raised);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.8125rem;
-  line-height: 1.4;
+  font: 0.8125rem / 1.4 var(--ipx-font-sans);
   pointer-events: none;
   transform: translate(-50%, var(--ipx-tooltip-shift));
   transition:
-    opacity var(--ipx-duration-quick) var(--ipx-ease-standard),
-    transform var(--ipx-duration-quick) var(--ipx-ease-standard);
+    opacity var(--ipx-duration-base) var(--ipx-ease-standard),
+    transform var(--ipx-duration-base) var(--ipx-ease-standard);
 }
 
 .anchor[data-placement="block-start"] .tooltip {

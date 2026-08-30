@@ -31,18 +31,13 @@
 
 .secretLabel {
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
-  font-weight: 650;
-  line-height: 1.4;
+  font: 650 0.9375rem / 1.4 var(--ipx-font-sans);
 }
 
 .secretHelp,
 .consequenceIntro {
   color: var(--ipx-color-text-muted);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.875rem;
-  line-height: 1.5;
+  font: 0.875rem / 1.5 var(--ipx-font-sans);
 }
 
 .secretValue {
@@ -52,10 +47,8 @@
   border-radius: var(--ipx-radius-control);
   color: var(--ipx-color-text);
   background: var(--ipx-color-page-raised);
-  font-family: var(--ipx-font-mono);
-  font-size: clamp(0.875rem, 0.82rem + 0.25vw, 1rem);
+  font: clamp(0.875rem, 0.82rem + 0.25vw, 1rem) / 1.45 var(--ipx-font-mono);
   font-variant-numeric: tabular-nums slashed-zero;
-  line-height: 1.45;
   overflow-wrap: anywhere;
   user-select: all;
 }
@@ -79,9 +72,7 @@
   position: relative;
   padding-inline-start: 1.5rem;
   color: var(--ipx-color-text);
-  font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
-  line-height: 1.5;
+  font: 0.9375rem / 1.5 var(--ipx-font-sans);
 }
 
 .consequences li::before {

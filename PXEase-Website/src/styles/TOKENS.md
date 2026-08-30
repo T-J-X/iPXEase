@@ -9,19 +9,60 @@ The stable public namespace is `--ipx-*`. Raw palette values are private constru
 - `--ipx-color-text`, `--ipx-color-text-muted`, `--ipx-color-text-subtle`
 - `--ipx-color-border`, `--ipx-color-border-strong`
 - `--ipx-color-rule-data`, `--ipx-color-rule-boundary`
-- `--ipx-color-focus`, `--ipx-color-action`, `--ipx-color-on-action`, `--ipx-color-link`
+- `--ipx-color-focus`, `--ipx-color-action`, `--ipx-color-action-hover`, `--ipx-color-action-pressed`, `--ipx-color-on-action`, `--ipx-color-link`
+- `--ipx-color-active-surface`, `--ipx-color-active-edge`, `--ipx-color-active-text`
 - `--ipx-color-selection`, `--ipx-color-on-selection`
 - `--ipx-color-publication-gate`, `--ipx-color-on-publication-gate`
-- `--ipx-color-scene-graphite`, `--ipx-color-scene-graphite-text`, `--ipx-color-scene-graphite-muted`
-- `--ipx-color-scene-bone`, `--ipx-color-scene-bone-text`, `--ipx-color-scene-bone-muted`
+- `--ipx-color-scene-near-black`, `--ipx-color-scene-white`, `--ipx-color-scene-light`, `--ipx-color-scene-atmosphere`
+- `--ipx-color-on-scene-near-black`, `--ipx-color-on-scene-near-black-muted`
+- `--ipx-color-on-scene-light`, `--ipx-color-on-scene-light-muted`
+- `--ipx-color-media-surface`, `--ipx-color-media-active-path`
+- `--ipx-color-earned-surface`, `--ipx-color-dossier-elevated`
+- `--ipx-color-frosted-surface`, `--ipx-color-frosted-edge`, `--ipx-color-frosted-surface-opaque`
 - `--ipx-color-evidence-plate`, `--ipx-color-evidence-plate-raised`, `--ipx-color-evidence-plate-text`, `--ipx-color-evidence-plate-muted`
+- `--ipx-color-process-indigo`, `--ipx-color-current-signal`, `--ipx-color-qualified`, `--ipx-color-action-required`, `--ipx-color-failure`, `--ipx-color-on-failure`
 - `--ipx-color-status-info`, `--ipx-color-status-observed`, `--ipx-color-status-success`, `--ipx-color-status-warning`, `--ipx-color-status-danger`
 - `--ipx-color-success`, `--ipx-color-warning`, `--ipx-color-danger`, `--ipx-color-on-danger`
 - `--ipx-color-backdrop`, `--ipx-surface-translucent`, `--ipx-field-autofill`
 
-The publication gate is a reviewed publication/commit decision or the current route through an ordered operation. On bone it is a 2–4 px edge or filled marker with graphite text; it is never ordinary text. It is not a warning, status, focus, selection, link, CTA, heading, divider, or decorative accent.
+### Authored V2 values
 
-The one-cycle compatibility aliases `--ipx-color-signal`, `--ipx-color-on-signal`, and `--ipx-color-atmosphere` remain public only while existing consumers migrate. They resolve to neutral action and graphite scene roles. New or redesigned code must not consume them.
+| Public role                          | Light     | Dark      | Increased contrast    |
+| ------------------------------------ | --------- | --------- | --------------------- |
+| `--ipx-color-page`                   | `#FFFFFF` | `#080B12` | unchanged             |
+| `--ipx-color-page-raised`            | `#F6F8FB` | `#0E1218` | unchanged             |
+| `--ipx-color-surface`                | `#F6F8FB` | `#12171E` | unchanged             |
+| `--ipx-color-surface-raised`         | `#FFFFFF` | `#181E26` | unchanged             |
+| `--ipx-color-surface-hover`          | `#EAF6FF` | `#222A35` | unchanged             |
+| `--ipx-color-action`                 | `#0C66E4` | `#3DB5FF` | unchanged             |
+| `--ipx-color-action-hover`           | `#075BCB` | `#72C9FF` | unchanged             |
+| `--ipx-color-action-pressed`         | `#064EAD` | `#1672F9` | unchanged             |
+| `--ipx-color-on-action`              | `#FFFFFF` | `#040B18` | unchanged             |
+| `--ipx-color-focus`                  | `#1672F9` | `#72C9FF` | unchanged             |
+| `--ipx-color-active-surface`         | `#EAF6FF` | `#0D263A` | unchanged             |
+| `--ipx-color-active-edge`            | `#0C66E4` | `#3DB5FF` | unchanged             |
+| `--ipx-color-scene-white`            | `#FFFFFF` | `#FFFFFF` | unchanged             |
+| `--ipx-color-scene-light`            | `#F6F8FB` | `#F6F8FB` | unchanged             |
+| `--ipx-color-scene-near-black`       | `#040B18` | `#040B18` | unchanged             |
+| `--ipx-color-scene-atmosphere`       | `#EAF6FF` | `#0D263A` | unchanged             |
+| `--ipx-color-media-surface`          | `#0B0F16` | `#0B0F16` | unchanged             |
+| `--ipx-color-status-info`            | `#46566A` | `#C4CDD8` | current text          |
+| `--ipx-color-process-indigo`         | `#4A38B8` | `#948FFF` | `#3B299E` / `#B3ADFF` |
+| `--ipx-color-current-signal`         | `#006380` | `#40D1F2` | `#004D66` / `#75E6FF` |
+| `--ipx-color-qualified`              | `#006340` | `#4DE0B3` | `#004D2E` / `#75F2C7` |
+| `--ipx-color-action-required`        | `#7A4A00` | `#FFB854` | `#613800` / `#FFD185` |
+| `--ipx-color-failure`                | `#AD143D` | `#FF7899` | `#8F052B` / `#FF9EB3` |
+| `--ipx-color-earned-surface`         | `#FFFFFF` | `#12171E` | unchanged             |
+| `--ipx-color-dossier-elevated`       | `#FFFFFF` | `#12171E` | unchanged             |
+| `--ipx-color-frosted-surface-opaque` | `#FFFFFF` | `#0E1218` | unchanged             |
+
+The publication gate is a reviewed publication/commit decision or the current route through an ordered operation. On a light scene it is a 2–4 px edge or filled marker with near-black text; it is never ordinary text. It is not a warning, status, focus, selection, link, CTA, heading, divider, or decorative accent.
+
+True white is the principal light canvas. Light support, near black, light-blue atmosphere, active blue, and solid earned surfaces are independently authored. Status mint/cyan/amber/rose/indigo remains secondary to written state. Native warning amber is `--ipx-color-action-required`; it never aliases publication-gate amber.
+
+The dark web hierarchy is provisional pending the final native packet. It is original W04 web construction anchored by accepted brand ink `#040B18`; it does not use or reconstruct the volatile Pass 09 surface values. Routes consume the semantic names, never these literals.
+
+The one-cycle compatibility aliases `--ipx-color-signal`, `--ipx-color-on-signal`, and `--ipx-color-atmosphere` remain public only while existing consumers migrate. There is no public bone scene or token: new work names white, light support, atmosphere, or near black directly.
 
 ## Type
 
@@ -47,9 +88,11 @@ The matching class roles are `ipx-type-display`, `ipx-type-title`, `ipx-type-hea
 
 ## Shape, border, and elevation
 
-- `--ipx-radius-control`, `--ipx-radius-group`, `--ipx-radius-panel`, `--ipx-radius-media`, `--ipx-radius-pill`
+- `--ipx-radius-control`, `--ipx-radius-group`, `--ipx-radius-panel`, `--ipx-radius-media`, `--ipx-radius-earned-card`, `--ipx-radius-earned-feature`, `--ipx-radius-pill`
 - `--ipx-border-hairline`, `--ipx-border-emphasis`, `--ipx-border-publication-gate`
-- `--ipx-shadow-raised`, `--ipx-shadow-dialog`
+- `--ipx-shadow-raised`, `--ipx-shadow-dialog`, `--ipx-shadow-earned-key`, `--ipx-shadow-earned-ambient`, `--ipx-shadow-earned-card`
+
+Earned media surfaces use a 1.5rem standard radius and a 2rem wide/feature radius. Their low-contrast semantic edge remains visible even when shadows disappear; forced colours removes shadows and keeps a system-colour outline. The key and ambient layers are authored separately by mode and never imply that a static card is interactive.
 
 ## Motion
 
@@ -72,9 +115,8 @@ Do not consume these in feature or route code:
 - `--ipx-ink-950`, `--ipx-ink-900`
 - `--ipx-graphite-850`, `--ipx-graphite-750`, `--ipx-graphite-650`
 - `--ipx-steel-500`, `--ipx-steel-400`, `--ipx-steel-250`
-- `--ipx-frost-50`, `--ipx-paper-50`, `--ipx-paper-100`, `--ipx-paper-raised`
+- `--ipx-frost-50`, `--ipx-white`, `--ipx-cool-50`, `--ipx-cool-100`
 - `--ipx-gate-amber`
-- `--ipx-success`, `--ipx-warning`, `--ipx-danger`
 
 The raw gate pigment is exactly `#A48635`. Canonical mark and topology pigments remain W02-owned and are deliberately absent from W04 tokens.
 

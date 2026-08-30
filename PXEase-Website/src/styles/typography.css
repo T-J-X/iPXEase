@@ -81,59 +81,47 @@
 
   .ipx-type-display {
     max-width: 13ch;
-    font-family: var(--ipx-font-sans);
-    font-size: var(--ipx-type-display-size);
-    font-weight: var(--ipx-type-display-weight);
-    line-height: var(--ipx-type-display-leading);
+    font: var(--ipx-type-display-weight) var(--ipx-type-display-size) /
+      var(--ipx-type-display-leading) var(--ipx-font-sans);
     letter-spacing: var(--ipx-type-display-tracking);
     text-wrap: balance;
   }
 
   .ipx-type-title {
     max-width: 17ch;
-    font-family: var(--ipx-font-sans);
-    font-size: var(--ipx-type-title-size);
-    font-weight: var(--ipx-type-title-weight);
-    line-height: var(--ipx-type-title-leading);
+    font: var(--ipx-type-title-weight) var(--ipx-type-title-size) / var(--ipx-type-title-leading)
+      var(--ipx-font-sans);
     letter-spacing: var(--ipx-type-title-tracking);
     text-wrap: balance;
   }
 
   .ipx-type-heading {
     max-width: 24ch;
-    font-family: var(--ipx-font-sans);
-    font-size: var(--ipx-type-heading-size);
-    font-weight: var(--ipx-type-heading-weight);
-    line-height: var(--ipx-type-heading-leading);
+    font: var(--ipx-type-heading-weight) var(--ipx-type-heading-size) /
+      var(--ipx-type-heading-leading) var(--ipx-font-sans);
     letter-spacing: var(--ipx-type-heading-tracking);
     text-wrap: balance;
   }
 
   .ipx-type-deck {
     max-width: 52ch;
-    font-family: var(--ipx-font-sans);
-    font-size: var(--ipx-type-deck-size);
-    font-weight: var(--ipx-type-deck-weight);
-    line-height: var(--ipx-type-deck-leading);
+    font: var(--ipx-type-deck-weight) var(--ipx-type-deck-size) / var(--ipx-type-deck-leading)
+      var(--ipx-font-sans);
     letter-spacing: var(--ipx-type-deck-tracking);
     text-wrap: pretty;
   }
 
   .ipx-type-body {
     max-width: var(--ipx-reading);
-    font-family: var(--ipx-font-sans);
-    font-size: var(--ipx-type-body-size);
-    font-weight: var(--ipx-type-body-weight);
-    line-height: var(--ipx-type-body-leading);
+    font: var(--ipx-type-body-weight) var(--ipx-type-body-size) / var(--ipx-type-body-leading)
+      var(--ipx-font-sans);
     letter-spacing: var(--ipx-type-body-tracking);
     text-wrap: pretty;
   }
 
   .ipx-type-label {
-    font-family: var(--ipx-font-sans);
-    font-size: var(--ipx-type-label-size);
-    font-weight: var(--ipx-type-label-weight);
-    line-height: var(--ipx-type-label-leading);
+    font: var(--ipx-type-label-weight) var(--ipx-type-label-size) / var(--ipx-type-label-leading)
+      var(--ipx-font-sans);
     letter-spacing: var(--ipx-type-label-tracking);
     text-transform: uppercase;
   }

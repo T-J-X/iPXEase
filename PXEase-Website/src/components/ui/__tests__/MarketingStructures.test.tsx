@@ -104,6 +104,13 @@ describe("marketing composition contracts", () => {
         name: "Inspect the first packet",
       }),
     ).toBeTruthy();
+    expect(screen.getByText("Synthetic signal description.").closest("header")).toHaveAttribute(
+      "data-theme",
+      "light",
+    );
+    expect(
+      screen.getByText("No router authority is replaced.").closest("[data-theme]"),
+    ).toHaveAttribute("data-theme", "dark");
     expect(
       screen.getByRole("heading", {
         level: 2,
@@ -118,6 +125,13 @@ describe("marketing composition contracts", () => {
       }),
     ).toBeTruthy();
     expect(screen.getByRole("heading", { level: 3, name: "Lead with the capture" })).toBeTruthy();
+    expect(
+      screen.getByText("Copy-leading body without topology.").closest("article"),
+    ).toHaveAttribute("data-theme", "light");
+    expect(screen.getByText("Media-leading body.").closest("article")).toHaveAttribute(
+      "data-theme",
+      "dark",
+    );
     expect(screen.getByText("Topology stated")).toBeTruthy();
 
     const matrix = screen.getByRole("table");

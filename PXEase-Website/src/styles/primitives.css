@@ -1,21 +1,18 @@
 @layer ipxease.tokens {
   :root {
-    --ipx-ink-950: #0d100f;
-    --ipx-ink-900: #1a1e1b;
-    --ipx-graphite-850: #252620;
-    --ipx-graphite-750: #30322b;
-    --ipx-graphite-650: #3a3e35;
-    --ipx-steel-500: #70786d;
-    --ipx-steel-400: #9da39a;
-    --ipx-steel-250: #b8bdb3;
-    --ipx-frost-50: #f1f8fc;
-    --ipx-paper-50: #eeefe8;
-    --ipx-paper-100: #d8d9d1;
-    --ipx-paper-raised: #f8f8f3;
+    --ipx-ink-950: #040b18;
+    --ipx-ink-900: #080b12;
+    --ipx-graphite-850: #12171e;
+    --ipx-graphite-750: #181e26;
+    --ipx-graphite-650: #222a35;
+    --ipx-steel-500: #778391;
+    --ipx-steel-400: #9ba6b4;
+    --ipx-steel-250: #c4cdd8;
+    --ipx-frost-50: #eaf6ff;
+    --ipx-white: #ffffff;
+    --ipx-cool-50: #f6f8fb;
+    --ipx-cool-100: #f0f3f6;
     --ipx-gate-amber: #a48635;
-    --ipx-success: #43c982;
-    --ipx-warning: #f5ab3d;
-    --ipx-danger: #f0645d;
 
     --ipx-space-0: 0;
     --ipx-space-1: 0.25rem;
@@ -31,7 +28,9 @@
     --ipx-radius-control: 0.5rem;
     --ipx-radius-group: 0.75rem;
     --ipx-radius-panel: 1rem;
-    --ipx-radius-media: 1.125rem;
+    --ipx-radius-media: 1.5rem;
+    --ipx-radius-earned-card: 1.5rem;
+    --ipx-radius-earned-feature: 2rem;
     --ipx-radius-pill: 999px;
 
     --ipx-border-hairline: 1px;
@@ -48,6 +47,9 @@
 
     --ipx-shadow-raised: 0 1rem 3rem rgb(0 0 0 / 18%);
     --ipx-shadow-dialog: 0 1.5rem 5rem rgb(0 0 0 / 38%);
+    --ipx-shadow-earned-key: 0 0.75rem 1.125rem -0.625rem rgb(0 0 0 / 54%);
+    --ipx-shadow-earned-ambient: 0 2rem 3rem -1.25rem rgb(0 0 0 / 72%);
+    --ipx-shadow-earned-card: var(--ipx-shadow-earned-key), var(--ipx-shadow-earned-ambient);
 
     --ipx-gutter: clamp(1rem, 3vw, 2.5rem);
     --ipx-canvas: 90rem;
