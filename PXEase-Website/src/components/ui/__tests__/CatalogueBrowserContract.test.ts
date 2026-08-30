@@ -118,7 +118,7 @@ describe("catalogue browser evidence contract", () => {
     expect(browserContract.skips).toEqual([
       [false, "Set IPXEASE_COMPONENT_CATALOGUE_URL after W01 assigns the catalogue route."],
     ]);
-    expect(titles).toHaveLength(23);
+    expect(titles).toHaveLength(24);
     expect(titles.filter((title) => title.includes("has no horizontal overflow"))).toHaveLength(18);
     expect(titles).toEqual(
       expect.arrayContaining([
@@ -128,6 +128,7 @@ describe("catalogue browser evidence contract", () => {
         "has no serious or critical axe findings",
         "password composition has one id and an unambiguous label",
         "native dialog closes with Escape and restores trigger focus",
+        "complete shadow tokens resolve in authored modes and disappear in forced colours",
         "forced colours at 200% zoom-equivalent reflow preserve all content",
         "forced colours at 400% zoom-equivalent reflow preserve all content",
       ]),

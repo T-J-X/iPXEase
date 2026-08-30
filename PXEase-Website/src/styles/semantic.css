@@ -56,20 +56,6 @@
     --ipx-color-backdrop: light-dark(rgb(4 11 24 / 54%), rgb(3 6 10 / 72%));
     --ipx-surface-translucent: var(--ipx-color-frosted-surface);
     --ipx-field-autofill: light-dark(#eaf6ff, #0d263a);
-    --ipx-shadow-raised: light-dark(0 1rem 3rem rgb(4 11 24 / 10%), 0 1rem 3rem rgb(0 0 0 / 28%));
-    --ipx-shadow-dialog: light-dark(
-      0 1.5rem 5rem rgb(4 11 24 / 24%),
-      0 1.5rem 5rem rgb(0 0 0 / 48%)
-    );
-    --ipx-shadow-earned-key: light-dark(
-      0 0.5rem 0.5rem -0.25rem rgb(4 11 24 / 8%),
-      0 0.75rem 1.125rem -0.625rem rgb(0 0 0 / 54%)
-    );
-    --ipx-shadow-earned-ambient: light-dark(
-      0 1.5rem 3rem -0.75rem rgb(4 11 24 / 17%),
-      0 2rem 3rem -1.25rem rgb(0 0 0 / 72%)
-    );
-    --ipx-shadow-earned-card: var(--ipx-shadow-earned-key), var(--ipx-shadow-earned-ambient);
 
     --ipx-color-evidence-plate: var(--ipx-color-earned-surface);
     --ipx-color-evidence-plate-raised: var(--ipx-color-surface-raised);
@@ -91,15 +77,30 @@
   :root,
   [data-theme="dark"] {
     color-scheme: dark;
+    --ipx-shadow-raised: 0 1rem 3rem rgb(0 0 0 / 28%);
+    --ipx-shadow-dialog: 0 1.5rem 5rem rgb(0 0 0 / 48%);
+    --ipx-shadow-earned-key: 0 0.75rem 1.125rem -0.625rem rgb(0 0 0 / 54%);
+    --ipx-shadow-earned-ambient: 0 2rem 3rem -1.25rem rgb(0 0 0 / 72%);
+    --ipx-shadow-earned-card: var(--ipx-shadow-earned-key), var(--ipx-shadow-earned-ambient);
   }
 
   [data-theme="light"] {
     color-scheme: light;
+    --ipx-shadow-raised: 0 1rem 3rem rgb(4 11 24 / 10%);
+    --ipx-shadow-dialog: 0 1.5rem 5rem rgb(4 11 24 / 24%);
+    --ipx-shadow-earned-key: 0 0.5rem 0.5rem -0.25rem rgb(4 11 24 / 8%);
+    --ipx-shadow-earned-ambient: 0 1.5rem 3rem -0.75rem rgb(4 11 24 / 17%);
+    --ipx-shadow-earned-card: var(--ipx-shadow-earned-key), var(--ipx-shadow-earned-ambient);
   }
 
   @media (prefers-color-scheme: light) {
     :root:not([data-theme]) {
       color-scheme: light;
+      --ipx-shadow-raised: 0 1rem 3rem rgb(4 11 24 / 10%);
+      --ipx-shadow-dialog: 0 1.5rem 5rem rgb(4 11 24 / 24%);
+      --ipx-shadow-earned-key: 0 0.5rem 0.5rem -0.25rem rgb(4 11 24 / 8%);
+      --ipx-shadow-earned-ambient: 0 1.5rem 3rem -0.75rem rgb(4 11 24 / 17%);
+      --ipx-shadow-earned-card: var(--ipx-shadow-earned-key), var(--ipx-shadow-earned-ambient);
     }
   }
 

@@ -92,6 +92,9 @@ The matching class roles are `ipx-type-display`, `ipx-type-title`, `ipx-type-hea
 - `--ipx-border-hairline`, `--ipx-border-emphasis`, `--ipx-border-publication-gate`
 - `--ipx-shadow-raised`, `--ipx-shadow-dialog`, `--ipx-shadow-earned-key`, `--ipx-shadow-earned-ambient`, `--ipx-shadow-earned-card`
 
+Complete shadow grammars are bound by the authored light and dark mode selectors. `light-dark()` is
+reserved for colour values and must not wrap a complete or comma-separated shadow value.
+
 Earned media surfaces use a 1.5rem standard radius and a 2rem wide/feature radius. Their low-contrast semantic edge remains visible even when shadows disappear; forced colours removes shadows and keeps a system-colour outline. The key and ambient layers are authored separately by mode and never imply that a static card is interactive.
 
 ## Motion

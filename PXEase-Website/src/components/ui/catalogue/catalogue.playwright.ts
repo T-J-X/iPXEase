@@ -20,6 +20,13 @@ const modes = [
 
 const widths = [320, 768, 1440] as const;
 const screenshotStyle = "nextjs-portal { display: none !important; }";
+const shadowTokens = [
+  "--ipx-shadow-raised",
+  "--ipx-shadow-dialog",
+  "--ipx-shadow-earned-key",
+  "--ipx-shadow-earned-ambient",
+  "--ipx-shadow-earned-card",
+] as const;
 
 async function waitForCatalogueHydration(page: Page) {
   const trigger = page.getByRole("button", { name: "Open account notice" });
@@ -116,6 +123,60 @@ test.describe("IPXEase component catalogue", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
     await expect(trigger).toBeFocused();
+  });
+
+  test("complete shadow tokens resolve in authored modes and disappear in forced colours", async ({
+    page,
+  }) => {
+    await page.goto(catalogueUrl!);
+    await page.evaluate((tokens) => {
+      const host = document.createElement("div");
+      host.dataset.shadowProbes = "";
+      host.style.position = "fixed";
+      host.style.insetInlineStart = "-100vw";
+
+      for (const token of tokens) {
+        const probe = document.createElement("div");
+        probe.dataset.shadowToken = token;
+        probe.style.boxShadow = `var(${token})`;
+        host.append(probe);
+      }
+
+      document.body.append(host);
+    }, shadowTokens);
+
+    const computedShadows = () =>
+      page.locator("[data-shadow-token]").evaluateAll((probes) =>
+        probes.map((probe) => ({
+          shadow: getComputedStyle(probe).boxShadow,
+          token: probe.getAttribute("data-shadow-token"),
+        })),
+      );
+
+    const shadowsByMode = await page.locator("[data-shadow-token]").evaluateAll((probes) =>
+      (["light", "dark"] as const).map((theme) => {
+        document.documentElement.dataset.theme = theme;
+
+        return {
+          shadows: probes.map((probe) => ({
+            shadow: getComputedStyle(probe).boxShadow,
+            token: probe.getAttribute("data-shadow-token"),
+          })),
+          theme,
+        };
+      }),
+    );
+
+    for (const { shadows } of shadowsByMode) {
+      expect(shadows.map(({ token }) => token)).toEqual(shadowTokens);
+      expect(shadows.every(({ shadow }) => shadow !== "none")).toBe(true);
+      expect(shadows.every(({ shadow }) => !shadow.includes("light-dark"))).toBe(true);
+    }
+
+    expect(shadowsByMode[0]?.shadows).not.toEqual(shadowsByMode[1]?.shadows);
+
+    await page.emulateMedia({ forcedColors: "active" });
+    expect((await computedShadows()).every(({ shadow }) => shadow === "none")).toBe(true);
   });
 
   for (const [zoom, width] of [
