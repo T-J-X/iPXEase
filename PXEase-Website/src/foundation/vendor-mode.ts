@@ -1,4 +1,4 @@
-export const vendorModes = ["fake", "sandbox", "live"] as const;
+const vendorModes = ["fake", "sandbox", "live"] as const;
 
 export type VendorMode = (typeof vendorModes)[number];
 

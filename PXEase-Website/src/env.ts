@@ -28,7 +28,7 @@ const optionalNonEmptyString = z.preprocess(
 const optionalSecret = optionalNonEmptyString;
 const optionalUuid = z.preprocess(
   (value) => (value === "" ? undefined : value),
-  z.string().uuid().optional(),
+  z.uuid().optional(),
 );
 const optionalPositiveInteger = z.preprocess(
   (value) => (value === "" ? undefined : value),
