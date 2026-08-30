@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-// cspell:ignore LTSC PXEASE
+// cspell:ignore IPXE LTSC PXEASE SwiftUI
 
 import { routeIdSchema, type RouteId } from "./route-ids";
 import { getRouteByPath } from "./routes";
@@ -461,6 +461,111 @@ export const evidenceRecords = z.array(evidenceRecordSchema).parse([
     summary:
       "Implements driver-source inventory and profile binding while explicitly withholding extraction, injection, and publication authority.",
   },
+  {
+    id: "evidence-native-swift-package-graph",
+    title: "Native Swift package graph",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Package.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Defines the Swift app, helper, service, and supporting targets together with their pinned non-Swift runtime dependencies.",
+  },
+  {
+    id: "evidence-native-swiftui-app-entrypoint",
+    title: "Native SwiftUI app entry point",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEStudioApp/PXEaseApp.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Implements the native macOS application entry point and primary interface composition in SwiftUI.",
+  },
+  {
+    id: "evidence-native-runner-surface",
+    title: "Native runner control surface",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEServiceKit/RunnerSurface.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Defines the Swift control surface that orchestrates pinned boot-service processes without making the app itself iPXE.",
+  },
+  {
+    id: "evidence-native-boot-publication",
+    title: "Immutable boot-generation publication",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEServiceKit/BootScriptPublisher.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Publishes eligible profile entries into a new immutable generation and activates it through an atomic pointer change.",
+  },
+  {
+    id: "evidence-native-ipxe-menu-renderer",
+    title: "Firmware-bounded iPXE menu rendering",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXECore/IPXERenderer.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Renders eligible BIOS or UEFI menu branches from the sealed generation and lets a compatible client choose an entry.",
+  },
+  {
+    id: "evidence-native-windows-session-binding",
+    title: "Protected Windows session binding",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Sources/PXEServiceKit/WindowsInstallSessionManager.swift",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Binds protected Windows delivery material to one admitted client session and rejects cross-client reuse.",
+  },
+  {
+    id: "evidence-native-concurrent-client-open",
+    title: "Concurrent-client qualification remains open",
+    authority: "native-evidence",
+    location: {
+      kind: "repository",
+      path: "Docs/validation/S19N_LAN_THREAT_GATE_2026-08-11.md",
+    },
+    sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    observedAt: "2026-08-30T10:00:00+01:00",
+    reviewedAt: CURRENT_NATIVE_REVIEW.reviewedAt,
+    expiresAt: CURRENT_NATIVE_REVIEW.expiresAt,
+    summary:
+      "Keeps simultaneous-client, physical-scale, and fleet-throughput qualification outside the retained public evidence.",
+  },
 ]);
 
 export const claimRecords = z.array(productClaimSchema).parse([
@@ -481,6 +586,22 @@ export const claimRecords = z.array(productClaimSchema).parse([
     allowedRoutes: ["home", "product", "workflow", "release-notes", "release-note", "security"],
   },
   {
+    id: "claim-swift-native-control-plane",
+    short: "A Swift-native Mac control plane",
+    detail:
+      "IPXEase's macOS app and control-plane service executables are implemented in Swift, with the app interface built in SwiftUI. The app orchestrates pinned network-boot services; it is not iPXE, and the Mac is the host rather than the PXE client.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-native-swift-package-graph",
+      "evidence-native-swiftui-app-entrypoint",
+      "evidence-native-runner-surface",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow", "pricing", "business", "security"],
+  },
+  {
     id: "claim-mac-host-x86-client-boundary",
     short: "The Mac hosts; x86 PCs boot",
     detail:
@@ -490,7 +611,7 @@ export const claimRecords = z.array(productClaimSchema).parse([
     evidenceIds: ["evidence-native-current-readme", "evidence-native-boot-profile-model"],
     nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
     ...CURRENT_NATIVE_REVIEW,
-    allowedRoutes: ["home", "product", "workflow", "security", "support"],
+    allowedRoutes: ["home", "product", "workflow", "pricing", "business", "security", "support"],
   },
   {
     id: "claim-private-universal-host-package",
@@ -527,6 +648,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "home",
       "product",
       "workflow",
+      "pricing",
+      "business",
       "release-notes",
       "release-note",
       "security",
@@ -600,6 +723,34 @@ export const claimRecords = z.array(productClaimSchema).parse([
     nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
     ...CURRENT_NATIVE_REVIEW,
     allowedRoutes: ["home", "product", "workflow", "security"],
+  },
+  {
+    id: "claim-multi-entry-active-generation",
+    short: "One sealed generation can contain several eligible entries",
+    detail:
+      "One immutable active generation can contain several eligible, firmware-bounded profile or image entries. A compatible BIOS or UEFI x86 client sees its matching menu branch and selects one entry; desired profile edits become live only through a new atomic publication. Those entries are route alternatives, not simultaneous-client or fleet evidence.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: ["evidence-native-boot-publication", "evidence-native-ipxe-menu-renderer"],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow"],
+  },
+  {
+    id: "claim-managed-media-profile-reuse",
+    short: "Prepared material and profiles can be reused",
+    detail:
+      "While source identity and readiness remain current, prepared managed material and a reviewed boot profile can be used for a later publication without rewriting the same installer to removable media.",
+    status: "verified",
+    disclosure: "capability",
+    evidenceIds: [
+      "evidence-native-current-readme",
+      "evidence-native-current-architecture",
+      "evidence-native-boot-publication",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow"],
   },
   {
     id: "claim-current-evidence-only",
@@ -694,6 +845,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "home",
       "product",
       "workflow",
+      "pricing",
+      "business",
       "download",
       "release-notes",
       "release-note",
@@ -967,11 +1120,29 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "home",
       "product",
       "workflow",
+      "pricing",
+      "business",
       "download",
       "release-notes",
       "release-note",
       "support",
     ],
+  },
+  {
+    id: "claim-multi-client-qualified",
+    short: "Multi-client and fleet behaviour is not qualified",
+    detail:
+      "Retained qualification does not cover simultaneous clients, fleet scale, or one profile across multiple admitted clients. Protected Windows SMB sessions are client-bound and reject cross-client reuse.",
+    status: "unavailable",
+    disclosure: "limitation",
+    evidenceIds: [
+      "evidence-native-windows-session-binding",
+      "evidence-native-concurrent-client-open",
+      "evidence-native-current-known-limitations",
+    ],
+    nativeVersion: "native source 2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+    ...CURRENT_NATIVE_REVIEW,
+    allowedRoutes: ["home", "product", "workflow"],
   },
   {
     id: "claim-windows-q2-qualified",
@@ -991,6 +1162,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
       "home",
       "product",
       "workflow",
+      "pricing",
+      "business",
       "download",
       "release-notes",
       "release-note",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-// cspell:ignore PXEASE
+// cspell:ignore IPXE PXEASE SwiftUI
 
 import {
   claimRecords,
@@ -139,6 +139,53 @@ describe("claim publication", () => {
     expect(
       selectClaimDisclosure("claim-signed-notarised-public-release", "home", FREEZE_TIME),
     ).toMatchObject({ status: "unavailable", disclosure: "limitation" });
+  });
+
+  it("binds the native control plane, sealed-menu and reuse claims to current source", () => {
+    expect(
+      selectVerifiedClaim("claim-swift-native-control-plane", "home", FREEZE_TIME),
+    ).toMatchObject({
+      status: "verified",
+      detail: expect.stringContaining("implemented in Swift"),
+      evidenceIds: [
+        "evidence-native-swift-package-graph",
+        "evidence-native-swiftui-app-entrypoint",
+        "evidence-native-runner-surface",
+      ],
+    });
+    expect(
+      selectVerifiedClaim("claim-multi-entry-active-generation", "product", FREEZE_TIME),
+    ).toMatchObject({
+      status: "verified",
+      detail: expect.stringContaining("several eligible, firmware-bounded"),
+    });
+    expect(
+      selectVerifiedClaim("claim-managed-media-profile-reuse", "workflow", FREEZE_TIME),
+    ).toMatchObject({
+      status: "verified",
+      detail: expect.stringContaining("without rewriting the same installer to removable media"),
+    });
+    expect(
+      selectClaimDisclosure("claim-multi-client-qualified", "home", FREEZE_TIME),
+    ).toMatchObject({
+      status: "unavailable",
+      disclosure: "limitation",
+      detail: expect.stringContaining("reject cross-client reuse"),
+    });
+
+    for (const evidenceId of [
+      "evidence-native-swift-package-graph",
+      "evidence-native-swiftui-app-entrypoint",
+      "evidence-native-runner-surface",
+      "evidence-native-boot-publication",
+      "evidence-native-ipxe-menu-renderer",
+      "evidence-native-windows-session-binding",
+      "evidence-native-concurrent-client-open",
+    ]) {
+      expect(evidenceRecords.find((record) => record.id === evidenceId)).toMatchObject({
+        sourceRevision: "2770a7b9df1a52014277ece2d34e6bfa9f1409ae",
+      });
+    }
   });
 
   it("keeps Secure Boot, physical clients, broader Linux and Mac client routes unavailable", () => {

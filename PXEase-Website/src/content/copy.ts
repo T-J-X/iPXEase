@@ -1,7 +1,10 @@
 import { z } from "zod";
 
+// cspell:ignore LTSC
+
+import { assertClaimReferencesExist, assertClaimsAllowedForRoute } from "./claims";
 import { routeIdSchema } from "./route-ids";
-import { nonEmptyStringSchema } from "./schema";
+import { claimIdSchema, nonEmptyStringSchema } from "./schema";
 
 export const pageCopyBriefSchema = z.strictObject({
   routeId: routeIdSchema,
@@ -192,6 +195,73 @@ export const pageCopyBriefs = z.array(pageCopyBriefSchema).parse([
     prohibitedContent: ["Secret or path", "Raw exception", "Account existence", "False success"],
   },
 ]);
+
+export const publicProductContextSchema = z.strictObject({
+  eyebrow: nonEmptyStringSchema,
+  heading: nonEmptyStringSchema,
+  summary: nonEmptyStringSchema,
+  boundaries: z
+    .array(
+      z.strictObject({
+        id: z.enum(["service", "network", "qualification"]),
+        label: nonEmptyStringSchema,
+        body: nonEmptyStringSchema,
+        claimIds: z.array(claimIdSchema).min(1),
+      }),
+    )
+    .length(3),
+  claimIds: z.array(claimIdSchema).min(1),
+});
+
+export type PublicProductContext = z.infer<typeof publicProductContextSchema>;
+
+export const publicProductContext = publicProductContextSchema.parse({
+  eyebrow: "Product context",
+  heading: "A Swift-native Mac control plane for network boot.",
+  summary:
+    "IPXEase runs on the Mac while separate BIOS or UEFI x86 PCs follow an admitted Windows or Linux boot route.",
+  boundaries: [
+    {
+      id: "service",
+      label: "Service boundary",
+      body: "The app orchestrates pinned network-boot services; it is not iPXE, and the Mac is not the PXE client.",
+      claimIds: ["claim-swift-native-control-plane", "claim-mac-host-x86-client-boundary"],
+    },
+    {
+      id: "network",
+      label: "Network authority",
+      body: "Your router keeps DHCP lease authority while IPXEase supplies ProxyDHCP boot metadata.",
+      claimIds: ["claim-proxydhcp-router-authority"],
+    },
+    {
+      id: "qualification",
+      label: "Qualification boundary",
+      body: "Current client qualification remains limited to the named Ubuntu 24.04.4 and Windows 11 IoT LTSC 2024 QEMU UEFI routes; it does not establish broad client support.",
+      claimIds: [
+        "claim-ubuntu-q1-qualified",
+        "claim-windows-q2-qualified",
+        "claim-broad-client-compatibility",
+      ],
+    },
+  ],
+  claimIds: [
+    "claim-swift-native-control-plane",
+    "claim-mac-host-x86-client-boundary",
+    "claim-proxydhcp-router-authority",
+    "claim-ubuntu-q1-qualified",
+    "claim-windows-q2-qualified",
+    "claim-broad-client-compatibility",
+  ],
+});
+
+const publicProductContextClaimReferences = [
+  ...publicProductContext.claimIds,
+  ...publicProductContext.boundaries.flatMap((boundary) => boundary.claimIds),
+];
+assertClaimReferencesExist(publicProductContextClaimReferences);
+for (const routeId of ["home", "product", "workflow", "pricing", "business"] as const) {
+  assertClaimsAllowedForRoute(publicProductContextClaimReferences, routeId);
+}
 
 export const errorStateCopy = z
   .strictObject({

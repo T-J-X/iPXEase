@@ -71,6 +71,22 @@ export const productMediaSchema = z
 
 export type ProductMedia = z.infer<typeof productMediaSchema>;
 
+export const productScreenshotPlaceholderSchema = z.strictObject({
+  id: mediaIdSchema,
+  label: nonEmptyStringSchema,
+  intendedCaption: nonEmptyStringSchema,
+  nativeSurfacePaths: z.array(repositoryPathSchema).min(1),
+  reviewStatus: z.literal("placeholder"),
+  availability: z.literal("unavailable"),
+  approvalRequirement: nonEmptyStringSchema,
+  sourcePath: z.null(),
+  nativeVersion: z.null(),
+  claimIds: z.array(claimIdSchema).min(1),
+  allowedRoutes: z.array(routeIdSchema).min(1),
+});
+
+export type ProductScreenshotPlaceholder = z.infer<typeof productScreenshotPlaceholderSchema>;
+
 export const productMediaManifest = z.array(productMediaSchema).parse([
   {
     id: "media-control-room-preview",
@@ -80,7 +96,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
     title: "Product preview · conceptual workflow",
     alt: "Conceptual IPXEase workflow showing source media, the Mac control plane, router-owned DHCP leases, an x86 PC client and session evidence.",
     caption:
-      "Product preview · conceptual workflow. These reviewed labels describe the operating boundary; this is not a verified screenshot.",
+      "Windows + Linux silhouettes · route alternatives, not simultaneous clients or fleet evidence. Product preview · conceptual workflow, not a verified screenshot.",
     diagram: {
       classification: "Product preview · conceptual workflow",
       nodeLabels: [
@@ -118,6 +134,7 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
       "claim-windows-protected-smb-qualified",
       "claim-state-separation",
       "claim-current-evidence-only",
+      "claim-multi-entry-active-generation",
     ],
     allowedRoutes: ["home", "product"],
   },
@@ -213,6 +230,137 @@ export const productMediaManifest = z.array(productMediaSchema).parse([
   },
 ]);
 
+export const productScreenshotPlaceholders = z.array(productScreenshotPlaceholderSchema).parse([
+  {
+    id: "media-screenshot-source-library",
+    label: "Source library",
+    intendedCaption:
+      "Source identity, classification and managed preparation remain separate before publication.",
+    nativeSurfacePaths: ["Sources/PXEStudioApp/StudioImageLibraryView.swift"],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: [
+      "claim-discovery-is-not-admission",
+      "claim-managed-preparation",
+      "claim-user-media-preserved",
+    ],
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "media-screenshot-profile-recipe",
+    label: "Boot profile and trusted recipe",
+    intendedCaption:
+      "The reviewed source, firmware path, preparation policy and setup choices stay explicit.",
+    nativeSurfacePaths: ["Sources/PXEStudioApp/StudioBootProfilesView.swift"],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: ["claim-boot-profile-control", "claim-recipe-pack-trust-boundary"],
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "media-screenshot-publish-preflight",
+    label: "Publication, preflight and Start",
+    intendedCaption:
+      "Eligible entries are sealed into an immutable generation before explicit preflight and Start.",
+    nativeSurfacePaths: ["Sources/PXEStudioApp/StudioNetworkServicesView.swift"],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: [
+      "claim-multi-entry-active-generation",
+      "claim-immutable-active-menu",
+      "claim-explicit-service-control",
+      "claim-proxydhcp-router-authority",
+    ],
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "media-screenshot-client-session",
+    label: "Client and session evidence",
+    intendedCaption:
+      "Discovery, iPXE, transfer, setup and outcome remain separate evidence states.",
+    nativeSurfacePaths: [
+      "Sources/PXEStudioApp/StudioDevicesView.swift",
+      "Sources/PXEStudioApp/StudioActivityDiagnosticsViews.swift",
+    ],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: ["claim-state-separation", "claim-current-evidence-only"],
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "media-screenshot-protected-smb",
+    label: "Protected Windows SMB session",
+    intendedCaption:
+      "An admitted Windows session uses authenticated, encrypted, read-only SMB delivery with a one-time credential.",
+    nativeSurfacePaths: ["Sources/PXEStudioApp/StudioWindowsSMBProfileTokenViews.swift"],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a redacted stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: ["claim-windows-protected-smb-qualified", "claim-multi-client-qualified"],
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "media-screenshot-setup-options",
+    label: "Windows setup options",
+    intendedCaption:
+      "Attended or unattended setup, eligibility-check overrides and local-account creation remain separate choices.",
+    nativeSurfacePaths: ["Sources/PXEStudioApp/StudioBootProfilesView.swift"],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: [
+      "claim-windows-q2-qualified",
+      "claim-windows-setup-overrides",
+      "claim-windows-local-administrator-account",
+    ],
+    allowedRoutes: ["product", "workflow"],
+  },
+  {
+    id: "media-screenshot-stop-reconcile",
+    label: "Stop and reconcile",
+    intendedCaption:
+      "Stop closes listeners and admitted sessions before cleanup evidence is reconciled.",
+    nativeSurfacePaths: [
+      "Sources/PXEStudioApp/StudioNetworkServicesView.swift",
+      "Sources/PXEStudioApp/StudioOperationsView.swift",
+    ],
+    reviewStatus: "placeholder",
+    availability: "unavailable",
+    approvalRequirement:
+      "A native owner must approve a stable capture and its exact build identity before publication.",
+    sourcePath: null,
+    nativeVersion: null,
+    claimIds: [
+      "claim-explicit-service-control",
+      "claim-state-separation",
+      "claim-user-media-preserved",
+    ],
+    allowedRoutes: ["product", "workflow"],
+  },
+]);
+
 export const mediaPlacementSchema = z.strictObject({
   routeId: routeIdSchema,
   placement: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -259,6 +407,9 @@ export const mediaPlacements = z.array(mediaPlacementSchema).parse([
 
 const mediaById = new Map(productMediaManifest.map((item) => [item.id, item]));
 const mediaByChapterId = new Map(productMediaManifest.map((item) => [item.chapterId, item]));
+const screenshotPlaceholderById = new Map(
+  productScreenshotPlaceholders.map((item) => [item.id, item]),
+);
 
 export function getProductMedia(mediaId: string): ProductMedia {
   const item = mediaById.get(mediaId);
@@ -269,6 +420,12 @@ export function getProductMedia(mediaId: string): ProductMedia {
 export function getProductMediaByChapter(chapterId: string): ProductMedia {
   const item = mediaByChapterId.get(chapterId);
   if (!item) throw new Error(`Unknown product media chapter ${chapterId}`);
+  return item;
+}
+
+export function getScreenshotPlaceholder(mediaId: string): ProductScreenshotPlaceholder {
+  const item = screenshotPlaceholderById.get(mediaId);
+  if (!item) throw new Error(`Unknown screenshot placeholder ${mediaId}`);
   return item;
 }
 
@@ -343,9 +500,23 @@ for (const item of productMediaManifest) {
     assertClaimsAllowedForRoute(item.claimIds, routeId);
   }
 }
+for (const item of productScreenshotPlaceholders) {
+  assertClaimReferencesExist(item.claimIds);
+  for (const routeId of item.allowedRoutes) {
+    assertClaimsAllowedForRoute(item.claimIds, routeId);
+  }
+}
 if (mediaById.size !== productMediaManifest.length) throw new Error("Duplicate media IDs");
 if (mediaByChapterId.size !== productMediaManifest.length) {
   throw new Error("Duplicate product media chapter IDs");
+}
+if (screenshotPlaceholderById.size !== productScreenshotPlaceholders.length) {
+  throw new Error("Duplicate screenshot placeholder IDs");
+}
+for (const placeholder of productScreenshotPlaceholders) {
+  if (mediaById.has(placeholder.id)) {
+    throw new Error(`Screenshot placeholder ${placeholder.id} cannot be approved media`);
+  }
 }
 for (const placement of mediaPlacements) {
   const media = mediaById.get(placement.mediaId);

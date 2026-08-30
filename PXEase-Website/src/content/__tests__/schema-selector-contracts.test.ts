@@ -13,7 +13,7 @@ import {
   type ClaimPublicationError,
   type EvidenceRecord,
 } from "../claims";
-import { errorStateCopy, pageCopyBriefs } from "../copy";
+import { errorStateCopy, pageCopyBriefs, publicProductContext } from "../copy";
 import { homePageContent, homePageErrorContent, homePageLoadingContent } from "../home";
 import {
   getLegalDocument,
@@ -26,8 +26,10 @@ import {
   getMediaPresentationForRoute,
   getProductMedia,
   getProductMediaByChapter,
+  getScreenshotPlaceholder,
   productMediaManifest,
   productMediaSchema,
+  productScreenshotPlaceholders,
 } from "../media";
 import {
   getPricingOffers,
@@ -395,6 +397,30 @@ describe("media schema and selector boundaries", () => {
       },
     });
   });
+
+  it("keeps native screenshot targets unavailable until exact capture approval", () => {
+    expect(productScreenshotPlaceholders).toHaveLength(7);
+    expect(
+      productScreenshotPlaceholders.every(
+        (item) =>
+          item.availability === "unavailable" &&
+          item.reviewStatus === "placeholder" &&
+          item.sourcePath === null &&
+          item.nativeVersion === null &&
+          !productMediaManifest.some((media) => media.id === item.id),
+      ),
+    ).toBe(true);
+    expect(getScreenshotPlaceholder("media-screenshot-source-library")).toMatchObject({
+      label: "Source library",
+      nativeSurfacePaths: ["Sources/PXEStudioApp/StudioImageLibraryView.swift"],
+    });
+    expect(() => getScreenshotPlaceholder("media-does-not-exist")).toThrow(
+      "Unknown screenshot placeholder",
+    );
+    expect(productMediaManifest[0]?.caption).toBe(
+      "Windows + Linux silhouettes · route alternatives, not simultaneous clients or fleet evidence. Product preview · conceptual workflow, not a verified screenshot.",
+    );
+  });
 });
 
 describe("release schema and publication boundaries", () => {
@@ -617,10 +643,15 @@ describe("route, pricing and assembled copy selectors", () => {
     expect(() => Reflect.apply(getWorkflowStage, undefined, ["unknown"])).toThrow(
       "Unknown workflow stage",
     );
-    expect(productStatement.headline).toBe("The whole boot path, from one Mac.");
+    expect(productStatement.headline).toBe(
+      "The network-boot stack, made operable from one native Mac app.",
+    );
     expect(productFeatureTruth.map((feature) => feature.label)).toEqual([
+      "A Swift-native control plane",
       "Boot profiles",
       "Signed recipe packs",
+      "Several choices in one sealed generation",
+      "Reuse prepared material and profiles",
       "Attended or unattended Windows setup",
       "Protected SMB delivery",
       "Windows Setup requirement overrides",
@@ -642,7 +673,9 @@ describe("route, pricing and assembled copy selectors", () => {
       "For the qualified Windows route, choose attended setup or a generated unattended answer file. Both modes passed the retained protected-SMB QEMU UEFI qualification for the named Windows 11 image.",
     );
     expect(productRequirements.heading).toBe("What has been proven");
-    expect(workflowIntroduction.headline).toBe("From source media to a reconciled session.");
+    expect(workflowIntroduction.headline).toBe(
+      "Keep prepared material. Publish a sealed generation.",
+    );
     expect(workflowLedger.map((stage) => stage.title)).toEqual([
       "Inspect and classify",
       "Prepare managed material",
@@ -657,6 +690,15 @@ describe("route, pricing and assembled copy selectors", () => {
       expect.arrayContaining(["home", "product", "workflow", "pricing", "business"]),
     );
     expect(errorStateCopy.notFound.actions).toContain("home");
+    expect(publicProductContext).toMatchObject({
+      heading: "A Swift-native Mac control plane for network boot.",
+      boundaries: [{ id: "service" }, { id: "network" }, { id: "qualification" }],
+      claimIds: expect.arrayContaining([
+        "claim-swift-native-control-plane",
+        "claim-mac-host-x86-client-boundary",
+        "claim-proxydhcp-router-authority",
+      ]),
+    });
     expect(homePageContent.hero).toMatchObject({
       eyebrow: "Windows + Linux network boot from macOS",
       headline: "Turn a Mac into a network-boot control room.",

@@ -47,6 +47,7 @@ export const homePageCopy = z
       releaseNotice: prelaunchStripCopy.text,
       mediaId: "media-control-room-preview",
       claimIds: [
+        "claim-swift-native-control-plane",
         "claim-native-macos-app",
         "claim-mac-host-x86-client-boundary",
         "claim-proxydhcp-router-authority",
@@ -70,15 +71,26 @@ export const homePageCopy = z
       routeId: "product",
     },
     pointOfView: {
-      heading: "The boundary stays visible",
+      heading: "The network-boot stack, made operable from one native Mac app",
       copy: [
         {
-          text: "The Mac hosts the control plane, x86 PCs are the clients, and your router keeps DHCP lease authority.",
+          text: "The SwiftUI app brings source preparation, boot profiles, trusted recipes, preflight, service control, session evidence and cleanup into one explicit workflow.",
+          claimIds: [
+            "claim-swift-native-control-plane",
+            "claim-managed-preparation",
+            "claim-boot-profile-control",
+            "claim-recipe-pack-trust-boundary",
+            "claim-explicit-service-control",
+            "claim-state-separation",
+          ],
+        },
+        {
+          text: "The Mac hosts the control plane, separate x86 PCs are the clients, and your router keeps DHCP lease authority.",
           claimIds: ["claim-mac-host-x86-client-boundary", "claim-proxydhcp-router-authority"],
         },
         {
-          text: "Start, Stop, admitted-session cleanup and final reconciliation remain explicit.",
-          claimIds: ["claim-explicit-service-control"],
+          text: "Current prepared material and a reviewed profile can be published again without rewriting the same installer to removable media.",
+          claimIds: ["claim-managed-media-profile-reuse"],
         },
         {
           text: "Retained qualification is narrow: Ubuntu 24.04.4 Desktop amd64 and Windows 11 IoT Enterprise LTSC 2024 x64 through their reviewed QEMU UEFI routes.",
@@ -113,6 +125,14 @@ export const homeProofSequence = z.array(claimBoundCopySchema).parse([
       "claim-managed-preparation",
       "claim-boot-profile-control",
     ],
+  },
+  {
+    text: "A sealed generation can contain several eligible firmware-bounded menu entries.",
+    claimIds: ["claim-multi-entry-active-generation"],
+  },
+  {
+    text: "Current prepared material and a reviewed profile can be used for a later publication without rewriting the same installer to removable media.",
+    claimIds: ["claim-managed-media-profile-reuse"],
   },
   {
     text: "Start, Stop and cleanup stay explicit.",
@@ -164,6 +184,13 @@ export const homeObjections = z
       answer: "No signed and notarised public release is approved yet.",
       claimIds: ["claim-signed-notarised-public-release"],
       routeId: "download",
+    },
+    {
+      question: "Can several PCs use one profile at once?",
+      answer:
+        "One generation can hold several eligible menu entries, but those entries are route alternatives, not simultaneous-client or fleet evidence.",
+      claimIds: ["claim-multi-entry-active-generation"],
+      routeId: "product",
     },
   ]);
 

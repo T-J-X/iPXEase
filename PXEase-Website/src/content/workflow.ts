@@ -41,14 +41,18 @@ export const workflowIntroduction = z
   })
   .parse({
     eyebrow: "Workflow",
-    headline: "From source media to a reconciled session.",
+    headline: "Keep prepared material. Publish a sealed generation.",
     summary:
-      "IPXEase follows the same operational ledger as the native app: inspect the source, prepare managed material, choose a boot profile, preflight the selected interface, start explicitly, observe each client handoff, then stop and reconcile.",
+      "The SwiftUI control plane moves from source inspection to managed preparation, sealed publication, explicit Start, client evidence, Stop and reconciliation without becoming iPXE or taking DHCP lease authority from your router.",
     stateRule:
       "Each stage names its input, authority, evidence, blocked state and next safe action.",
     claimIds: [
+      "claim-swift-native-control-plane",
       "claim-native-macos-app",
       "claim-mac-host-x86-client-boundary",
+      "claim-proxydhcp-router-authority",
+      "claim-managed-media-profile-reuse",
+      "claim-multi-entry-active-generation",
       "claim-explicit-service-control",
       "claim-state-separation",
       "claim-current-evidence-only",
@@ -83,7 +87,7 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     order: 2,
     title: "Prepare managed material",
     purpose:
-      "Build managed boot material, choose a boot profile and activate only trusted recipe material. Windows driver sources, attended or unattended choices and delivery policy stay explicit. Discovery alone never publishes a source.",
+      "Build reusable managed boot material, choose a boot profile and trusted recipe, then record Windows driver sources, setup mode and delivery policy without publishing the discovered source.",
     input: "Classified source and trusted recipe material.",
     authority: "Boot profile and preparation policy.",
     action:
@@ -96,6 +100,7 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     mediaChapterId: "chapter-prepare",
     claimIds: [
       "claim-managed-preparation",
+      "claim-managed-media-profile-reuse",
       "claim-user-media-preserved",
       "claim-boot-profile-control",
       "claim-recipe-pack-trust-boundary",
@@ -109,7 +114,7 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     order: 3,
     title: "Preflight and start",
     purpose:
-      "Choose the network interface and run read-only checks. IPXEase verifies helper, listener and router-DHCP boundaries before Start becomes available. Start is deliberate; a blocked check stays visible.",
+      "Choose the interface, seal eligible profile or image entries into a new immutable generation, run read-only preflight and start deliberately only when every required boundary passes.",
     input: "Prepared profile and selected interface.",
     authority: "Operator Start after preflight.",
     action: "Publish the eligible generation, complete preflight and start services explicitly.",
@@ -120,6 +125,7 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     mediaChapterId: "chapter-publish",
     claimIds: [
       "claim-immutable-active-menu",
+      "claim-multi-entry-active-generation",
       "claim-explicit-service-control",
       "claim-proxydhcp-router-authority",
       "claim-state-separation",
@@ -131,13 +137,14 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
     order: 4,
     title: "Follow the session",
     purpose:
-      "The client receives its lease from the router and boot metadata from ProxyDHCP, then follows the selected iPXE and delivery path. Discovery, iPXE, transfer, setup and outcome stay separate evidence states. Protected Windows media is admitted per session.",
+      "A compatible x86 client receives its lease from the router, follows its firmware-matched menu choice and records discovery, iPXE, transfer, setup and outcome as separate evidence, with protected Windows media admitted per client-bound session.",
     input: "Client discovery and delivery events.",
     authority: "Observed protocol and session evidence.",
     action: "Follow discovery, iPXE, transfer, setup and outcome against the active generation.",
     evidence: "Timestamped discovery, transfer, admitted-session, setup and outcome records.",
     blockedState: "The last evidenced handoff, never an assumed success.",
-    degradedState: "Stale or incomplete evidence loses its healthy presentation.",
+    degradedState:
+      "Stale evidence loses its healthy presentation, and multi-entry publication is never presented as simultaneous-client qualification.",
     nextAction: "Inspect the first missing or failed handoff.",
     mediaChapterId: "chapter-observe",
     claimIds: [
@@ -148,6 +155,7 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
       "claim-windows-protected-smb-qualified",
       "claim-ubuntu-q1-qualified",
       "claim-windows-q2-qualified",
+      "claim-multi-entry-active-generation",
     ],
   },
   {
@@ -174,9 +182,12 @@ export const workflowLedger = z.array(workflowLedgerRecordSchema).parse([
   },
 ]);
 
+export const workflowDisclosureClaimIds = ["claim-multi-client-qualified"] as const;
+
 export const workflowClaimReferences = [
   ...workflowIntroduction.claimIds,
   ...workflowLedger.flatMap((stage) => stage.claimIds),
+  ...workflowDisclosureClaimIds,
 ] as const;
 
 export function getWorkflowStage(stageId: WorkflowStageId): WorkflowLedgerRecord {

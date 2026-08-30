@@ -45,17 +45,20 @@ export const productStatement = z
   })
   .parse({
     eyebrow: "Product",
-    headline: "The whole boot path, from one Mac.",
+    headline: "The network-boot stack, made operable from one native Mac app.",
     summary:
-      "Prepare source media, publish controlled boot profiles, follow x86 PC sessions and reconcile cleanup without taking DHCP lease authority away from your router.",
+      "Source preparation, trusted recipes, boot profiles, generated iPXE menus, bounded listeners, session evidence and cleanup form one explicit, reversible workflow.",
     releaseTruth: prelaunchStripCopy.text,
     mediaId: "media-control-room-preview",
     claimIds: [
+      "claim-swift-native-control-plane",
       "claim-native-macos-app",
       "claim-mac-host-x86-client-boundary",
       "claim-proxydhcp-router-authority",
       "claim-explicit-service-control",
       "claim-boot-profile-control",
+      "claim-multi-entry-active-generation",
+      "claim-managed-media-profile-reuse",
       "claim-state-separation",
       "claim-release-prelaunch",
       "claim-private-universal-host-package",
@@ -65,11 +68,12 @@ export const productStatement = z
 
 export const productShortAnswer = productSectionSchema.parse({
   eyebrow: "The short answer",
-  title: "A Mac host for x86 PC clients",
+  title: "One native control plane, with clear network boundaries",
   copy: [
     {
-      text: "IPXEase prepares and serves network-boot workflows from one Mac to BIOS/UEFI x86 PCs. The Mac is the host and control plane, not a claimed PXE client. Your router continues to issue DHCP leases while IPXEase supplies boot metadata and records each operational handoff.",
+      text: "The SwiftUI app orchestrates pinned boot services from the Mac host for separate BIOS or UEFI x86 PC clients; it is not iPXE, and your router continues to issue DHCP leases.",
       claimIds: [
+        "claim-swift-native-control-plane",
         "claim-native-macos-app",
         "claim-mac-host-x86-client-boundary",
         "claim-proxydhcp-router-authority",
@@ -135,6 +139,28 @@ export const productSituations = z
     },
     {
       id: "situation-publish-bounded-choice",
+      title: "Seal eligible choices before Start",
+      situation:
+        "One active generation can hold several firmware-bounded profile or image entries.",
+      productResponse:
+        "A matching x86 client selects from its menu branch; desired profile edits require a new atomic publication.",
+      claimIds: [
+        "claim-immutable-active-menu",
+        "claim-multi-entry-active-generation",
+        "claim-mac-host-x86-client-boundary",
+      ],
+    },
+    {
+      id: "situation-reuse-prepared-material",
+      title: "Reuse current prepared material",
+      situation:
+        "Prepared material and its reviewed profile remain current for a later publication.",
+      productResponse:
+        "They can be published again without rewriting the installer to removable media.",
+      claimIds: ["claim-managed-media-profile-reuse"],
+    },
+    {
+      id: "situation-follow-evidence",
       title: "See what happened at every handoff",
       situation: "Discovery, iPXE, transfer, setup and outcome remain separate evidence states.",
       productResponse: "Missing evidence stays unknown; it is never promoted to success.",
@@ -145,6 +171,14 @@ export const productSituations = z
 export type ProductFeatureTruth = z.infer<typeof productFeatureTruthSchema>;
 
 export const productFeatureTruth = z.array(productFeatureTruthSchema).parse([
+  {
+    id: "feature-swift-native-control-plane",
+    label: "A Swift-native control plane",
+    body: "The macOS app and its control-plane service executables are implemented in Swift, with the app interface built in SwiftUI.",
+    boundary:
+      "Pinned data-plane components still perform their own protocol work; the app is not iPXE and the Mac is not the PXE client.",
+    claimIds: ["claim-swift-native-control-plane"],
+  },
   {
     id: "feature-boot-profiles",
     label: "Boot profiles",
@@ -159,6 +193,21 @@ export const productFeatureTruth = z.array(productFeatureTruthSchema).parse([
     body: "A recipe pack declares its source and release range, firmware policy, required boot files, typed boot arguments, delivery strategy and bounded preparation rules. Packs are signed, declarative and versioned; IPXEase verifies canonical content, signer trust and immutable versions before activation, with rollback to a previously trusted version.",
     boundary: "A valid pack does not qualify a client route.",
     claimIds: ["claim-recipe-pack-trust-boundary"],
+  },
+  {
+    id: "feature-sealed-menu-generation",
+    label: "Several choices in one sealed generation",
+    body: "A publication can seal several eligible profile or image entries into firmware-bounded BIOS or UEFI menu branches.",
+    boundary:
+      "That proves multi-entry publication, not simultaneous-client behaviour or fleet throughput.",
+    claimIds: ["claim-multi-entry-active-generation", "claim-multi-client-qualified"],
+  },
+  {
+    id: "feature-reuse-prepared-material",
+    label: "Reuse prepared material and profiles",
+    body: "While source identity and readiness remain current, managed material and a reviewed profile can be used for a later publication without rewriting the same installer to removable media.",
+    boundary: "Reuse still depends on current source identity, readiness and a reviewed profile.",
+    claimIds: ["claim-managed-media-profile-reuse", "claim-multi-client-qualified"],
   },
   {
     id: "feature-attended-unattended-windows",
@@ -332,6 +381,24 @@ export const productCapabilityIndex = z
       claimId: "claim-unqualified-paths-fail-closed",
       routeId: "product",
     },
+    {
+      order: 11,
+      label: "Swift-native control plane",
+      claimId: "claim-swift-native-control-plane",
+      routeId: "product",
+    },
+    {
+      order: 12,
+      label: "Several entries in one sealed generation",
+      claimId: "claim-multi-entry-active-generation",
+      routeId: "product",
+    },
+    {
+      order: 13,
+      label: "Reusable prepared material and profiles",
+      claimId: "claim-managed-media-profile-reuse",
+      routeId: "product",
+    },
   ]);
 
 export function selectProductCapabilities(at: Date = new Date()): PublicProductClaim[] {
@@ -420,6 +487,15 @@ export const productLimitationsAndRecovery = z
       claimIds: ["claim-secure-boot-qualified"],
     },
     {
+      id: "limitation-multi-client",
+      title: "Multi-entry is not multi-client qualification",
+      limitation:
+        "A sealed generation can contain several eligible menu entries, but retained evidence does not cover simultaneous clients, fleet scale or one profile across multiple admitted clients.",
+      nextAction: "Treat each protected Windows SMB delivery session as client-bound.",
+      nextRouteId: "workflow",
+      claimIds: ["claim-multi-entry-active-generation", "claim-multi-client-qualified"],
+    },
+    {
       id: "limitation-driver-delivery",
       title: "Driver inventory is not driver delivery",
       limitation:
@@ -501,6 +577,14 @@ export const productFaq = z
       nextRouteId: "support",
     },
     {
+      id: "faq-product-multi-client",
+      question: "Can several clients use one profile at the same time?",
+      answer:
+        "That is not qualified. One active generation can hold several eligible menu entries, but simultaneous clients, fleet scale and one profile across multiple admitted clients remain outside retained evidence.",
+      claimIds: ["claim-multi-entry-active-generation", "claim-multi-client-qualified"],
+      nextRouteId: "workflow",
+    },
+    {
       id: "faq-product-download",
       question: "Can I download IPXEase now?",
       answer:
@@ -521,6 +605,7 @@ export function selectProductLimitations(at: Date = new Date()): PublicProductCl
     "claim-public-download-available",
     "claim-signed-notarised-public-release",
     "claim-broad-client-compatibility",
+    "claim-multi-client-qualified",
     "claim-broader-linux-qualified",
     "claim-legacy-bios-qualified",
     "claim-windows-driver-delivery-qualified",
