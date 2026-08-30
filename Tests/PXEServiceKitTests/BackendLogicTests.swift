@@ -861,6 +861,205 @@ func daemonReadOnlyDispatch() async throws {
     #expect(!FileManager.default.fileExists(atPath: base.path))
 }
 
+@Test("daemon retains the full 20 GiB Ubuntu identity while the client-only launcher is unavailable")
+func daemonTestClientMemoryIdentity() {
+    #expect(DaemonServiceRuntime.fullUbuntuTestClientMemoryMiB == 20_480)
+    #expect(!DaemonServiceRuntime.clientOnlyTestLauncherAvailable)
+    #expect(DaemonServiceRuntime.clientOnlyTestLauncherUnavailableReason.contains("client-only QEMU launcher"))
+    #expect(DaemonServiceRuntime.clientOnlyTestLauncherUnavailableReason.contains("Qualification Capture is a separate workflow"))
+}
+
+@Test("daemon Test Boot source cannot route through the qualification orchestrator")
+func daemonTestClientDoesNotUseQualificationLauncher() throws {
+    let repositoryRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let source = try String(
+        contentsOf: repositoryRoot.appendingPathComponent(
+            "Sources/PXEServiceKit/DaemonServiceRuntime.swift"
+        ),
+        encoding: .utf8
+    )
+    let sectionStart = try #require(source.range(of: "// MARK: - App-driven test client"))
+    let sectionEnd = try #require(source.range(
+        of: "private func serviceEventPage",
+        range: sectionStart.upperBound..<source.endIndex
+    ))
+    let section = String(source[sectionStart.lowerBound..<sectionEnd.lowerBound])
+
+    for forbidden in [
+        "run-q0-product-transaction.sh",
+        "-PXEaseQualificationCapture",
+        "--capture-image",
+        "/Applications/PXE Studio.app",
+        "testClientLauncherPath",
+        "Process()",
+        "process.run()",
+    ] {
+        #expect(!section.contains(forbidden), "Test Boot contains forbidden qualification launcher token: \(forbidden)")
+    }
+}
+
+@Test("daemon Test Boot rejects an offline data plane")
+func daemonTestClientRejectsOfflineAuthority() throws {
+    let fixture = try daemonTestClientAuthorityFixture()
+    let offline = DaemonServiceRuntime.TestClientLaunchAuthority(
+        serviceInstanceID: fixture.authority.serviceInstanceID,
+        configuration: nil,
+        owner: nil,
+        runtimeLease: nil,
+        backend: nil,
+        deploymentRun: nil,
+        activePublication: nil
+    )
+
+    #expect(throws: ServiceError.serviceNotRunning) {
+        try DaemonServiceRuntime.validateTestClientLaunchAuthority(
+            offline,
+            payload: fixture.payload,
+            client: fixture.client,
+            now: fixture.now
+        )
+    }
+}
+
+@Test(
+    "daemon Test Boot rejects an unknown or mismatched Active generation",
+    arguments: [Optional<Bool>.none, .some(false)]
+)
+func daemonTestClientRejectsUnprovedActive(desiredMatchesActive: Bool?) throws {
+    let fixture = try daemonTestClientAuthorityFixture(
+        desiredMatchesActive: desiredMatchesActive
+    )
+
+    #expect(throws: ServiceError.self) {
+        try DaemonServiceRuntime.validateTestClientLaunchAuthority(
+            fixture.authority,
+            payload: fixture.payload,
+            client: fixture.client,
+            now: fixture.now
+        )
+    }
+}
+
+@Test("daemon Test Boot rejects unsupported firmware")
+func daemonTestClientRejectsUnsupportedFirmware() throws {
+    let fixture = try daemonTestClientAuthorityFixture(
+        allowedFirmware: [.legacyBIOS]
+    )
+
+    #expect(throws: ServiceError.self) {
+        try DaemonServiceRuntime.validateTestClientLaunchAuthority(
+            fixture.authority,
+            payload: fixture.payload,
+            client: fixture.client,
+            now: fixture.now
+        )
+    }
+}
+
+@Test("daemon Test Boot accepts only a complete current launch authority")
+func daemonTestClientAcceptsCompleteAuthority() throws {
+    let fixture = try daemonTestClientAuthorityFixture()
+
+    let configuration = try DaemonServiceRuntime.validateTestClientLaunchAuthority(
+        fixture.authority,
+        payload: fixture.payload,
+        client: fixture.client,
+        now: fixture.now
+    )
+    #expect(configuration.interfaceName == "en7")
+    #expect(configuration.serverAddress.rawValue == "192.0.2.10")
+    #expect(configuration.httpPort == 9_090)
+}
+
+private struct DaemonTestClientAuthorityFixture {
+    let authority: DaemonServiceRuntime.TestClientLaunchAuthority
+    let payload: DaemonTestClientLaunchPayload
+    let client: DaemonXPCClientIdentity
+    let now: Date
+}
+
+private func daemonTestClientAuthorityFixture(
+    desiredMatchesActive: Bool? = true,
+    allowedFirmware: [PXECore.FirmwareMode] = [.legacyBIOS, .uefiX64]
+) throws -> DaemonTestClientAuthorityFixture {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let client = DaemonXPCClientIdentity(
+        processIdentifier: 4_242,
+        effectiveUserIdentifier: 501
+    )
+    let serviceInstanceID = UUID(uuidString: "11111111-1111-4111-8111-111111111111")!
+    let generationID = UUID(uuidString: "22222222-2222-4222-8222-222222222222")!
+    let lease = PXEServiceKit.ServiceLease(
+        id: UUID(uuidString: "33333333-3333-4333-8333-333333333333")!,
+        ownerPID: client.processIdentifier,
+        expiresAt: now.addingTimeInterval(60)
+    )
+    let configuration = try PXECore.ServerConfiguration(
+        interfaceName: "en7",
+        subnet: PXECore.IPv4Subnet(cidr: "192.0.2.0/24"),
+        serverAddress: PXECore.IPv4Address("192.0.2.10"),
+        httpPort: 9_090,
+        libraryRootPath: "/tmp/PXE/Library",
+        tftpRootPath: "/tmp/PXE/TFTP",
+        secureBootEnabled: false
+    )
+    let publication = PXECore.BootMenuPublicationSnapshot(
+        state: .active,
+        generationID: generationID,
+        catalogRevision: 7,
+        entries: [
+            PXECore.BootMenuPublicationEntry(
+                id: "verified-test-media",
+                imageID: UUID(uuidString: "44444444-4444-4444-8444-444444444444"),
+                title: "Verified test media",
+                allowedFirmware: allowedFirmware,
+                scriptPath: "menu/verified-test-media.ipxe"
+            ),
+        ],
+        defaultEntryID: "verified-test-media",
+        timeoutMilliseconds: 5_000,
+        desiredMatchesActive: desiredMatchesActive,
+        observedAt: now
+    )
+    let backend = BackendServiceSnapshot(
+        state: .running,
+        lease: lease,
+        startedAt: now.addingTimeInterval(-30),
+        activeGeneration: generationID.uuidString.lowercased()
+    )
+    let deploymentRun = PXECore.DeploymentRunIdentity(
+        serviceInstanceID: serviceInstanceID,
+        publicationGenerationID: generationID,
+        catalogRevision: 7
+    )
+    let authority = DaemonServiceRuntime.TestClientLaunchAuthority(
+        serviceInstanceID: serviceInstanceID,
+        configuration: configuration,
+        owner: client,
+        runtimeLease: lease,
+        backend: backend,
+        deploymentRun: deploymentRun,
+        activePublication: publication
+    )
+    let payload = DaemonTestClientLaunchPayload(
+        interfaceName: "en7",
+        firmware: .uefiX64,
+        captureImageID: nil,
+        diskMegabytes: 65_536,
+        displayCocoa: false,
+        timeoutSeconds: 14_400
+    )
+    return DaemonTestClientAuthorityFixture(
+        authority: authority,
+        payload: payload,
+        client: client,
+        now: now
+    )
+}
+
 @Test("idle daemon snapshots reconcile an existing catalog without listeners")
 func daemonIdleCatalogReconciliation() async throws {
     let base = try makeTemporaryDirectory()

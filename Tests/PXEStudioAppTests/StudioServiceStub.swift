@@ -94,6 +94,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var refreshSnapshotHandler: (() async throws -> StudioSnapshot)?
     var stopResults: [Result<StudioSnapshot, any Error>] = []
     var stopCalls = 0
+    var startQualificationCaptureCalls = 0
     var testClientLaunchCalls = 0
     var testClientStopCalls = 0
     var testClientStatusCalls = 0
@@ -122,7 +123,10 @@ final class StudioServiceStub: StudioServiceFacade {
         durationSeconds _: Int,
         windowsSMBMode _: PXECore.WindowsSMBProfileMode?,
         clientBinding _: String?
-    ) async throws -> StudioSnapshot { initialSnapshot }
+    ) async throws -> StudioSnapshot {
+        startQualificationCaptureCalls += 1
+        return initialSnapshot
+    }
     func launchTestClient(
         interfaceName: String,
         firmware: PXECore.FirmwareMode,

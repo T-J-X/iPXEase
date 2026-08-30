@@ -113,6 +113,7 @@ struct HeartbeatMonitoringTests {
         #expect(model.snapshot.connectionState == .available)
         #expect(model.snapshot.phase == .online)
         #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice == nil)
         model.prepareForApplicationTermination()
     }
 
@@ -203,7 +204,8 @@ struct HeartbeatMonitoringTests {
         #expect(model.snapshot.connectionState == .unavailable)
         #expect(model.snapshot.phase == .degraded)
         #expect(model.snapshot.authoritativeActiveWorkCount == nil)
-        #expect(model.presentedError?.contains("could not be reached") == true)
+        #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice?.contains("three consecutive attempts") == true)
         model.prepareForApplicationTermination()
     }
 
@@ -249,6 +251,7 @@ struct HeartbeatMonitoringTests {
         // stale/unavailable mutation, no failure escalation.
         #expect(service.heartbeatCalls >= 2)
         #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice == nil)
         #expect(model.snapshot.connectionState != .stale)
 
         // The first success inside the grace establishes the connection.
@@ -258,11 +261,12 @@ struct HeartbeatMonitoringTests {
 
         #expect(model.snapshot.connectionState == .available)
         #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice == nil)
         model.prepareForApplicationTermination()
     }
 
-    @Test("warmup grace expires into the interruption banner")
-    func warmupGraceExpirySurfacesBanner() async {
+    @Test("warmup grace expires into a nonmodal interruption notice")
+    func warmupGraceExpirySurfacesInlineNotice() async {
         let service = StudioServiceStub()
         var starting = StudioSnapshot.empty
         starting.phase = .online
@@ -295,15 +299,18 @@ struct HeartbeatMonitoringTests {
         }
 
         #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice == nil)
         #expect(model.snapshot.connectionState == .unavailable)
 
-        // The 15 s deadline passes; the next failure counts and surfaces.
+        // The 15 s deadline passes; the next failure counts and surfaces
+        // inline without opening a modal action-error alert.
         clock.now = clock.now.addingTimeInterval(20)
         await waitUntil {
-            model.presentedError != nil
+            model.serviceObservationNotice != nil
         }
 
-        #expect(model.presentedError?.contains("helper heartbeat was interrupted") == true)
+        #expect(model.presentedError == nil)
+        #expect(model.serviceObservationNotice?.contains("observation was interrupted") == true)
         model.prepareForApplicationTermination()
     }
 

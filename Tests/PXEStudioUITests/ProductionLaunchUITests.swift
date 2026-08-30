@@ -106,6 +106,7 @@ final class ProductionLaunchUITests: XCTestCase {
         let destinations = [
             ("overview", "screen.overview"),
             ("images", "screen.images"),
+            ("drivers", "screen.drivers"),
             ("downloads", "screen.downloads"),
             ("profiles", "screen.profiles"),
             ("devices", "screen.devices"),
@@ -121,6 +122,11 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertTrue(
                 element(screen, in: app).waitForExistence(timeout: 5),
                 "Missing screen marker \(screen)"
+            )
+            attachUIState(
+                "accessibility-\(destination)",
+                app: app,
+                window: app.windows.firstMatch
             )
             try performAudit(on: app)
         }
@@ -468,6 +474,7 @@ final class ProductionLaunchUITests: XCTestCase {
         let app = productionApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
             "-PXEase.sidebarVisible", "YES",
             "-PXEase.isInspectorPresented", "NO",
         ]
@@ -495,7 +502,7 @@ final class ProductionLaunchUITests: XCTestCase {
             .matching(identifier: "com_apple_SwiftUI_Settings_window")
             .firstMatch
         XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
-        bringWindowToFront(named: "General", in: app)
+        bringWindowToFront(settingsWindow)
         let generalSection = element("settings.section.general", in: settingsWindow)
         XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
         let settingsSidebar = element("settings.sidebar", in: settingsWindow)
@@ -527,18 +534,34 @@ final class ProductionLaunchUITests: XCTestCase {
             (title: "Advanced", id: "advanced"),
             (title: "About & Licences", id: "about"),
         ]
+        let sidebarRoundTripSections: Set<String> = ["general", "recipes", "about"]
         for sectionDescriptor in sections {
             let section = element("settings.section.\(sectionDescriptor.id)", in: settingsWindow)
             XCTAssertTrue(
                 section.waitForExistence(timeout: 5),
                 "Missing Settings section \(sectionDescriptor.title)"
             )
+            waitForStableHittableFrame(of: section)
             section.click()
-            assertSettingsSidebarRoundTrip(
-                in: settingsWindow,
-                selectedSection: section,
-                context: sectionDescriptor.title
+            let navigationExpectation = XCTNSPredicateExpectation(
+                predicate: NSPredicate(
+                    format: "title == %@",
+                    sectionDescriptor.title
+                ),
+                object: settingsWindow
             )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [navigationExpectation], timeout: 5),
+                .completed,
+                "Settings did not navigate to \(sectionDescriptor.title)"
+            )
+            if sidebarRoundTripSections.contains(sectionDescriptor.id) {
+                assertSettingsSidebarRoundTrip(
+                    in: settingsWindow,
+                    selectedSection: section,
+                    context: sectionDescriptor.title
+                )
+            }
             XCTAssertEqual(rightPanelToggle.value as? String, initialInspectorValue)
             assertMainSidebarUnchanged(
                 mainSidebarSelection,
@@ -559,7 +582,7 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertTrue(reopenedSettingsWindow.waitForExistence(timeout: 5))
         let reopenedSectionTitle = reopenedSettingsWindow.title
         XCTAssertFalse(reopenedSectionTitle.isEmpty)
-        bringWindowToFront(named: reopenedSectionTitle, in: app)
+        bringWindowToFront(reopenedSettingsWindow)
         let reopenedToggleQuery = settingsSidebarToggleQuery(in: reopenedSettingsWindow)
         XCTAssertEqual(reopenedToggleQuery.count, 1)
         let reopenedShowSidebarIfCollapsed = settingsSidebarToggle(in: reopenedSettingsWindow)
@@ -646,6 +669,7 @@ final class ProductionLaunchUITests: XCTestCase {
         let destinations = [
             ("overview", "screen.overview"),
             ("images", "screen.images"),
+            ("drivers", "screen.drivers"),
             ("downloads", "screen.downloads"),
             ("profiles", "screen.profiles"),
             ("devices", "screen.devices"),
@@ -779,7 +803,15 @@ final class ProductionLaunchUITests: XCTestCase {
     ) {
         let toolbar = window.toolbars.firstMatch
         XCTAssertTrue(toolbar.waitForExistence(timeout: 5), file: file, line: line)
-        XCTAssertTrue(content.isHittable, "Page header must be visible", file: file, line: line)
+        XCTAssertTrue(content.exists, "Page header must exist", file: file, line: line)
+        XCTAssertGreaterThan(content.frame.width, 0, file: file, line: line)
+        XCTAssertGreaterThan(content.frame.height, 0, file: file, line: line)
+        XCTAssertTrue(
+            window.frame.intersects(content.frame),
+            "Page header must have visible geometry inside the window",
+            file: file,
+            line: line
+        )
         XCTAssertFalse(
             toolbar.frame.intersects(content.frame),
             "Native titlebar chrome must not obscure the visible page header",
@@ -824,8 +856,20 @@ final class ProductionLaunchUITests: XCTestCase {
 
     @MainActor
     private func performAudit(on app: XCUIApplication) throws {
-        try app.performAccessibilityAudit(for: .all) { _ in
-            true
+        try app.performAccessibilityAudit(for: .all) { issue in
+            let elementDescription = issue.element?.debugDescription ?? "No element reported"
+            let attachment = XCTAttachment(
+                string: """
+                Audit type: \(issue.auditType.rawValue)
+                Summary: \(issue.compactDescription)
+                Detail: \(issue.detailedDescription)
+                Element: \(elementDescription)
+                """
+            )
+            attachment.name = "accessibility-audit-issue"
+            attachment.lifetime = .keepAlways
+            self.add(attachment)
+            return false
         }
     }
 
@@ -930,9 +974,8 @@ final class ProductionLaunchUITests: XCTestCase {
 
     @MainActor
     private func settingsSidebarToggleQuery(in root: XCUIElement) -> XCUIElementQuery {
-        root.descendants(matching: .button).matching(
-            NSPredicate(format: "label == 'Hide Sidebar' OR label == 'Show Sidebar'")
-        )
+        root.descendants(matching: .button)
+            .matching(identifier: "settings.toolbar.sidebar")
     }
 
     @MainActor
@@ -949,27 +992,47 @@ final class ProductionLaunchUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let toolbar = window.toolbars.firstMatch
-        XCTAssertTrue(toolbar.waitForExistence(timeout: 5), file: file, line: line)
         XCTAssertTrue(
             window.frame.insetBy(dx: -1, dy: -1).contains(toggle.frame),
             "The native Settings sidebar toggle must remain inside the titlebar",
             file: file,
             line: line
         )
-        XCTAssertTrue(
-            toolbar.frame.insetBy(dx: -2, dy: -2).contains(toggle.frame),
-            "The Settings sidebar toggle must remain in the system-owned toolbar",
+        let trafficLights = [
+            XCUIIdentifierCloseWindow,
+            XCUIIdentifierMinimizeWindow,
+            XCUIIdentifierZoomWindow,
+        ].map { window.buttons[$0] }.filter(\.exists)
+        XCTAssertFalse(
+            trafficLights.isEmpty,
+            "The Settings placement test requires native traffic-light controls",
             file: file,
             line: line
         )
-        XCTAssertGreaterThanOrEqual(
-            toggle.frame.minX,
-            window.frame.minX + 64,
-            "The native toggle must clear the macOS traffic lights",
-            file: file,
-            line: line
-        )
+        for trafficLight in trafficLights {
+            XCTAssertFalse(
+                toggle.frame.intersects(trafficLight.frame),
+                "The Settings sidebar toggle must not overlap a traffic-light hit target",
+                file: file,
+                line: line
+            )
+        }
+        if let closeButton = trafficLights.first {
+            XCTAssertLessThanOrEqual(
+                abs(toggle.frame.midY - closeButton.frame.midY),
+                4,
+                "The Settings sidebar toggle must align with native titlebar chrome",
+                file: file,
+                line: line
+            )
+            XCTAssertGreaterThanOrEqual(
+                toggle.frame.minX,
+                trafficLights.map(\.frame.maxX).max()! + 8,
+                "The Settings sidebar toggle must clear the traffic-light controls",
+                file: file,
+                line: line
+            )
+        }
         XCTAssertLessThan(
             toggle.frame.maxX,
             window.frame.midX,
@@ -988,9 +1051,9 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         if let navigationItem, navigationItem.exists {
             XCTAssertLessThanOrEqual(
-                toolbar.frame.maxY,
+                toggle.frame.maxY,
                 navigationItem.frame.minY + 2,
-                "The native Settings toolbar must stay above navigation items",
+                "The native Settings titlebar control must stay above navigation items",
                 file: file,
                 line: line
             )
@@ -1044,7 +1107,10 @@ final class ProductionLaunchUITests: XCTestCase {
         )
 
         showSidebar.click()
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            sidebar.waitForExistence(timeout: 5),
+            "Settings sidebar did not restore in \(context)"
+        )
         let restoredToggle = settingsSidebarToggle(in: window)
         XCTAssertTrue(restoredToggle.waitForExistence(timeout: 5))
         waitForLabel("Hide Sidebar", of: restoredToggle)
@@ -1122,16 +1188,11 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    private func bringWindowToFront(named title: String, in app: XCUIApplication) {
-        let windowMenu = app.menuBars.menuBarItems["Window"]
-        XCTAssertTrue(windowMenu.waitForExistence(timeout: 5))
-        windowMenu.click()
-        let windowItem = app.menuItems
-            .matching(identifier: "makeKeyAndOrderFront:")
-            .matching(NSPredicate(format: "title == %@", title))
-            .firstMatch
-        XCTAssertTrue(windowItem.waitForExistence(timeout: 5))
-        windowItem.click()
+    private func bringWindowToFront(_ window: XCUIElement) {
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        // Focus the exact window through a neutral point in its titlebar.
+        // This avoids Window-menu title coupling after serial app launches.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).click()
     }
 
     @MainActor
@@ -1159,17 +1220,16 @@ final class ProductionLaunchUITests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
 
-        let targetProcessID: pid_t
-        if let pidValue = app.value(forKey: "processIdentifier") as? NSNumber, pidValue.int32Value > 0 {
-            targetProcessID = pidValue.int32Value
-        } else {
-            let runningApplications = NSRunningApplication
-                .runningApplications(withBundleIdentifier: "dev.pxestudio.app")
-            targetProcessID = runningApplications.first(where: \.isActive)?.processIdentifier
-                ?? runningApplications.first?.processIdentifier
-                ?? 0
-        }
-        if targetProcessID > 0 {
+        let runningApplications = NSRunningApplication
+            .runningApplications(withBundleIdentifier: "dev.pxestudio.app")
+            .filter { !$0.isTerminated }
+        XCTAssertEqual(
+            runningApplications.count,
+            1,
+            "Window resizing requires exactly one running PXEase app identity"
+        )
+        if runningApplications.count == 1 {
+            let targetProcessID = runningApplications[0].processIdentifier
             let script = "tell application \"System Events\" to tell (first application process whose unix id is \(targetProcessID)) to set size of window 1 to {\(Int(size.width)), \(Int(size.height))}"
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")

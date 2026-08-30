@@ -459,6 +459,16 @@ private struct StudioSidebar: View {
                 }
                 .accessibilityElement(children: .combine)
 
+                if let observationNotice = model.serviceObservationNotice {
+                    Text(observationNotice)
+                        .font(.caption2)
+                        .foregroundStyle(StudioPalette.amber)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(observationNotice)
+                        .accessibilityIdentifier("sidebar.serviceObservationNotice")
+                }
+
                 SettingsLink {
                     Label("Settings", systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)

@@ -304,6 +304,7 @@ final class StudioAppModel {
     @ObservationIgnored private let heartbeatInterval: Duration
     @ObservationIgnored private let currentDate: @Sendable () -> Date
     @ObservationIgnored private let catalogPresentationCache: StudioCatalogPresentationCache?
+    @ObservationIgnored private let clientOnlyTestBootLauncherAvailable: Bool
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var heartbeatConnectionEstablishedOnce = false
@@ -386,6 +387,7 @@ final class StudioAppModel {
         operations.hasActiveOperation(in: .librarySource)
     }
     var presentedError: String?
+    var serviceObservationNotice: String?
     var testClientStatus: PXECore.TestClientStatus?
     @ObservationIgnored private var testClientPollTask: Task<Void, Never>?
     var librarySourceCacheNotice: String?
@@ -511,6 +513,7 @@ final class StudioAppModel {
         helperRegistration: any HelperServiceManaging = HelperServiceRegistration(),
         updater: any StudioUpdating = StudioUpdateController(),
         preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore(),
+        clientOnlyTestBootLauncherAvailable: Bool = false,
         interfaceDiscovery: @escaping @Sendable () -> [StudioNetworkInterface] = StudioNetworkInterfaceDiscovery.activeWiredInterfaces,
         heartbeatInterval: Duration = .seconds(10),
         currentDate: @escaping @Sendable () -> Date = Date.init,
@@ -528,6 +531,7 @@ final class StudioAppModel {
         self.heartbeatInterval = heartbeatInterval
         self.currentDate = currentDate
         self.catalogPresentationCache = catalogPresentationCache
+        self.clientOnlyTestBootLauncherAvailable = clientOnlyTestBootLauncherAvailable
         let interfaces = interfaceDiscovery()
         let selectedInterface = interfaces.first {
             $0.name == preferences.preferredInterfaceName
@@ -1013,6 +1017,9 @@ final class StudioAppModel {
         let hadSessionSelection = selectedSessionID != nil
         let hadProfileSelection = selectedProfileID != nil
         snapshot = candidate
+        if candidate.connectionState == .available {
+            serviceObservationNotice = nil
+        }
         var imagesByID: [UUID: StudioBootImage] = [:]
         for image in candidate.images { imagesByID[image.id] = image }
         reconcileImagePreparationResults(imagesByID: imagesByID)
@@ -1237,15 +1244,15 @@ final class StudioAppModel {
             && hasPrivilegedServiceAuthority
     }
     var testBootLaunchAvailability: StudioControlAvailability {
+        if !clientOnlyTestBootLauncherAvailable {
+            return .disabled("Local Test Boot is unavailable because PXEase does not yet include a reviewed client-only QEMU launcher. Qualification Capture is a separate workflow and never substitutes for this control.")
+        }
         if isTestClientOperationRunning {
             return .disabled(operations.active[.testClient]?.label
                 ?? "Wait for the current test-client operation to finish.")
         }
         if let operation = activeOperations.first {
             return .disabled("Wait for \(operation.label.lowercased()) to finish before launching a test client.")
-        }
-        if snapshot.images.allSatisfy({ $0.readiness != .ready }) {
-            return .disabled("Import and deterministically verify a supported image before configuring a test boot.")
         }
         if !canBeginPrivilegedOperation {
             return .disabled("Wait for privileged maintenance or image preparation to finish.")
@@ -1256,7 +1263,42 @@ final class StudioAppModel {
         if interfaceName.isEmpty || serverAddress.isEmpty {
             return .disabled("Select an active switch-facing wired IPv4 interface before launching a test client.")
         }
-        return .enabled("Configure and launch the daemon-backed local QEMU test client. This is not physical-client or Secure Boot proof.")
+        if preflightState != .passed {
+            return .disabled("Run and pass current preflight diagnostics before launching a test client.")
+        }
+        if !isConfirmedOnline {
+            return .disabled("Start PXE services explicitly before configuring Test Boot. Test Boot never starts or republishes services.")
+        }
+        guard let publication = snapshot.activeBootMenu,
+              publication.state == .active,
+              publication.generationID != nil else {
+            return .disabled("Publish an immutable Active boot generation before launching a test client.")
+        }
+        switch publication.desiredMatchesActive {
+        case .some(true):
+            break
+        case .some(false):
+            return .disabled("The desired catalog differs from Active. Republish explicitly before launching a test client.")
+        case .none:
+            return .disabled("The helper did not report whether the desired catalog matches Active. Refresh helper state or republish explicitly before launching a test client.")
+        }
+        if publication.entries.isEmpty {
+            return .disabled("The immutable Active generation has no boot entries for a test client.")
+        }
+        return .enabled("Configure a local QEMU client against the already-running immutable Active generation. This does not start services and is not physical-client or Secure Boot proof.")
+    }
+    func testBootLaunchAvailability(
+        for firmware: PXECore.FirmwareMode
+    ) -> StudioControlAvailability {
+        let availability = testBootLaunchAvailability
+        guard availability.isEnabled else { return availability }
+        guard snapshot.activeBootMenu?.entries.contains(where: {
+            $0.allowedFirmware.contains(firmware)
+        }) == true else {
+            let firmwareName = firmware == .uefiX64 ? "UEFI" : "Legacy BIOS"
+            return .disabled("The immutable Active generation has no \(firmwareName) entry.")
+        }
+        return availability
     }
     var testBootStopAvailability: StudioControlAvailability {
         if isTestClientOperationRunning {
@@ -4285,7 +4327,7 @@ final class StudioAppModel {
                             self.applySnapshot(try await self.service.heartbeat())
                             self.heartbeatConnectionEstablishedOnce = true
                             self.heartbeatFailureCount = 0
-                            self.presentedError = nil
+                            self.serviceObservationNotice = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
                         } catch {
@@ -4300,7 +4342,7 @@ final class StudioAppModel {
                                     self.applySnapshot(latest)
                                     if latest.phase == .offline {
                                         self.heartbeatFailureCount = 0
-                                        self.presentedError = nil
+                                        self.serviceObservationNotice = nil
                                     }
                                 }
                                 if self.heartbeatFailureCount >= 3 {
@@ -4308,11 +4350,11 @@ final class StudioAppModel {
                                         at: Date(),
                                         reason: "The privileged helper could not be reached after three consecutive observations."
                                     )
-                                    self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                                    self.serviceObservationNotice = "Helper observation is unavailable after three consecutive attempts. Retained values are context only; listener leases remain fail-closed."
                                 } else {
                                     self.snapshot.markConnectionStale(at: Date())
                                     if self.heartbeatFailureCount == 1 {
-                                        self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                        self.serviceObservationNotice = "Helper observation was interrupted. PXEase is reconnecting; retained values are not live."
                                     }
                                 }
                             }
@@ -4331,7 +4373,7 @@ final class StudioAppModel {
                             self.applySnapshot(try await self.service.refreshSnapshot())
                             self.heartbeatConnectionEstablishedOnce = true
                             self.heartbeatFailureCount = 0
-                            self.presentedError = nil
+                            self.serviceObservationNotice = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
                         } catch {
@@ -4347,11 +4389,11 @@ final class StudioAppModel {
                                         at: Date(),
                                         reason: "The privileged helper could not be reached after three consecutive observations."
                                     )
-                                    self.presentedError = "The privileged helper could not be reached after three consecutive observations."
+                                    self.serviceObservationNotice = "Helper observation is unavailable after three consecutive attempts. Retained values are context only; listener leases remain fail-closed."
                                 } else {
                                     self.snapshot.markConnectionStale(at: Date())
                                     if self.heartbeatFailureCount == 1 {
-                                        self.presentedError = "The helper heartbeat was interrupted. PXEase is reconnecting; the daemon will stop listeners automatically if its lease cannot be renewed."
+                                        self.serviceObservationNotice = "Helper observation was interrupted. PXEase is reconnecting; retained values are not live."
                                     }
                                 }
                             }
@@ -4392,24 +4434,21 @@ final class StudioAppModel {
                 at: Date(),
                 reason: "The system entered sleep; helper connectivity is stale until wake."
             )
-            presentedError = "Helper observation was marked unavailable while the system was sleeping."
+            serviceObservationNotice = "Helper observation is unavailable while this Mac sleeps. Reconnect after wake before treating retained state as live."
         }
     }
 
-    /// App-native test boot: publish the recipe-driven menu for a ready image
-    /// and ask the daemon to launch the QEMU client - no terminal commands.
+    /// App-native test boot: ask the daemon to launch QEMU against an already
+    /// running immutable Active publication. Start and publication remain
+    /// explicit, separate authorities and are never side effects of this call.
     func launchTestBoot(
         firmware: PXECore.FirmwareMode,
         diskMegabytes: Int = 0,
         displayCocoa: Bool = true
     ) async {
-        let availability = testBootLaunchAvailability
+        let availability = testBootLaunchAvailability(for: firmware)
         guard availability.isEnabled else {
             presentedError = availability.help
-            return
-        }
-        guard let image = snapshot.images.first(where: { $0.readiness == .ready }) else {
-            presentedError = "Import and verify an image before launching a test boot."
             return
         }
         guard let operationID = beginOperation(.testClient, label: "Launching local test client…") else {
@@ -4417,18 +4456,6 @@ final class StudioAppModel {
             return
         }
         do {
-            if snapshot.phase != .online {
-                let startSnapshot = try await service.startQualificationCapture(
-                    configuration: currentConfiguration,
-                    imageID: image.id,
-                    profileID: nil,
-                    firmware: firmware,
-                    durationSeconds: 14400,
-                    windowsSMBMode: nil,
-                    clientBinding: nil
-                )
-                applySnapshot(startSnapshot)
-            }
             let status = try await service.launchTestClient(
                 interfaceName: interfaceName,
                 firmware: firmware,

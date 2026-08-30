@@ -355,7 +355,7 @@ struct StudioOverviewView: View {
     private var localTestClientGroup: some View {
         StudioOverviewGroup(
             title: "Local test client",
-            subtitle: "Launches the real daemon-backed QEMU route; it is not production client proof.",
+            subtitle: "Uses the running immutable Active generation; it never starts or republishes services.",
             symbol: "display.and.arrow.down"
         ) {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -377,7 +377,7 @@ struct StudioOverviewView: View {
                     .studioControlAvailability(model.testBootStopAvailability)
                     .accessibilityIdentifier(StudioControlID.Overview.testBootStop)
                 } else {
-                    Text("Choose firmware and an optional install disk. PXEase publishes through the existing typed service path before launching the local client.")
+                    Text(model.testBootLaunchAvailability.help)
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -444,13 +444,18 @@ struct StudioOverviewView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Text("Configure Test Boot")
                     .font(.title2.weight(.semibold))
-                Text("This launches a local QEMU client against PXEase. It does not qualify a physical laptop or Secure Boot.")
+                Text("This launches only a local QEMU client against the already-running immutable Active generation. It does not start services, republish a menu, qualify a physical laptop, or provide Secure Boot proof.")
                     .font(StudioTypography.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Form {
+                LabeledContent("Active generation") {
+                    Text(model.snapshot.activeBootMenu?.generationID?.uuidString ?? "Unavailable")
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                }
                 Picker("Firmware", selection: $testBootFirmware) {
                     Text("UEFI (OVMF)").tag(PXECore.FirmwareMode.uefiX64)
                     Text("Legacy BIOS (SeaBIOS)").tag(PXECore.FirmwareMode.legacyBIOS)
@@ -475,7 +480,7 @@ struct StudioOverviewView: View {
                 .studioControlAvailability(.enabled("Close without launching a local test client."))
                 .accessibilityIdentifier(StudioControlID.Overview.testBootCancel)
                 Spacer()
-                Button("Launch Test Client") {
+                Button("Launch Local QEMU Client") {
                     let firmware = testBootFirmware
                     let diskMegabytes = testBootDiskMB
                     isPresentingTestBoot = false
@@ -488,7 +493,9 @@ struct StudioOverviewView: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .studioControlAvailability(model.testBootLaunchAvailability)
+                .studioControlAvailability(
+                    model.testBootLaunchAvailability(for: testBootFirmware)
+                )
                 .accessibilityIdentifier(StudioControlID.Overview.testBootLaunch)
             }
         }
@@ -670,9 +677,11 @@ struct StudioOverviewView: View {
     private var statusDetail: String {
         switch model.shellStatus {
         case .disconnected:
-            "PXEase cannot confirm listeners, active work, or cleanup. Reconnect before any mutation."
+            model.serviceObservationNotice
+                ?? "PXEase cannot confirm listeners, active work, or cleanup. Reconnect before any mutation."
         case .stale:
-            "Last-known values remain visible for context, but stale evidence is never presented as live."
+            model.serviceObservationNotice
+                ?? "Last-known values remain visible for context, but stale evidence is never presented as live."
         case .offline:
             Self.offlineStatusDetail
         case .starting:

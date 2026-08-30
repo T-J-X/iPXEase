@@ -193,7 +193,9 @@ extension DaemonDiagnosticPayload {
 /// Stateful production request dispatcher. Construction is read-only; managed directories and listeners
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
-    private enum MutationPhase { case starting, stopping, importing, removing, configuringLibrary }
+    private enum MutationPhase {
+        case starting, stopping, importing, removing, configuringLibrary, launchingTestClient
+    }
     struct ImageLocationPrimarySelectionState: Sendable {
         let backendState: ServiceRunState?
         let backendHasLease: Bool
@@ -4672,28 +4674,40 @@ public actor DaemonServiceRuntime {
 
     // MARK: - App-driven test client
 
-    /// The dev-lane launcher whitelist: the only executable the daemon may
-    /// spawn for app-driven test boots, plus the hash-bound OVMF pair the
-    /// launcher may be pointed at.
-    private static let testClientLauncherPath = "/Users/terry/Documents/PXE/Scripts/run-q0-product-transaction.sh"
-    private static let adoptedOVMFCodeSHA256 = "b44425a582c7ca4f92662942c63d4ed94cbb365d04f62b7428e048cc88cfc22d"
-    private static let adoptedOVMFVarsSHA256 = "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
-    private static let testClientEvidenceBase = "/Users/terry/Documents/PXE-Evidence"
+    struct TestClientLaunchAuthority: Sendable {
+        let serviceInstanceID: UUID
+        let configuration: PXECore.ServerConfiguration?
+        let owner: DaemonXPCClientIdentity?
+        let runtimeLease: ServiceLease?
+        let backend: BackendServiceSnapshot?
+        let deploymentRun: PXECore.DeploymentRunIdentity?
+        let activePublication: PXECore.BootMenuPublicationSnapshot?
+    }
+
+    static let clientOnlyTestLauncherAvailable = false
+    static let clientOnlyTestLauncherUnavailableReason =
+        "A reviewed client-only QEMU launcher is unavailable. Qualification Capture is a separate workflow and cannot be used by Test Boot."
+    static let fullUbuntuTestClientMemoryMiB = 20_480
     private var testClientPID: Int32?
     private var testClientEvidenceRoot: String?
-    private var testClientMAC: String?
 
     private func launchTestClient(
         _ payload: DaemonTestClientLaunchPayload,
         operationID: UUID,
         client: DaemonXPCClientIdentity
     ) async throws -> PXECore.TestClientStatus {
-        _ = try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .startServer,
             target: "test-client:\(payload.firmware.rawValue)",
             client: client
         )
+        try await acquireMutation(
+            .launchingTestClient,
+            authorization: authorization,
+            client: client
+        )
+        defer { releaseMutation() }
         if let pid = testClientPID, Self.processIsAlive(pid) {
             throw ServiceError.busy(retryAfterMilliseconds: 500)
         }
@@ -4705,41 +4719,125 @@ public actor DaemonServiceRuntime {
               (0...262_144).contains(payload.diskMegabytes) else {
             throw ServiceError.invalidConfiguration("The test-client bounds are invalid.")
         }
-        guard FileManager.default.isExecutableFile(atPath: Self.testClientLauncherPath) else {
-            throw ServiceError.invalidConfiguration("The test-client launcher is unavailable.")
+        let admittedStopGeneration = stopGeneration
+        let authority = try await currentTestClientLaunchAuthority()
+        _ = try Self.validateTestClientLaunchAuthority(
+            authority,
+            payload: payload,
+            client: client
+        )
+        guard stopGeneration == admittedStopGeneration else {
+            throw ServiceError.serviceNotRunning
         }
-        let ovmf = try await Self.stageAdoptedOVMF()
-        let mac = String(format: "52:54:00:12:34:%02x", Int.random(in: 0...255))
-        let server = serviceConfiguration?.serverAddress.rawValue ?? "192.168.68.107"
-        let port = serviceConfiguration?.httpPort ?? 9090
-        var arguments = [
-            Self.testClientLauncherPath,
-            "--interface", payload.interfaceName,
-            "--server", server,
-            "--http-port", "\(port)",
-            "--firmware", payload.firmware == .uefiX64 ? "uefi" : "seabios",
-            "--mac", mac,
-            "--timeout", "\(payload.timeoutSeconds)",
-            "--memory", "16384",
-            "--smp", "4",
-            "--disk", "\(payload.diskMegabytes)",
-            "--display", payload.displayCocoa ? "cocoa" : "none",
-        ]
-        if let ovmf {
-            arguments += ["--ovmf-code", ovmf.code, "--ovmf-vars", ovmf.vars]
+
+        // The former target was the qualification orchestrator. It launches a
+        // second PXEase process and starts/stops a transient publication, so it
+        // is intentionally not adaptable as a Test Boot implementation. Keep
+        // this mutation boundary fail-closed until a separately reviewed
+        // client-only launcher owns only QEMU and its evidence lifecycle.
+        throw ServiceError.invalidConfiguration(Self.clientOnlyTestLauncherUnavailableReason)
+    }
+
+    private func currentTestClientLaunchAuthority() async throws -> TestClientLaunchAuthority {
+        let backend: BackendServiceSnapshot?
+        if let coordinator {
+            backend = await coordinator.snapshot()
+        } else {
+            backend = nil
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        testClientPID = process.processIdentifier
-        testClientMAC = mac
-        testClientEvidenceRoot = nil
-        print("[pxedaemon] test client launched pid=\(process.processIdentifier) mac=\(mac) fw=\(payload.firmware.rawValue)")
-        return testClientStatus(DaemonTestClientStatusRequest())
+
+        let activePublication: PXECore.BootMenuPublicationSnapshot?
+        if let publisher, let library = try existingManagedLibrary() {
+            activePublication = try await publisher.activeMenuPublicationSnapshot(
+                catalog: try await library.catalogSnapshot(),
+                profiles: try await library.catalogMetadataSnapshot().profiles,
+                observedAt: Date()
+            )
+        } else {
+            activePublication = nil
+        }
+
+        return TestClientLaunchAuthority(
+            serviceInstanceID: instanceID,
+            configuration: serviceConfiguration,
+            owner: owner,
+            runtimeLease: lease,
+            backend: backend,
+            deploymentRun: activeDeploymentRunIdentity,
+            activePublication: activePublication
+        )
+    }
+
+    @discardableResult
+    static func validateTestClientLaunchAuthority(
+        _ authority: TestClientLaunchAuthority,
+        payload: DaemonTestClientLaunchPayload,
+        client: DaemonXPCClientIdentity,
+        now: Date = Date()
+    ) throws -> PXECore.ServerConfiguration {
+        guard let configuration = authority.configuration,
+              let backend = authority.backend,
+              backend.state == .running else {
+            throw ServiceError.serviceNotRunning
+        }
+        guard authority.owner == client,
+              let runtimeLease = authority.runtimeLease,
+              let backendLease = backend.lease,
+              runtimeLease.id == backendLease.id,
+              runtimeLease.ownerPID == client.processIdentifier,
+              backendLease.ownerPID == client.processIdentifier,
+              runtimeLease.expiresAt > now,
+              backendLease.expiresAt > now else {
+            throw ServiceError.leaseRejected
+        }
+        guard configuration.interfaceName == payload.interfaceName else {
+            throw ServiceError.invalidConfiguration(
+                "Test Boot must use the interface owned by the running PXE service."
+            )
+        }
+        guard let publication = authority.activePublication,
+              publication.state == .active,
+              let generationID = publication.generationID,
+              let catalogRevision = publication.catalogRevision else {
+            throw ServiceError.invalidConfiguration(
+                "Test Boot requires a daemon-observed immutable Active generation."
+            )
+        }
+        guard publication.desiredMatchesActive == true else {
+            let detail = publication.desiredMatchesActive == false
+                ? "The desired catalog differs from Active."
+                : "The desired-to-Active match was not reported."
+            throw ServiceError.invalidConfiguration(
+                "\(detail) Refresh helper state or republish explicitly before Test Boot."
+            )
+        }
+        guard !publication.entries.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "The immutable Active generation has no boot entries."
+            )
+        }
+        guard publication.entries.contains(where: {
+            $0.allowedFirmware.contains(payload.firmware)
+        }) else {
+            throw ServiceError.invalidConfiguration(
+                "The immutable Active generation has no entry for the requested firmware."
+            )
+        }
+        let generationText = generationID.uuidString.lowercased()
+        guard backend.activeGeneration?.lowercased() == generationText else {
+            throw ServiceError.invalidConfiguration(
+                "The running data plane is not bound to the observed Active generation."
+            )
+        }
+        guard let deploymentRun = authority.deploymentRun,
+              deploymentRun.serviceInstanceID == authority.serviceInstanceID,
+              deploymentRun.publicationGenerationID == generationID,
+              deploymentRun.catalogRevision == catalogRevision else {
+            throw ServiceError.invalidConfiguration(
+                "The daemon did not report a complete deployment-run identity for Active."
+            )
+        }
+        return configuration
     }
 
     private func stopTestClient(_ payload: DaemonTestClientStopPayload) async -> PXECore.TestClientStatus {
@@ -4758,22 +4856,7 @@ public actor DaemonServiceRuntime {
     private func testClientStatus(_ payload: DaemonTestClientStatusRequest) -> PXECore.TestClientStatus {
         let pid = testClientPID
         let running = pid.map(Self.processIsAlive) ?? false
-        var root = payload.evidenceRoot ?? testClientEvidenceRoot
-        if root == nil {
-            // Resolve the newest launcher root under the evidence base.
-            let base = URL(fileURLWithPath: Self.testClientEvidenceBase)
-            let day = Calendar.current.component(.day, from: Date())
-            let candidates = (try? FileManager.default.contentsOfDirectory(
-                at: base.appendingPathComponent("\(Calendar.current.component(.year, from: Date()))-08-\(String(format: "%02d", day))"),
-                includingPropertiesForKeys: [.contentModificationDateKey]
-            )) ?? []
-            root = candidates
-                .filter { $0.lastPathComponent.hasPrefix("q0-product-") }
-                .sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
-                           > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-                .first?.path
-            testClientEvidenceRoot = root
-        }
+        let root = payload.evidenceRoot ?? testClientEvidenceRoot
         var serialTail = ""
         if let root {
             let serial = URL(fileURLWithPath: root).appendingPathComponent("serial.log")
@@ -4799,28 +4882,6 @@ public actor DaemonServiceRuntime {
     private static func processIsAlive(_ pid: Int32) -> Bool {
         guard pid > 0 else { return false }
         return kill(pid, 0) == 0 || errno == EPERM
-    }
-
-    private static func stageAdoptedOVMF() async throws -> (code: String, vars: String)? {
-        let stateFirmware = URL(fileURLWithPath: "/Library/Application Support/PXE Studio/State/firmware")
-        try? FileManager.default.createDirectory(at: stateFirmware, withIntermediateDirectories: true)
-        let codePath = stateFirmware.appendingPathComponent("OVMF_CODE_4M.fd")
-        let varsPath = stateFirmware.appendingPathComponent("OVMF_VARS_4M.fd")
-        if let data = try? Data(contentsOf: codePath),
-           Self.sha256Hex(data) == Self.adoptedOVMFCodeSHA256,
-           let varsData = try? Data(contentsOf: varsPath),
-           Self.sha256Hex(varsData) == Self.adoptedOVMFVarsSHA256 {
-            return (codePath.path, varsPath.path)
-        }
-        return nil
-    }
-
-    private static func sha256Hex(_ data: Data) -> String {
-        data.withUnsafeBytes { bytes in
-            var hash = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
-            CC_SHA256(bytes.baseAddress, CC_LONG(data.count), &hash)
-            return hash.map { String(format: "%02x", $0) }.joined()
-        }
     }
 
     private func serviceEventPage(
