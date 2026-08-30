@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
 
-import { BootSignalNarrative } from "@/components/motion/BootSignalNarrative";
-import { HomeBootSignalAperture } from "@/components/marketing/home/HomeBootSignalAperture";
-import { HomePage } from "@/components/marketing/home/HomePage";
-import { HomeProductPreviewPanel } from "@/components/marketing/home/HomeProductPreview";
+import { AuthorityToClientMap } from "@/components/brand/AuthorityToClientMap";
+import { BootSignalLoader } from "@/components/motion/BootSignalLoader";
+import {
+  BootSignalNarrative,
+  type BootSignalTerminal,
+} from "@/components/motion/BootSignalNarrative";
 import { getHomePageModel } from "@/components/marketing/home/compose-home-page-model";
+import {
+  HomeHero,
+  HomePreparedMediaComparison,
+  HomeReleaseBoundary,
+} from "@/components/marketing/home/HomeHero";
 import { getRouteMetadata } from "@/content/seo";
+import { getWorkflowStage } from "@/content/workflow";
 
 import styles from "@/components/marketing/home/home.module.css";
 
@@ -20,6 +28,15 @@ function requireStyleClass(className: string | undefined): string {
 }
 
 const bootSignalClassName = requireStyleClass(styles.bootSignal);
+const bootSignalId = "boot-signal-narrative";
+const stopReconcileSource = getWorkflowStage("diagnose-recover");
+const stopReconcileTerminal = {
+  description: stopReconcileSource.purpose,
+  evidence: stopReconcileSource.evidence,
+  evidenceLabel: "Evidence",
+  id: "stop-reconcile",
+  label: stopReconcileSource.title,
+} satisfies BootSignalTerminal;
 
 export const metadata: Metadata = {
   description: routeMetadata.description,
@@ -35,27 +52,41 @@ export const metadata: Metadata = {
 export function HomeRoute() {
   const model = getHomePageModel();
 
-  const bootSignal = (
-    <BootSignalNarrative
-      className={bootSignalClassName}
-      eyebrow={model.bootSignal.eyebrow}
-      productMedia={
-        <HomeProductPreviewPanel
-          headingLevel="h3"
-          media={model.preview}
-          titleId="home-boot-signal-product-title"
-        />
-      }
-      productMediaLayout="intrinsic"
-      productMediaCaption={model.preview.longDescription}
-      signalAperture={<HomeBootSignalAperture />}
-      stages={model.bootSignal.stages}
-      summary={model.bootSignal.summary}
-      title={model.bootSignal.title}
-    />
-  );
+  return (
+    <main
+      className={styles.page}
+      data-home-v2=""
+      data-marketing-route="home"
+      id="main-content"
+      tabIndex={-1}
+    >
+      <HomeHero hero={model.hero} preview={model.preview} release={model.release} />
 
-  return <HomePage bootSignal={bootSignal} model={model} />;
+      <BootSignalNarrative
+        id={bootSignalId}
+        className={bootSignalClassName}
+        eyebrow={model.bootSignal.eyebrow}
+        hardwareContext={
+          <AuthorityToClientMap
+            className={styles.authorityMap}
+            data-home-authority-layout="intrinsic"
+            describedBy={`${bootSignalId}-summary`}
+            hostContext="laptop"
+            labelledBy={`${bootSignalId}-heading`}
+            selectedRoute="windows"
+          />
+        }
+        stages={model.bootSignal.stages}
+        summary={model.bootSignal.summary}
+        terminal={stopReconcileTerminal}
+        title={model.bootSignal.title}
+      />
+      <BootSignalLoader rootId={bootSignalId} />
+
+      <HomePreparedMediaComparison />
+      <HomeReleaseBoundary finalCta={model.finalCta} release={model.release} />
+    </main>
+  );
 }
 
 export default HomeRoute;

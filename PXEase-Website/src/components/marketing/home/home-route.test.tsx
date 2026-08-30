@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import Loading from "@/app/(marketing)/(home)/loading";
 import { HomeRoute, metadata } from "@/app/(marketing)/(home)/page";
-import { homePageLoadingContent } from "@/content/home";
+import { homePageContent, homePageLoadingContent } from "@/content/home";
+import { getWorkflowStage } from "@/content/workflow";
 
 import { getHomePageModel } from "./compose-home-page-model";
 import { HomePage } from "./HomePage";
@@ -13,20 +14,47 @@ import { HomePricingSummary, HomeProductTruths } from "./HomeSections";
 import styles from "./home.module.css";
 
 describe("Home route integration", () => {
-  it("renders the real W02/W03/W04/W11 composition with release truth intact", () => {
+  it("renders the concise W02/W03/W04/W11 composition with release truth intact", () => {
     const model = getHomePageModel();
     const { container } = render(<HomeRoute />);
     const main = container.querySelector("main#main-content");
 
     expect(main).toHaveAttribute("data-marketing-route", "home");
+    expect(main).toHaveAttribute("data-home-v2", "");
+    expect(main?.querySelectorAll(":scope > section")).toHaveLength(4);
+    expect(screen.getByRole("heading", { level: 1, name: model.hero.heading })).toBeVisible();
     expect(
-      screen.getByRole("heading", { level: 1, name: "Make network boot make sense" }),
+      screen.getByText("Swift-native Mac GUI/control plane for Windows + Linux network boot."),
     ).toBeVisible();
     expect(screen.getByLabelText("Current IPXEase release state")).toHaveTextContent("Prelaunch");
 
-    const disabledActions = container.querySelectorAll('a[aria-disabled="true"]:not([href])');
-    expect(disabledActions).toHaveLength(2);
+    expect(screen.getByRole("link", { name: homePageContent.primaryCta.label })).toHaveAttribute(
+      "href",
+      "/workflow",
+    );
+    expect(screen.getByRole("link", { name: homePageContent.secondaryCta.label })).toHaveAttribute(
+      "href",
+      "/product",
+    );
     expect(container.querySelector('a[href*="download" i]')).not.toBeInTheDocument();
+    expect(container.querySelector('a[aria-disabled="true"]')).not.toBeInTheDocument();
+
+    const authorityMap = screen.getByRole("figure", {
+      name: model.bootSignal.title,
+    });
+    expect(authorityMap).toHaveAttribute("data-home-authority-layout", "intrinsic");
+    expect(authorityMap).toHaveAttribute("data-host-context", "laptop");
+    expect(authorityMap).toHaveAttribute("data-selected-route", "windows");
+    expect(within(authorityMap).getByText("DHCP leases")).toBeVisible();
+    expect(within(authorityMap).getByText("Windows x86 route")).toBeVisible();
+    expect(within(authorityMap).getByText("Linux x86 route")).toBeVisible();
+    expect(
+      within(authorityMap).getByText("One selected illustration · not a concurrent-client claim."),
+    ).toBeVisible();
+    expect(container.querySelector("[data-home-hero-signal]")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
 
     const bootSignal = container.querySelector<HTMLElement>("[data-boot-signal-root]");
     if (!bootSignal) {
@@ -45,50 +73,55 @@ describe("Home route integration", () => {
         .map((heading) => heading.textContent),
     ).toEqual(model.bootSignal.stages.map((stage) => stage.label));
     expect(evidencePath.querySelectorAll("[data-boot-stage-id]")).toHaveLength(4);
-    expect(bootSignal.querySelector("[data-boot-aperture]")).toHaveAttribute("aria-hidden", "true");
-    expect(bootSignal.querySelector("[data-boot-media-layout]")).toHaveAttribute(
-      "data-boot-media-layout",
-      "intrinsic",
+    const stopReconcile = getWorkflowStage("diagnose-recover");
+    const terminal = bootSignal.querySelector('[data-boot-terminal-id="stop-reconcile"]');
+    if (!(terminal instanceof HTMLElement)) {
+      throw new Error("The Home Boot Signal must end with the Stop/Reconcile terminal.");
+    }
+    expect(within(terminal).getByRole("heading", { level: 3 })).toHaveTextContent(
+      stopReconcile.title,
     );
-    expect(container.querySelector("[data-home-hero-signal]")).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
+    expect(terminal).toHaveTextContent(stopReconcile.purpose);
+    expect(terminal).toHaveTextContent(stopReconcile.evidence);
+    expect(bootSignal.querySelectorAll("[data-boot-acquisition-segment]")).toHaveLength(5);
+    expect(bootSignal.querySelector("[data-boot-hardware-context]")).toContainElement(authorityMap);
+    expect(bootSignal.querySelector("[data-boot-media]")).not.toBeInTheDocument();
+    expect(bootSignal.querySelector("[data-boot-aperture]")).not.toBeInTheDocument();
+    expect(container.querySelectorAll("[data-home-authority-layout='intrinsic']")).toHaveLength(1);
+    expect(bootSignal.querySelector("figure figure")).not.toBeInTheDocument();
 
-    expect(screen.getAllByText("Product preview").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByRole("figure")).toHaveLength(2);
-    expect(container.querySelectorAll('svg[aria-label="IPXEase"]').length).toBeGreaterThan(0);
-
-    expect(screen.getByRole("link", { name: model.workflow.workflowLabel })).toHaveAttribute(
-      "href",
-      "/workflow",
-    );
-    expect(screen.getByRole("link", { name: model.pricing.pricingLabel })).toHaveAttribute(
-      "href",
-      "/pricing",
-    );
-    expect(screen.getByRole("link", { name: model.proof.securityLabel })).toHaveAttribute(
-      "href",
-      "/security",
-    );
+    const comparison = screen.getByRole("region", {
+      name: "Keep the prepared path. Leave the USB loop behind.",
+    });
+    expect(within(comparison).getByText("Removable-media loop")).toBeVisible();
+    expect(within(comparison).getByText("Bounded network publication")).toBeVisible();
+    expect(within(comparison).getByText("Publish and Start")).toBeVisible();
+    expect(within(comparison).getByText("Stop and reconcile")).toBeVisible();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: homePageContent.closing.heading,
+      }),
+    ).toBeVisible();
+    expect(screen.getAllByText(homePageContent.closing.body)).toHaveLength(1);
 
     expect(metadata).toMatchObject({
       description:
-        "IPXEase is a native Mac control room that separates media preparation, publication and observed network-boot evidence. Currently in prelaunch.",
+        "Turn a Mac into a network-boot control room for prepared Windows and Linux media, explicit service control, x86 PC evidence and router-owned DHCP leases.",
       robots: { follow: true, index: true },
-      title: { absolute: "IPXEase | Native network-boot control for macOS" },
+      title: { absolute: "IPXEase | Windows + Linux network boot from macOS" },
     });
   });
 
   it("preserves the complete static Home route while announcing loading", () => {
+    const model = getHomePageModel();
     const { container } = render(<Loading />);
 
     expect(screen.getByRole("status")).toHaveTextContent(homePageLoadingContent.label);
     expect(screen.getByRole("status")).toHaveAttribute("data-preserve-layout", "true");
     expect(container.querySelectorAll("main#main-content")).toHaveLength(1);
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Make network boot make sense" }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: model.hero.heading })).toBeVisible();
+    expect(container.querySelector("[data-home-authority-layout='intrinsic']")).toBeInTheDocument();
   });
 
   it("renders optional summaries, empty media facts, and both release-action branches", () => {

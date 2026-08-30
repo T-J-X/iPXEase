@@ -3,6 +3,7 @@ import { chromium, firefox, webkit, type BrowserType, type Page } from "playwrig
 import { describe, test } from "vitest";
 
 const LIVE_BASE_URL = process.env.IPXEASE_LIVE_BASE_URL;
+const HOME_HEADING = "Turn a Mac into a network-boot control room.";
 
 const BROWSERS = [
   ["chromium", chromium],
@@ -22,74 +23,211 @@ const COMPACT_CASES = COMPACT_VIEWPORTS.flatMap((viewport) =>
   COLOUR_SCHEMES.map((colorScheme) => ({ colorScheme, viewport })),
 );
 
-interface IntrinsicMediaMetrics {
-  readonly childClientHeight: number;
-  readonly childScrollHeight: number;
-  readonly childBottom: number;
+interface BootSignalFlowMetrics {
+  readonly contentBottom: number;
   readonly documentClientWidth: number;
   readonly documentScrollWidth: number;
-  readonly frameAspectRatio: string;
-  readonly frameBottom: number;
-  readonly frameClientHeight: number;
-  readonly frameOverflow: string;
-  readonly frameScrollHeight: number;
-  readonly visibleFrameCount: number;
+  readonly hardwareContextCount: number;
+  readonly mediaCount: number;
+  readonly sceneBottom: number;
+  readonly sceneClientHeight: number;
+  readonly sceneOverflow: string;
+  readonly sceneScrollHeight: number;
+  readonly stageCount: number;
+  readonly terminalCount: number;
+  readonly visibleSceneCount: number;
 }
 
-async function readIntrinsicMediaMetrics(page: Page): Promise<IntrinsicMediaMetrics> {
-  return page.locator('[data-boot-media-layout="intrinsic"]').evaluateAll((frames) => {
-    const visibleFrames = frames.filter((frame) => {
-      const rectangle = frame.getBoundingClientRect();
-      const style = getComputedStyle(frame);
+interface AuthorityMapMetrics {
+  readonly authorityContainerName: string;
+  readonly authorityContainerType: string;
+  readonly controlPlaneBottom: number;
+  readonly documentClientWidth: number;
+  readonly documentScrollWidth: number;
+  readonly figureBottom: number;
+  readonly figureClientHeight: number;
+  readonly figureClientWidth: number;
+  readonly figureScrollHeight: number;
+  readonly figureScrollWidth: number;
+  readonly figureTop: number;
+  readonly headingBottom: number;
+  readonly keyLabelOverlaps: readonly string[];
+  readonly primaryActionBottom: number;
+}
+
+async function readAuthorityMapMetrics(page: Page): Promise<AuthorityMapMetrics> {
+  return page.locator('[data-home-authority-layout="intrinsic"]').evaluateAll((figures) => {
+    const figure = figures.find((candidate) => {
+      const rectangle = candidate.getBoundingClientRect();
+      const style = getComputedStyle(candidate);
       return rectangle.width > 0 && rectangle.height > 0 && style.visibility !== "hidden";
     });
-    const frame = visibleFrames[0];
-    if (!(frame instanceof HTMLElement)) {
-      throw new Error("The visible intrinsic Boot Signal media frame is missing.");
+    if (!(figure instanceof HTMLElement)) {
+      throw new Error("The intrinsic Home authority map is missing.");
     }
-    const child = frame.firstElementChild;
-    if (!(child instanceof HTMLElement)) {
-      throw new Error("The intrinsic Boot Signal media child is missing.");
+    const heading = [...document.querySelectorAll("h1#home-title")].find((candidate) => {
+      const rectangle = candidate.getBoundingClientRect();
+      return rectangle.width > 0 && rectangle.height > 0;
+    });
+    if (!(heading instanceof HTMLElement)) {
+      throw new Error("The Home heading is missing.");
     }
-    const frameRectangle = frame.getBoundingClientRect();
-    const childRectangle = child.getBoundingClientRect();
-    const frameStyle = getComputedStyle(frame);
+    const primaryAction = [...document.querySelectorAll("a")].find(
+      (candidate) =>
+        candidate.textContent?.trim() === "See the workflow" &&
+        candidate.getBoundingClientRect().width > 0,
+    );
+    if (!(primaryAction instanceof HTMLElement)) {
+      throw new Error("The Home primary action is missing.");
+    }
+    const figureRectangle = figure.getBoundingClientRect();
+    const headingRectangle = heading.getBoundingClientRect();
+    const primaryActionRectangle = primaryAction.getBoundingClientRect();
+    const authorityStyle = getComputedStyle(figure);
+    const keyLabels = [
+      "Control plane",
+      "DHCP leases",
+      "One selected illustration · not a concurrent-client claim.",
+      "Windows x86 route",
+      "Linux x86 route",
+      "Stop / reconcile",
+    ];
+    const labelRectangles = keyLabels.map((label) => {
+      const element = [...figure.querySelectorAll("*")].find(
+        (candidate) =>
+          candidate.childElementCount === 0 && candidate.textContent?.trim().startsWith(label),
+      );
+      if (!(element instanceof HTMLElement)) {
+        throw new Error(`The Home authority map is missing its ${label} label.`);
+      }
+      const rectangle = element.getBoundingClientRect();
+
+      return {
+        bottom: rectangle.bottom,
+        label,
+        left: rectangle.left,
+        right: rectangle.right,
+        top: rectangle.top,
+      };
+    });
+    const keyLabelOverlaps: string[] = [];
+    labelRectangles.forEach((first, firstIndex) => {
+      labelRectangles.slice(firstIndex + 1).forEach((second) => {
+        if (
+          first.left < second.right &&
+          first.right > second.left &&
+          first.top < second.bottom &&
+          first.bottom > second.top
+        ) {
+          keyLabelOverlaps.push(`${first.label} / ${second.label}`);
+        }
+      });
+    });
+    const controlPlane = labelRectangles.find(({ label }) => label === "Control plane");
+    if (!controlPlane) {
+      throw new Error("The Home authority map is missing the Control plane answer.");
+    }
 
     return {
-      childClientHeight: child.clientHeight,
-      childScrollHeight: child.scrollHeight,
-      childBottom: childRectangle.bottom,
+      authorityContainerName: authorityStyle.containerName,
+      authorityContainerType: authorityStyle.containerType,
+      controlPlaneBottom: controlPlane.bottom,
       documentClientWidth: document.documentElement.clientWidth,
       documentScrollWidth: document.documentElement.scrollWidth,
-      frameAspectRatio: frameStyle.aspectRatio,
-      frameBottom: frameRectangle.bottom,
-      frameClientHeight: frame.clientHeight,
-      frameOverflow: frameStyle.overflow,
-      frameScrollHeight: frame.scrollHeight,
-      visibleFrameCount: visibleFrames.length,
+      figureBottom: figureRectangle.bottom,
+      figureClientHeight: figure.clientHeight,
+      figureClientWidth: figure.clientWidth,
+      figureScrollHeight: figure.scrollHeight,
+      figureScrollWidth: figure.scrollWidth,
+      figureTop: figureRectangle.top,
+      headingBottom: headingRectangle.bottom,
+      keyLabelOverlaps,
+      primaryActionBottom: primaryActionRectangle.bottom,
     };
   });
 }
 
-function assertIntrinsicMedia(metrics: IntrinsicMediaMetrics, label: string): void {
-  assert.equal(metrics.visibleFrameCount, 1, `${label} visible frame count`);
-  assert.equal(metrics.frameAspectRatio, "auto", `${label} aspect ratio`);
-  assert.equal(metrics.frameOverflow, "visible", `${label} frame overflow`);
+function assertAuthorityMap(metrics: AuthorityMapMetrics, label: string): void {
+  assert.equal(
+    metrics.authorityContainerName,
+    "authority-to-client-map",
+    `${label} authority container name`,
+  );
+  assert.equal(metrics.authorityContainerType, "inline-size", `${label} authority container type`);
+  assert.ok(metrics.figureClientWidth > 0, `${label} authority map width`);
+  assert.ok(metrics.figureClientHeight > 0, `${label} authority map height`);
   assert.ok(
-    metrics.childScrollHeight <= metrics.childClientHeight + 1,
-    `${label} child content is clipped (${metrics.childClientHeight}/${metrics.childScrollHeight})`,
+    metrics.figureScrollWidth <= metrics.figureClientWidth + 1,
+    `${label} authority map has horizontal clipping`,
   );
   assert.ok(
-    metrics.frameScrollHeight <= metrics.frameClientHeight + 1,
-    `${label} frame content is clipped (${metrics.frameClientHeight}/${metrics.frameScrollHeight})`,
+    metrics.figureScrollHeight <= metrics.figureClientHeight + 1,
+    `${label} authority map has vertical clipping`,
   );
+  assert.ok(metrics.figureBottom > metrics.figureTop, `${label} authority map bounds`);
+  assert.deepEqual(metrics.keyLabelOverlaps, [], `${label} authority labels overlap`);
   assert.ok(
-    metrics.childBottom <= metrics.frameBottom + 1,
-    `${label} child extends beyond the frame boundary`,
+    metrics.documentScrollWidth <= metrics.documentClientWidth + 1,
+    `${label} introduces horizontal page overflow`,
   );
 }
 
-function assertNoHorizontalPageOverflow(metrics: IntrinsicMediaMetrics, label: string): void {
+async function readBootSignalFlowMetrics(page: Page): Promise<BootSignalFlowMetrics> {
+  return page.locator("[data-boot-signal-scene]").evaluateAll((scenes) => {
+    const visibleScenes = scenes.filter((scene) => {
+      const rectangle = scene.getBoundingClientRect();
+      const style = getComputedStyle(scene);
+      return rectangle.width > 0 && rectangle.height > 0 && style.visibility !== "hidden";
+    });
+    const scene = visibleScenes[0];
+    if (!(scene instanceof HTMLElement)) {
+      throw new Error("The visible intrinsic Boot Signal scene is missing.");
+    }
+    const sceneRectangle = scene.getBoundingClientRect();
+    const sceneStyle = getComputedStyle(scene);
+    const contentBottom = [...scene.children].reduce((bottom, child) => {
+      const rectangle = child.getBoundingClientRect();
+      return Math.max(bottom, rectangle.bottom);
+    }, sceneRectangle.top);
+
+    return {
+      contentBottom,
+      documentClientWidth: document.documentElement.clientWidth,
+      documentScrollWidth: document.documentElement.scrollWidth,
+      hardwareContextCount: scene.querySelectorAll("[data-boot-hardware-context]").length,
+      mediaCount: scene.querySelectorAll("[data-boot-media]").length,
+      sceneBottom: sceneRectangle.bottom,
+      sceneClientHeight: scene.clientHeight,
+      sceneOverflow: sceneStyle.overflow,
+      sceneScrollHeight: scene.scrollHeight,
+      stageCount: scene.querySelectorAll("[data-boot-stage-id]").length,
+      terminalCount: scene.querySelectorAll('[data-boot-terminal-id="stop-reconcile"]').length,
+      visibleSceneCount: visibleScenes.length,
+    };
+  });
+}
+
+function assertIntrinsicBootSignal(metrics: BootSignalFlowMetrics, label: string): void {
+  assert.equal(metrics.visibleSceneCount, 1, `${label} visible scene count`);
+  assert.equal(metrics.hardwareContextCount, 1, `${label} hardware context count`);
+  assert.equal(metrics.stageCount, 4, `${label} acquisition stage count`);
+  assert.equal(metrics.terminalCount, 1, `${label} terminal count`);
+  assert.equal(metrics.mediaCount, 0, `${label} unavailable native media must stay omitted`);
+  assert.equal(metrics.sceneOverflow, "visible", `${label} scene overflow`);
+  assert.ok(
+    metrics.sceneScrollHeight <= metrics.sceneClientHeight + 1,
+    `${label} scene content is clipped (${metrics.sceneClientHeight}/${metrics.sceneScrollHeight})`,
+  );
+  assert.ok(
+    metrics.contentBottom <= metrics.sceneBottom + 1,
+    `${label} content extends beyond the scene boundary`,
+  );
+}
+
+function assertNoHorizontalPageOverflow(
+  metrics: Pick<BootSignalFlowMetrics, "documentClientWidth" | "documentScrollWidth">,
+  label: string,
+): void {
   assert.ok(
     metrics.documentScrollWidth <= metrics.documentClientWidth + 1,
     `${label} introduces horizontal page overflow`,
@@ -111,15 +249,22 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
               const response = await page.goto(LIVE_BASE_URL, { waitUntil: "load" });
               assert.equal(response?.status(), 200, `${viewport.id} ${colorScheme}`);
               await assert.doesNotReject(
+                page.getByRole("heading", { level: 1, name: HOME_HEADING }).waitFor(),
+              );
+              await assert.doesNotReject(
                 page
-                  .getByRole("heading", {
-                    level: 1,
-                    name: "Make network boot make sense",
-                  })
+                  .locator("main#main-content:visible")
+                  .getByText("Swift-native Mac GUI/control plane for Windows + Linux network boot.")
                   .waitFor(),
               );
               await assert.doesNotReject(
                 page.locator('[aria-label="Current IPXEase release state"]:visible').waitFor(),
+              );
+              await assert.doesNotReject(
+                page.getByRole("link", { name: "See the workflow" }).waitFor(),
+              );
+              await assert.doesNotReject(
+                page.getByRole("link", { name: "Explore the product" }).waitFor(),
               );
               const signalDisplays = await page
                 .locator("[data-home-hero-signal]")
@@ -139,6 +284,12 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
                 pageWidth.scroll <= pageWidth.client + 1,
                 `${viewport.id} ${colorScheme} horizontal overflow`,
               );
+              const authorityMetrics = await readAuthorityMapMetrics(page);
+              assertAuthorityMap(authorityMetrics, `${viewport.id} ${colorScheme}`);
+              assert.ok(
+                authorityMetrics.figureTop >= authorityMetrics.primaryActionBottom,
+                `${viewport.id} ${colorScheme} map must stay in normal flow after the primary action`,
+              );
             } finally {
               await context.close();
             }
@@ -152,7 +303,61 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
   );
 
   test.each(BROWSERS)(
-    "keeps text-rich Boot Signal media intrinsic in %s",
+    "keeps the systems answer immediate and the route concise in %s",
+    async (_browserName, browserType) => {
+      assert.ok(LIVE_BASE_URL);
+      const browser = await browserType.launch({ headless: true });
+      try {
+        const context = await browser.newContext({
+          colorScheme: "light",
+          viewport: { width: 1440, height: 1000 },
+        });
+        try {
+          const page = await context.newPage();
+          const response = await page.goto(LIVE_BASE_URL, { waitUntil: "load" });
+          assert.equal(response?.status(), 200);
+          await page.getByRole("heading", { level: 1, name: HOME_HEADING }).waitFor();
+          const authorityMetrics = await readAuthorityMapMetrics(page);
+          assertAuthorityMap(authorityMetrics, `${_browserName} 1440`);
+          const visibleMapHeight =
+            Math.min(authorityMetrics.figureBottom, 1000) - Math.max(authorityMetrics.figureTop, 0);
+          assert.ok(visibleMapHeight > 0, `${_browserName} authority map first-scan visibility`);
+          assert.ok(
+            visibleMapHeight >= 500,
+            `${_browserName} must devote at least half the first scan to the authority map`,
+          );
+          assert.ok(
+            authorityMetrics.controlPlaneBottom <= 1000,
+            `${_browserName} must show the first Control plane answer without scroll`,
+          );
+          assert.ok(
+            authorityMetrics.headingBottom <= 1000 && authorityMetrics.primaryActionBottom <= 1000,
+            `${_browserName} heading and primary action must remain in the first scan`,
+          );
+          const routeShape = await page.locator("main#main-content:visible").evaluate((main) => ({
+            directSections: main.querySelectorAll(":scope > section").length,
+            downloadLinks: main.querySelectorAll('a[href*="download" i]').length,
+            figures: main.querySelectorAll("figure").length,
+            headings: main.querySelectorAll("h1, h2, h3, h4, h5, h6").length,
+          }));
+          assert.deepEqual(routeShape, {
+            directSections: 4,
+            downloadLinks: 0,
+            figures: 1,
+            headings: 11,
+          });
+        } finally {
+          await context.close();
+        }
+      } finally {
+        await browser.close();
+      }
+    },
+    120_000,
+  );
+
+  test.each(BROWSERS)(
+    "keeps the complete Boot Signal flow intrinsic in %s",
     async (_browserName, browserType) => {
       assert.ok(LIVE_BASE_URL);
       const browser = await browserType.launch({ headless: true });
@@ -171,6 +376,7 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
           const page = await context.newPage();
           const response = await page.goto(LIVE_BASE_URL, { waitUntil: "load" });
           assert.equal(response?.status(), 200);
+          await page.getByRole("heading", { level: 1, name: HOME_HEADING }).waitFor();
           assert.equal(await page.evaluate(() => "IntersectionObserver" in globalThis), false);
           assert.equal(
             await page
@@ -178,8 +384,8 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
               .getAttribute("data-boot-motion-mode"),
             "static",
           );
-          const baselineMetrics = await readIntrinsicMediaMetrics(page);
-          assertIntrinsicMedia(baselineMetrics, "400% equivalent 320px reflow");
+          const baselineMetrics = await readBootSignalFlowMetrics(page);
+          assertIntrinsicBootSignal(baselineMetrics, "400% equivalent 320px reflow");
           assertNoHorizontalPageOverflow(baselineMetrics, "400% equivalent 320px reflow");
 
           const spacingStyle = await page.addStyleTag({
@@ -192,9 +398,10 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
               p { margin-block-end: 2em !important; }
             `,
           });
-          const spacingMetrics = await readIntrinsicMediaMetrics(page);
-          assertIntrinsicMedia(spacingMetrics, "WCAG text spacing");
+          const spacingMetrics = await readBootSignalFlowMetrics(page);
+          assertIntrinsicBootSignal(spacingMetrics, "WCAG text spacing");
           assertNoHorizontalPageOverflow(spacingMetrics, "WCAG text spacing");
+          assertAuthorityMap(await readAuthorityMapMetrics(page), "WCAG text spacing");
           await spacingStyle.evaluate((element) => element.parentNode?.removeChild(element));
 
           const fallbackFontStyle = await page.addStyleTag({
@@ -205,18 +412,24 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
               }
             `,
           });
-          const visibleMediaFrame = page.locator('[data-boot-media-layout="intrinsic"]:visible');
+          const visibleBootSignalHeading = page.locator(
+            "[data-boot-signal-root]:visible > [data-boot-signal-frame] > header > h2",
+          );
           assert.match(
-            await visibleMediaFrame.evaluate((frame) => getComputedStyle(frame).fontFamily),
+            await visibleBootSignalHeading.evaluate(
+              (heading) => getComputedStyle(heading).fontFamily,
+            ),
             /Arial/i,
           );
-          const fallbackFontMetrics = await readIntrinsicMediaMetrics(page);
-          assertIntrinsicMedia(fallbackFontMetrics, "font failure fallback");
+          const fallbackFontMetrics = await readBootSignalFlowMetrics(page);
+          assertIntrinsicBootSignal(fallbackFontMetrics, "font failure fallback");
           assertNoHorizontalPageOverflow(fallbackFontMetrics, "font failure fallback");
+          assertAuthorityMap(await readAuthorityMapMetrics(page), "font failure fallback");
           await fallbackFontStyle.evaluate((element) => element.parentNode?.removeChild(element));
 
-          const expansion = await visibleMediaFrame.evaluate((frame) => {
-            const leaves = [...frame.querySelectorAll<HTMLElement>("*")].filter(
+          const visibleBootSignalScene = page.locator("[data-boot-signal-scene]:visible");
+          const expansion = await visibleBootSignalScene.evaluate((scene) => {
+            const leaves = [...scene.querySelectorAll<HTMLElement>("*")].filter(
               (element) => element.childElementCount === 0 && element.textContent?.trim(),
             );
             const originalCharacters = leaves.reduce(
@@ -240,9 +453,10 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
             expansion.expandedCharacters >= expansion.originalCharacters * 1.25,
             "the content-expansion probe must add at least 25% visible text",
           );
-          const expandedMetrics = await readIntrinsicMediaMetrics(page);
-          assertIntrinsicMedia(expandedMetrics, "30% content expansion");
+          const expandedMetrics = await readBootSignalFlowMetrics(page);
+          assertIntrinsicBootSignal(expandedMetrics, "30% content expansion");
           assertNoHorizontalPageOverflow(expandedMetrics, "30% content expansion");
+          assertAuthorityMap(await readAuthorityMapMetrics(page), "30% content expansion");
         } finally {
           await context.close();
         }
@@ -255,8 +469,11 @@ describe.skipIf(LIVE_BASE_URL === undefined)("clean-built Home responsive remedi
           const page = await noJavaScriptContext.newPage();
           const response = await page.goto(LIVE_BASE_URL, { waitUntil: "load" });
           assert.equal(response?.status(), 200);
-          const noJavaScriptMetrics = await readIntrinsicMediaMetrics(page);
-          assertIntrinsicMedia(noJavaScriptMetrics, "no-JavaScript reflow");
+          await page.getByRole("heading", { level: 1, name: HOME_HEADING }).waitFor();
+          const authorityMetrics = await readAuthorityMapMetrics(page);
+          assertAuthorityMap(authorityMetrics, "no-JavaScript authority map");
+          const noJavaScriptMetrics = await readBootSignalFlowMetrics(page);
+          assertIntrinsicBootSignal(noJavaScriptMetrics, "no-JavaScript reflow");
           assertNoHorizontalPageOverflow(noJavaScriptMetrics, "no-JavaScript reflow");
         } finally {
           await noJavaScriptContext.close();
