@@ -74,8 +74,10 @@ The most important distinctions remain visible in language and structure:
 - one restrained amber edge for a publication gate or current decision;
 - semantic status colours only where the state requires them;
 - useful-scale, truth-labelled product evidence;
-- an interchangeable family of Mac-context silhouettes: desktop display/iMac,
-  Mac mini, Mac Studio, and laptop-scale Mac forms;
+- premium media or workflow cards when a real product object, action, or
+  evidence figure earns containment;
+- Mac host forms embedded in a coherent systems diagram: desktop display/iMac,
+  Mac mini, Mac Studio, and a thin notched laptop-scale form;
 - ruled registers, boundary bands, evidence dockets, and technical annotations;
 - deliberate scene changes between answer, evidence, operating model, and next
   action;
@@ -99,6 +101,53 @@ The most important distinctions remain visible in language and structure:
 - phone mock-ups or mobile-device frames;
 - display text clipped into fixed-height or fixed-aspect-ratio containers;
 - animation that hides content or supplies the only explanation.
+
+### Earned cards, not a card carpet
+
+The benchmark's strongest cards work because each card carries a real project,
+image, product object, or decision. Gatehouse retains that confidence and media
+scale. It does not ban cards merely to replace them with hairlines.
+
+- A card may contain a real workflow such as protected SMB source access, a
+  boot profile, a recipe pack, driver selection, or one qualified client path.
+- Media leads. Use a useful-scale CAD diagram or approved product capture,
+  generous proportion, confident radius, deep tonal separation, minimal
+  chrome, and an intentional crop.
+- Card groups vary composition or span according to meaning. They do not force
+  every item into the same four-column skeleton.
+- Ordinary narrative, definitions, requirements, and evidence prose remain in
+  open editorial flow.
+- Do not nest cards, add ornamental top rails, fabricate imagery or metrics, or
+  use a border as the only reason content appears contained.
+- Compact layouts preserve the media and reading order in one deliberate
+  column; they never reduce evidence to a tiny dashboard thumbnail.
+
+### Editorial CAD systems diagrams
+
+Hardware is not presented as an icon catalogue. The approved direction is one
+coherent, premium systems diagram that explains a real source, authority,
+service, client, and evidence flow.
+
+- Use razor-thin weighted strokes, precise joins, measured nodes, controlled
+  asymmetry, generous negative space, and selective cropping.
+- The Mac form is the host/control plane. Router DHCP authority, publication,
+  TFTP/iPXE, HTTP, protected SMB, and the BIOS or UEFI client are distinct
+  boundaries, not generic connector decoration.
+- Amber identifies only the real authority or publication boundary. Cyan may
+  identify one active truth-bearing packet or transfer segment. Other life and
+  colour come from authored scene surfaces and real semantic state, not neon
+  rails or random accents.
+- Windows and Linux endpoint scenes use distinct generic desktop geometry and
+  exact state labels. A Mac may appear as a client or peer only when a reviewed
+  native contract proves that relationship; a decorative Mac outline cannot
+  manufacture Mac-to-Mac network-boot support.
+- Diagrams for Secure Boot, Windows requirement overrides, driver sources,
+  recipe packs, unattended profiles, and local-account creation state exactly
+  what is configured, delivered, qualified, or still blocked. They do not turn
+  a policy switch into an installation-success claim.
+- The complete explanation and outcome remain in adjacent HTML. Decorative
+  geometry is hidden from assistive technology; meaningful diagrams have a
+  visible label, caption, and structured text equivalent.
 
 ## Colour and material
 
