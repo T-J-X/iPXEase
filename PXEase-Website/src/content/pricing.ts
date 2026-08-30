@@ -761,7 +761,7 @@ export function getPublishablePlanRights(planId: PlanId): PricingPlanRight[] {
   return pricingPlans[planId].rights.filter((right) => right.delivery === "included");
 }
 
-export const pricingOfferViewSchema = z.enum(["home-summary", "pricing-full", "business-summary"]);
+const pricingOfferViewSchema = z.enum(["home-summary", "pricing-full", "business-summary"]);
 export type PricingOfferView = z.infer<typeof pricingOfferViewSchema>;
 
 export const pricingOfferSummarySchema = z.strictObject({

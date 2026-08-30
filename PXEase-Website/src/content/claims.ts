@@ -1351,8 +1351,8 @@ export const claimRecords = z.array(productClaimSchema).parse([
 
 const evidenceById = new Map(evidenceRecords.map((record) => [record.id, record]));
 const claimById = new Map(claimRecords.map((claim) => [claim.id, claim]));
-
-export const claimIds = claimRecords.map((claim) => claim.id);
+// `claimRecords` is the canonical claim collection.
+// Consumers derive any ID-only projection at their own boundary.
 
 export type PublicProductClaim = ProductClaim & {
   evidencePaths: string[];
