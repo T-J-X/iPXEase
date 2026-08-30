@@ -11,18 +11,30 @@ export type RadioOption = {
   value: string;
 };
 
-export type RadioGroupProps = {
-  defaultValue?: string;
+type RadioGroupBaseProps = {
   error?: ReactNode;
   hint?: ReactNode;
   id: string;
   legend: ReactNode;
   name: string;
-  onChange?: ChangeEventHandler<HTMLInputElement>;
   options: readonly RadioOption[];
   required?: boolean;
-  value?: string;
 };
+
+type ControlledRadioGroupProps = {
+  defaultValue?: never;
+  onChange: ChangeEventHandler<HTMLInputElement>;
+  value: string;
+};
+
+type UncontrolledRadioGroupProps = {
+  defaultValue?: string;
+  onChange?: ChangeEventHandler<HTMLInputElement>;
+  value?: never;
+};
+
+export type RadioGroupProps = RadioGroupBaseProps &
+  (ControlledRadioGroupProps | UncontrolledRadioGroupProps);
 
 export function RadioGroup({
   defaultValue,
@@ -57,12 +69,15 @@ export function RadioGroup({
       <div className={styles.options}>
         {options.map((option) => {
           const optionId = `${id}-${option.id}`;
+          const selectionProps =
+            value === undefined
+              ? { defaultChecked: defaultValue === option.value }
+              : { checked: value === option.value };
 
           return (
             <label className={styles.choice} htmlFor={optionId} key={option.id}>
               <input
-                checked={value === undefined ? undefined : value === option.value}
-                defaultChecked={value === undefined ? defaultValue === option.value : undefined}
+                {...selectionProps}
                 disabled={option.disabled}
                 id={optionId}
                 name={name}

@@ -51,9 +51,22 @@ describe("ComponentCatalogue", () => {
         name: "Network operations, composed as evidence.",
       }),
     ).toBeTruthy();
-    expect(
-      container.querySelectorAll("[data-component-catalogue] > section[aria-labelledby]"),
-    ).toHaveLength(9);
+    const sections = [
+      ...container.querySelectorAll<HTMLElement>(
+        "[data-component-catalogue] > section[aria-labelledby]",
+      ),
+    ];
+    expect(sections.map((section) => section.id)).toEqual([
+      "tokens",
+      "typography",
+      "layout",
+      "controls",
+      "forms",
+      "feedback",
+      "sensitive",
+      "marketing",
+      "commerce",
+    ]);
     expect(screen.getByRole("table", { name: "Synthetic qualification records" })).toBeTruthy();
     expect(screen.getByRole("table", { name: "Synthetic plan comparison" })).toBeTruthy();
     expect(screen.getByLabelText("Current password").getAttribute("autocomplete")).toBe(

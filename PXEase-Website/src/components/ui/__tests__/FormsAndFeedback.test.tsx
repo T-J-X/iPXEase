@@ -131,6 +131,36 @@ describe("form primitive recovery semantics", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Reviewed continuation/ }));
     expect(onChange).toHaveBeenCalledOnce();
   });
+
+  it("lets an uncontrolled radio group own selection after its default", () => {
+    const onChange = vi.fn<() => void>();
+
+    render(
+      <RadioGroup
+        defaultValue="manual"
+        id="uncontrolled-mode"
+        legend="Uncontrolled completion mode"
+        name="uncontrolledMode"
+        onChange={onChange}
+        options={[
+          { id: "manual", label: "Manual review", value: "manual" },
+          { id: "reviewed", label: "Reviewed continuation", value: "reviewed" },
+        ]}
+      />,
+    );
+
+    const manual = screen.getByRole("radio", { name: "Manual review" });
+    const reviewed = screen.getByRole("radio", {
+      name: "Reviewed continuation",
+    });
+    expect(manual).toBeChecked();
+    expect(reviewed).not.toBeChecked();
+
+    fireEvent.click(reviewed);
+    expect(manual).not.toBeChecked();
+    expect(reviewed).toBeChecked();
+    expect(onChange).toHaveBeenCalledOnce();
+  });
 });
 
 describe("feedback and evidence states", () => {

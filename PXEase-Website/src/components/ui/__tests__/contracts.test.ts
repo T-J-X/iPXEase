@@ -137,6 +137,19 @@ describe("primitive source boundaries", () => {
     expect(/font-size\s*:\s*(?:\d|clamp\(\s*\d)/.test(pageLevelCss)).toBe(false);
   });
 
+  it("keeps controlled and uncontrolled radio props structurally exclusive", () => {
+    const source = readFileSync(`${uiRoot}/RadioGroup.tsx`, "utf8");
+
+    expect(source).toMatch(
+      /type ControlledRadioGroupProps = \{[\s\S]*?defaultValue\?: never;[\s\S]*?onChange: ChangeEventHandler<HTMLInputElement>;[\s\S]*?value: string;[\s\S]*?\};/,
+    );
+    expect(source).toMatch(
+      /type UncontrolledRadioGroupProps = \{[\s\S]*?defaultValue\?: string;[\s\S]*?onChange\?: ChangeEventHandler<HTMLInputElement>;[\s\S]*?value\?: never;[\s\S]*?\};/,
+    );
+    expect(source).toContain("{...selectionProps}");
+    expect(source).not.toMatch(/\n\s+checked=\{[^\n]+\}\n\s+defaultChecked=/);
+  });
+
   it("keeps production primitive CSS below the Phase A raw-source budget", () => {
     const bytes = [
       ...filesBelow(stylesRoot, /\.css$/),

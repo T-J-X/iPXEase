@@ -165,41 +165,45 @@ const records: readonly CatalogueRecord[] = [
   },
 ];
 
-export function ComponentCatalogue() {
+function catalogueMasthead() {
   return (
-    <main className={styles.catalogue} data-component-catalogue>
-      <header className={styles.masthead} data-theme="dark">
-        <Container>
-          <Stack gap="content">
-            <p className={styles.eyebrow}>IPXEase · first-party interface substrate</p>
-            <h1 className={styles.mastheadTitle}>Network operations, composed as evidence.</h1>
-            <p className={styles.mastheadDeck}>
-              A non-production catalogue for semantic tokens, resilient type, accessible controls,
-              responsive records, and protected-value shells. Every claim and identifier on this
-              route is synthetic.
-            </p>
-            <dl className={styles.metadata}>
-              <div className={styles.metadataItem}>
-                <dt>Review widths</dt>
-                <dd>320 · 768 · 1440 CSS px</dd>
-              </div>
-              <div className={styles.metadataItem}>
-                <dt>Colour modes</dt>
-                <dd>dark · light · contrast · forced</dd>
-              </div>
-              <div className={styles.metadataItem}>
-                <dt>Motion</dt>
-                <dd>full · reduced · static fallback</dd>
-              </div>
-              <div className={styles.metadataItem}>
-                <dt>Text stress</dt>
-                <dd>long IDs · punctuation · +30% expansion</dd>
-              </div>
-            </dl>
-          </Stack>
-        </Container>
-      </header>
+    <header className={styles.masthead} data-theme="dark">
+      <Container>
+        <Stack gap="content">
+          <p className={styles.eyebrow}>IPXEase · first-party interface substrate</p>
+          <h1 className={styles.mastheadTitle}>Network operations, composed as evidence.</h1>
+          <p className={styles.mastheadDeck}>
+            A non-production catalogue for semantic tokens, resilient type, accessible controls,
+            responsive records, and protected-value shells. Every claim and identifier on this route
+            is synthetic.
+          </p>
+          <dl className={styles.metadata}>
+            <div className={styles.metadataItem}>
+              <dt>Review widths</dt>
+              <dd>320 · 768 · 1440 CSS px</dd>
+            </div>
+            <div className={styles.metadataItem}>
+              <dt>Colour modes</dt>
+              <dd>dark · light · contrast · forced</dd>
+            </div>
+            <div className={styles.metadataItem}>
+              <dt>Motion</dt>
+              <dd>full · reduced · static fallback</dd>
+            </div>
+            <div className={styles.metadataItem}>
+              <dt>Text stress</dt>
+              <dd>long IDs · punctuation · +30% expansion</dd>
+            </div>
+          </dl>
+        </Stack>
+      </Container>
+    </header>
+  );
+}
 
+function catalogueFoundations() {
+  return {
+    tokens: (
       <CatalogueSection
         description="Raw pigment remains private to the token layer. Product code consumes semantic roles that can change coherently across light, dark, contrast, transparency, motion, and forced-colour modes."
         id="tokens"
@@ -280,7 +284,8 @@ export function ComponentCatalogue() {
           </div>
         </Sample>
       </CatalogueSection>
-
+    ),
+    typography: (
       <CatalogueSection
         description="Bounded fluid roles own size, leading, optical weight, tracking, and measure. Explicit break hooks are content decisions, not a licence for page-local type values."
         id="typography"
@@ -326,7 +331,8 @@ export function ComponentCatalogue() {
           </p>
         </Sample>
       </CatalogueSection>
-
+    ),
+    layout: (
       <CatalogueSection
         description="Container, Stack, Cluster, and Grid expose a small responsive vocabulary. These framed specimens supplement, but do not replace, real browser captures at the required widths."
         id="layout"
@@ -482,7 +488,13 @@ export function ComponentCatalogue() {
           </MediaObjectLayout>
         </Sample>
       </CatalogueSection>
+    ),
+  };
+}
 
+function catalogueControls() {
+  return {
+    controls: (
       <CatalogueSection
         description="Explicit exports replace boolean-prop combinations. Buttons retain their label width while pending, links preserve anchor semantics, and icon-only actions require a name."
         id="controls"
@@ -527,7 +539,8 @@ export function ComponentCatalogue() {
           </div>
         </Sample>
       </CatalogueSection>
-
+    ),
+    forms: (
       <CatalogueSection
         description="Labels, names, autocomplete intent, hint and error associations, pending copy, and native choice controls remain explicit. The password reveal action is a sibling slot, never a duplicate-ID wrapper."
         id="forms"
@@ -646,7 +659,8 @@ export function ComponentCatalogue() {
           </div>
         </Sample>
       </CatalogueSection>
-
+    ),
+    feedback: (
       <CatalogueSection
         description="Notices separate tone from urgency, statuses carry text and shape, progress stays native, skeletons are hidden from accessibility APIs, and records retain table semantics while becoming labelled records below 768 px."
         id="feedback"
@@ -736,7 +750,13 @@ export function ComponentCatalogue() {
           />
         </Sample>
       </CatalogueSection>
+    ),
+  };
+}
 
+function catalogueEditorial() {
+  return {
+    sensitive: (
       <CatalogueSection
         description="Protected content is absent until state and policy permit it. Native dialog modality, safe initial focus, Escape handling, and trigger restoration stay inside presentation shells; business rules remain with the caller."
         id="sensitive"
@@ -747,7 +767,8 @@ export function ComponentCatalogue() {
           <CatalogueInteractions />
         </div>
       </CatalogueSection>
-
+    ),
+    marketing: (
       <CatalogueSection
         description="Seven named structures give page workers composition and hierarchy without collapsing the site into repeated cards. All content is visible without JavaScript or animation."
         id="marketing"
@@ -856,7 +877,8 @@ export function ComponentCatalogue() {
           />
         </div>
       </CatalogueSection>
-
+    ),
+    commerce: (
       <CatalogueSection
         description="Commerce shells render loading, ready, unavailable, and error states without prices or vendor logic becoming design-system truth. Consumer workstreams supply validated content and actions."
         id="commerce"
@@ -937,15 +959,41 @@ export function ComponentCatalogue() {
           </Stack>
         </Sample>
       </CatalogueSection>
+    ),
+  };
+}
 
-      <Section surface="contrast">
-        <Container>
-          <p className={styles.technicalLine}>
-            End of catalogue · test every mode in a real browser before integration evidence is
-            marked passed.
-          </p>
-        </Container>
-      </Section>
+function catalogueFooter() {
+  return (
+    <Section surface="contrast">
+      <Container>
+        <p className={styles.technicalLine}>
+          End of catalogue · test every mode in a real browser before integration evidence is marked
+          passed.
+        </p>
+      </Container>
+    </Section>
+  );
+}
+
+export function ComponentCatalogue() {
+  const foundations = catalogueFoundations();
+  const controls = catalogueControls();
+  const editorial = catalogueEditorial();
+
+  return (
+    <main className={styles.catalogue} data-component-catalogue>
+      {catalogueMasthead()}
+      {foundations.tokens}
+      {foundations.typography}
+      {foundations.layout}
+      {controls.controls}
+      {controls.forms}
+      {controls.feedback}
+      {editorial.sensitive}
+      {editorial.marketing}
+      {editorial.commerce}
+      {catalogueFooter()}
     </main>
   );
 }

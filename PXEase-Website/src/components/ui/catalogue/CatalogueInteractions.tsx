@@ -6,11 +6,11 @@ import { PrimaryButton, QuietButton, SecondaryButton } from "../Button";
 import { Dialog } from "../Dialog";
 import { FreshAuthGate } from "../FreshAuthGate";
 import { MaskedSecret } from "../MaskedSecret";
-import { SensitiveActionDialog } from "../SensitiveActionDialog";
+import { DestructiveActionDialog } from "../SensitiveActionDialog";
 import { Stack } from "../Stack";
 import styles from "./catalogue.module.css";
 
-const syntheticSecret = "ipxease_test_7X4M-19AQ-2KPL-88BZ";
+const publicCatalogueMaskedFixture = "ipxease_test_7X4M-19AQ-2KPL-88BZ";
 
 export function CatalogueInteractions() {
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -30,7 +30,7 @@ export function CatalogueInteractions() {
             maskedValue="•••• •••• •••• 88BZ"
             onMask={() => setSecretRevealed(false)}
             state="revealed"
-            value={syntheticSecret}
+            value={publicCatalogueMaskedFixture}
           />
         ) : (
           <MaskedSecret
@@ -98,7 +98,7 @@ export function CatalogueInteractions() {
         <SecondaryButton onClick={() => setConfirmationOpen(true)} ref={confirmationTriggerRef}>
           Review destructive action
         </SecondaryButton>
-        <SensitiveActionDialog
+        <DestructiveActionDialog
           confirmLabel="Remove this licence"
           consequences={[
             {
