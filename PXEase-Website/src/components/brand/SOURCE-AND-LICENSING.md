@@ -6,7 +6,32 @@ Research was checked on 29 August 2026 in Europe/London. No generated image, ext
 
 The legacy filename `Resources/Design/PXEaseIconMaster.png` in the parent IPXEase repository is the first-party source for the P silhouette and three signal rails. The old name is retained here only as an exact provenance path. The 1254 × 1254 PNG has SHA-256 `b0858a72c7511332af5452dcd57c96167152adafc3f5aa76733b16f008b713d9`. W02 inspected it read-only and did not alter, copy, or overwrite it. The website vectors are deliberate redraws for responsive use and remain IPXEase first-party assets under the repository’s all-rights-reserved terms.
 
-The topology grammar, social compositions, study layouts, and section language were authored for IPXEase in W02. Generated imagery was not used, including as a final or embedded input.
+The topology grammar, social compositions, study layouts, and section language were authored for
+IPXEase in W02. Generated imagery was not used as a final, embedded, or traced input.
+
+### Authority-to-client geometry
+
+`AuthorityToClientMap.tsx` is the authoritative interchangeable producer. Its `laptop`, `display`,
+`mini`, and `studio` host contexts are original W02 hairline drawings made for the complete systems
+composition. They were not traced from an Apple image, product page, CAD file, screenshot, generated
+image, or icon package. They contain no Apple logo, copied chassis detail, model/year identity,
+phone form, or compatibility implication:
+
+- `laptop` is a thin generic host plane with one restrained display-notch cue;
+- `display` is a generic desktop display with an intentionally blank interior;
+- `mini` is a low, wide compact host with a distinct horizontal service face;
+- `studio` is a tall compact host with a distinct vertical service face.
+
+The host form always appears inside the same source → Mac host → router/client/evidence composition,
+never as an isolated hardware catalogue. The public
+`/brand/grammar/authority/authority-map-laptop.svg` is one static projection of that component. The
+other three contexts remain component variants so there is one claim source and no duplicate asset
+authority.
+
+The Windows and Linux endpoint drawings are original generic x86-PC context. They are visibly
+labelled as route alternatives, not simultaneous-client, fleet, physical-hardware, or broad support
+evidence. The separate source, router, publication gate, active paths, evidence return, and
+Stop/reconcile geometry are also original W02 work.
 
 ## Open launch typography
 
@@ -33,4 +58,7 @@ SF Symbols are not exported or included.
 
 ## Final asset security
 
-Every final SVG is first-party and inspectable. The validation policy rejects scripts, event-handler attributes, external URLs, external `<use>` references, foreign objects, embedded raster/base64 data, filters, and metadata. Standalone lockup, topology, and social templates may contain plain `<text>` with a fallback stack. No font program is embedded.
+Every final SVG is first-party and inspectable. The validation policy rejects scripts,
+event-handler attributes, external URLs, external `<use>` references, foreign objects, embedded
+raster/base64 data, filters, and metadata. Standalone lockup, topology, authority, and social
+templates may contain plain `<text>` with a fallback stack. No font program is embedded.

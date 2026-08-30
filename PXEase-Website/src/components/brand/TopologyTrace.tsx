@@ -140,6 +140,7 @@ function HorizontalTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage
         return (
           <g
             className={styles.traceStation}
+            data-stage={station.id}
             data-state={state}
             key={station.id}
             transform={`translate(${positions[station.id]} 96)`}
@@ -190,6 +191,7 @@ function CompactTrace({ outcome, stage }: Pick<TraceModel, "outcome" | "stage">)
         return (
           <g
             className={styles.traceStation}
+            data-stage={station.id}
             data-state={state}
             key={station.id}
             transform={`translate(72 ${positions[station.id]})`}
@@ -240,7 +242,10 @@ export function TopologyTrace({
 }: TopologyTraceProps = {}) {
   return (
     <TraceSvg
-      accessibility={{ kind: "labelled", label: label ?? defaultTraceLabel(stage, outcome) }}
+      accessibility={{
+        kind: "labelled",
+        label: label ?? defaultTraceLabel(stage, outcome),
+      }}
       className={className}
       layout="horizontal"
       outcome={outcome}
@@ -260,7 +265,10 @@ export function CompactTopologyTrace({
 }: TopologyTraceProps = {}) {
   return (
     <TraceSvg
-      accessibility={{ kind: "labelled", label: label ?? defaultTraceLabel(stage, outcome) }}
+      accessibility={{
+        kind: "labelled",
+        label: label ?? defaultTraceLabel(stage, outcome),
+      }}
       className={className}
       layout="compact"
       outcome={outcome}

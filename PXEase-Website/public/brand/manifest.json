@@ -5,6 +5,16 @@
   "nativeSourceDimensions": "1254 × 1254 px",
   "nativeSourceSha256": "b0858a72c7511332af5452dcd57c96167152adafc3f5aa76733b16f008b713d9",
   "sourcePolicy": "First-party IPXEase geometry and original W02 artwork only; no generated imagery or third-party artwork is embedded.",
+  "componentProvenance": {
+    "AuthorityToClientMap": {
+      "path": "src/components/brand/AuthorityToClientMap.tsx",
+      "authoritativeRole": "Interchangeable producer for the complete authority-to-client systems figure.",
+      "hostContexts": ["laptop", "display", "mini", "studio"],
+      "geometrySource": "Original W02 hairline geometry authored as generic Mac-host context inside the complete network-boot scene; no Apple logo, copied product drawing, phone form, model identity, or compatibility claim.",
+      "invariantClaim": "Separate source feeds one Mac host; router retains DHCP lease authority; one Windows or Linux x86 route is selected for illustration while the second remains a neutral alternative, never concurrent-client evidence; evidence returns to the Mac; Stop/reconcile closes owned resources.",
+      "staticProjection": "/brand/grammar/authority/authority-map-laptop.svg"
+    }
+  },
   "assets": [
     {
       "path": "/brand/marks/ipxease-mark.svg",
@@ -19,7 +29,7 @@
       "source": "Colour adaptation of the first-party-derived website mark.",
       "licence": "IPXEase first-party asset; all rights reserved.",
       "viewBox": "0 0 128 128",
-      "semanticRole": "Primary mark on light or warm-paper fields.",
+      "semanticRole": "Primary mark on true-white or cool-white fields.",
       "optimizationStatus": "Compact authored paths; XML and security validated; no external content."
     },
     {
@@ -133,6 +143,14 @@
       "viewBox": "0 0 320 680",
       "semanticRole": "Meaningful compact route with the same static stage order as the wide trace.",
       "optimizationStatus": "XML and security validated; embedded text is static and no font binary is present."
+    },
+    {
+      "path": "/brand/grammar/authority/authority-map-laptop.svg",
+      "source": "Static laptop-context projection of the original W02 AuthorityToClientMap producer.",
+      "licence": "IPXEase first-party asset; all rights reserved. No font binary embedded.",
+      "viewBox": "0 0 1280 900",
+      "semanticRole": "Meaningful authority-to-client scene with a separate source, one generic Mac host, router-owned DHCP leases, one selected Windows illustration plus a neutral Linux alternative, evidence return, and Stop/reconcile.",
+      "optimizationStatus": "Authored hairline geometry and 14 px minimum labels; XML and security validated; no scripts, metadata, raster data, phone geometry, product logos, or external references."
     },
     {
       "path": "/brand/social/og-template-dark.svg",

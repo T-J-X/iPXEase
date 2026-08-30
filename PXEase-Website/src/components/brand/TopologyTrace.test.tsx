@@ -77,4 +77,12 @@ describe("TopologyTrace", () => {
     expect(screen.getByText("AWAITING EVIDENCE")).toBeInTheDocument();
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
+
+  it("exposes the publication station to the publication-only colour rule", () => {
+    const { container } = render(<TopologyTrace stage="publish" />);
+    const publicationStation = container.querySelector('[data-stage="publish"]');
+
+    expect(publicationStation).toHaveAttribute("data-state", "current");
+    expect(container.querySelectorAll('[data-stage="publish"]')).toHaveLength(1);
+  });
 });

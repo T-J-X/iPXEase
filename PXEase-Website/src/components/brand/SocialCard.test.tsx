@@ -9,11 +9,18 @@ describe("SocialCard", () => {
     const card = container.firstElementChild;
 
     expect(card).toHaveAttribute("data-tone", "dark");
-    expect(screen.getByText("IPXEase / Boot Signal")).toBeInTheDocument();
+    expect(screen.getByText("IPXEase / Network boot from macOS")).toBeInTheDocument();
     expect(screen.getByText("Boot evidence, made legible.")).toBeInTheDocument();
-    expect(screen.getByText("Native macOS network-boot control room.")).toBeInTheDocument();
-    expect(screen.getByText("Discover → Prepare → Publish → Observe")).toBeInTheDocument();
-    expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+    expect(
+      screen.getByText("Swift-native Mac GUI and control plane. The router keeps DHCP leases."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("One selected Windows or Linux x86 route · not concurrent-client evidence"),
+    ).toBeInTheDocument();
+    expect(container.querySelectorAll("svg")).toHaveLength(2);
+    for (const drawing of container.querySelectorAll("svg")) {
+      expect(drawing).toHaveAttribute("aria-hidden", "true");
+    }
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 

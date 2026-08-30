@@ -1,166 +1,177 @@
-# ADR: Boot Signal brand and art direction
+# ADR: Boot Signal and Gatehouse art direction
 
-- Status: Phase A proposed, ready for integration review
-- Date: 29 August 2026
+- Status: accepted production direction
+- Date: 30 August 2026
 - Decision owner: IPXEase owner
 - Workstream: W02 brand and art direction
-- Canonical location: this W02-owned path through C1/Phase B; do not relocate or duplicate it
+- Canonical location: this W02-owned path; do not relocate or duplicate it
+- Design authority: `4bfa6bf81b9617158e22e76dadc34855d8d2a8e1`
 
 ## Context
 
-IPXEase is a native Mac network-boot control room. Its identity must make the difference between desired, prepared, published, observed, and proven states understandable. It must also keep router DHCP authority explicit and fail closed when a claim cannot be verified.
+IPXEase is a Swift-native Mac GUI and control plane for network boot. The Mac hosts boot services,
+the existing router keeps DHCP lease authority, and separate x86 PCs follow admitted Windows or
+Linux routes. Desired, prepared, published, observed, qualified, and outcome states are distinct.
+Visual language must make those boundaries easier to understand without broadening a product
+claim.
 
-The existing native icon is the only brand source. It contains a P-shaped body, a circular counter, and three cool-colour rails. The website direction must preserve that lineage without editing the legacy-named native master cited in the source record.
+The first-party native icon remains the identity source. The website may preserve its P silhouette,
+circular counter, and cool signal rails, but must not edit or overwrite the legacy-named native
+master. Current native screenshots are volatile refactor evidence, not public art authority.
 
-The owner’s three benchmark pages contribute confidence, editorial scale, asymmetric crops, anchored chapters, and long-form rhythm. They do not contribute visual ownership. IPXEase must not copy their palette, geometry, device frames, terrain, copy, code, or section order.
+The owner values high contrast, editorial-scale type, asymmetric media rhythm, short chapter
+changes, and dominant product objects in the reviewed Bolder references. IPXEase translates those
+qualities without copying Bolder red, phone frames, card sequence, media, geometry, or copy.
 
 ## Decision
 
-The Wave 1 website identity is called **Boot Signal**.
+The identity remains **Boot Signal**. Its website expression is **Gatehouse**: decisive near-black
+and true-white scenes, useful-scale CAD systems figures, an evidence ledger, and one restrained
+publication-gate edge. Content leads; decorative geometry never invents operational truth.
 
-The circular counter becomes a signal aperture. The three rails become bounded routes through preparation, publication, and observation. A route may be active, blocked, observed, or proven, but colour and geometry never replace the textual state. The result combines a near-black technical field with warm evidence chapters and a small amount of cool signal colour.
+### Brand and mark
 
-### Brand signature
+The web mark is a deliberate flat-vector redraw derived from the first-party icon relationship, not
+a trace of raster texture. The P refers to the PXE protocol signal rather than acting as a literal
+first-letter monogram. The wordmark stays live text so it remains selectable, responsive, and
+tolerant of later native redesign.
 
-The primary mark is a deliberate flat-vector redraw for the web. It is derived from the first-party icon’s recognisable P silhouette and rail relationship, not from tracing its raster texture. Under the canonical IPXEase name, the P form refers to the PXE protocol signal rather than acting as a literal first-letter monogram. This keeps the owner-directed rename compatible with the existing native evidence without modifying the master icon. It uses no gradient, glow, shadow, or faux depth. The native master remains untouched.
+Write the product name exactly `IPXEase` in public copy and accessible names. The old product name
+may occur only inside an immutable provenance path. At 16 px the mark simplifies signal rails to
+points; recognition takes priority over miniature detail.
 
-The wordmark remains live text in product code. This keeps it selectable, adaptable to the approved launch typeface, and tolerant of a later native redesign. Standalone SVG lockups retain live fallback text and are composition templates, not outlined master artwork.
+### Scene and colour roles
 
-The product name is always written `IPXEase`, including accessible names and social copy. Do not uppercase it to `IPXEASE`, shorten it, or retain the former product name as a runtime alias.
+W04 owns production colour tokens. W02 components consume shared roles and include local resilience
+fallbacks only; those fallbacks are not a second token system.
 
-The small-size icon simplifies each rail to a signal point. At 16 px, recognition of the P has priority over reproducing every native detail.
+| Role               | W02 fallback | Intended use                                | Forbidden use                               |
+| ------------------ | ------------ | ------------------------------------------- | ------------------------------------------- |
+| True-white plane   | `#FFFFFF`    | Light scenes and dossiers                   | Cream, ivory, or warm-bone page fields      |
+| Near-black field   | `#050608`    | Dark chapters and CAD field                 | Uninterrupted all-black route length        |
+| Dark ink           | `#040B18`    | Copy and geometry on white                  | Decorative navy wash                        |
+| Active signal      | `#3DB5FF`    | Truth-bearing packet/data path on dark      | Structural rails, ambience, body text       |
+| Active interaction | W04 token    | Actual link, button, focus, or selection    | Static-figure affordance                    |
+| Publication gate   | `#A48635`    | A real publish/commit boundary only         | Warning, status, heading accent, decoration |
+| On-gate ink        | `#0D100F`    | Text only when placed on an amber gate fill | General dark copy                           |
 
-### Palette
+The amber edge is normally a 4 px-equivalent line or one bounded gate face. `#0D100F` on
+`#A48635` is the approved text pairing; on white or near-black the amber acts as non-text boundary
+geometry and has an adjacent text label. It is intentionally distinct from W04's semantic warning
+role.
 
-| Token        | Value     | Role                      | Rule                                      |
-| ------------ | --------- | ------------------------- | ----------------------------------------- |
-| Ink 950      | `#07090C` | Primary field             | Default page and social background        |
-| Ink 900      | `#0C1118` | Secondary field           | Chapters and topology canvas              |
-| Graphite 850 | `#111720` | Bounded surface           | Evidence and decision panels only         |
-| Frost        | `#F1F8FC` | Primary dark-field text   | Main statements and mark body             |
-| Steel        | `#9EABBA` | Secondary dark-field text | Supporting copy and telemetry             |
-| Paper        | `#F7F6F2` | Editorial chapter         | Pricing, requirements, and decisions      |
-| Paper text   | `#0C1118` | Primary paper text        | Copy on Paper                             |
-| Signal       | `#35C7E6` | Active route              | Focus, active path, and primary CTA fill  |
-| Packet       | `#315CFF` | Packet route              | Limited to packet/source distinction      |
-| Observed     | `#7467E8` | Evidence seen             | Must be accompanied by “observed” text    |
-| Warning      | `#F5AB3D` | Licence or decision gate  | Never used as decorative emphasis         |
-| Danger       | `#F0645D` | Blocked or error          | Must name the failure in text             |
-| Proven       | `#43C982` | Qualified proven result   | Use only when evidence supports the claim |
-
-Frost on Ink 950 is approximately 18.6:1. Steel on Ink 900 is approximately 8.1:1. Paper text on Paper is approximately 17.5:1. Signal is not used as body text. Primary CTA text uses `#061014` on Signal, approximately 9.6:1. High-contrast and forced-colour modes replace authored colours with system colours.
+Cyan exceptions are narrow: the first-party mark may retain its inherited signal rail, and current
+truth-bearing packet/data paths may use the shared signal role. Cyan does not scaffold a page. Mint,
+warning amber, and rose appear only when visible text names a real status; they are never scene
+accents.
 
 ### Typography
 
-The launch recommendation is:
+Launch typography is Instrument Sans Variable 5.3.0 for display, prose, navigation, prices, and the
+live wordmark, plus Geist Mono Variable 5.3.0 for protocol labels, evidence times, hashes, masked
+keys, and compact serials. Both are OFL-1.1. Display type may be editorial in scale, but paragraphs
+remain at least 16 CSS px and essential CAD labels remain at least 14 CSS px.
 
-- Instrument Sans Variable 5.3.0 for statements, prose, navigation, prices, and the live wordmark.
-- Geist Mono Variable 5.3.0 for serials, interfaces, hashes, evidence times, compact labels, and masked keys.
+ABC Diatype and Berkeley Mono remain a premium direction only. Neither may be bundled until the
+owner supplies appropriate web-licence evidence. The open pairing is the production fallback and
+does not block launch.
 
-Both packages are OFL-1.1. A Latin, normal-style, weight-axis load uses the 30,092-byte Instrument Sans WOFF2 and the 23,128-byte Geist Mono WOFF2, for 53,220 bytes of font files before HTTP overhead. Use one variable file per family, self-hosted. Do not load unused italics or full language ranges in the critical path.
+### Authority-to-client figure
 
-The premium direction is ABC Diatype with Berkeley Mono. It is an option, not an approved dependency. ABC Diatype requires a suitable commercial web licence. Berkeley Mono’s official licence could not be independently retrieved during the freeze review. No premium binary may enter the repository until both rights are documented, a licensed browser proof is reviewed, and their combined critical WOFF2 cost is no more than 110 KiB unless the owner explicitly accepts a larger budget.
+`AuthorityToClientMap` is the canonical systems-figure producer. It freezes this exact model:
 
-Study 01 is the recommended launch hierarchy. Study 03 is a denser open variant for documentation and product-adjacent chapters. Study 02 records the premium metrics and fallback behaviour without pretending to render unlicensed fonts.
+1. A separate media or protected-SMB source feeds one Mac host.
+2. The Mac is the GUI/control plane and prepares, publishes, serves, observes, and reconciles.
+3. The existing router alone supplies DHCP address leases.
+4. The Mac supplies ProxyDHCP, TFTP/iPXE, HTTP, and protected SMB when required.
+5. An explicit selector shows either the Windows or Linux x86 client as one blue illustrative route;
+   the second is neutral. They are alternatives, not simultaneous-client, one-profile-many-client,
+   fleet, throughput, physical-client, or broad compatibility evidence.
+6. Observed handoffs and outcome evidence return to the Mac.
+7. Stop/reconcile closes listeners, mounts, child processes, and temporary shares owned by the Mac.
 
-### Topology and evidence grammar
+The four original generic Mac-host contexts are `laptop`, `display`, `mini`, and `studio`. The thin
+laptop has a restrained notch cue; the display interior remains blank; mini and studio are clearly
+different low and tall forms. They are interchangeable context, not product models. No Apple logo,
+copied chassis detail, phone, model/year label, Intel-host claim, macOS support claim, Mac-as-client,
+or Mac-to-Mac route is encoded.
 
-The reusable grammar contains six primitives:
+Desktop uses a complete useful-scale CAD composition. Compact widths recompose the same semantic
+DOM into two normal-flow bands: prepare/publish, then deliver/observe/reconcile. The wide SVG wiring
+is decorative and disappears at compact widths; no label is shrunk, clipped, duplicated, or hidden.
+The standalone public SVG is the laptop-context projection only. It does not create a separate
+device-asset catalogue.
 
-1. Node: a bounded endpoint, not a success indicator.
-2. Link: a scoped relationship between endpoints.
-3. Interface: the network boundary on which an event occurred.
-4. Packet label: text-led protocol or evidence annotation.
-5. Gate: an explicit publication, authority, or qualification boundary.
-6. Observed state: a dashed ring and central sample, deliberately not a checkmark.
+### Page and card grammar
 
-Wide routes read left to right. Compact routes read top to bottom in the same Discover, Prepare, Publish, Observe order. A compact route is a separate composition, not a scaled-down desktop diagram.
+- Open with one plain product claim, short supporting copy, and one dominant truthful media object.
+- Alternate true-white, near-black, and selective light-blue dossier planes so chapters remain
+  visible in both themes.
+- Use three to five earned media cards where a capability needs a diagram, approved native media,
+  or structured evidence. Let media own roughly 60–75% of those cards.
+- Prefer unequal 7/5 then 5/7 relationships, feature-wide spans, and controlled crops over repeated
+  equal tiles.
+- Use 24–32 px radii only on earned media objects. Ordinary prose stays open.
+- Static cards and figures may use a cool hairline and restrained layered shadow, but remain
+  geometrically still. Only real links, buttons, or controls receive 180–220 ms feedback.
+- Home owns the system boundary once; Product owns capabilities; Workflow owns sequence and outcome.
+  Do not repeat the same qualification ledger on every route.
 
-### Utility icons
+Approved media is truth-labelled first-party CAD, approved/redacted native media, or an open HTML
+evidence band. Never ship a placeholder, volatile refactor screenshot, fake app UI, raw fabricated
+telemetry, customer data, or a raster competing with the LCP.
 
-Phosphor 2.1.10 is the only approved utility icon family. It is MIT licensed. Use it for conventional controls only, such as external link, disclosure, account, or download. Import individual React icons, give interactive controls an accessible name, and prefer regular weight unless a filled state has a defined meaning.
+### Motion
 
-Do not use Phosphor to recreate the IPXEase mark, topology grammar, evidence states, or decorative icon circles. Do not export SF Symbols to the web.
-
-### Section language
-
-The page uses six recurring section forms:
-
-1. Field transition: switch from signal field to warm paper when the kind of claim changes.
-2. Anchored media and copy: one claim beside one inspectable product or evidence object.
-3. Numbered ledger: continuous ruled rows for ordered operational state.
-4. Boundary statement: clearly name what IPXEase, the router, or the evidence does not own.
-5. Requirements chapter: show compatibility before asking for commitment.
-6. Release CTA: restate the value and offer one clear action after terms and requirements.
-
-Motion may support these forms later, but the static document order must communicate the complete statement, qualification, route, and CTA. Edge crops may affect the aperture or product media only.
-
-### Benchmark response
-
-| Benchmark                    | Retain                                                      | Reject                                                          | Transform                                                 |
-| ---------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------- |
-| Bolder Apps homepage         | High contrast, compact navigation, editorial scale          | Red/black ownership, slab-like branding, coloured-word emphasis | Signal field, first-party aperture, warm evidence chapter |
-| Patriot Dreams project page  | Anchored chapters, long-form rhythm, commanding crops       | Terrain, cinematic project theatre, copied sequence             | Operational ledger with explicit state and boundaries     |
-| React Native technology page | Technical confidence, scene changes, media that earns scale | Phone frames, generic code theatre, ecosystem icon clouds       | Inspectable topology and qualified evidence chapters      |
-
-The complete response is preserved in `studies/benchmark-response.html` at desktop and compact widths.
-
-### Screenshot and redesign tolerance
-
-Brand geometry must never depend on a specific native screenshot. Product media is a replaceable content slot with its own aspect ratio, crop focal point, caption, and alt decision. The statement and qualification sit outside the image. Do not draw fake native UI when an approved screenshot is unavailable.
-
-For a later native redesign:
-
-- Preserve the aperture, ledger, and evidence grammar unless product semantics change.
-- Replace screenshots without changing the surrounding reading order.
-- Avoid masking critical UI, status, menu bars, or evidence text with atmospheric crops.
-- Do not upload unreleased native screenshots to external generation or optimisation services.
-- Treat screenshots as documentation of a build, never as brand-source artwork.
-
-### Social compositions
-
-Open Graph templates use the mark, statement, signal aperture, and route notation. They contain no fake dashboard, customer data, testimonials, or unverified success state. Final image renderers must receive public copy only and should preserve a 1200 × 630 output for Open Graph.
+W02 brand assets contain no baked animation. Essential content is complete in server-rendered HTML
+and without JavaScript. A motion owner may later apply finite, post-LCP transform/opacity motion to
+non-essential presentation only, with a stable final state for reduced motion and no JavaScript. No
+infinite loop, layout animation, static-card hover lift, or content-reveal dependency is permitted.
 
 ### Accessibility
 
-Meaningful standalone marks need the name “IPXEase”. A mark adjacent to the visible wordmark is decorative. Meaningful route diagrams need a concise equivalent label and, when complex, a visible caption or evidence table. Decorative geometry is removed from the accessibility tree and cannot contain unique meaning.
+Meaningful marks expose `IPXEase`; marks adjacent to visible wordmark lockups are decorative. Every
+technical drawing inside `AuthorityToClientMap` is hidden from assistive technology because visible
+HTML carries the parties, ownership, path, boundary, and terminal action. The outer figure requires
+route-owned heading and description IDs.
 
-State is always written. Observed is visually distinct from proven by wording, geometry, and colour. The component CSS includes forced-colour and increased-contrast handling. Focus indication is a consumer responsibility except in the static studies, where links have a three-pixel signal outline. See `ACCESSIBILITY.md` for the decision tree and examples.
+Colour never carries state alone. Compact reading order is source, Mac host, publication gate,
+router authority, route alternatives, evidence return, then Stop/reconcile. Forced-colour and
+increased-contrast modes retain boundaries without requiring authored colour.
+
+### Icon rules
+
+Phosphor 2.1.10 is the only utility icon source. Use individual icons sparingly for conventional
+controls, pair them with visible labels, and mark decorative glyphs `aria-hidden`. Do not use
+Phosphor to recreate the mark, evidence grammar, or hardware context. Do not export SF Symbols.
 
 ### Explicit rejection list
 
 Do not ship:
 
-- Clouds, robots, sparkles, rockets, neural brains, or fake 3D dashboards.
-- Gradient blobs, glass panels, ambient glows, or decorative particle fields.
-- Generic card carpets, benefit icon circles, or alternating feature tiles without narrative purpose.
-- Arbitrary colour-word headings or colour used as the only status cue.
-- The benchmark sites’ red/black palette, slab/logo geometry, terrain, transition geometry, phone frames, copy, media, code, or section sequence.
-- Fake product UI, fake code, invented packet logs, invented customers, or synthetic testimonials.
-- Checkmarks for observed state or any unverified claim of boot success.
-- Utility icons as brand geometry, exported SF Symbols, or unlicensed font files.
-- Raster/base64 data, scripts, event handlers, external references, filters, or metadata in final SVGs.
-- A desktop visual merely scaled into a mobile viewport.
+- cyan or blue structural rails, giant circles crossing copy, gradient blobs, glassy decoration,
+  ambient glows, or particle fields;
+- card carpets, bento page architecture, endless four-column cadence, generic benefit icons, or
+  coloured-word headings;
+- Bolder red/black ownership, phone frames, copied Apple/Bolder assets, or copied route sequence;
+- isolated device catalogues, thick clip-art outlines, fake screen UI, or compatibility silhouettes;
+- Mac-as-PXE-client, Mac-to-Mac boot, simultaneous-client, fleet, throughput, or broad Windows/Linux
+  claims;
+- decorative publication amber or status colour without matching truth text;
+- hover lift or press feedback on static figures and informational cards;
+- SVG scripts, event handlers, external references, embedded raster/base64 data, filters, metadata,
+  or unlicensed font programs.
 
 ## Integration contract
 
-W01 owns package files, runtime metadata, global CSS, and shared tooling. W02 requests no dependency or shared-file change in Phase A.
-
-The authoritative integration baseline is Node.js 26.8.1, npm 12.0.2, Next.js 16.3.3, React 19.2.8, React DOM 19.2.8, Tailwind CSS 4.3.3, TypeScript 7.0.2, `oxlint` 1.80.0, `oxlint-tsgolint` 7.0.2001, Better Auth 1.7.2, Auth 1.7.2, React Email 6.9.3, and `server-only` 0.0.1. ESLint, eslint-config-next, typescript-eslint, and direct `@typescript-eslint/*` parser or plugin packages are explicitly out of scope.
-
-W04 and W08 through W11 may import components directly from `src/components/brand`. Public metadata may reference `/brand/icons` and `/brand/social`. Consumers must use their canonical content contracts for claims and prices; the static study copy is design evidence, not a duplicate runtime content source.
-
-The components accept CSS custom properties for site token integration. The supported surface is documented in `README.md`. No component requires a client boundary, runtime image request, or generated identifier.
+Consumers import components directly from `src/components/brand`; there is no barrel. The map API
+is documented in `README.md`. W04 owns shared token values, route owners own headings and content
+contracts, and W02 owns only brand geometry and presentation. No dependency, global style, route,
+content, shared UI, or motion change is required by this decision.
 
 ## Consequences
 
-The open system can ship without a purchase decision and transfers to later native redesign work. The identity remains recognisable at browser-icon sizes and specific to network-boot evidence rather than generic infrastructure software.
-
-The premium direction cannot be judged at full fidelity until the owner licenses both families. This does not block launch. A custom outlined wordmark is also deferred because it would create a new master asset and brand-ownership decision.
-
-## Owner decisions still open
-
-1. Keep the open type pairing for launch, or purchase and approve both premium web licences.
-2. Keep the live typographic wordmark, or commission a separate outlined wordmark master in a later brand-ownership workstream.
-
-Neither decision blocks Phase A or the open-source fallback. Creating an I-prefixed replacement icon would be a separate master-app-icon and brand-ownership decision and is not implied by the product rename.
+The public identity remains recognisable from the existing mark while the site gains a specific,
+truthful systems signature. Route owners can interchange Mac-host context without changing product
+truth. Premium typography and a future outlined wordmark remain owner decisions and do not block
+the open production system.
