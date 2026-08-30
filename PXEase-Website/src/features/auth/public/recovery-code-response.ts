@@ -1,6 +1,27 @@
 import { PRIVATE_NO_STORE_HEADERS } from "@/lib/security/cache-policy";
 
-import type { RecoveryCodesRevealPurpose } from "./recovery-code-reveal-contract";
+import {
+  isRecoveryRevealPublicStatus,
+  type RecoveryCodesRevealPurpose,
+  type RecoveryCodesRevealStatusDto,
+} from "./recovery-code-reveal-contract";
+
+interface RecoveryCodesCorrelatedFailure {
+  readonly state:
+    | "authentication_required"
+    | "session_expired"
+    | "fresh_auth_required"
+    | "mfa_required"
+    | "rate_limited";
+  readonly requestId: string;
+}
+
+type RecoveryCodesProblemOutcome =
+  | Readonly<RecoveryCodesCorrelatedFailure>
+  | Readonly<{
+      state: "unavailable" | "error";
+      requestId?: string;
+    }>;
 
 export type RecoveryCodesClientOutcome =
   | Readonly<{
@@ -9,19 +30,22 @@ export type RecoveryCodesClientOutcome =
       purpose: RecoveryCodesRevealPurpose;
       recoveryCodes: readonly string[];
     }>
+  | RecoveryCodesProblemOutcome
   | Readonly<{
-      state:
-        | "authentication_required"
-        | "session_expired"
-        | "fresh_auth_required"
-        | "mfa_required"
-        | "rate_limited";
-      requestId: string;
-    }>
-  | Readonly<{
-      state: "unavailable" | "error";
-      /** Present only when a correlated server problem passed exact validation. */
+      state: "cancelled_before_dispatch" | "outcome_unknown";
+      operationReference: string;
       requestId?: string;
+    }>;
+
+export type RecoveryCodesRevealStatusOutcome =
+  | Readonly<{
+      state: "status";
+      requestId: string;
+      operation: RecoveryCodesRevealStatusDto;
+    }>
+  | RecoveryCodesProblemOutcome
+  | Readonly<{
+      state: "cancelled";
     }>;
 
 const RECOVERY_CODE_PATTERN = /^[A-Za-z0-9-]{8,64}$/u;
@@ -44,7 +68,7 @@ export function hasRecoverySecretResponsePolicy(headers: Headers): boolean {
   );
 }
 
-export function readRecoveryCodesProblem(value: unknown): RecoveryCodesClientOutcome {
+export function readRecoveryCodesProblem(value: unknown): RecoveryCodesProblemOutcome {
   if (!isUnknownRecord(value)) {
     return Object.freeze({ state: "error" });
   }
@@ -102,5 +126,44 @@ export function parseRecoveryCodesRevealResponse(
     requestId: candidate.requestId,
     purpose: expectedPurpose,
     recoveryCodes: Object.freeze([...recoveryCodes]),
+  });
+}
+
+export function parseRecoveryCodesRevealStatusResponse(
+  value: unknown,
+): RecoveryCodesRevealStatusOutcome {
+  if (!isUnknownRecord(value) || !("state" in value)) {
+    return Object.freeze({ state: "error" });
+  }
+  if (value.state !== "status") return readRecoveryCodesProblem(value);
+  if (
+    typeof value.requestId !== "string" ||
+    !REQUEST_ID_PATTERN.test(value.requestId) ||
+    !isUnknownRecord(value.operation) ||
+    !isRecoveryRevealPublicStatus(value.operation.status)
+  ) {
+    return Object.freeze({ state: "error" });
+  }
+  const purpose = value.operation.purpose;
+  const expiresAt = value.operation.expiresAt;
+  if (
+    (purpose !== undefined && purpose !== "totp_enrolment" && purpose !== "rotation") ||
+    (expiresAt !== undefined &&
+      (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt))))
+  ) {
+    return Object.freeze({ state: "error" });
+  }
+  // Runtime validation above establishes W05's canonical ISO date-time boundary.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- checked ISO date-time to W05 brand
+  const canonicalExpiresAt = expiresAt as RecoveryCodesRevealStatusDto["expiresAt"];
+  const operation: RecoveryCodesRevealStatusDto = Object.freeze({
+    status: value.operation.status,
+    ...(purpose === undefined ? {} : { purpose }),
+    ...(canonicalExpiresAt === undefined ? {} : { expiresAt: canonicalExpiresAt }),
+  });
+  return Object.freeze({
+    state: "status",
+    requestId: value.requestId,
+    operation,
   });
 }

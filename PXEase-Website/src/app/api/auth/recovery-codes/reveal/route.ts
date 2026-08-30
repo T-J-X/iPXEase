@@ -26,7 +26,8 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const result = await (await getAuthApplication()).revealRecoveryCodes(request);
-    const status = result.state === "revealed" ? 200 : result.problem.status;
+    const status =
+      result.state === "revealed" || result.state === "status" ? 200 : result.problem.status;
     return Response.json(result, { status, headers: RESPONSE_HEADERS });
   } catch {
     const problem = mapSecurityFailure("dependency_unavailable", createRequestId());

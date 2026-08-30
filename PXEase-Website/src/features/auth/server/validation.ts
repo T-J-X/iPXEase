@@ -16,6 +16,7 @@ const TOTP_PATTERN = /^\d{6}$/u;
 const RECOVERY_CODE_PATTERN = /^[A-Za-z0-9-]{8,64}$/u;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/u;
 const ACTION_REFERENCE_PATTERN = /^[A-Za-z0-9_-]{20,200}$/u;
+const RECOVERY_OPERATION_REFERENCE_PATTERN = /^[A-Za-z0-9_-]{32,256}$/u;
 
 function rawString(formData: FormData, name: string, maximumLength: number): string | null {
   const value = formData.get(name);
@@ -319,4 +320,8 @@ export function isSafeRecoveryCodeSet(value: readonly string[]): boolean {
 
 export function isOpaqueActionReference(value: unknown): value is string {
   return typeof value === "string" && ACTION_REFERENCE_PATTERN.test(value);
+}
+
+export function isOpaqueRecoveryOperationReference(value: unknown): value is string {
+  return typeof value === "string" && RECOVERY_OPERATION_REFERENCE_PATTERN.test(value);
 }

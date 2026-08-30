@@ -82,11 +82,16 @@ import type {
   BrowserMutationCsrfVerification,
 } from "../public/browser-mutation-csrf";
 import {
+  RECOVERY_CODES_OPERATION_HEADER_NAME,
   RECOVERY_CODES_REVEAL_ENDPOINT,
   RECOVERY_CODES_REVEAL_METHOD,
+  RECOVERY_CODES_REVEAL_STATUS_ENDPOINT,
+  RECOVERY_CODES_REVEAL_STATUS_METHOD,
   RECOVERY_CODES_PURPOSE_HEADER_NAME,
   type RecoveryCodesRevealHttpResult,
   type RecoveryCodesRevealPurpose,
+  type RecoveryCodesRevealStatusDto,
+  type RecoveryCodesRevealStatusHttpResult,
 } from "../public/recovery-code-reveal-contract";
 import type { AuthProblemResult } from "../public/action-result";
 import {
@@ -117,6 +122,7 @@ import { AUTH_CSRF_FIELD_NAME, AUTH_CSRF_HEADER_NAME } from "./csrf";
 import {
   isSafeRecoveryCodeSet,
   isOpaqueActionReference,
+  isOpaqueRecoveryOperationReference,
   manualKeyFromProvisioningUri,
   normalizeEmail,
   validateEmailForm,
@@ -330,6 +336,35 @@ function success<Data, Field extends string = string>(
   const result = successActionResult(data, requestId);
   if (result.state !== "success") throw new Error("Success mapping returned a problem state");
   return result;
+}
+
+function browserRecoveryRevealStatus(
+  operation: Awaited<ReturnType<AuthRuntimeDependencies["recoveryRevealOperations"]["getStatus"]>>,
+): RecoveryCodesRevealStatusDto {
+  return Object.freeze({
+    status: operation.status,
+    ...(operation.purpose === undefined ? {} : { purpose: operation.purpose }),
+    ...(operation.expiresAt === undefined ? {} : { expiresAt: operation.expiresAt }),
+  });
+}
+
+function recoveryRevealHandoff(
+  purpose: RecoveryCodesRevealPurpose,
+  operationReference: string,
+  expiresAt: Date,
+) {
+  return Object.freeze({
+    state: "ready" as const,
+    endpoint: RECOVERY_CODES_REVEAL_ENDPOINT,
+    method: RECOVERY_CODES_REVEAL_METHOD,
+    statusEndpoint: RECOVERY_CODES_REVEAL_STATUS_ENDPOINT,
+    statusMethod: RECOVERY_CODES_REVEAL_STATUS_METHOD,
+    purposeHeaderName: RECOVERY_CODES_PURPOSE_HEADER_NAME,
+    operationHeaderName: RECOVERY_CODES_OPERATION_HEADER_NAME,
+    purpose,
+    operationReference,
+    expiresAt: expiresAt.toISOString(),
+  });
 }
 
 function boundedFormValue(formData: FormData, name: string, maximum: number): string {
@@ -1132,7 +1167,11 @@ class AuthApplicationService implements AuthApplication {
 
   async revealRecoveryCodes(request: Request): Promise<RecoveryCodesRevealHttpResult> {
     const purpose = request.headers.get(RECOVERY_CODES_PURPOSE_HEADER_NAME);
-    if (purpose !== "totp_enrolment" && purpose !== "rotation") {
+    const operationReference = request.headers.get(RECOVERY_CODES_OPERATION_HEADER_NAME);
+    if (
+      (purpose !== "totp_enrolment" && purpose !== "rotation") ||
+      !isOpaqueRecoveryOperationReference(operationReference)
+    ) {
       return failureResult("invalid_request", createRequestId());
     }
     const guard = await this.#routeMutationTransport(
@@ -1155,71 +1194,74 @@ class AuthApplicationService implements AuthApplication {
     );
     if (stepUp !== null) return stepUp;
 
-    const recoveryCodes = await this.#revealRecoveryCodesForPurpose(
-      purpose,
-      principal.principal,
-      guard.transport,
-    );
-    if (recoveryCodes === null || !isSafeRecoveryCodeSet(recoveryCodes)) {
-      return failureResult("session_expired", guard.transport.requestId);
+    let reveal;
+    try {
+      reveal = await this.#dependencies.recoveryRevealOperations.claimAndComplete({
+        operationReference,
+        purpose,
+        userId: principal.principal.userId,
+        sessionId: principal.principal.sessionId,
+        requestId: guard.transport.requestId,
+        now: guard.transport.now,
+      });
+    } catch {
+      return failureResult("dependency_unavailable", guard.transport.requestId);
+    }
+    if (reveal.state === "unavailable") {
+      return failureResult("dependency_unavailable", guard.transport.requestId);
+    }
+    if (reveal.state === "status") {
+      return Object.freeze({
+        state: "status" as const,
+        requestId: guard.transport.requestId,
+        operation: browserRecoveryRevealStatus(reveal.operation),
+      });
+    }
+    if (!isSafeRecoveryCodeSet(reveal.recoveryCodes)) {
+      return failureResult("dependency_unavailable", guard.transport.requestId);
     }
     return Object.freeze({
       state: "revealed" as const,
       requestId: guard.transport.requestId,
       purpose,
-      recoveryCodes: Object.freeze([...recoveryCodes]),
+      recoveryCodes: Object.freeze([...reveal.recoveryCodes]),
     });
   }
 
-  async #revealRecoveryCodesForPurpose(
-    purpose: RecoveryCodesRevealPurpose,
-    principal: AuthRuntimePrincipal,
-    transport: AuthTransportContext,
-  ): Promise<readonly string[] | null> {
-    if (purpose === "totp_enrolment") {
-      const ceremonyId =
-        await this.#dependencies.cookies.readOpaqueCeremonyCookie("totp_enrolment");
-      if (ceremonyId === null) return null;
-      const reveal = await this.#dependencies.security.transaction((transaction) =>
-        transaction.totpEnrollments.revealOnce({
-          ceremonyId,
-          userId: principal.userId,
-          sessionId: principal.sessionId,
-          now: transport.now,
-        }),
-      );
-      return reveal.state === "revealed" ? reveal.recoveryCodes : null;
+  async readRecoveryCodesRevealStatus(
+    request: Request,
+  ): Promise<RecoveryCodesRevealStatusHttpResult> {
+    const operationReference = request.headers.get(RECOVERY_CODES_OPERATION_HEADER_NAME);
+    if (!isOpaqueRecoveryOperationReference(operationReference)) {
+      return failureResult("invalid_request", createRequestId());
     }
-
-    const ceremonyId =
-      await this.#dependencies.cookies.readOpaqueCeremonyCookie("recovery_code_reveal");
-    if (ceremonyId === null) return null;
-    const result = await this.#dependencies.security.transaction(async (transaction) => {
-      const consumed = await transaction.recoveryCodeReveals.consume({
-        purpose: "rotation",
-        ceremonyId,
-        userId: principal.userId,
-        sessionId: principal.sessionId,
-        now: transport.now,
+    const guard = await this.#routeMutationTransport(
+      request,
+      "recovery_codes_reveal:status",
+      "auth.mfa.recovery",
+      (transport) => ({
+        network: transport.networkSubject,
+        account: transport.credentialSubject,
+      }),
+    );
+    if (!guard.allowed) return guard.result;
+    const principal = await this.#principal(guard.transport);
+    if (!principal.allowed) return principal.result;
+    try {
+      const operation = await this.#dependencies.recoveryRevealOperations.getStatus({
+        operationReference,
+        userId: principal.principal.userId,
+        sessionId: principal.principal.sessionId,
+        now: guard.transport.now,
       });
-      if (!consumed) return null;
-      const regenerated = await this.#dependencies.identity.regenerateRecoveryCodes({
-        headers: transport.headers,
+      return Object.freeze({
+        state: "status" as const,
+        requestId: guard.transport.requestId,
+        operation: browserRecoveryRevealStatus(operation),
       });
-      return regenerated.ok ? regenerated.value.recoveryCodes : null;
-    });
-    await this.#dependencies.cookies.clearCeremonyCookie("recovery_code_reveal");
-    if (result !== null) {
-      await this.#audit(
-        transport,
-        "auth.recovery_code_generate",
-        "succeeded",
-        "allowed",
-        principal,
-        "session",
-      );
+    } catch {
+      return failureResult("dependency_unavailable", guard.transport.requestId);
     }
-    return result;
   }
 
   async registerWithPassword(formData: FormData): Promise<RegistrationResult> {
@@ -1904,6 +1946,25 @@ class AuthApplicationService implements AuthApplication {
       await this.#revokeUncommittedSession(guard.transport, authenticatedSessionId);
       return failureResult("session_expired", guard.transport.requestId);
     }
+    const expiresAt = new Date(guard.transport.now.getTime() + TOTP_ENROLMENT_SECONDS * 1_000);
+    let operation;
+    try {
+      operation = await this.#dependencies.recoveryRevealOperations.create({
+        purpose: "totp_enrolment",
+        userId: principal.principal.userId,
+        sessionId: authenticatedSessionId,
+        requestId: guard.transport.requestId,
+        now: guard.transport.now,
+        expiresAt,
+      });
+    } catch {
+      await this.#revokeUncommittedSession(guard.transport, authenticatedSessionId);
+      return failureResult("dependency_unavailable", guard.transport.requestId);
+    }
+    if (operation.state !== "created") {
+      await this.#revokeUncommittedSession(guard.transport, authenticatedSessionId);
+      return failureResult("dependency_unavailable", guard.transport.requestId);
+    }
     await this.#dependencies.cookies.writeReviewed(verified.setCookies);
     await this.#audit(
       guard.transport,
@@ -1914,13 +1975,7 @@ class AuthApplicationService implements AuthApplication {
     );
     return success(
       guard.transport.requestId,
-      Object.freeze({
-        state: "ready" as const,
-        endpoint: RECOVERY_CODES_REVEAL_ENDPOINT,
-        method: RECOVERY_CODES_REVEAL_METHOD,
-        purposeHeaderName: RECOVERY_CODES_PURPOSE_HEADER_NAME,
-        purpose: "totp_enrolment" as const,
-      }),
+      recoveryRevealHandoff("totp_enrolment", operation.operationReference, operation.expiresAt),
     );
   }
 
@@ -2379,28 +2434,25 @@ class AuthApplicationService implements AuthApplication {
     );
     if (stepUp !== null) return asResult(stepUp);
     const expiresAt = new Date(guard.transport.now.getTime() + TOTP_ENROLMENT_SECONDS * 1_000);
-    const ceremony = await this.#dependencies.security.transaction((transaction) =>
-      transaction.recoveryCodeReveals.create({
+    let operation;
+    try {
+      operation = await this.#dependencies.recoveryRevealOperations.create({
         purpose: "rotation",
         userId: principal.principal.userId,
         sessionId: principal.principal.sessionId,
+        requestId: guard.transport.requestId,
+        now: guard.transport.now,
         expiresAt,
-      }),
-    );
-    await this.#dependencies.cookies.setOpaqueCeremonyCookie({
-      name: "recovery_code_reveal",
-      value: ceremony.ceremonyId,
-      expiresAt,
-    });
+      });
+    } catch {
+      return failureResult("dependency_unavailable", guard.transport.requestId);
+    }
+    if (operation.state !== "created") {
+      return failureResult("dependency_unavailable", guard.transport.requestId);
+    }
     return success(
       guard.transport.requestId,
-      Object.freeze({
-        state: "ready" as const,
-        endpoint: RECOVERY_CODES_REVEAL_ENDPOINT,
-        method: RECOVERY_CODES_REVEAL_METHOD,
-        purposeHeaderName: RECOVERY_CODES_PURPOSE_HEADER_NAME,
-        purpose: "rotation" as const,
-      }),
+      recoveryRevealHandoff("rotation", operation.operationReference, operation.expiresAt),
     );
   }
 

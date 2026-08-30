@@ -15,3 +15,7 @@ export async function prepareRecoveryCodesRevealRequest(
     `recovery_codes_reveal:${purpose}`,
   );
 }
+
+export async function prepareRecoveryCodesRevealStatusRequest(): Promise<BrowserMutationCsrfTokenResult> {
+  return (await getAuthApplication()).readBrowserMutationCsrfToken("recovery_codes_reveal:status");
+}

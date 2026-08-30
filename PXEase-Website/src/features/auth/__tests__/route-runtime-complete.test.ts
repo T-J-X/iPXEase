@@ -24,8 +24,12 @@ import { GET as authGet } from "@/app/api/auth/[...all]/route";
 import { GET as resetActionGet } from "@/app/api/auth/action/reset-password/route";
 import { GET as verifyActionGet } from "@/app/api/auth/action/verify-email/route";
 import { POST as recoveryPost } from "@/app/api/auth/recovery-codes/reveal/route";
+import { POST as recoveryStatusPost } from "@/app/api/auth/recovery-codes/reveal/status/route";
 
-import { prepareRecoveryCodesRevealRequest } from "../public/recovery-code-reveal.action";
+import {
+  prepareRecoveryCodesRevealRequest,
+  prepareRecoveryCodesRevealStatusRequest,
+} from "../public/recovery-code-reveal.action";
 
 const REQUEST_ID = "01234567-89ab-4def-8abc-0123456789ab";
 const ALLOWED_HEADERS = {
@@ -209,6 +213,33 @@ describe("configured action and recovery routes", () => {
       }),
     );
     assert.equal(prefetch.status, 403);
+
+    routeState.application = {
+      async readRecoveryCodesRevealStatus() {
+        return {
+          state: "status",
+          requestId: REQUEST_ID,
+          operation: { status: "completed_secret_lost", purpose: "rotation" },
+        };
+      },
+    };
+    const statusResponse = await recoveryStatusPost(request);
+    assert.equal(statusResponse.status, 200);
+    assert.equal((await statusResponse.json()).operation.status, "completed_secret_lost");
+
+    routeState.application = null;
+    assert.equal((await recoveryStatusPost(request)).status, 503);
+    assert.equal(
+      (
+        await recoveryStatusPost(
+          new Request("https://auth.test.invalid/api/auth/recovery-codes/reveal/status", {
+            method: "POST",
+            headers: { purpose: "prefetch" },
+          }),
+        )
+      ).status,
+      403,
+    );
   });
 
   test("validates reveal purposes before asking the application to issue CSRF material", async () => {
@@ -218,6 +249,7 @@ describe("configured action and recovery routes", () => {
       },
     };
     assert.equal((await prepareRecoveryCodesRevealRequest("rotation")).state, "success");
+    assert.equal((await prepareRecoveryCodesRevealStatusRequest()).state, "success");
     await assert.rejects(() => prepareRecoveryCodesRevealRequest("invalid" as never));
   });
 });

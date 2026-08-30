@@ -40,7 +40,10 @@ import type {
   OrganisationActorContext,
   OrganisationFreshAuthOperation,
 } from "../public/models";
-import type { RecoveryCodesRevealHttpResult } from "../public/recovery-code-reveal-contract";
+import type {
+  RecoveryCodesRevealHttpResult,
+  RecoveryCodesRevealStatusHttpResult,
+} from "../public/recovery-code-reveal-contract";
 import type { AuthActionLinkOutcome } from "../public/action-link-contract";
 import type {
   BrowserMutationCsrfTokenResult,
@@ -62,6 +65,7 @@ export interface AuthApplication {
     purpose: AuthCsrfPurpose,
   ): Promise<BrowserMutationCsrfVerification>;
   revealRecoveryCodes(request: Request): Promise<RecoveryCodesRevealHttpResult>;
+  readRecoveryCodesRevealStatus(request: Request): Promise<RecoveryCodesRevealStatusHttpResult>;
   consumeEmailVerificationReference(
     request: Request,
     referenceId: string,

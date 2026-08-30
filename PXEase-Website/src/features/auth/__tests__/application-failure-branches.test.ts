@@ -21,7 +21,10 @@ function gatewayFailure(failure: AuthGatewayFailure) {
 function recoveryRequest(purpose: "totp_enrolment" | "rotation") {
   return new Request("https://auth.test.invalid/api/auth/recovery-codes/reveal", {
     method: "POST",
-    headers: { "x-ipxease-recovery-purpose": purpose },
+    headers: {
+      "x-ipxease-recovery-purpose": purpose,
+      "x-ipxease-recovery-operation": "operation_reference_abcdefghijklmnopqrstuvwxyz123456",
+    },
   });
 }
 
@@ -121,22 +124,22 @@ describe("authentication application failure branches", () => {
     assert.equal(invalid.state, "error");
 
     const replayed = createApplicationCoverageHarness();
-    replayed.transaction.recoveryCodeReveals.consume = async () => false;
-    assert.equal(
-      (await replayed.application.revealRecoveryCodes(recoveryRequest("rotation"))).state,
-      "session_expired",
-    );
-
-    const provider = createApplicationCoverageHarness({
-      identity: {
-        async regenerateRecoveryCodes() {
-          return gatewayFailure("dependency_unavailable");
-        },
-      },
+    replayed.dependencies.recoveryRevealOperations.claimAndComplete = async () => ({
+      state: "status" as const,
+      operation: { status: "completed_secret_lost" as const },
     });
     assert.equal(
+      (await replayed.application.revealRecoveryCodes(recoveryRequest("rotation"))).state,
+      "status",
+    );
+
+    const provider = createApplicationCoverageHarness();
+    provider.dependencies.recoveryRevealOperations.claimAndComplete = async () => {
+      throw new Error("transaction adapter unavailable");
+    };
+    assert.equal(
       (await provider.application.revealRecoveryCodes(recoveryRequest("rotation"))).state,
-      "session_expired",
+      "error",
     );
   });
 

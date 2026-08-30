@@ -15,6 +15,8 @@ import {
 
 vi.mock("server-only", () => ({}));
 
+const RECOVERY_OPERATION_REFERENCE = "operation_reference_abcdefghijklmnopqrstuvwxyz123456";
+
 const ACTION_REQUEST = new Request(
   "https://auth.test.invalid/api/auth/action?token=reference_123",
   {
@@ -202,7 +204,10 @@ describe("complete authentication application flows", () => {
     const reveal = await state.application.revealRecoveryCodes(
       new Request("https://auth.test.invalid/api/auth/recovery-codes/reveal", {
         method: "POST",
-        headers: { "x-ipxease-recovery-purpose": "totp_enrolment" },
+        headers: {
+          "x-ipxease-recovery-purpose": "totp_enrolment",
+          "x-ipxease-recovery-operation": RECOVERY_OPERATION_REFERENCE,
+        },
       }),
     );
     assert.equal(reveal.state, "revealed");
@@ -259,7 +264,10 @@ describe("complete authentication application flows", () => {
     const revealed = await state.application.revealRecoveryCodes(
       new Request("https://auth.test.invalid/api/auth/recovery-codes/reveal", {
         method: "POST",
-        headers: { "x-ipxease-recovery-purpose": "rotation" },
+        headers: {
+          "x-ipxease-recovery-purpose": "rotation",
+          "x-ipxease-recovery-operation": RECOVERY_OPERATION_REFERENCE,
+        },
       }),
     );
     assert.equal(revealed.state, "revealed");
@@ -408,7 +416,7 @@ describe("authentication application fail-closed invariants", () => {
     );
 
     const unsafe = createApplicationCoverageHarness();
-    unsafe.transaction.totpEnrollments.revealOnce = async () => ({
+    unsafe.dependencies.recoveryRevealOperations.claimAndComplete = async () => ({
       state: "revealed" as const,
       recoveryCodes: ["duplicate", "duplicate", "x", "y", "z", "q"],
     });
@@ -417,11 +425,14 @@ describe("authentication application fail-closed invariants", () => {
         await unsafe.application.revealRecoveryCodes(
           new Request("https://auth.test.invalid/api/auth/recovery-codes/reveal", {
             method: "POST",
-            headers: { "x-ipxease-recovery-purpose": "totp_enrolment" },
+            headers: {
+              "x-ipxease-recovery-purpose": "totp_enrolment",
+              "x-ipxease-recovery-operation": RECOVERY_OPERATION_REFERENCE,
+            },
           }),
         )
       ).state,
-      "session_expired",
+      "error",
     );
   });
 

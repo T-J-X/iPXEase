@@ -6,6 +6,10 @@ import type {
   PurposeBoundActionReference,
 } from "@/contracts/email";
 import type { AuthAssurance, FreshAuthContext, StepUpReason } from "@/contracts/auth";
+import type {
+  RecoveryRevealOperationStatusDto,
+  RecoveryRevealPurpose,
+} from "@/contracts/gateways/auth-state";
 import type { OrganisationRole } from "@/contracts/organisations";
 import type { EnqueueEmailIntent } from "@/features/email/public/enqueue-email-intent";
 import type { AuthenticationAssurance } from "@/lib/security/fresh-auth";
@@ -55,7 +59,10 @@ export interface AuthTransportContextProvider {
 }
 
 export type AuthCsrfPurpose =
-  "licence_reveal" | "recovery_codes_reveal:totp_enrolment" | "recovery_codes_reveal:rotation";
+  | "licence_reveal"
+  | "recovery_codes_reveal:totp_enrolment"
+  | "recovery_codes_reveal:rotation"
+  | "recovery_codes_reveal:status";
 
 export interface AuthCsrfTokenManager {
   issue(input: {
@@ -303,7 +310,6 @@ export type AuthCeremonyCookieName =
   | "password_reset"
   | "second_factor"
   | "passkey_enrolment"
-  | "recovery_code_reveal"
   | "totp_enrolment";
 
 export type AuthActionGrantPurpose =
@@ -391,15 +397,6 @@ export interface TotpEnrollmentStore {
     readonly authenticatedSessionId: string;
     readonly now: Date;
   }): Promise<Readonly<{ state: "verified" }> | Readonly<{ state: "unavailable" }>>;
-  revealOnce(input: {
-    readonly ceremonyId: string;
-    readonly userId: string;
-    readonly sessionId: string;
-    readonly now: Date;
-  }): Promise<
-    | Readonly<{ state: "revealed"; recoveryCodes: readonly string[] }>
-    | Readonly<{ state: "unavailable" }>
-  >;
   complete(input: {
     readonly ceremonyId: string;
     readonly userId: string;
@@ -407,20 +404,49 @@ export interface TotpEnrollmentStore {
   }): Promise<boolean>;
 }
 
-export interface RecoveryCodeRevealStore {
+export interface AuthRecoveryRevealOperationCoordinator {
+  /**
+   * Creates W05's digest-only operation and recovery_reveal ceremony. The raw
+   * reference is returned once for the browser handoff and is never persisted.
+   */
   create(input: {
-    readonly purpose: "rotation";
+    readonly purpose: RecoveryRevealPurpose;
     readonly userId: string;
     readonly sessionId: string;
+    readonly requestId: string;
+    readonly now: Date;
     readonly expiresAt: Date;
-  }): Promise<Readonly<{ ceremonyId: string }>>;
-  consume(input: {
-    readonly purpose: "rotation";
-    readonly ceremonyId: string;
+  }): Promise<
+    | Readonly<{
+        state: "created";
+        operationReference: string;
+        expiresAt: Date;
+      }>
+    | Readonly<{ state: "unavailable" }>
+  >;
+  /**
+   * Claim and completion must use W05's repository and supplied Drizzle
+   * transaction. The transaction-bound mutation may capture the new codes in
+   * this request only; an independent Better Auth auth.api call is forbidden.
+   */
+  claimAndComplete(input: {
+    readonly operationReference: string;
+    readonly purpose: RecoveryRevealPurpose;
+    readonly userId: string;
+    readonly sessionId: string;
+    readonly requestId: string;
+    readonly now: Date;
+  }): Promise<
+    | Readonly<{ state: "revealed"; recoveryCodes: readonly string[] }>
+    | Readonly<{ state: "status"; operation: RecoveryRevealOperationStatusDto }>
+    | Readonly<{ state: "unavailable" }>
+  >;
+  getStatus(input: {
+    readonly operationReference: string;
     readonly userId: string;
     readonly sessionId: string;
     readonly now: Date;
-  }): Promise<boolean>;
+  }): Promise<RecoveryRevealOperationStatusDto>;
 }
 
 export interface SecondFactorCeremonyStore {
@@ -530,7 +556,6 @@ export interface AuthSecurityTransaction {
   readonly secondFactorCeremonies: SecondFactorCeremonyStore;
   readonly totpEnrollments: TotpEnrollmentStore;
   readonly totpReplay: TotpReplayStore;
-  readonly recoveryCodeReveals: RecoveryCodeRevealStore;
   readonly passkeyGrants: PasskeyEnrollmentGrantStore;
   readonly assurance: AuthAssuranceStore;
   readonly enqueueEmailIntent: EnqueueEmailIntent;
@@ -580,4 +605,5 @@ export interface AuthRuntimeDependencies {
   readonly cookies: AuthCookieWriter;
   readonly csrf: AuthCsrfTokenManager;
   readonly security: AuthSecurityUnitOfWork;
+  readonly recoveryRevealOperations: AuthRecoveryRevealOperationCoordinator;
 }

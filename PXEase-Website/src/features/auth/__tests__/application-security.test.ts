@@ -271,6 +271,22 @@ function harness(
     database: {},
     betterAuthRateLimit: {},
     csrf: {},
+    recoveryRevealOperations: {
+      async create(value: { expiresAt: Date }) {
+        events.push("recovery-reveal-create");
+        return {
+          state: "created" as const,
+          operationReference: "r".repeat(43),
+          expiresAt: value.expiresAt,
+        };
+      },
+      async claimAndComplete() {
+        return { state: "unavailable" as const };
+      },
+      async getStatus() {
+        return { status: "not_found" as const };
+      },
+    },
   } as unknown as AuthRuntimeDependencies;
 
   const application = createAuthApplication(dependencies, {

@@ -59,6 +59,27 @@ describe("recovery-code HTTP result boundary", () => {
     };
     assert.equal(isRecoveryCodesRevealHttpResult(revealed), true);
     assert.equal(isRecoveryCodesRevealHttpResult(problem), true);
+    for (const status of [
+      "not_started",
+      "pending",
+      "completed_secret_lost",
+      "failed",
+      "expired",
+      "not_found",
+    ]) {
+      assert.equal(
+        isRecoveryCodesRevealHttpResult({
+          state: "status",
+          requestId: "01234567-89ab-4def-8abc-0123456789ab",
+          operation: {
+            status,
+            purpose: "rotation",
+            expiresAt: "2026-08-29T12:15:00.000Z",
+          },
+        }),
+        true,
+      );
+    }
 
     for (const value of [
       null,
@@ -90,6 +111,22 @@ describe("recovery-code HTTP result boundary", () => {
       { state: "error", requestId: 1, problem: {} },
       { state: "error", requestId: "request", problem: null },
       { state: "error", requestId: "request", problem: "private detail" },
+      { state: "status", requestId: "request", operation: null },
+      {
+        state: "status",
+        requestId: "request",
+        operation: { status: "unknown" },
+      },
+      {
+        state: "status",
+        requestId: "request",
+        operation: { status: "pending", purpose: "unknown" },
+      },
+      {
+        state: "status",
+        requestId: "request",
+        operation: { status: "pending", expiresAt: 123 },
+      },
     ]) {
       assert.equal(isRecoveryCodesRevealHttpResult(value), false);
     }

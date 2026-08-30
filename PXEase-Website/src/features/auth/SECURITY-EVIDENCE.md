@@ -77,6 +77,55 @@ failure, one persisted code removal, and no second session/cookie issuance. A
 failure is a release blocker; W13 must not replace the plugin with an in-memory
 or parallel browser ceremony.
 
+W05 successor `e3c653060d9871ee2fca2a2218e6387445153af5` adds the durable,
+digest-only recovery reveal operation used by W13's browser protocol. The
+operation is bound to the current user, session, purpose, and ceremony. W13
+claims once, completes through W05's supplied Drizzle transaction, keeps the
+resulting codes request-local, and exposes only `not_started`, `pending`,
+`completed_secret_lost`, `failed`, `expired`, or `not_found` through a
+CSRF-protected private/no-store status route. An abort before fetch dispatch is
+retryable; any timeout, backgrounding, or transport ambiguity after dispatch is
+`outcome_unknown` and never automatically retries the mutation.
+
+The transaction coordinator and fake transaction-native mutation pass focused
+tests. Production proof remains open: no integrated adapter yet rotates Better
+Auth 1.7.2 recovery codes or consumes the verified TOTP enrolment on W05's
+received transaction. Calling `auth.api` from that callback would be a separate
+transaction and is explicitly non-conforming. Live PostgreSQL completion,
+lease-boundary, process-interruption, and secret-loss status tests remain a
+release gate.
+
+## Recovery-reveal successor overlay evidence
+
+The final detached overlay used W00 candidate
+`5057abb09d3abbcfe358a6ea71d911d8aa524ed5`, which integrates authoritative W05
+`e3c653060d9871ee2fca2a2218e6387445153af5`. It composed W12
+`57d1cb7e877827f082eb0052ef1a96219621b686` and W14
+`7059a0fc4d14893a42eec18124cc779f6b70c5b9` without editing either consumer
+packet. Exact Node.js 26.8.1/npm 12.0.2 checks produced:
+
+- full static check, including Prettier 3.9.6, Markdown, spelling, type-aware
+  Oxlint, and strict TypeScript 7.0.2: passed;
+- stock unit: 207 files and 2,280 tests passed, with one file/test skipped;
+- stock integration: 4 files and 12 tests passed;
+- stock contract: 3 files and 7 tests passed;
+- stock coverage: 214 files and 2,299 tests passed, with one file/test skipped;
+- global coverage: statements 91.52%, branches 87.68%, functions 96.45%, and
+  lines 93.30%;
+- W13-owned auth/API coverage: statements 90.29% (1,935/2,143), branches 85.58%
+  (1,365/1,595), functions 97.26% (426/438), and lines 94.21%
+  (1,740/1,847);
+- Next.js 16.3.3 production build and route-manifest-aware bundle assertion:
+  passed; both recovery reveal endpoints were dynamic;
+- source/build secret scans and dependency audit: passed with zero known
+  vulnerabilities.
+
+These checks prove the coordinator, browser protocol, private response policy,
+secret-free status mapping, pre-claim purpose mismatch/zero-claim invariant,
+and consumer integration against fakes. They do not prove that Better Auth's
+real mutation joins W05's transaction or that PostgreSQL enforces the complete
+operation under concurrency.
+
 ## Phase B corrected-C1 overlay evidence
 
 The authoritative detached overlay used corrected C1
@@ -122,7 +171,7 @@ branding, and no URN migration is requested.
 
 ## Required integrated checks
 
-- Compose W05 `1fbb779795cb711f2ca323749014e1d4777abd94`, W07 policy,
+- Compose W05 `e3c653060d9871ee2fca2a2218e6387445153af5`, W07 policy,
   W19's transaction-scoped email outbox, and W20 request IDs without mutable
   module state. W13 must consume W00's synchronous frozen
   `getOrganisationInfrastructure()` instance and its `database`; it must not
@@ -160,11 +209,11 @@ branding, and no URN migration is requested.
   recipient binding, member-limit lock, audit, and outbox transaction. Browser
   organisation endpoints remain denied and the W13 gateway fails closed until
   the shared W00/W05 infrastructure supplies that boundary.
-- W05 stores single-use token digests and bounded ceremony metadata, but the
-  current contracts cannot recover Better Auth's raw verification/reset secret
-  or hold the server-only second-factor return path and one-time recovery-code
-  reveal material. W13 will not place those secrets in browser state or create
-  a parallel schema; the production application provider remains fail-closed.
+- W05 now stores the digest-only recovery-reveal operation and bounded lease,
+  but the real Better Auth transaction-native mutation adapter is absent. W13
+  will not place codes in browser persistence, create a parallel schema, or
+  invoke `auth.api` from the W05 callback; production reveal remains fail-closed
+  until that adapter and live PostgreSQL proof exist.
 - C1 has no integrated auth composition adapter that binds Better Auth's
   identity write to W05 assurance/grant state, W07 audit, and W19's outbox in
   one local transaction. W13 does not open a second database pool or read

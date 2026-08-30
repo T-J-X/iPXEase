@@ -23,7 +23,10 @@ import {
 import { readPasskeySetupState } from "../public/passkeys";
 import { resolveCurrentAuthPrincipal } from "../public/principal";
 import { readProfile, requestEmailChange, updateProfile } from "../public/profile";
-import { prepareRecoveryCodesRevealRequest } from "../public/recovery-code-reveal.action";
+import {
+  prepareRecoveryCodesRevealRequest,
+  prepareRecoveryCodesRevealStatusRequest,
+} from "../public/recovery-code-reveal.action";
 import {
   changePassword,
   deletePasskey,
@@ -131,6 +134,7 @@ describe("configured public authentication facades", () => {
     assert.equal(await resolvePasskeyReturnPath("https://attacker.invalid/steal"), "/account");
     assert.equal((await preparePasskeyEnrollment("Laptop")).state, "error");
     assert.equal((await prepareRecoveryCodesRevealRequest("totp_enrolment")).state, "error");
+    assert.equal((await prepareRecoveryCodesRevealStatusRequest()).state, "error");
   });
 
   test("organisation gateway remains unavailable across every browser-facing lifecycle", async () => {

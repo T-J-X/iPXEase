@@ -136,7 +136,6 @@ export function createApplicationCoverageHarness(options: ApplicationCoverageOpt
     ["password_reset", "reset_ceremony"],
     ["second_factor", "second_factor_ceremony"],
     ["totp_enrolment", "totp_ceremony"],
-    ["recovery_code_reveal", "recovery_ceremony"],
   ]);
   const reviewedCookies: string[][] = [];
   let credentialSubject = COVERAGE_CREDENTIAL;
@@ -201,10 +200,6 @@ export function createApplicationCoverageHarness(options: ApplicationCoverageOpt
         events.push("totp-enrolment-verified");
         return { state: "verified" as const };
       },
-      async revealOnce() {
-        events.push("totp-enrolment-reveal");
-        return { state: "revealed" as const, recoveryCodes: COVERAGE_CODES };
-      },
       async complete() {
         events.push("totp-enrolment-complete");
         return true;
@@ -213,16 +208,6 @@ export function createApplicationCoverageHarness(options: ApplicationCoverageOpt
     totpReplay: {
       async reserveAcceptedStep() {
         events.push("totp-step-reserved");
-        return true;
-      },
-    },
-    recoveryCodeReveals: {
-      async create() {
-        events.push("recovery-reveal-create");
-        return { ceremonyId: "recovery_ceremony" };
-      },
-      async consume() {
-        events.push("recovery-reveal-consume");
         return true;
       },
     },
@@ -475,6 +460,29 @@ export function createApplicationCoverageHarness(options: ApplicationCoverageOpt
         return {
           mechanism: "signed_double_submit" as const,
           verified: options.csrfVerified ?? true,
+        };
+      },
+    },
+    recoveryRevealOperations: {
+      async create(input: { expiresAt: Date }) {
+        events.push("recovery-reveal-create");
+        return {
+          state: "created" as const,
+          operationReference: "r".repeat(43),
+          expiresAt: input.expiresAt,
+        };
+      },
+      async claimAndComplete() {
+        events.push("recovery-reveal-complete");
+        return { state: "revealed" as const, recoveryCodes: COVERAGE_CODES };
+      },
+      async getStatus() {
+        events.push("recovery-reveal-status");
+        return {
+          status: "not_started" as const,
+          purpose: "rotation" as const,
+          expiresAt: new Date(COVERAGE_NOW.getTime() + 60_000).toISOString(),
+          version: 0n,
         };
       },
     },
