@@ -91,9 +91,10 @@ those boundaries explicitly.
 
 ### Keep
 
-- matte graphite and warm bone as the primary fields, not the entire palette;
-- native-app indigo, cyan, mint, amber, rose, and action violet used through
-  exact semantic roles rather than as decorative accents;
+- high-contrast black/near-black and clean white/warm-white as the primary
+  fields, with graphite and bone retained as supporting neutrals;
+- native-app light blue and active blue used through shared interaction roles,
+  with indigo, cyan, mint, amber, and rose reserved for exact semantic state;
 - high-contrast editorial typography with an obvious reading order;
 - one restrained amber edge for a publication gate or current decision;
 - semantic status colours only where the state requires them;
@@ -180,22 +181,24 @@ service, client, and evidence flow.
 
 ## Colour and material
 
-Gatehouse uses warm paper and deep graphite as foundations, not as a finished
-monochrome identity. The native app supplies the product colour logic. Warm
-paper carries explanation; deep graphite, navy, and warm charcoal carry decisive
-product or evidence moments; native semantic colour identifies the exact state
-inside those scenes. Nested surfaces should be rare. Dividers are neutral
-graphite or paper tints, not branded neon rails.
+Gatehouse uses clean white or warm-white and black or near-black as its principal
+scene contrast. Graphite and bone are supporting neutrals, not a finished grey
+identity. The native app supplies product colour and material logic: selective
+frosted glass, light-blue atmosphere, blue active state, and semantic colour for
+the exact status inside a scene. Nested surfaces should be rare. Dividers are
+neutral ink or paper tints, not branded neon rails.
 
 ### Native-app palette authority
 
 The web palette derives from the native Swift design system in
-`Sources/PXEStudioApp/StudioDesignSystem.swift`. The active Pass 09 refactor may
-change presentation, but route owners must not invent a parallel web-only colour
-language. The shared token owner translates these source roles into independently
+`Sources/PXEStudioApp/StudioDesignSystem.swift`. Pass 09 is actively refactoring
+that system. Its intended material direction is black-and-white frosted glass,
+light blues, and blue for active state. Route owners must not invent a parallel
+web-only colour language or freeze the appearance of a mid-refactor screenshot.
+The shared token owner translates the final native roles into independently
 tested light, dark, increased-contrast, and forced-colour web tokens.
 
-Native dark surfaces currently provide these exact reference values:
+The current source contains these exact dark-surface implementation values:
 
 - window graphite `#090C14`;
 - workspace charcoal `#11161F`;
@@ -203,10 +206,12 @@ Native dark surfaces currently provide these exact reference values:
 - raised surface `#202936`;
 - hover surface `#293647`.
 
-Native interaction references are Tiffany cyan `#3DB5FF`, active blue
+Current interaction references are Tiffany cyan `#3DB5FF`, active blue
 `#1672F9`, accessible active fill `#0C66E4`, brand ink `#040B18`, and running
-action green `#137A4A`. They are references for semantic tokens, not permission
-to scatter raw values through route styles.
+action green `#137A4A`. These lists are provenance for the token review, not a
+web palette freeze. The active native task may supersede them before the final
+capture and machine-readable palette packet. They are never permission to
+scatter raw values through route styles.
 
 The five native semantic families retain their meaning across themes:
 
@@ -226,17 +231,17 @@ The native source also defines separate increased-contrast variants; the web
 implementation must preserve that four-mode contract rather than deriving them
 with opacity.
 
-Primary action violet is separate from status: `rgb(34% 24% 68%)` in standard
-light and `rgb(50% 36% 80%)` in standard dark, with native increased-contrast
-variants. It may identify the selected commercial choice or primary control. It
+The current source also contains a primary-action violet family. The intended
+Pass 09 direction instead identifies blue as the active-state colour, so the web
+must not freeze violet as its primary control before the final native token
+packet. Whichever final action role is approved remains separate from status and
 does not turn status into a call to action.
 
-This role mapping is visible in the current native control room: mint identifies
-healthy service/media authority, cyan identifies network/evidence values, amber
-identifies an unresolved preflight, and neutral surfaces carry the surrounding
-record. A current Pass 09 screenshot is design reference only until its final
-source identity and dirty-state manifest are frozen; it is not approved public
-product evidence.
+Any current Pass 09 screenshot is volatile refactor evidence until its final
+source identity and dirty-state manifest are frozen. Its dark/navy balance, card
+surfaces, navigation, and state density are not approved visual direction or
+public product evidence. Route studies may use only the intended material
+direction and shared semantic roles while that packet remains pending.
 
 Amber marks an active publication boundary, reviewed decision, or current route
 through a real process. The private raw token is `--ipx-gate-amber: #A48635`; its
@@ -281,12 +286,15 @@ open evidence bands remain flat when elevation adds no meaning.
 The page deliberately alternates explanation and product/evidence scenes; it is
 not one continuous pale page or one continuous black page.
 
-- In light mode, warm bone carries editorial explanation and graphite carries
-  decisive product, evidence, and publication moments.
-- In dark mode, the page canvas remains near-black and large explanatory scenes
-  become warm charcoal rather than inverted white slabs. Bone remains available
-  for bounded dossier, caption, or evidence-paper surfaces where the contrast is
-  intentional and not glare-heavy.
+- In light mode, clean white and restrained warm-white carry editorial
+  explanation; black and light-blue product scenes create deliberate chapter
+  contrast.
+- In dark mode, the page canvas remains near-black with frost-white typography,
+  selectively raised glass or deep-blue product surfaces, and bounded light
+  dossier surfaces only where their contrast is intentional and not glare-heavy.
+- Frosted material is progressive enhancement for an earned control, navigation,
+  or product-media plane. Reduced transparency and unsupported browsers receive
+  an opaque authored surface with the same boundary and hierarchy.
 - Theme changes do not swap status meaning, evidence state, or hierarchy.
 - Every scene has an authored light and dark pairing. Automatic browser/system
   fallbacks are not accepted as a dark-mode design.
