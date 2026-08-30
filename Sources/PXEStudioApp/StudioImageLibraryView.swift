@@ -456,6 +456,15 @@ struct StudioImageLibraryView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier(StudioControlID.Images.layout)
+
+                HStack {
+                    Spacer()
+                    Button("Done", role: .cancel) {
+                        isShowingCompactView = false
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier(StudioControlID.Images.compactViewDone)
+                }
             }
             .padding(StudioSpacing.large)
             .frame(width: 280, alignment: .leading)
@@ -510,6 +519,17 @@ struct StudioImageLibraryView: View {
                 }
                 .help("Add, scan, replace, or remove read-only ISO source folders")
                 .accessibilityIdentifier(StudioControlID.Images.manageSources)
+
+                Divider()
+
+                HStack {
+                    Spacer()
+                    Button("Done", role: .cancel) {
+                        isShowingCompactManage = false
+                    }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier(StudioControlID.Images.compactManageDone)
+                }
             }
             .buttonStyle(.borderless)
             .padding(StudioSpacing.large)

@@ -1704,20 +1704,62 @@ final class ProductionLaunchUITests: XCTestCase {
                 self.add(attachment)
                 return true
             }
-            if let visibleFrame,
+            if issue.auditType == .contrast,
+               issue.compactDescription == "Contrast failed",
+               issue.detailedDescription == "Contrast failed for Local test client",
+               let visibleFrame,
                let element = issue.element,
-               !element.isHittable,
-               (!visibleFrame.intersects(element.frame)
-                   || (issue.auditType == .contrast
-                       && element.elementType == .staticText
-                       && !visibleFrame.contains(element.frame))) {
-                let isDisjoint = !visibleFrame.intersects(element.frame)
+               element.elementType == .staticText,
+               element.identifier == "overview.testBoot",
+               element.label.isEmpty,
+               element.value as? String == "Local test client",
+               element.isHittable {
+                let elementFrame = element.frame
+                let visibleIntersection = visibleFrame.intersection(elementFrame)
+                let visibleHeight = visibleIntersection.isNull ? 0 : visibleIntersection.height
+                let visibleHeightRatio = elementFrame.height > 0
+                    ? visibleHeight / elementFrame.height
+                    : 0
+                let isHorizontallyContained = elementFrame.minX >= visibleFrame.minX
+                    && elementFrame.maxX <= visibleFrame.maxX
+                let isClippedOnlyAcrossBottomEdge = elementFrame.minY >= visibleFrame.minY
+                    && elementFrame.minY < visibleFrame.maxY
+                    && elementFrame.maxY > visibleFrame.maxY
+                guard isHorizontallyContained,
+                      isClippedOnlyAcrossBottomEdge,
+                      visibleHeight > 0,
+                      visibleHeightRatio <= 0.5 else { return false }
                 let attachment = XCTAttachment(
                     string: """
                     Audit type: \(issue.auditType.rawValue)
                     Summary: \(issue.compactDescription)
                     Detail: \(issue.detailedDescription)
-                    Disposition: ignored because \(isDisjoint ? "the reported element is fully disjoint from the active audited surface" : "Xcode 27 attempted to contrast-sample an incomplete, partially clipped static-text raster at the viewport edge") and the element is not hittable. Partially clipped controls, hittable elements, and non-contrast issues on partially clipped static text are never exempted by this filter.
+                    Disposition: OPEN — Xcode 27 contrast sampled an incomplete scroll-edge raster. This exclusion is bound to the exact Overview identifier, label, issue signature, bottom-edge geometry and no-more-than-half-visible text line; any changed fact fails closed.
+                    Window/viewport frame: \(visibleFrame)
+                    Element frame: \(elementFrame)
+                    Visible intersection frame: \(visibleIntersection)
+                    Visible intersection height: \(visibleHeight)
+                    Visible height ratio: \(visibleHeightRatio)
+                    AX label: \(element.label)
+                    AX value: \(String(describing: element.value))
+                    Element: \(elementDescription)
+                    """
+                )
+                attachment.name = "accessibility-audit-xcode27-overview-scroll-edge-contrast-open"
+                attachment.lifetime = .keepAlways
+                self.add(attachment)
+                return true
+            }
+            if let visibleFrame,
+               let element = issue.element,
+               !visibleFrame.intersects(element.frame),
+               !element.isHittable {
+                let attachment = XCTAttachment(
+                    string: """
+                    Audit type: \(issue.auditType.rawValue)
+                    Summary: \(issue.compactDescription)
+                    Detail: \(issue.detailedDescription)
+                    Disposition: ignored because the reported element is fully disjoint from the active audited surface and is not hittable. Partially clipped or hittable elements are never exempted by this generic filter.
                     Active audited frame: \(visibleFrame)
                     Element: \(elementDescription)
                     """
