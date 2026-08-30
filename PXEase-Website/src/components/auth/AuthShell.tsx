@@ -1,8 +1,4 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-
-import { IPXEaseMark } from "@/components/brand/IPXEaseMark";
-import { TopologyTrace } from "@/components/brand/TopologyTrace";
 
 import styles from "./auth-shell.module.css";
 
@@ -15,9 +11,9 @@ type AuthShellProps = {
 };
 
 const signInPath = [
-  ["01", "Passkey", "Recommended when it’s available on this device"],
-  ["02", "Password", "Interoperable fallback with password-manager support"],
-  ["03", "Recovery", "A separate route when a usual factor is unavailable"],
+  ["Passkey", "Recommended when it’s available on this device"],
+  ["Password", "Interoperable fallback with password-manager support"],
+  ["Recovery", "A separate route when a usual factor is unavailable"],
 ] as const;
 
 export function AuthShell({ eyebrow, title, introduction, children, footer }: AuthShellProps) {
@@ -25,13 +21,6 @@ export function AuthShell({ eyebrow, title, introduction, children, footer }: Au
     <main id="main-content" className={styles.page} tabIndex={-1}>
       <div className={styles.canvas}>
         <section className={styles.workspace} aria-labelledby="auth-title">
-          <Link className={styles.brandLink} href="/" aria-label="IPXEase home">
-            <span className={styles.mark} aria-hidden="true">
-              <IPXEaseMark />
-            </span>
-            <span>IPXEase</span>
-          </Link>
-
           <header className={styles.header}>
             <p className={styles.eyebrow}>{eyebrow}</p>
             <h1 id="auth-title">{title}</h1>
@@ -42,21 +31,15 @@ export function AuthShell({ eyebrow, title, introduction, children, footer }: Au
           {footer ? <footer className={styles.footer}>{footer}</footer> : null}
         </section>
 
-        <aside className={styles.evidence} aria-labelledby="auth-path-title">
-          <div className={styles.trace} aria-hidden="true">
-            <TopologyTrace />
-          </div>
-          <div className={styles.evidenceContent}>
-            <p className={styles.packetLabel}>ACCOUNT / AUTH PATH</p>
+        <aside className={styles.context} aria-labelledby="auth-path-title">
+          <div className={styles.contextContent}>
+            <p className={styles.packetLabel}>SECURITY &amp; RECOVERY</p>
             <h2 id="auth-path-title">Choose the route that works for you</h2>
             <ol className={styles.pathList}>
-              {signInPath.map(([index, label, detail]) => (
-                <li key={index}>
-                  <span className={styles.pathIndex}>{index}</span>
-                  <span>
-                    <strong>{label}</strong>
-                    <small>{detail}</small>
-                  </span>
+              {signInPath.map(([label, detail]) => (
+                <li key={label}>
+                  <strong>{label}</strong>
+                  <span>{detail}</span>
                 </li>
               ))}
             </ol>

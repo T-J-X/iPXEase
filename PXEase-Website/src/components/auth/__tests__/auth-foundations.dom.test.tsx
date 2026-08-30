@@ -57,7 +57,7 @@ describe("auth shell and static route foundations", () => {
 
     expect(screen.getByRole("main")).toHaveAttribute("id", "main-content");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Secure account test");
-    expect(screen.getByRole("link", { name: "IPXEase home" })).toHaveAttribute("href", "/");
+    expect(screen.queryByRole("link", { name: "IPXEase home" })).not.toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "Choose the route that works for you" }),
     ).toBeInTheDocument();
