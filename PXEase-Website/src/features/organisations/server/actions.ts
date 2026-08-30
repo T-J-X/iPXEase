@@ -15,7 +15,7 @@ const opaqueId = z
   .min(1)
   .max(128)
   .regex(/^[A-Za-z0-9_-]+$/);
-const idempotencyKey = z.string().uuid();
+const idempotencyKey = z.uuid();
 const revision = z
   .string()
   .min(1)
