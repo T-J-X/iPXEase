@@ -4,7 +4,7 @@ import { clsx } from "clsx";
 
 import styles from "./layout.module.css";
 
-export type SectionSurface = "plain" | "contrast" | "signal-edge" | "account";
+export type SectionSurface = "plain" | "contrast" | "account";
 
 export type SectionProps = ComponentPropsWithRef<"section"> & {
   surface?: SectionSurface;
@@ -15,7 +15,7 @@ export function Section({ className, surface = "plain", ...props }: SectionProps
 }
 
 export function EditorialSection(props: Omit<SectionProps, "surface">) {
-  return <Section surface="signal-edge" {...props} />;
+  return <Section {...props} />;
 }
 
 export function AccountSection(props: Omit<SectionProps, "surface">) {

@@ -1,7 +1,8 @@
 @layer ipxease.tokens {
-  :root {
-    --ipx-button-primary-bg: var(--ipx-color-signal);
-    --ipx-button-primary-text: var(--ipx-color-on-signal);
+  :root,
+  [data-theme] {
+    --ipx-button-primary-bg: var(--ipx-color-action);
+    --ipx-button-primary-text: var(--ipx-color-on-action);
     --ipx-button-secondary-bg: var(--ipx-color-surface-raised);
     --ipx-button-secondary-text: var(--ipx-color-text);
     --ipx-button-quiet-bg: transparent;
@@ -16,9 +17,9 @@
     --ipx-field-border: var(--ipx-color-border-strong);
     --ipx-field-error: var(--ipx-color-danger);
 
-    --ipx-notice-info: var(--ipx-color-signal);
-    --ipx-notice-success: var(--ipx-color-success);
-    --ipx-notice-warning: var(--ipx-color-warning);
-    --ipx-notice-danger: var(--ipx-color-danger);
+    --ipx-notice-info: var(--ipx-color-status-info);
+    --ipx-notice-success: var(--ipx-color-status-success);
+    --ipx-notice-warning: var(--ipx-color-status-warning);
+    --ipx-notice-danger: var(--ipx-color-status-danger);
   }
 }

@@ -28,7 +28,11 @@ function EvidenceChapterBase({
   const Heading = headingLevel;
 
   return (
-    <article className={styles.chapter} data-order={order}>
+    <article
+      className={styles.chapter}
+      data-order={order}
+      data-theme={order === "media-leading" ? "dark" : undefined}
+    >
       <div className={styles.chapterCopy}>
         <p className={styles.eyebrow}>{eyebrow}</p>
         <Heading className={styles.chapterTitle}>{title}</Heading>

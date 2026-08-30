@@ -48,10 +48,12 @@ describe("ComponentCatalogue", () => {
     expect(
       screen.getByRole("heading", {
         level: 1,
-        name: "Boot signal, without borrowed chrome.",
+        name: "Network operations, composed as evidence.",
       }),
     ).toBeTruthy();
-    expect(container.querySelectorAll("section[aria-labelledby]")).toHaveLength(9);
+    expect(
+      container.querySelectorAll("[data-component-catalogue] > section[aria-labelledby]"),
+    ).toHaveLength(9);
     expect(screen.getByRole("table", { name: "Synthetic qualification records" })).toBeTruthy();
     expect(screen.getByRole("table", { name: "Synthetic plan comparison" })).toBeTruthy();
     expect(screen.getByLabelText("Current password").getAttribute("autocomplete")).toBe(

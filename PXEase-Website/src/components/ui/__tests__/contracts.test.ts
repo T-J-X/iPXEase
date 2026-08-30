@@ -130,6 +130,44 @@ describe("primitive source boundaries", () => {
 
     expect(bytes).toBeLessThanOrEqual(64 * 1024);
   });
+
+  it("keeps Gatehouse structure neutral and reserves the publication gate", () => {
+    const primitives = readFileSync(`${stylesRoot}/primitives.css`, "utf8");
+    const semantic = readFileSync(`${stylesRoot}/semantic.css`, "utf8");
+    const components = readFileSync(`${stylesRoot}/components.css`, "utf8");
+    const marketing = readFileSync(`${uiRoot}/marketing/marketing.module.css`, "utf8");
+    const editorial = readFileSync(`${uiRoot}/editorial/editorial.module.css`, "utf8");
+    const redesignedCss = [
+      readFileSync(`${uiRoot}/layout.module.css`, "utf8"),
+      readFileSync(`${uiRoot}/feedback.module.css`, "utf8"),
+      readFileSync(`${uiRoot}/data.module.css`, "utf8"),
+      editorial,
+      marketing,
+    ].join("\n");
+
+    expect(primitives).toMatch(/--ipx-gate-amber:\s*#a48635;/i);
+    expect(primitives).not.toMatch(/--ipx-(?:signal-cyan|packet-blue|violet-edge):/);
+    expect(semantic).toMatch(/--ipx-color-publication-gate:\s*var\(--ipx-gate-amber\);/);
+    expect(components).toMatch(/:root,\s*\[data-theme\]/);
+    expect(redesignedCss).not.toMatch(/var\(--ipx-color-(?:signal|on-signal|atmosphere)\)/);
+    expect(marketing).not.toMatch(/(?:linear|radial)-gradient\(|repeat\(5|aperture::before/);
+    expect(marketing).toContain(".release[data-publication-gate]");
+    expect(readFileSync(`${uiRoot}/feedback.module.css`, "utf8")).not.toContain(
+      "--ipx-color-publication-gate",
+    );
+
+    const mediaCard = selectorBlock(editorial, /\.mediaObjectCard\s*\{([^}]*)\}/);
+    expect(mediaCard).toContain("border-radius: var(--ipx-radius-media)");
+    expect(mediaCard).toContain("box-shadow: var(--ipx-shadow-raised)");
+    expect(mediaCard).not.toMatch(/(?:^|\n)\s*border\s*:/);
+    expect(editorial).toMatch(
+      /\.mediaObjectLayout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
+    );
+    expect(editorial).toMatch(
+      /@media \(min-width: 64rem\)[\s\S]*\.mediaObjectLayout\s*\{[^}]*repeat\(12/,
+    );
+    expect(editorial).not.toMatch(/(?:linear|radial)-gradient\(|--ipx-color-publication-gate/);
+  });
 });
 
 describe("public token contract", () => {
@@ -148,7 +186,10 @@ describe("semantic colour contrast", () => {
   const semantic = readFileSync(`${stylesRoot}/semantic.css`, "utf8");
   const components = readFileSync(`${stylesRoot}/components.css`, "utf8");
   const raw = declarationMap(selectorBlock(primitives, /:root\s*\{([^}]*)\}/));
-  const component = declarationMap(selectorBlock(components, /:root\s*\{([^}]*)\}/));
+  const base = declarationMap(selectorBlock(semantic, /:root,\s*\[data-theme\]\s*\{([^}]*)\}/));
+  const component = declarationMap(
+    selectorBlock(components, /:root,\s*\[data-theme\]\s*\{([^}]*)\}/),
+  );
   const modes = {
     dark: declarationMap(selectorBlock(semantic, /:root,\s*\[data-theme="dark"\]\s*\{([^}]*)\}/)),
     light: declarationMap(selectorBlock(semantic, /\[data-theme="light"\]\s*\{([^}]*)\}/)),
@@ -161,6 +202,18 @@ describe("semantic colour contrast", () => {
     ["--ipx-color-success", "--ipx-color-page", 4.5],
     ["--ipx-color-warning", "--ipx-color-page", 4.5],
     ["--ipx-color-danger", "--ipx-color-page", 4.5],
+    ["--ipx-color-on-action", "--ipx-color-action", 4.5],
+    ["--ipx-color-link", "--ipx-color-page", 4.5],
+    ["--ipx-color-on-publication-gate", "--ipx-color-publication-gate", 4.5],
+    ["--ipx-color-publication-gate", "--ipx-color-page", 3],
+    ["--ipx-color-scene-graphite-text", "--ipx-color-scene-graphite", 4.5],
+    ["--ipx-color-scene-graphite-muted", "--ipx-color-scene-graphite", 4.5],
+    ["--ipx-color-scene-bone-text", "--ipx-color-scene-bone", 4.5],
+    ["--ipx-color-scene-bone-muted", "--ipx-color-scene-bone", 4.5],
+    ["--ipx-color-evidence-plate-text", "--ipx-color-evidence-plate", 4.5],
+    ["--ipx-color-evidence-plate-muted", "--ipx-color-evidence-plate", 4.5],
+    ["--ipx-color-status-info", "--ipx-color-page", 4.5],
+    ["--ipx-color-status-observed", "--ipx-color-page", 4.5],
     ["--ipx-color-on-signal", "--ipx-color-signal", 4.5],
     ["--ipx-color-on-selection", "--ipx-color-selection", 4.5],
     ["--ipx-color-on-danger", "--ipx-color-danger", 4.5],
@@ -170,7 +223,7 @@ describe("semantic colour contrast", () => {
   ] as const;
 
   for (const [mode, modeVariables] of Object.entries(modes)) {
-    const variables = new Map([...raw, ...modeVariables, ...component]);
+    const variables = new Map([...raw, ...base, ...modeVariables, ...component]);
 
     it.each(textPairs)(`${mode}: %s against %s meets %s:1`, (foreground, background, threshold) => {
       const ratio = contrastRatio(

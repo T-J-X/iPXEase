@@ -28,6 +28,23 @@ import { Stack } from "../Stack";
 import { StatusLabel } from "../StatusLabel";
 import { Tooltip } from "../Tooltip";
 import { DesktopBreak } from "../TypeBreak";
+import {
+  BoundaryBand,
+  BoundaryBandDetail,
+  BoundaryBandRow,
+  BoundaryBandTerm,
+} from "../editorial/BoundaryBand";
+import {
+  EvidencePlate,
+  EvidencePlateCaption,
+  EvidencePlateExplanation,
+  EvidencePlateFrame,
+  EvidencePlateHeader,
+  EvidencePlateLabel,
+  EvidencePlateMedia,
+} from "../editorial/EvidencePlate";
+import { MediaObjectCard, MediaObjectLayout } from "../editorial/MediaObjectCard";
+import { BoneScene, GraphiteScene } from "../editorial/Scene";
 import { ControlBoundaryMatrix } from "../marketing/ControlBoundaryMatrix";
 import { CopyLeadingEvidenceChapter } from "../marketing/EvidenceChapter";
 import { OperationalLedger, OperationalLedgerStep } from "../marketing/OperationalLedger";
@@ -151,11 +168,11 @@ const records: readonly CatalogueRecord[] = [
 export function ComponentCatalogue() {
   return (
     <main className={styles.catalogue} data-component-catalogue>
-      <header className={styles.masthead}>
+      <header className={styles.masthead} data-theme="dark">
         <Container>
           <Stack gap="content">
             <p className={styles.eyebrow}>IPXEase · first-party interface substrate</p>
-            <h1 className={styles.mastheadTitle}>Boot signal, without borrowed chrome.</h1>
+            <h1 className={styles.mastheadTitle}>Network operations, composed as evidence.</h1>
             <p className={styles.mastheadDeck}>
               A non-production catalogue for semantic tokens, resilient type, accessible controls,
               responsive records, and protected-value shells. Every claim and identifier on this
@@ -192,8 +209,22 @@ export function ComponentCatalogue() {
         <Sample label="semantic.css" title="Core semantic roles">
           <div className={styles.swatches}>
             <Swatch label="Page" token="--ipx-color-page" />
-            <Swatch label="Surface" token="--ipx-color-surface" />
-            <Swatch label="Signal" text="--ipx-color-on-signal" token="--ipx-color-signal" />
+            <Swatch
+              label="Graphite scene"
+              text="--ipx-color-scene-graphite-text"
+              token="--ipx-color-scene-graphite"
+            />
+            <Swatch
+              label="Bone scene"
+              text="--ipx-color-scene-bone-text"
+              token="--ipx-color-scene-bone"
+            />
+            <Swatch label="Action" text="--ipx-color-on-action" token="--ipx-color-action" />
+            <Swatch
+              label="Publication gate"
+              text="--ipx-color-on-publication-gate"
+              token="--ipx-color-publication-gate"
+            />
             <Swatch
               label="Selection"
               text="--ipx-color-on-selection"
@@ -213,13 +244,13 @@ export function ComponentCatalogue() {
           <div className={styles.modeGrid}>
             <div className={styles.modePanel} data-theme="dark">
               <p className={styles.modeLabel}>Dark</p>
-              <StatusLabel label="Signal acquired" state="signal" />
-              <p className={styles.sampleCopy}>Graphite page, restrained cyan edge.</p>
+              <StatusLabel label="Preflight ready" state="info" />
+              <p className={styles.sampleCopy}>Warm charcoal scene with neutral boundaries.</p>
             </div>
             <div className={styles.modePanel} data-theme="light">
               <p className={styles.modeLabel}>Light</p>
-              <StatusLabel label="Evidence current" state="success" />
-              <p className={styles.sampleCopy}>Warm paper, technical ink.</p>
+              <StatusLabel label="Evidence observed" state="observed" />
+              <p className={styles.sampleCopy}>Warm bone scene with technical graphite ink.</p>
             </div>
             <div className={styles.modePanel} data-contrast="more" data-theme="dark">
               <p className={styles.modeLabel}>Increased contrast</p>
@@ -301,12 +332,12 @@ export function ComponentCatalogue() {
               <div className={styles.viewport} data-width={width} key={width}>
                 <p className={styles.viewportLabel}>{width}</p>
                 <Stack gap="control">
-                  <div className={styles.layoutCell}>Stack · first signal</div>
+                  <div className={styles.layoutCell}>Stack · first operation</div>
                   <Cluster justify="between">
                     <div className={styles.layoutCell}>Cluster A</div>
                     <div className={styles.layoutCell}>Cluster B</div>
                   </Cluster>
-                  <Grid layout="auto">
+                  <Grid>
                     <div className={styles.layoutCell}>Grid 01</div>
                     <div className={styles.layoutCell}>Grid 02</div>
                   </Grid>
@@ -314,6 +345,136 @@ export function ComponentCatalogue() {
               </div>
             ))}
           </div>
+        </Sample>
+
+        <Sample
+          description="Scene purpose, evidence truth state, and boundary ownership are required API inputs. Frames appear only around media that benefits from a bounded product context."
+          label="Scene · EvidencePlate · BoundaryBand"
+          title="Question-led editorial structures"
+        >
+          <div className={styles.sceneSpecimens}>
+            <GraphiteScene aria-labelledby="catalogue-evidence-scene-title" purpose="evidence">
+              <div className={styles.sceneInset}>
+                <h3 className={styles.sceneTitle} id="catalogue-evidence-scene-title">
+                  What did the native control plane observe?
+                </h3>
+                <EvidencePlate aria-labelledby="catalogue-evidence-caption" purpose="product">
+                  <EvidencePlateHeader>
+                    <EvidencePlateLabel state="current" />
+                    <span className={styles.evidenceMeta}>Captured 29 August 2026</span>
+                  </EvidencePlateHeader>
+                  <EvidencePlateMedia>
+                    <EvidencePlateFrame>
+                      <div className={styles.mediaPlaceholder}>
+                        Current product view · synthetic catalogue fixture
+                      </div>
+                    </EvidencePlateFrame>
+                  </EvidencePlateMedia>
+                  <EvidencePlateCaption id="catalogue-evidence-caption">
+                    The Mac-hosted app reports the selected wired interface and scoped preflight
+                    result before the operator starts PXE.
+                  </EvidencePlateCaption>
+                  <EvidencePlateExplanation>
+                    The Mac is the control-plane host. A separate BIOS or UEFI PC is the boot
+                    client; the router remains the address authority.
+                  </EvidencePlateExplanation>
+                </EvidencePlate>
+              </div>
+            </GraphiteScene>
+            <BoneScene aria-labelledby="catalogue-boundary-scene-title" purpose="authority">
+              <div className={styles.sceneInset}>
+                <h3 className={styles.sceneTitle} id="catalogue-boundary-scene-title">
+                  Who owns each decision?
+                </h3>
+                <BoundaryBand aria-label="Synthetic authority boundary" purpose="authority">
+                  <BoundaryBandRow>
+                    <BoundaryBandTerm>Router</BoundaryBandTerm>
+                    <BoundaryBandDetail>
+                      Assigns the boot client’s network address.
+                    </BoundaryBandDetail>
+                  </BoundaryBandRow>
+                  <BoundaryBandRow>
+                    <BoundaryBandTerm>IPXEase</BoundaryBandTerm>
+                    <BoundaryBandDetail>
+                      Prepares and serves scoped boot material after explicit operator start.
+                    </BoundaryBandDetail>
+                  </BoundaryBandRow>
+                  <BoundaryBandRow>
+                    <BoundaryBandTerm>Operator</BoundaryBandTerm>
+                    <BoundaryBandDetail>
+                      Selects the wired interface, reviews preflight, starts, observes, and stops.
+                    </BoundaryBandDetail>
+                  </BoundaryBandRow>
+                </BoundaryBand>
+              </div>
+            </BoneScene>
+          </div>
+        </Sample>
+
+        <Sample
+          description="Containment is earned by a real product object, workflow, evidence figure, or action. Media leads, spans follow meaning, and the same reading order becomes one coherent compact column. Ordinary narrative remains in open flow."
+          label="MediaObjectLayout · MediaObjectCard"
+          title="Premium cards with a job to do"
+        >
+          <MediaObjectLayout aria-label="Earned workflow and evidence card composition">
+            <MediaObjectCard
+              aria-labelledby="catalogue-workflow-card-title"
+              caption="Conceptual workflow · the Mac hosts the control plane, the router retains DHCP authority, and a separate PC requests network boot."
+              media={
+                <div aria-hidden="true" className={styles.objectDiagram}>
+                  <span className={styles.objectTruth}>Conceptual systems diagram</span>
+                  <div aria-hidden="true" className={styles.objectFlow}>
+                    <span>Protected SMB source</span>
+                    <span>IPXEase · Mac host</span>
+                    <span>BIOS / UEFI PC</span>
+                  </div>
+                  <span className={styles.objectAuthority}>Router · DHCP authority</span>
+                </div>
+              }
+              mediaLayout="intrinsic"
+              purpose="workflow"
+              scale="wide"
+              tone="graphite"
+            >
+              <p className={styles.objectKicker}>Protected-source workflow</p>
+              <h3 className={styles.objectTitle} id="catalogue-workflow-card-title">
+                Source access remains separate from serving.
+              </h3>
+              <p className={styles.objectCopy}>
+                The operator selects material, reviews preflight, starts explicitly, observes the
+                scoped path, and can stop it. The router keeps DHCP authority while a separate BIOS
+                or UEFI PC requests network boot. The card contains that workflow because the media
+                and ordered operation belong together.
+              </p>
+            </MediaObjectCard>
+
+            <MediaObjectCard
+              aria-labelledby="catalogue-evidence-card-title"
+              caption="Synthetic catalogue fixture · one qualified UEFI client path, not a general hardware-support claim."
+              crop="end"
+              media={
+                <div aria-hidden="true" className={styles.objectEvidence}>
+                  <span className={styles.objectTruth}>Synthetic evidence fixture</span>
+                  <strong>UEFI client path</strong>
+                  <span>Qualified · separate PC</span>
+                </div>
+              }
+              mediaLayout="crop"
+              purpose="evidence"
+              scale="standard"
+              tone="bone"
+            >
+              <p className={styles.objectKicker}>One qualified object</p>
+              <h3 className={styles.objectTitle} id="catalogue-evidence-card-title">
+                Evidence stays attached to the path it proves.
+              </h3>
+              <p className={styles.objectCopy}>
+                A useful-scale capture or CAD figure can replace this synthetic fixture. Its visible
+                truth label and adjacent HTML must state what is current, historical, or conceptual;
+                this example describes one qualified path to a separate UEFI client.
+              </p>
+            </MediaObjectCard>
+          </MediaObjectLayout>
         </Sample>
       </CatalogueSection>
 
@@ -345,8 +506,11 @@ export function ComponentCatalogue() {
                 </LinkButton>
               </Cluster>
               <Cluster>
-                <Tooltip content="Inspect the synthetic boot signal" id="catalogue-inspect-tooltip">
-                  <IconButton label="Inspect boot signal">
+                <Tooltip
+                  content="Inspect the synthetic serving boundary"
+                  id="catalogue-inspect-tooltip"
+                >
+                  <IconButton label="Inspect serving boundary">
                     <span aria-hidden="true">↗</span>
                   </IconButton>
                 </Tooltip>
@@ -499,7 +663,8 @@ export function ComponentCatalogue() {
           </Grid>
           <Cluster>
             <StatusLabel label="Neutral" state="neutral" />
-            <StatusLabel label="Signal" state="signal" />
+            <StatusLabel label="Informational" state="info" />
+            <StatusLabel label="Observed" state="observed" />
             <StatusLabel label="Qualified" state="success" />
             <StatusLabel label="Open" state="warning" />
             <StatusLabel label="Failed" state="danger" />
@@ -542,7 +707,7 @@ export function ComponentCatalogue() {
           </div>
         </Sample>
 
-        <Sample label="evidence rail" title="Evidence list">
+        <Sample label="evidence band" title="Evidence list">
           <EvidenceList
             items={[
               {
@@ -591,12 +756,20 @@ export function ComponentCatalogue() {
                 <QuietLinkButton href="#feedback">See evidence states</QuietLinkButton>
               </Cluster>
             }
-            description="A synthetic aperture specimen with asymmetric copy, signal, and product-frame slots."
-            eyebrow="Signal aperture · static fixture"
+            description="A compatibility specimen with asymmetric copy, current evidence, and Mac-host context slots."
+            eyebrow="Product opening · compatibility adapter"
             headingLevel="h3"
-            productFrame={<div className={styles.mediaPlaceholder}>Product frame slot</div>}
-            releaseStatus={<StatusLabel label="Fixture" state="signal" />}
-            signal={<div className={styles.mediaPlaceholder}>Boot signal slot</div>}
+            productFrame={
+              <div className={styles.mediaPlaceholder}>
+                Conceptual Mac-host context · not a compatibility claim
+              </div>
+            }
+            releaseStatus={<StatusLabel label="Fixture" state="info" />}
+            signal={
+              <div className={styles.mediaPlaceholder}>
+                Current run evidence · synthetic and truth-labelled
+              </div>
+            }
             title="Know what will answer before the first packet leaves."
           />
           <ShortAnswerSlab
@@ -625,8 +798,8 @@ export function ComponentCatalogue() {
           <CopyLeadingEvidenceChapter
             body={
               <p>
-                Copy and media occupy unequal rails so screenshot changes do not redefine the
-                component geometry.
+                Copy and media keep an unequal editorial relationship so screenshot changes do not
+                redefine the component geometry.
               </p>
             }
             eyebrow="Evidence chapter"
@@ -667,13 +840,13 @@ export function ComponentCatalogue() {
             title="Preflight, written as evidence"
           />
           <ReleaseCTA
-            description="The action pair and release status keep their own rail at wide widths and reflow naturally on compact screens."
-            eyebrow="Release action"
+            description="Publish only after the decision, evidence state, and accountable owner have been reviewed."
+            eyebrow="Publication gate"
             headingLevel="h3"
             primaryAction={<PrimaryLinkButton href="#tokens">Inspect tokens</PrimaryLinkButton>}
             secondaryAction={<QuietLinkButton href="#forms">Review fields</QuietLinkButton>}
-            status={<StatusLabel label="Catalogue only" state="neutral" />}
-            title="Carry the interface contract into a real route"
+            status={<StatusLabel label="Reviewed decision" state="observed" />}
+            title="Publish the reviewed interface contract"
           />
         </div>
       </CatalogueSection>

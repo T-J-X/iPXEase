@@ -1,109 +1,90 @@
 # IPXEase UI primitive contract
 
-Import components from their direct modules. There is intentionally no broad barrel export, so client-only controls do not pull unrelated code across a server boundary.
-
-Import `src/styles/index.css` once from the shared root stylesheet. Feature code consumes semantic variables and named type roles, never raw palette values or page-local type scales.
+Import the exact module that owns an export. There is no production barrel. Components accept native element props unless the contract narrows them, and every presentation primitive renders complete server-side content without motion or JavaScript.
 
 ## Layout
 
-| Module          | Exports                                                                 | Contract                                                                                                                            |
-| --------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `Container.tsx` | `Container`, `PageContainer`, `WideContainer`, `ReadingContainer`       | `Container` accepts native `div` props and `size?: "page" \| "wide" \| "reading"`.                                                  |
-| `Section.tsx`   | `Section`, `EditorialSection`, `AccountSection`                         | `Section` accepts native `section` props and `surface?: "plain" \| "contrast" \| "signal-edge" \| "account"`.                       |
-| `Stack.tsx`     | `Stack`, `CompactStack`, `ControlStack`, `ContentStack`, `SectionStack` | `gap?: "compact" \| "control" \| "content" \| "section"`.                                                                           |
-| `Cluster.tsx`   | `Cluster`                                                               | `gap?: "compact" \| "control" \| "content"`, `align?: "start" \| "center" \| "end"`, and `justify?: "start" \| "between" \| "end"`. |
-| `Grid.tsx`      | `Grid`, `AutoGrid`, `SplitGrid`, `EditorialGrid`, `RecordGrid`          | `layout?: "auto" \| "split" \| "editorial" \| "records"`.                                                                           |
-| `Divider.tsx`   | `Divider`                                                               | A decorative or labelled native `hr`, depending on the supplied native props.                                                       |
-| `TypeBreak.tsx` | `TypeBreak`, `CompactBreak`, `TabletBreak`, `DesktopBreak`, `WideBreak` | Reviewed editorial break hooks. They are hidden outside their named range.                                                          |
+- `Container.tsx` exports `Container`, `PageContainer`, `WideContainer`, and `ReadingContainer`. `size` accepts `page`, `wide`, or `reading`; native `div` props include `className`.
+- `Section.tsx` exports `Section`, `EditorialSection`, and `AccountSection`. `surface` accepts `plain`, `contrast`, or `account`. Section and EditorialSection are visually neutral; AccountSection changes spacing only.
+- `Stack.tsx` exports `Stack`, `CompactStack`, `ControlStack`, `ContentStack`, and `SectionStack`. `gap` accepts `compact`, `control`, `content`, or `section`.
+- `Cluster.tsx` exports `Cluster`. `gap` accepts `compact`, `control`, or `content`; `align` accepts `start`, `center`, or `end`; `justify` accepts `start`, `between`, or `end`.
+- `Grid.tsx` exports `Grid`, `AutoGrid`, `SplitGrid`, `EditorialGrid`, and `RecordGrid`. `layout` accepts `plain`, `auto`, `split`, `editorial`, or `records`. The default is the neutral one-column plain layout; expansion is always explicit.
+- `Divider.tsx` exports `Divider`, a decorative or labelled native `hr`.
+- `TypeBreak.tsx` exports `TypeBreak`, `CompactBreak`, `TabletBreak`, `DesktopBreak`, and `WideBreak` as reviewed editorial line-break hooks.
 
-`Container` uses `--ipx-gutter`, `--ipx-canvas`, and `--ipx-reading`. Grid layouts start as one column, `split` and `records` expand at 48rem, and `editorial` expands to twelve tracks at 64rem.
+`Container` uses `--ipx-gutter`, `--ipx-canvas`, and `--ipx-reading`. Split and record layouts expand at 48rem; editorial expands to twelve tracks at 64rem. Those explicit grids are compatibility tools, not page templates.
+
+## Gatehouse editorial structures
+
+- `editorial/Scene.tsx` exports `Scene`, `GraphiteScene`, and `BoneScene`. These children-based sections require a purpose of `answer`, `authority`, `decision`, `evidence`, or `operation`, plus an `aria-labelledby` heading reference. Scene also requires a `graphite` or `bone` tone.
+- `editorial/EvidencePlate.tsx` exports `EvidencePlate`, `EvidencePlateHeader`, `EvidencePlateLabel`, `EvidencePlateMedia`, `EvidencePlateFrame`, `EvidencePlateCaption`, and `EvidencePlateExplanation`. EvidencePlate is a real `figure` requiring an `aria-labelledby` reference and a purpose of `history`, `product`, `qualification`, or `topology`. EvidencePlateLabel requires a `concept`, `current`, or `historical` state and supplies visible default wording. EvidencePlateFrame is opt-in around media that needs a bounded frame.
+- `editorial/BoundaryBand.tsx` exports `BoundaryBand`, `BoundaryBandRow`, `BoundaryBandTerm`, and `BoundaryBandDetail`. BoundaryBand is a native `dl` requiring an `aria-label` and a purpose of `authority`, `decision`, or `operation`.
+- `editorial/MediaObjectCard.tsx` exports `MediaObjectLayout`, `MediaObjectCard`, `MediaObjectPurpose`, `MediaObjectScale`, `MediaObjectTone`, `MediaObjectCrop`, and `MediaObjectMediaLayout`. The layout requires an `aria-label`. Each native `article` requires `aria-labelledby`, a `media` slot, a semantic `caption` rendered through `figure`/`figcaption`, media layout `crop` or `intrinsic`, purpose `action`, `evidence`, `product`, or `workflow`, scale `standard`, `wide`, or `feature`, and tone `bone` or `graphite`; crop accepts `start`, `center`, or `end`.
+
+Use a scene for a real user question or product operation, an evidence plate for truth-labelled product/evidence media with an adjacent text equivalent, and a boundary band for ownership or ordered state. Use a media object card only when a real product object, workflow, evidence figure, or action earns containment. Its media leads at useful scale, spans vary by meaning, and all cards reflow to one reading-order column below 64rem. Use `crop` for intentional image/video crops and `intrinsic` for content-aware CAD/workflow figures that must grow rather than clip. The media must provide accessible text or an adjacent structured equivalent.
+
+Ordinary narrative stays in open flow. Do not use media object cards as empty text boxes, identical four-column tiles, nested cards, ornamental rails, fabricated interfaces, or border-only containment. The primitive supplies no gradient, glass, cyan structure, or publication-gate colour. Approved captures and W02 CAD systems diagrams enter through the `media` slot without a duplicate frame.
 
 ## Buttons and links
 
-| Module           | Exports                                                                          | Contract                                                                                                                                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Button.tsx`     | `PrimaryButton`, `SecondaryButton`, `QuietButton`, `DangerButton`, `ButtonProps` | Native button props plus `isPending?: boolean` and `pendingLabel?: string`. The default type is `button`; pending disables the control and announces status.                                              |
-| `LinkButton.tsx` | `LinkButton`, `PrimaryLinkButton`, `SecondaryLinkButton`, `QuietLinkButton`      | Native anchor props. Enabled links require `href`; disabled links reject click handlers, render no `href`, and leave the tab order. `LinkButton` adds `appearance?: "primary" \| "secondary" \| "quiet"`. |
-| `IconButton.tsx` | `IconButton`, `IconButtonProps`                                                  | Native button props with required `label: string` and visual `children`.                                                                                                                                  |
-| `CopyButton.tsx` | `CopyButton`, `CopyButtonProps`                                                  | Client component with required `value: string`, optional labels, and success/error callbacks. It does not log or persist the value.                                                                       |
-| `Tooltip.tsx`    | `Tooltip`, `TooltipProps`                                                        | Wrap one focusable trigger. Requires a stable `id` and `content`; merges `aria-describedby` and appears on hover or focus.                                                                                |
+- `Button.tsx` exports `PrimaryButton`, `SecondaryButton`, `QuietButton`, `DangerButton`, and `ButtonProps`. Native button props add optional `isPending` and `pendingLabel`; the default type is `button`.
+- `LinkButton.tsx` exports `LinkButton`, `PrimaryLinkButton`, `SecondaryLinkButton`, and `QuietLinkButton`. LinkButton appearance accepts `primary`, `secondary`, or `quiet`. Enabled links require `href`; disabled links render no `href` and leave the tab order.
+- `IconButton.tsx` exports `IconButton` and `IconButtonProps`. A string `label` and visual children are required; a symbol never replaces written state/action context.
+- `CopyButton.tsx` exports `CopyButton` and `CopyButtonProps`. The client control requires `value`, supports labels and success/error callbacks, and does not persist or log the value.
+- `Tooltip.tsx` exports `Tooltip` and `TooltipProps`. It wraps one focusable trigger, requires stable `id` and `content`, and merges `aria-describedby`.
 
 ## Forms
 
-| Module              | Exports                             | Contract                                                                                                                                                                                                                                  |
-| ------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Field.tsx`         | `Field`, `TextField`, `InlineError` | `Field` requires `id`, `label`, and one direct control element. `controlAfter` places a sibling action around that direct control without cloning an ID onto the wrapper. `TextField` requires explicit `id`, `name`, and `autoComplete`. |
-| `PasswordField.tsx` | `PasswordField`                     | Client component with `purpose: "current" \| "new"`; the native input remains the only element with the field ID.                                                                                                                         |
-| `CodeField.tsx`     | `CodeField`                         | Requires `purpose: "one-time-code" \| "recovery-code" \| "licence-key"`; configures autocomplete and input mode by purpose.                                                                                                               |
-| `Checkbox.tsx`      | `Checkbox`                          | Requires explicit `id`, `name`, and `label`; accepts hint, error, and native checkbox props.                                                                                                                                              |
-| `RadioGroup.tsx`    | `RadioGroup`                        | Native fieldset and radio controls with required stable option IDs and values, descriptions, disabled states, and controlled or default value.                                                                                            |
-| `Select.tsx`        | `Select`                            | Requires `id`, `name`, `label`, `autoComplete`, and typed options.                                                                                                                                                                        |
-| `ErrorSummary.tsx`  | `ErrorSummary`                      | Receives `{ fieldId, message }[]`; links each error to its field and is focusable for post-submit recovery. `headingLevel?: "h2" \| "h3" \| "h4"` preserves the consumer outline.                                                         |
+- `Field.tsx` exports `Field`, `TextField`, and `InlineError`. Field requires `id`, `label`, and one direct control. `controlAfter` adds a sibling action without assigning the wrapper the control ID. TextField requires explicit `id`, `name`, and `autoComplete`.
+- `PasswordField.tsx` exports `PasswordField`. Its purpose is `current` or `new`; the nested input is the only element with the field ID.
+- `CodeField.tsx` exports `CodeField`. Its purpose is `one-time-code`, `recovery-code`, or `licence-key`, which configures autocomplete and input mode.
+- `Checkbox.tsx` exports `Checkbox` with required `id`, `name`, and `label`.
+- `RadioGroup.tsx` exports `RadioGroup`, a native fieldset/radio composition with stable option IDs and values.
+- `Select.tsx` exports `Select` with required `id`, `name`, `label`, `autoComplete`, and typed options.
+- `ErrorSummary.tsx` exports `ErrorSummary`, which links each `fieldId` and message and is focusable for post-submit recovery.
 
-All field errors set `aria-invalid`, `aria-errormessage`, and a merged `aria-describedby`. Labels remain visible. Password and code fields disable capitalization and spelling correction where appropriate.
+Errors set `aria-invalid`, `aria-errormessage`, and a merged `aria-describedby`. Labels remain visible and native autofill semantics are preserved.
 
-## Feedback and records
+## Feedback, evidence, and responsive records
 
-| Module                  | Exports                                                                                            | Contract                                                                                                                                                                                                                   |
-| ----------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Notice.tsx`            | `Notice`, `InfoNotice`, `SuccessNotice`, `WarningNotice`, `DangerNotice`                           | `tone?: "info" \| "success" \| "warning" \| "danger"`; `live?: "off" \| "polite" \| "assertive"`; required `title`; optional action.                                                                                       |
-| `StatusLabel.tsx`       | `StatusLabel`                                                                                      | Required `label`; optional `detail`; `state?: "neutral" \| "signal" \| "success" \| "warning" \| "danger"`; `live?: "off" \| "polite"`.                                                                                    |
-| `ProgressState.tsx`     | `ProgressState`, `DeterminateProgress`, `IndeterminateProgress`                                    | Discriminated determinate and indeterminate native progress states.                                                                                                                                                        |
-| `Skeleton.tsx`          | `Skeleton`, `SkeletonText`, `SkeletonBlock`, `SkeletonCircle`                                      | Decorative and `aria-hidden`; the caller supplies an `aria-busy` status container. Animation becomes static in reduced motion.                                                                                             |
-| `EvidenceList.tsx`      | `EvidenceList`                                                                                     | Receives stable keyed evidence items with separate value, status, and detail fields.                                                                                                                                       |
-| `ResponsiveRecords.tsx` | `ResponsiveRecords`, `ResponsiveRecordColumn`, `ResponsiveRecordColumns`, `ResponsiveRecordsProps` | Generic rows, a non-empty column tuple, stable `getRowKey`, string headers, cell renderers, and an accessible caption. Below 48rem the same table becomes labelled visual records without changing native table semantics. |
+- `Notice.tsx` exports `Notice`, `InfoNotice`, `SuccessNotice`, `WarningNotice`, and `DangerNotice`. Tone is `info`, `success`, `warning`, or `danger`; live urgency is `off`, `polite`, or `assertive`. Info/success use open bands; warning/danger are bounded escalation states.
+- `StatusLabel.tsx` exports `StatusLabel` and `StatusState`. State is `neutral`, `info`, `observed`, `success`, `warning`, `danger`, or `signal`. Signal is a one-cycle compatibility state mapped to informational styling.
+- `ProgressState.tsx` exports `ProgressState`, `DeterminateProgress`, and `IndeterminateProgress` as discriminated native progress states.
+- `Skeleton.tsx` exports `Skeleton`, `SkeletonText`, `SkeletonBlock`, and `SkeletonCircle`. They are decorative and `aria-hidden`; the caller supplies `aria-busy`. Motion becomes static when reduced.
+- `EvidenceList.tsx` exports `EvidenceList` for stable keyed evidence rows with distinct value, status, and detail.
+- `ResponsiveRecords.tsx` exports `ResponsiveRecords`, `ResponsiveRecordColumn`, `ResponsiveRecordColumns`, and `ResponsiveRecordsProps`. It requires a non-empty column tuple, stable `getRowKey`, string headers, renderers, and accessible caption. Below 48rem the same native table becomes continuous labelled records without card wrappers.
+
+Status colour is secondary to the written label and symbol. Publication gate amber is not a status tone.
 
 ## Sensitive presentation
 
-| Module                      | Exports                                                                          | Contract                                                                                                                                                                           |
-| --------------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Dialog.tsx`                | `Dialog`, `DialogProps`                                                          | Controlled native modal dialog with title, optional description/body/actions, Escape and optional backdrop dismissal, initial focus, and return focus.                             |
-| `MaskedSecret.tsx`          | `MaskedSecret`, `MaskedSecretProps`                                              | Discriminated `masked`, `pending`, `revealed`, and `error` states. Only `revealed` accepts the full `value`, and it requires `onMask`.                                             |
-| `FreshAuthGate.tsx`         | `FreshAuthGate`, `FreshAuthGateProps`                                            | Discriminated `fresh`, `required`, `pending`, and `error` states. Protected `children` are accepted and mounted only in `fresh`.                                                   |
-| `SensitiveActionDialog.tsx` | `SensitiveActionDialog`, `DestructiveActionDialog`, `SensitiveActionDialogProps` | Presentation-only confirmation shell. Requires stable keyed consequences, controlled open state, and a caller-owned confirmation callback. The safe action receives initial focus. |
+- `Dialog.tsx` exports `Dialog` and `DialogProps`, a controlled native modal with Escape/backdrop policy, initial focus, and return focus.
+- `MaskedSecret.tsx` exports `MaskedSecret` and `MaskedSecretProps`. Only the revealed state accepts the full value and requires `onMask`.
+- `FreshAuthGate.tsx` exports `FreshAuthGate` and `FreshAuthGateProps`. Protected children mount only in the fresh state.
+- `SensitiveActionDialog.tsx` exports `SensitiveActionDialog`, `DestructiveActionDialog`, and `SensitiveActionDialogProps`. This presentation-only shell requires keyed consequences, controlled open state, a caller confirmation callback, and safe-action initial focus.
 
-These components do not make freshness, authorisation, licence, or mutation decisions. Keep protected values out of masked-state props, logs, telemetry, URL state, and persistent browser storage.
+These shells make no freshness, authorisation, licence, or mutation decision.
 
-## Marketing structures
+## Marketing compatibility adapters
 
-The `marketing/` subtree exports seven distinct composition contracts:
+The direct `marketing/` modules retain their established props and SSR output:
 
-- `SignalAperture`
-- `ShortAnswerSlab`
-- `OperationalLedger` and `OperationalLedgerStep`
-- `CopyLeadingEvidenceChapter`, `MediaLeadingEvidenceChapter`, and `EvidenceChapter`
-- `ControlBoundaryMatrix`
-- `RequirementsTranscript`
-- `ReleaseCTA`
+- `marketing/SignalAperture.tsx`: `SignalAperture`
+- `marketing/ShortAnswerSlab.tsx`: `ShortAnswerSlab`
+- `marketing/OperationalLedger.tsx`: `OperationalLedger`, `OperationalLedgerStep`
+- `marketing/EvidenceChapter.tsx`: `CopyLeadingEvidenceChapter`, `MediaLeadingEvidenceChapter`, `EvidenceChapter`
+- `marketing/ControlBoundaryMatrix.tsx`: `ControlBoundaryMatrix`
+- `marketing/RequirementsTranscript.tsx`: `RequirementsTranscript`
+- `marketing/ReleaseCTA.tsx`: `ReleaseCTA`
 
-The structures expose content and media slots instead of fixed screenshot geometry. Their content remains visible with JavaScript and motion disabled. Components that own a heading accept a bounded `headingLevel` so the consumer preserves the route outline.
+They render Gatehouse scene changes and continuous bands without cyan structure, aperture circles, five-column facts, compact record cards, or gradients. SignalAperture and its `signal` slot are naming compatibility only; new work composes Scene, EvidencePlate, and BoundaryBand. ReleaseCTA is the sole adapter that renders the publication-gate edge, so use it only for a real reviewed publication/commit gate.
 
 ## Commerce presentation
 
-`PricePreview`, `PlanSummary`, `PlanComparison`, and `CheckoutAction` are generic presentation shells for W10. They contain no price source, entitlement, checkout, or vendor logic. Loading, ready, unavailable, and error states are explicit discriminated unions.
-
-## Semantic variables
-
-Core public colour variables:
-
-- `--ipx-color-page`, `--ipx-color-page-raised`
-- `--ipx-color-surface`, `--ipx-color-surface-raised`, `--ipx-color-surface-hover`
-- `--ipx-color-text`, `--ipx-color-text-muted`, `--ipx-color-text-subtle`
-- `--ipx-color-border`, `--ipx-color-border-strong`, `--ipx-color-focus`
-- `--ipx-color-signal`, `--ipx-color-selection`, `--ipx-color-atmosphere`
-- `--ipx-color-success`, `--ipx-color-warning`, `--ipx-color-danger`
-
-Public type and layout variables:
-
-- `--ipx-font-sans`, `--ipx-font-mono`
-- `--ipx-type-display-*`, `--ipx-type-title-*`, `--ipx-type-heading-*`, `--ipx-type-deck-*`
-- `--ipx-type-body-*`, `--ipx-type-label-*`, `--ipx-type-telemetry-*`, `--ipx-type-data-*`
-- `--ipx-space-0` through `--ipx-space-9`
-- `--ipx-radius-control`, `--ipx-radius-group`, `--ipx-radius-panel`, `--ipx-radius-media`, `--ipx-radius-pill`
-- `--ipx-gutter`, `--ipx-canvas`, `--ipx-reading`, `--ipx-measure-compact`, `--ipx-control-min`
-
-Typed semantic, component, spacing, layout, shape, motion, and type maps—and their exact variable unions—are exported by `src/styles/tokens.ts`. Together they cover every public variable listed in `src/styles/TOKENS.md`. Raw `--ipx-ink-*`, `--ipx-graphite-*`, and pigment variables are private construction values.
+`PricePreview.tsx` exports `PricePreview`, `PlanSummary.tsx` exports `PlanSummary`, `PlanComparison.tsx` exports `PlanComparison`, and `CheckoutAction.tsx` exports `CheckoutAction`. These are generic loading/ready/unavailable/error presentation shells; W10 owns price, entitlement, checkout, and vendor truth.
 
 ## Catalogue integration
 
-`catalogue/ComponentCatalogue.tsx` exports the route-ready `ComponentCatalogue`. W01 must assign and wire the non-production route, then set `IPXEASE_COMPONENT_CATALOGUE_URL` when running `playwright test --config src/components/ui/catalogue/playwright.config.ts`. The Playwright-only filename and local config keep the browser suite outside Vitest discovery. The browser suite stays skipped until that producer seam exists; a skipped integration check is not a pass.
+`catalogue/ComponentCatalogue.tsx` exports `ComponentCatalogue`. W00 owns the non-production `/component-catalogue` route and root stylesheet wiring. The root import is Tailwind first, then `@import "../styles/index.css";` exactly once. The route calls `notFound()` in production and uses `generateMetadata()` so production metadata contains robots only; development metadata adds title `Component catalogue`. A raw production response must be HTTP 404 and contain neither the catalogue marker/body nor serialized catalogue title.
+
+Browser evidence runs with `IPXEASE_COMPONENT_CATALOGUE_URL` and `playwright test --config src/components/ui/catalogue/playwright.config.ts`.

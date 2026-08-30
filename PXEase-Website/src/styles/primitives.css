@@ -1,20 +1,18 @@
 @layer ipxease.tokens {
   :root {
-    /* Raw palette: page and component code consume semantic aliases instead. */
-    --ipx-ink-950: #07090c;
-    --ipx-ink-900: #0c1118;
-    --ipx-graphite-850: #111720;
-    --ipx-graphite-750: #1a2330;
-    --ipx-graphite-650: #263243;
-    --ipx-steel-500: #667589;
-    --ipx-steel-400: #8592a3;
-    --ipx-steel-250: #b8c3d0;
+    --ipx-ink-950: #0d100f;
+    --ipx-ink-900: #1a1e1b;
+    --ipx-graphite-850: #252620;
+    --ipx-graphite-750: #30322b;
+    --ipx-graphite-650: #3a3e35;
+    --ipx-steel-500: #70786d;
+    --ipx-steel-400: #9da39a;
+    --ipx-steel-250: #b8bdb3;
     --ipx-frost-50: #f1f8fc;
-    --ipx-paper-50: #f7f6f2;
-    --ipx-paper-100: #eceae4;
-    --ipx-signal-cyan: #35c7e6;
-    --ipx-packet-blue: #315cff;
-    --ipx-violet-edge: #7467e8;
+    --ipx-paper-50: #eeefe8;
+    --ipx-paper-100: #d8d9d1;
+    --ipx-paper-raised: #f8f8f3;
+    --ipx-gate-amber: #a48635;
     --ipx-success: #43c982;
     --ipx-warning: #f5ab3d;
     --ipx-danger: #f0645d;
@@ -38,6 +36,7 @@
 
     --ipx-border-hairline: 1px;
     --ipx-border-emphasis: 2px;
+    --ipx-border-publication-gate: clamp(0.125rem, 0.1rem + 0.1vw, 0.25rem);
 
     --ipx-duration-instant: 1ms;
     --ipx-duration-quick: 120ms;
@@ -54,6 +53,10 @@
     --ipx-canvas: 90rem;
     --ipx-reading: 68ch;
     --ipx-measure-compact: 48ch;
+    --ipx-evidence-plate-max: 72rem;
     --ipx-control-min: 2.75rem;
+    --ipx-space-scene-major: clamp(3rem, 6vw, 6rem);
+    --ipx-space-scene-compact: clamp(2rem, 4vw, 4rem);
+    --ipx-space-band-row: clamp(1rem, 2vw, 1.5rem);
   }
 }

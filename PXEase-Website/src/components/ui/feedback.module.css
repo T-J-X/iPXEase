@@ -5,12 +5,9 @@
   min-width: 0;
   grid-template-columns: 1.5rem minmax(0, 1fr);
   gap: var(--ipx-space-3);
-  padding: var(--ipx-space-4);
-  border: var(--ipx-border-hairline) solid var(--ipx-color-border);
-  border-inline-start: var(--ipx-border-emphasis) solid var(--ipx-notice-tone);
-  border-radius: var(--ipx-radius-group);
+  padding-block: var(--ipx-space-4);
+  border-block: var(--ipx-border-hairline) solid var(--ipx-color-rule-data);
   color: var(--ipx-color-text);
-  background: var(--ipx-color-surface);
 }
 
 .notice[data-tone="info"] {
@@ -29,13 +26,19 @@
   --ipx-notice-tone: var(--ipx-notice-danger);
 }
 
+.notice[data-tone="warning"],
+.notice[data-tone="danger"] {
+  padding: var(--ipx-space-4);
+  border: var(--ipx-border-hairline) solid var(--ipx-notice-tone);
+  border-inline-start-width: var(--ipx-border-emphasis);
+  border-radius: var(--ipx-radius-control);
+}
+
 .noticeSymbol,
 .statusSymbol {
   display: inline-grid;
   flex: none;
   place-items: center;
-  border: var(--ipx-border-hairline) solid currentColor;
-  border-radius: 50%;
   font-family: var(--ipx-font-mono);
   font-weight: 700;
 }
@@ -65,7 +68,7 @@
   margin: 0;
   color: var(--ipx-color-text-muted);
   font-family: var(--ipx-font-sans);
-  font-size: 0.9375rem;
+  font-size: 1rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -79,9 +82,9 @@
   max-width: 100%;
   align-items: center;
   gap: var(--ipx-space-2);
-  color: var(--ipx-status-tone);
+  color: var(--ipx-color-text);
   font-family: var(--ipx-font-sans);
-  font-size: 0.8125rem;
+  font-size: 1rem;
   font-weight: 650;
   line-height: 1.35;
 }
@@ -90,26 +93,36 @@
   --ipx-status-tone: var(--ipx-color-text-muted);
 }
 
+.status[data-state="info"],
 .status[data-state="signal"] {
-  --ipx-status-tone: var(--ipx-color-signal);
+  --ipx-status-tone: var(--ipx-color-status-info);
+}
+
+.status[data-state="observed"] {
+  --ipx-status-tone: var(--ipx-color-status-observed);
 }
 
 .status[data-state="success"] {
-  --ipx-status-tone: var(--ipx-color-success);
+  --ipx-status-tone: var(--ipx-color-status-success);
 }
 
 .status[data-state="warning"] {
-  --ipx-status-tone: var(--ipx-color-warning);
+  --ipx-status-tone: var(--ipx-color-status-warning);
 }
 
 .status[data-state="danger"] {
-  --ipx-status-tone: var(--ipx-color-danger);
+  --ipx-status-tone: var(--ipx-color-status-danger);
 }
 
 .statusSymbol {
   width: 1.15rem;
   height: 1.15rem;
-  font-size: 0.6875rem;
+  color: var(--ipx-status-tone);
+  font-size: 0.875rem;
+}
+
+.statusLabel {
+  color: var(--ipx-status-tone);
 }
 
 .statusDetail {
@@ -132,7 +145,7 @@
   justify-content: space-between;
   gap: var(--ipx-space-3);
   font-family: var(--ipx-font-sans);
-  font-size: 0.875rem;
+  font-size: 1rem;
   line-height: 1.4;
 }
 
@@ -152,9 +165,9 @@
   overflow: hidden;
   border: 0;
   border-radius: var(--ipx-radius-pill);
-  color: var(--ipx-color-signal);
+  color: var(--ipx-color-action);
   background: var(--ipx-color-surface-raised);
-  accent-color: var(--ipx-color-signal);
+  accent-color: var(--ipx-color-action);
 }
 
 .skeleton {
@@ -203,14 +216,6 @@
 }
 
 @media (forced-colors: active) {
-  .notice,
-  .noticeSymbol,
-  .statusSymbol {
-    color: CanvasText;
-    border-color: CanvasText;
-    background: Canvas;
-  }
-
   .skeleton {
     border: var(--ipx-border-hairline) solid CanvasText;
     background: Canvas;

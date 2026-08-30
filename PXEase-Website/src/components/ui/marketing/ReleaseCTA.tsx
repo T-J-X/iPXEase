@@ -25,7 +25,7 @@ export function ReleaseCTA({
   const Heading = headingLevel;
 
   return (
-    <section className={styles.release}>
+    <section className={styles.release} data-publication-gate="" data-theme="dark">
       <div className={styles.releaseCopy}>
         <p className={styles.eyebrow}>{eyebrow}</p>
         <Heading className={styles.releaseTitle}>{title}</Heading>

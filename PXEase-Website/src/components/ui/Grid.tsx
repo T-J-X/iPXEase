@@ -4,13 +4,13 @@ import { clsx } from "clsx";
 
 import styles from "./layout.module.css";
 
-export type GridLayout = "auto" | "split" | "editorial" | "records";
+export type GridLayout = "plain" | "auto" | "split" | "editorial" | "records";
 
 export type GridProps = ComponentPropsWithRef<"div"> & {
   layout?: GridLayout;
 };
 
-export function Grid({ className, layout = "auto", ...props }: GridProps) {
+export function Grid({ className, layout = "plain", ...props }: GridProps) {
   return <div className={clsx(styles.grid, className)} data-layout={layout} {...props} />;
 }
 

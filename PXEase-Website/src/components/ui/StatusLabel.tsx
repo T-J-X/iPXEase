@@ -4,7 +4,8 @@ import { clsx } from "clsx";
 
 import styles from "./feedback.module.css";
 
-export type StatusState = "neutral" | "signal" | "success" | "warning" | "danger";
+export type StatusState =
+  "neutral" | "info" | "observed" | "success" | "warning" | "danger" | "signal";
 
 export type StatusLabelProps = Omit<ComponentPropsWithRef<"span">, "children"> & {
   detail?: ReactNode;
@@ -15,7 +16,9 @@ export type StatusLabelProps = Omit<ComponentPropsWithRef<"span">, "children"> &
 
 const symbols: Record<StatusState, string> = {
   danger: "×",
+  info: "i",
   neutral: "○",
+  observed: "◆",
   signal: "·",
   success: "✓",
   warning: "!",
@@ -40,7 +43,7 @@ export function StatusLabel({
       <span aria-hidden="true" className={styles.statusSymbol}>
         {symbols[state]}
       </span>
-      <span>{label}</span>
+      <span className={styles.statusLabel}>{label}</span>
       {detail ? <span className={styles.statusDetail}>{detail}</span> : null}
     </span>
   );

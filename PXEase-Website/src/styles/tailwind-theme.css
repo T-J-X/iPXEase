@@ -7,6 +7,13 @@
   --color-muted: var(--ipx-color-text-muted);
   --color-border: var(--ipx-color-border);
   --color-focus: var(--ipx-color-focus);
+  --color-action: var(--ipx-color-action);
+  --color-link: var(--ipx-color-link);
+  --color-publication-gate: var(--ipx-color-publication-gate);
+  --color-scene-graphite: var(--ipx-color-scene-graphite);
+  --color-scene-bone: var(--ipx-color-scene-bone);
+  --color-rule-boundary: var(--ipx-color-rule-boundary);
+  --color-rule-data: var(--ipx-color-rule-data);
   --color-signal: var(--ipx-color-signal);
   --color-selection: var(--ipx-color-selection);
   --color-success: var(--ipx-color-success);

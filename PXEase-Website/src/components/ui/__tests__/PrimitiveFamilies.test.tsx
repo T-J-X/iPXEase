@@ -53,7 +53,7 @@ describe("layout primitive families", () => {
     expect(screen.getByTestId("container-wide")).toHaveAttribute("data-size", "wide");
     expect(screen.getByTestId("container-reading")).toHaveAttribute("data-size", "reading");
     expect(screen.getByTestId("section-default")).toHaveAttribute("data-surface", "plain");
-    expect(screen.getByTestId("section-editorial")).toHaveAttribute("data-surface", "signal-edge");
+    expect(screen.getByTestId("section-editorial")).toHaveAttribute("data-surface", "plain");
     expect(screen.getByTestId("section-account")).toHaveAttribute("data-surface", "account");
     expect(screen.getByTestId("stack-default")).toHaveAttribute("data-gap", "content");
     expect(screen.getByTestId("stack-compact")).toHaveAttribute("data-gap", "compact");
@@ -61,7 +61,8 @@ describe("layout primitive families", () => {
     expect(screen.getByTestId("stack-section")).toHaveAttribute("data-gap", "section");
     expect(screen.getByTestId("cluster")).toHaveAttribute("data-align", "end");
     expect(screen.getByTestId("cluster")).toHaveAttribute("data-justify", "between");
-    expect(screen.getByTestId("grid-default")).toHaveAttribute("data-layout", "auto");
+    expect(screen.getByTestId("grid-default")).toHaveAttribute("data-layout", "plain");
+    expect(screen.getByTestId("grid-auto")).toHaveAttribute("data-layout", "auto");
     expect(screen.getByTestId("grid-split")).toHaveAttribute("data-layout", "split");
     expect(screen.getByTestId("grid-editorial")).toHaveAttribute("data-layout", "editorial");
     expect(screen.getByTestId("grid-records")).toHaveAttribute("data-layout", "records");

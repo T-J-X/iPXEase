@@ -2,7 +2,11 @@
 
 `index.css` is the single integration entry point. The root stylesheet should import it once after Tailwind so every route receives the semantic variables, mode adaptations, type roles, and small global accessibility utilities.
 
-Page and feature code must use semantic variables such as `--ipx-color-text`, `--ipx-color-surface`, and `--ipx-color-signal`. Raw palette variables in `primitives.css` exist only to construct the semantic layer.
+Page and feature code must use semantic variables such as `--ipx-color-text`, `--ipx-color-action`, `--ipx-color-scene-graphite`, `--ipx-color-scene-bone`, and `--ipx-color-rule-data`. Raw palette variables in `primitives.css` exist only to construct the semantic layer.
+
+`--ipx-color-signal`, `--ipx-color-on-signal`, and `--ipx-color-atmosphere` are one-cycle compatibility aliases. New and redesigned code must not consume them. Canonical cyan/blue mark and topology pigments remain in W02-owned assets rather than W04 tokens.
+
+`--ipx-color-publication-gate` is reserved for a real reviewed publication/commit gate or the current route through an ordered operation. It is not a generic accent, warning, status, action, focus, link, selection, heading, or divider colour.
 
 `TOKENS.md` lists every public semantic, type, layout, motion, and component alias, plus the private palette boundary.
 

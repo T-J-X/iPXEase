@@ -147,6 +147,9 @@ describe("feedback and evidence states", () => {
         <SuccessNotice title="Recorded" />
         <WarningNotice title="Review required" />
         <DangerNotice live="assertive" title="Verification failed" />
+        <StatusLabel label="Ready" state="info" />
+        <StatusLabel label="Observation current" state="observed" />
+        <StatusLabel label="Legacy signal" state="signal" />
         <StatusLabel detail="Candidate rc.4" label="Qualified" live="polite" state="success" />
         <EvidenceList
           aria-label="Evidence items"
@@ -172,6 +175,15 @@ describe("feedback and evidence states", () => {
 
     const dangerNotice = screen.getByText("Verification failed").closest('[role="alert"]');
     expect(dangerNotice).toHaveAttribute("data-tone", "danger");
+    expect(screen.getByText("Ready").closest("[data-state]")).toHaveAttribute("data-state", "info");
+    expect(screen.getByText("Observation current").closest("[data-state]")).toHaveAttribute(
+      "data-state",
+      "observed",
+    );
+    expect(screen.getByText("Legacy signal").closest("[data-state]")).toHaveAttribute(
+      "data-state",
+      "signal",
+    );
     expect(screen.getByText("Candidate rc.4")).toBeTruthy();
     expect(screen.getByRole("list", { name: "Evidence items" }).children).toHaveLength(2);
     expect(screen.getByText("Observed").closest("[data-state]")).toHaveAttribute(

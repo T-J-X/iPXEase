@@ -129,5 +129,11 @@ describe("marketing composition contracts", () => {
       "href",
       "#release",
     );
+    expect(
+      screen.getByRole("link", { name: "Inspect release" }).closest("section"),
+    ).toHaveAttribute("data-publication-gate", "");
+    expect(
+      screen.getByRole("link", { name: "Inspect release" }).closest("section"),
+    ).toHaveAttribute("data-theme", "dark");
   });
 });
