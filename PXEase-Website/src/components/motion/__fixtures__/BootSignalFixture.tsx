@@ -60,6 +60,7 @@ export function BootSignalFixture({ id, className }: BootSignalFixtureProps) {
         </svg>
       }
       productMedia={<div aria-label="Synthetic product preview">Product preview</div>}
+      productMediaLayout="intrinsic"
       productMediaCaption="Product preview · synthetic test fixture, not release evidence"
     />
   );

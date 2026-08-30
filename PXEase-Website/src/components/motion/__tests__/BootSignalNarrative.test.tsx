@@ -19,6 +19,7 @@ describe("BootSignalNarrative static contract", () => {
     );
 
     expect(markup).toContain('data-boot-motion-mode="static"');
+    expect(markup).toContain('data-boot-media-layout="intrinsic"');
     expect(stageOffsets.every((offset) => offset >= 0)).toBe(true);
     expect(stageOffsets).toEqual(stageOffsets.toSorted((a, b) => a - b));
     expect(markup).toContain("Product preview · synthetic test fixture, not release evidence");
@@ -52,9 +53,11 @@ describe("BootSignalNarrative static contract", () => {
     const { container } = render(<BootSignalFixture />);
     const aperture = container.querySelector("[data-boot-aperture]");
     const media = container.querySelector("[data-boot-media]");
+    const mediaFrame = container.querySelector("[data-boot-media-layout]");
 
     expect(aperture).toHaveAttribute("aria-hidden", "true");
     expect(media?.tagName).toBe("FIGURE");
+    expect(mediaFrame).toHaveAttribute("data-boot-media-layout", "intrinsic");
     expect(media?.querySelector("figcaption")).toHaveTextContent(
       "Product preview · synthetic test fixture, not release evidence",
     );

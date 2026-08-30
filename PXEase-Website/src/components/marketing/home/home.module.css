@@ -902,6 +902,10 @@
 }
 
 @media (max-width: 30rem) {
+  .heroSignalField {
+    display: none;
+  }
+
   .releaseTruth {
     grid-template-columns: minmax(0, 1fr);
   }

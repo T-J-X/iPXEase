@@ -254,6 +254,11 @@
   background: var(--_boot-surface-raised);
 }
 
+.mediaFrame[data-boot-media-layout="intrinsic"] {
+  aspect-ratio: auto;
+  overflow: visible;
+}
+
 .mediaFrame > :where(img, picture, video, svg) {
   display: block;
   inline-size: 100%;

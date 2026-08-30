@@ -22,6 +22,8 @@ export type BootSignalStages = readonly [
   BootSignalStage<"observe">,
 ];
 
+export type BootSignalMediaLayout = "fixed" | "intrinsic";
+
 export interface BootSignalNarrativeProps {
   /** Unique when a page renders the component in a test fixture more than once. */
   id?: string;
@@ -37,6 +39,8 @@ export interface BootSignalNarrativeProps {
   signalAperture: ReactNode;
   /** Approved W03 media or a visibly labelled product preview supplied by W08. */
   productMedia: ReactNode;
+  /** Fixed for replaced media; intrinsic for text-rich panels that must reflow. */
+  productMediaLayout: BootSignalMediaLayout;
   productMediaCaption: ReactNode;
 }
 
@@ -53,6 +57,7 @@ export function BootSignalNarrative({
   stages,
   signalAperture,
   productMedia,
+  productMediaLayout,
   productMediaCaption,
 }: BootSignalNarrativeProps) {
   const headingId = `${id}-heading`;
@@ -122,7 +127,9 @@ export function BootSignalNarrative({
           </ol>
 
           <figure className={styles.media} data-boot-media="">
-            <div className={styles.mediaFrame}>{productMedia}</div>
+            <div className={styles.mediaFrame} data-boot-media-layout={productMediaLayout}>
+              {productMedia}
+            </div>
             <figcaption className={styles.mediaCaption}>{productMediaCaption}</figcaption>
           </figure>
         </div>

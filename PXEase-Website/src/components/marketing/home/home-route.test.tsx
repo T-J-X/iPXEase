@@ -46,6 +46,14 @@ describe("Home route integration", () => {
     ).toEqual(model.bootSignal.stages.map((stage) => stage.label));
     expect(evidencePath.querySelectorAll("[data-boot-stage-id]")).toHaveLength(4);
     expect(bootSignal.querySelector("[data-boot-aperture]")).toHaveAttribute("aria-hidden", "true");
+    expect(bootSignal.querySelector("[data-boot-media-layout]")).toHaveAttribute(
+      "data-boot-media-layout",
+      "intrinsic",
+    );
+    expect(container.querySelector("[data-home-hero-signal]")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
 
     expect(screen.getAllByText("Product preview").length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("figure")).toHaveLength(2);

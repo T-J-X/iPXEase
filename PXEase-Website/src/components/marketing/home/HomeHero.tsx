@@ -51,7 +51,7 @@ export function HomeHero({ hero, preview, release }: HomeHeroProps) {
           </div>
         </div>
 
-        <div className={styles.heroSignalField} aria-hidden="true">
+        <div className={styles.heroSignalField} aria-hidden="true" data-home-hero-signal="">
           <div className={styles.apertureMark}>
             <IPXEaseMark />
           </div>

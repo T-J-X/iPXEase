@@ -46,6 +46,7 @@ export function HomeRoute() {
           titleId="home-boot-signal-product-title"
         />
       }
+      productMediaLayout="intrinsic"
       productMediaCaption={model.preview.longDescription}
       signalAperture={<HomeBootSignalAperture />}
       stages={model.bootSignal.stages}
