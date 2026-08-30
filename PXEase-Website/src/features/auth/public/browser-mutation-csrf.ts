@@ -35,5 +35,4 @@ export async function verifyBrowserMutationCsrf(
   return (await getAuthApplication()).verifyBrowserMutationCsrf(request, purpose);
 }
 
-export { AUTH_CSRF_FIELD_NAME, AUTH_CSRF_HEADER_NAME };
 export type { AuthCsrfPurpose };

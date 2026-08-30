@@ -519,25 +519,25 @@ export interface AuthAssuranceStore {
   }): Promise<void>;
 }
 
-export const AUTH_SECURITY_EMAIL_KINDS = [
-  "verification_requested",
-  "password_reset_requested",
-  "password_reset_completed",
-  "password_changed",
-  "email_change_requested",
-  "email_change_completed",
-  "passkey_added",
-  "passkey_removed",
-  "mfa_enabled",
-  "mfa_disabled",
-  "recovery_codes_regenerated",
-  "recovery_code_used",
-  "suspicious_sign_in",
-  "sessions_revoked",
-  "organisation_invitation_created",
-] as const satisfies readonly EmailIntentKind[];
+type AuthSecurityEmailKindSelection<Kind extends EmailIntentKind> = Kind;
 
-export type AuthSecurityEmailKind = (typeof AUTH_SECURITY_EMAIL_KINDS)[number];
+export type AuthSecurityEmailKind = AuthSecurityEmailKindSelection<
+  | "verification_requested"
+  | "password_reset_requested"
+  | "password_reset_completed"
+  | "password_changed"
+  | "email_change_requested"
+  | "email_change_completed"
+  | "passkey_added"
+  | "passkey_removed"
+  | "mfa_enabled"
+  | "mfa_disabled"
+  | "recovery_codes_regenerated"
+  | "recovery_code_used"
+  | "suspicious_sign_in"
+  | "sessions_revoked"
+  | "organisation_invitation_created"
+>;
 
 export interface AuthEmailIntentDraft<Kind extends AuthSecurityEmailKind = AuthSecurityEmailKind> {
   readonly kind: Kind;
