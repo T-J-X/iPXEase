@@ -20,7 +20,7 @@ export function AccountNavigation() {
   const pathname = usePathname();
 
   return (
-    <nav aria-label="Account sections">
+    <nav aria-label="Account sections" className={styles.accountNavigation}>
       <ul className={styles.navList}>
         {ACCOUNT_LINKS.map((item) => {
           const isCurrent =

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -330,6 +333,45 @@ const profileAction: AccountFormAction = async () => ({
 });
 
 describe("account shell and universal skip target", () => {
+  it("uses only shared W04 visual roles for the account ledger", () => {
+    const ownedFiles = [
+      "src/components/account/__tests__/account-routes-and-shell.test.tsx",
+      "src/components/account/account-frame.tsx",
+      "src/components/account/account-navigation.tsx",
+      "src/components/account/account-shell.tsx",
+      "src/components/account/account.module.css",
+    ];
+    const source = ownedFiles
+      .map((file) => readFileSync(resolve(process.cwd(), file), "utf8"))
+      .join("\n");
+    const css = readFileSync(
+      resolve(process.cwd(), "src/components/account/account.module.css"),
+      "utf8",
+    );
+    const reservedSemantics = [["publication", "gate"].join("-"), ["gate", "amber"].join("-")];
+
+    for (const reservedSemantic of reservedSemantics) {
+      expect(source).not.toContain(reservedSemantic);
+    }
+
+    expect(css).not.toMatch(/#[\da-f]{3,8}\b|(?:rgb|hsl)a?\(/i);
+    expect(css).not.toMatch(/scene-(?:bone|graphite)/);
+    expect(css).not.toMatch(/(?:^|\n)\s*transform\s*:/);
+    expect(css).toContain("var(--ipx-color-page");
+    expect(css).toContain("var(--ipx-color-scene-near-black");
+    expect(css).toContain("var(--ipx-color-dossier-elevated");
+    expect(css).toContain("var(--ipx-color-active-surface");
+    expect(css).toContain("var(--ipx-color-active-edge");
+    expect(css).toContain("var(--ipx-radius-earned-card");
+    expect(css).toContain("box-shadow: var(--ipx-shadow-earned-card);");
+
+    const shadowValues = Array.from(css.matchAll(/box-shadow:\s*([^;]+);/g), (match) => match[1]);
+    expect(shadowValues).toEqual(["var(--ipx-shadow-earned-card)", "none"]);
+    for (const match of css.matchAll(/border(?:-[a-z-]+)?-radius:\s*([^;]+);/g)) {
+      expect(match[1]).toMatch(/^var\(--ipx-radius-/);
+    }
+  });
+
   it("composes the root skip link and an organisation page with exactly one resolvable main", async () => {
     mocks.pathname.mockReturnValue("/account/organisation/billing");
     const account = await AccountLayout({
@@ -345,6 +387,11 @@ describe("account shell and universal skip target", () => {
     expect(documentResult.querySelector(skipLink?.hash ?? "#missing")).toBe(
       documentResult.querySelector("main"),
     );
+    expect(documentResult.querySelector('[data-account-command-strip="true"]')?.tagName).toBe(
+      "DIV",
+    );
+    expect(documentResult.querySelector('aside[aria-label="Account navigation"]')).toBe(null);
+    expect(documentResult.querySelectorAll('nav[aria-label="Account sections"] a')).toHaveLength(8);
     expect(documentResult.querySelector('a[aria-current="page"]')?.textContent).toBe(
       "Organisation",
     );
@@ -381,7 +428,9 @@ describe("account shell and universal skip target", () => {
 
 describe("real account route views", () => {
   it("renders the authenticated overview and stops before producer fan-out on expired profile", async () => {
-    expect(markup(await AccountOverviewPage())).toContain("Synthetic Account");
+    const readyOverview = markup(await AccountOverviewPage());
+    expect(readyOverview).toContain("Synthetic Account");
+    expect(readyOverview).toContain('data-account-dossier="true"');
 
     vi.clearAllMocks();
     mocks.readProfile.mockResolvedValue(profileExpired);
@@ -532,7 +581,11 @@ describe("profile availability wrappers", () => {
       />,
     );
     expect(html).toContain("Profile changes are paused");
-    expect(html).toContain("<dt>Verification</dt><dd>Unavailable</dd>");
+    const documentResult = new DOMParser().parseFromString(html, "text/html");
+    const verificationTerm = Array.from(documentResult.querySelectorAll("dt")).find(
+      (term) => term.textContent === "Verification",
+    );
+    expect(verificationTerm?.nextElementSibling?.textContent).toBe("Unavailable");
     expect(html).toContain("disabled");
   });
 

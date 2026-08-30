@@ -1,16 +1,22 @@
 import type { ReactNode } from "react";
 
 import { StatusLabel, type StatusState } from "@/components/ui/StatusLabel";
+import {
+  BoundaryBand,
+  BoundaryBandDetail,
+  BoundaryBandRow,
+  BoundaryBandTerm,
+} from "@/components/ui/editorial/BoundaryBand";
 
 import styles from "./account.module.css";
 import type { AccountTone, EntitlementPresentation } from "./presentation";
 import type { SafeProblemViewModel } from "./types";
 
 const STATUS_STATES: Readonly<Record<AccountTone, StatusState>> = {
-  danger: "danger",
+  danger: "failure",
   neutral: "neutral",
-  positive: "success",
-  warning: "warning",
+  positive: "qualified",
+  warning: "action-required",
 };
 
 export interface AccountPageHeaderProps {
@@ -21,9 +27,11 @@ export interface AccountPageHeaderProps {
 
 export function AccountPageHeader({ eyebrow, title, description }: AccountPageHeaderProps) {
   return (
-    <header className={styles.pageHeader}>
-      <p className={styles.eyebrow}>{eyebrow}</p>
-      <h1 className={styles.pageTitle}>{title}</h1>
+    <header className={styles.pageHeader} data-account-dossier="true">
+      <div className={styles.pageHeaderTitle}>
+        <p className={styles.eyebrow}>{eyebrow}</p>
+        <h1 className={styles.pageTitle}>{title}</h1>
+      </div>
       <p className={styles.pageDeck}>{description}</p>
     </header>
   );
@@ -38,12 +46,12 @@ export interface AccountSectionProps {
 
 export function AccountSection({ id, title, description, children }: AccountSectionProps) {
   return (
-    <section className={styles.section} id={id}>
-      <div>
+    <section className={styles.ledgerSection} id={id}>
+      <header className={styles.sectionLead}>
         <h2 className={styles.sectionHeading}>{title}</h2>
         {description ? <p className={styles.muted}>{description}</p> : null}
-      </div>
-      {children}
+      </header>
+      <div className={styles.sectionBody}>{children}</div>
     </section>
   );
 }
@@ -113,13 +121,17 @@ export interface DefinitionItem {
 
 export function AccountDefinitionList({ items }: { readonly items: readonly DefinitionItem[] }) {
   return (
-    <dl className={styles.definitionList}>
+    <BoundaryBand
+      aria-label="Authoritative account facts"
+      className={styles.definitionList}
+      purpose="authority"
+    >
       {items.map((item) => (
-        <div className={styles.definitionGroup} key={item.label}>
-          <dt>{item.label}</dt>
-          <dd>{item.value}</dd>
-        </div>
+        <BoundaryBandRow className={styles.definitionGroup} key={item.label}>
+          <BoundaryBandTerm>{item.label}</BoundaryBandTerm>
+          <BoundaryBandDetail>{item.value}</BoundaryBandDetail>
+        </BoundaryBandRow>
       ))}
-    </dl>
+    </BoundaryBand>
   );
 }
