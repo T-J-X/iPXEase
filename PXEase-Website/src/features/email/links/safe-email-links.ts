@@ -66,8 +66,9 @@ export function createEmailLinkBuilder(policy: EmailLinkPolicy): EmailLinkBuilde
 
   const actionPaths = validatePaths(policy.actionPaths, canonicalOrigin);
   const navigationPaths = validatePaths(policy.navigationPaths, canonicalOrigin);
+  const navigationPathSet = new Set(Object.values(navigationPaths));
 
-  if (Object.values(actionPaths).some((path) => Object.values(navigationPaths).includes(path))) {
+  if (Object.values(actionPaths).some((path) => navigationPathSet.has(path))) {
     throw new EmailLinkPolicyError("Action and navigation paths must not overlap.");
   }
 

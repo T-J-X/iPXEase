@@ -5,6 +5,17 @@ import type { RenderedEmail } from "../model/delivery";
 import { renderEmail } from "../render/render-email";
 import type { EmailTemplateRequest } from "./template-types";
 
+const EMAIL_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "Europe/London",
+  timeZoneName: "short",
+});
+
 export interface ResolvedEmailActionReference {
   /** Secret value is used only to build the outgoing link and must never be logged. */
   readonly token: string;
@@ -307,16 +318,7 @@ async function actionPayload(
 type EmailActionReference = NonNullable<EmailIntent["action"]>;
 
 function formatEmailDateTime(value: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Europe/London",
-    timeZoneName: "short",
-  }).format(parseIsoDate(value, "email timestamp"));
+  return EMAIL_DATE_TIME_FORMATTER.format(parseIsoDate(value, "email timestamp"));
 }
 
 function parseIsoDate(value: string, field: string): Date {
