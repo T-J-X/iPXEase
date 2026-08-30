@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-import { BootSignalLoader } from "./BootSignalLoader";
 import styles from "./BootSignalNarrative.module.css";
 
 export const BOOT_SIGNAL_STAGE_IDS = ["discover", "prepare", "publish", "observe"] as const;
@@ -22,31 +21,51 @@ export type BootSignalStages = readonly [
   BootSignalStage<"observe">,
 ];
 
-export type BootSignalMediaLayout = "fixed" | "intrinsic";
+export interface BootSignalTerminal {
+  id: "stop-reconcile";
+  label: string;
+  description: ReactNode;
+  evidenceLabel: string;
+  evidence: ReactNode;
+}
+
+/** Padding and edge treatment only. This must never select content geometry. */
+export type BootSignalMediaLayout = "contained" | "full-bleed";
+
+/** Fixed is for replaced media; intrinsic is for content-driven, text-rich HTML. */
+export type BootSignalMediaSizing = "fixed" | "intrinsic";
+
+export interface BootSignalEvidenceMedia {
+  content: ReactNode;
+  caption: ReactNode;
+  layout: BootSignalMediaLayout;
+  sizing: BootSignalMediaSizing;
+}
 
 export interface BootSignalNarrativeProps {
-  /** Unique when a page renders the component in a test fixture more than once. */
+  /** Unique when a page renders the component more than once. */
   id?: string;
   className?: string;
   eyebrow: string;
   title: string;
   summary: ReactNode;
   stages: BootSignalStages;
+  /** The required W03 diagnose-recover record, mapped to this terminal shape by W08. */
+  terminal: BootSignalTerminal;
   /**
-   * A decorative W02 brand composition. The ordered evidence list is its text
-   * equivalent, so this slot is intentionally hidden from assistive technology.
+   * A W02 AuthorityToClientMap whose labelledBy and describedBy values target
+   * this narrative's `${id}-heading` and `${id}-summary` IDs. The map is
+   * already a figure, so this slot is deliberately not wrapped in one.
    */
-  signalAperture: ReactNode;
-  /** Approved W03 media or a visibly labelled product preview supplied by W08. */
-  productMedia: ReactNode;
-  /** Fixed for replaced media; intrinsic for text-rich panels that must reflow. */
-  productMediaLayout: BootSignalMediaLayout;
-  productMediaCaption: ReactNode;
+  hardwareContext: ReactNode;
+  /** Approved, captioned W03 media only. Omit the entire figure when unavailable. */
+  evidenceMedia?: BootSignalEvidenceMedia;
 }
 
 /**
- * Server-rendered Boot Signal content. JavaScript only enhances W11-owned
- * wrappers; every word, stage, and media label is present in this static tree.
+ * Server-rendered GUI control-plane story. Every stage, authority boundary and
+ * terminal action is present in the static tree; client motion may only
+ * enhance the W11-owned presentation hooks.
  */
 export function BootSignalNarrative({
   id = "boot-signal-narrative",
@@ -55,10 +74,9 @@ export function BootSignalNarrative({
   title,
   summary,
   stages,
-  signalAperture,
-  productMedia,
-  productMediaLayout,
-  productMediaCaption,
+  terminal,
+  hardwareContext,
+  evidenceMedia,
 }: BootSignalNarrativeProps) {
   const headingId = `${id}-heading`;
   const summaryId = `${id}-summary`;
@@ -85,57 +103,97 @@ export function BootSignalNarrative({
         </header>
 
         <div className={styles.composition} data-boot-signal-scene="">
-          <div className={styles.aperture} data-boot-aperture="" aria-hidden="true">
-            {signalAperture}
+          <div className={styles.hardwareContext} data-boot-hardware-context="">
+            {hardwareContext}
           </div>
 
-          <div className={styles.path} aria-hidden="true">
-            <span className={styles.pathBase} />
-            <span className={styles.pathSignal} data-boot-track="" />
-          </div>
+          <div className={styles.pathLedger}>
+            <div className={styles.pathHeader}>
+              <p className={styles.pathKicker}>GUI control plane</p>
+              <p className={styles.pathBoundary}>
+                One selected route at a time. The router keeps DHCP lease authority.
+              </p>
+            </div>
 
-          <ol className={styles.stages} aria-label="Boot evidence path">
-            {stages.map((stage, index) => (
-              <li
-                key={stage.id}
-                className={styles.stageItem}
-                data-boot-stage=""
-                data-boot-stage-id={stage.id}
-              >
-                <article className={styles.stage}>
-                  <span className={styles.stageIndex} aria-hidden="true">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
+            <div
+              className={styles.acquisitionBand}
+              data-boot-acquisition-band=""
+              aria-hidden="true"
+            >
+              {stages.map((stage) => (
+                <span
+                  key={stage.id}
+                  className={styles.acquisitionSegment}
+                  data-boot-acquisition-segment={stage.id}
+                />
+              ))}
+              <span
+                className={styles.acquisitionTerminal}
+                data-boot-acquisition-segment={terminal.id}
+              />
+            </div>
 
-                  <div className={styles.stageCopy} data-boot-stage-copy="">
-                    <h3 className={styles.stageTitle}>{stage.label}</h3>
-                    <div className={styles.stageDescription}>{stage.description}</div>
+            <ol className={styles.stages} aria-label="Boot evidence path">
+              {stages.map((stage, index) => (
+                <li
+                  key={stage.id}
+                  className={styles.stageItem}
+                  data-boot-stage=""
+                  data-boot-stage-id={stage.id}
+                >
+                  <article className={styles.stage} data-boot-stage-copy="">
+                    <span className={styles.stageIndex} aria-hidden="true">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+
+                    <div className={styles.stageCopy}>
+                      <h3 className={styles.stageTitle}>{stage.label}</h3>
+                      <div className={styles.stageDescription}>{stage.description}</div>
+                    </div>
+
                     <div className={styles.evidence}>
                       <span className={styles.evidenceLabel}>{stage.evidenceLabel}</span>
                       <div className={styles.evidenceValue}>{stage.evidence}</div>
                     </div>
-                  </div>
+                  </article>
+                </li>
+              ))}
+            </ol>
 
-                  <span
-                    className={styles.stageSignal}
-                    data-boot-stage-signal=""
-                    aria-hidden="true"
-                  />
-                </article>
-              </li>
-            ))}
-          </ol>
+            <article
+              className={styles.terminal}
+              data-boot-terminal=""
+              data-boot-terminal-id={terminal.id}
+            >
+              <span className={styles.terminalIndex} aria-hidden="true">
+                05
+              </span>
+              <div className={styles.terminalCopy}>
+                <p className={styles.terminalKicker}>Terminal authority</p>
+                <h3 className={styles.terminalTitle}>{terminal.label}</h3>
+                <div className={styles.terminalDescription}>{terminal.description}</div>
+              </div>
+              <div className={styles.terminalEvidence}>
+                <span className={styles.evidenceLabel}>{terminal.evidenceLabel}</span>
+                <div className={styles.evidenceValue}>{terminal.evidence}</div>
+              </div>
+            </article>
+          </div>
 
-          <figure className={styles.media} data-boot-media="">
-            <div className={styles.mediaFrame} data-boot-media-layout={productMediaLayout}>
-              {productMedia}
-            </div>
-            <figcaption className={styles.mediaCaption}>{productMediaCaption}</figcaption>
-          </figure>
+          {evidenceMedia ? (
+            <figure
+              className={styles.media}
+              data-boot-media=""
+              data-boot-media-layout={evidenceMedia.layout}
+            >
+              <div className={styles.mediaFrame} data-boot-media-sizing={evidenceMedia.sizing}>
+                {evidenceMedia.content}
+              </div>
+              <figcaption className={styles.mediaCaption}>{evidenceMedia.caption}</figcaption>
+            </figure>
+          ) : null}
         </div>
       </div>
-
-      <BootSignalLoader rootId={id} />
     </section>
   );
 }
