@@ -168,7 +168,6 @@ struct ISOEvidenceBundleExtractorTests {
             filename: "ubuntu-24.04.4-desktop-amd64.iso",
             byteCount: Int64(image.count)
         )
-        print("PROBE-BUNDLE label=\(bundle.volumeLabel) eltorito=\(bundle.elTorito.bios)/\(bundle.elTorito.uefi) efi=\(bundle.efiFiles) interesting=\(bundle.interestingFiles.keys) strings=\(bundle.observedStrings.prefix(8))")
         #expect(bundle.filename == "ubuntu-24.04.4-desktop-amd64.iso")
         #expect(bundle.volumeLabel == "UBUNTU 24.04.4 DESKTOP")
         #expect(bundle.iso9660)

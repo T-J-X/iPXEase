@@ -685,14 +685,6 @@ final class InProcessStudioService: StudioServiceFacade {
             || !profile.isEnabled
         {
             let requestedDefault = profile.isDefault
-            print(
-                "[Pass05] binding profile id=\(profile.id.uuidString) "
-                    + "mode=\(profile.installMode.rawValue) "
-                    + "hasReference=\(profile.automatedInstall != nil) "
-                    + "enabled=\(profile.isEnabled) "
-                    + "pack=\(reference.recipePack.packID)@\(reference.recipePack.version) "
-                    + "manifest=\(reference.recipePackManifestSHA256)"
-            )
             // Commit the exact reference while disabled first. The catalog
             // publisher runs after every profile mutation; separating the
             // reference bind from the enablement makes the durable state
@@ -706,12 +698,6 @@ final class InProcessStudioService: StudioServiceFacade {
             _ = try await mutateCatalogMetadata(.upsertProfile(profile))
 
             var persisted = try await catalogProfile(id: profile.id)
-            print(
-                "[Pass05] draft persisted profile id=\(persisted.id.uuidString) "
-                    + "mode=\(persisted.installMode.rawValue) "
-                    + "hasReference=\(persisted.automatedInstall != nil) "
-                    + "enabled=\(persisted.isEnabled)"
-            )
             guard persisted.installMode == .automated,
                   persisted.automatedInstall == reference else {
                 throw ServiceError.invalidConfiguration(

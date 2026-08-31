@@ -47,9 +47,7 @@ public enum ISOEvidenceBundleExtractor {
         let volumeLabel = volumeIdentifier(from: pvd)
         let pathTable = try pathTable(in: header, pvd: pvd)
         let rootExtent = pathTable.first?.extentLBA ?? 0
-        print("PROBE-EXTRACTOR pathTableCount=\(pathTable.count) rootExtent=\(rootExtent)")
         let rootDirectory = try directoryRecords(in: header, at: rootExtent)
-        print("PROBE-EXTRACTOR rootRecords=\(rootDirectory.map { $0.identifier + (":dir" + ($0.isDirectory ? "y":"n")) })")
 
         var efiFiles: [String] = []
         var interestingFiles: [String: String] = [:]
