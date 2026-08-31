@@ -457,25 +457,7 @@ struct DataRootMigrationTests {
                 return true
             }
 
-            let processIdentifier = process.processIdentifier
-            guard processIdentifier > 1 else {
-                stopResult = false
-                return false
-            }
-
-            if Darwin.kill(processIdentifier, SIGTERM) != 0, errno != ESRCH {
-                stopResult = false
-                return false
-            }
-            if waitForTermination(milliseconds: 500) {
-                stopResult = true
-                return true
-            }
-
-            if Darwin.kill(processIdentifier, SIGKILL) != 0, errno != ESRCH {
-                stopResult = false
-                return false
-            }
+            if process.isRunning { process.terminate() }
             let didTerminate = waitForTermination(milliseconds: 2_000)
             stopResult = didTerminate
             return didTerminate
@@ -1154,10 +1136,17 @@ struct DataRootMigrationTests {
             input: input,
             termination: termination
         )
-        try input.fileHandleForWriting.write(contentsOf: Data((sql + "\n").utf8))
-        for _ in 0..<100 {
-            if migrationWriteLockConflicts(at: databaseURL) { return session }
-            try await Task.sleep(for: .milliseconds(20))
+        do {
+            try input.fileHandleForWriting.write(contentsOf: Data((sql + "\n").utf8))
+            for _ in 0..<100 {
+                if migrationWriteLockConflicts(at: databaseURL) { return session }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        } catch {
+            if !session.stop() {
+                Issue.record("Live SQLite fixture did not terminate after setup failed")
+            }
+            throw error
         }
         guard session.stop() else {
             throw MigrationFixtureError(
@@ -2348,18 +2337,19 @@ struct DataRootMigrationTests {
         #expect(!FileManager.default.fileExists(atPath: destination.target.path))
     }
 
-    @Test("live SQLite fixture teardown is bounded for an unresponsive child")
+    @Test("live SQLite fixture teardown is bounded when graceful stdin is ignored")
     func liveSQLiteFixtureTeardownIsBounded() throws {
         let process = Process()
         let input = Pipe()
+        let output = Pipe()
         let termination = DispatchSemaphore(value: 0)
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = [
             "-c",
-            "trap '' TERM; while :; do if ! read ignored; then kill -STOP $$; fi; done",
+            "printf 'ready\\n'; while :; do read ignored || :; done",
         ]
         process.standardInput = input
-        process.standardOutput = FileHandle.nullDevice
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         process.terminationHandler = { _ in termination.signal() }
         try process.run()
@@ -2369,11 +2359,15 @@ struct DataRootMigrationTests {
             input: input,
             termination: termination
         )
+        let readiness = try output.fileHandleForReading.read(upToCount: 6)
+        #expect(readiness == Data("ready\n".utf8))
         let clock = ContinuousClock()
         let started = clock.now
         #expect(session.stop())
         #expect(started.duration(to: clock.now) < .seconds(4))
         #expect(!process.isRunning)
+        #expect(process.terminationReason == .uncaughtSignal)
+        #expect(process.terminationStatus == SIGTERM)
     }
 
     @Test("same-process concurrent migration is single-flight and retains source lock authority")
