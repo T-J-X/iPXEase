@@ -7,6 +7,9 @@ import PXECore
 struct GemmaVerdictEnrichmentTests {
     // MARK: - Helpers
 
+    private static let modelIdentity = String(repeating: "a", count: 64)
+    private static let swappedModelIdentity = String(repeating: "b", count: 64)
+
     private func bundle(
         bios: Bool = true,
         uefi: Bool = true,
@@ -69,26 +72,21 @@ struct GemmaVerdictEnrichmentTests {
         )
     }
 
-    // MARK: - Merge engine
+    // MARK: - Advisory projection
 
-    @Test("the merge fills only fields the deterministic tier left unresolved")
-    func mergeFillsUnresolvedFields() {
+    @Test("a verdict produces only a review-required advisory assessment")
+    func verdictProducesOnlyAdvisoryAssessment() {
+        let original = classification()
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(),
-            to: classification(),
-            bundle: bundle()
+            to: original,
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
-        #expect(enriched.family == .ubuntu)
-        #expect(enriched.architecture == .x86_64)
-        #expect(enriched.kernelArguments == ["autoinstall", "quiet"])
-        #expect(enriched.recommendation?.contains("ubuntu-casper") == true)
-        #expect(enriched.recommendation?.contains("Evidence:") == true)
-        #expect(enriched.observedFirmware == [.uefiX64])
-        // Deterministic-gated fields are never touched.
-        #expect(enriched.supportedFirmware == [.uefiX64])
-        #expect(enriched.requiredRelativePaths == ["casper/vmlinuz"])
-        #expect(enriched.displayName == "Deterministic display name")
-        // The applied verdict is projected onto the record for the UI.
+        var canonicalProjection = enriched
+        canonicalProjection.gemmaAssessment = nil
+        #expect(canonicalProjection == original)
+
         let assessment = enriched.gemmaAssessment
         #expect(assessment != nil)
         #expect(assessment?.confidence == 0.95)
@@ -101,22 +99,18 @@ struct GemmaVerdictEnrichmentTests {
         #expect(assessment?.explanation == nil)
         #expect(assessment?.bootFramework == .casper)
         #expect(assessment?.deploymentStyle == .serverInstaller)
-        // The fixture verdict carries no profile-compatibility fact, so the
-        // host still flags the suggestion for review.
         #expect(assessment?.requiresUserReview == true)
-        let filled = Set(assessment?.filledFields ?? [])
-        #expect(filled.isSuperset(of: [
-            "family", "architecture", "kernelArguments", "recommendation", "observedFirmware"
-        ]))
+        #expect(assessment?.filledFields.isEmpty == true)
+        #expect(assessment?.modelIdentity == Self.modelIdentity)
     }
 
     @Test("a compatible high-confidence Gemma verdict recommends but never binds a signed recipe")
     func gemmaRecipeRecommendationRemainsAdvisory() {
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(profileCompatibility: .high),
-            to: classification(),
+            to: classification(family: .ubuntu),
             bundle: bundle(),
-            modelIdentity: "0123456789abcdef"
+            modelIdentity: Self.modelIdentity
         )
 
         #expect(enriched.recipeID == nil)
@@ -125,23 +119,26 @@ struct GemmaVerdictEnrichmentTests {
         #expect(enriched.recipePackManifestSHA256 == nil)
         #expect(enriched.gemmaAssessment?.suggestedProfile == "ubuntu-casper")
         #expect(enriched.gemmaAssessment?.suggestedRecipeID == "org.pxestudio.ubuntu.lts")
-        #expect(enriched.gemmaAssessment?.modelIdentity == "0123456789abcdef")
-        #expect(enriched.gemmaAssessment?.requiresUserReview == false)
+        #expect(enriched.gemmaAssessment?.modelIdentity == Self.modelIdentity)
+        #expect(enriched.gemmaAssessment?.requiresUserReview == true)
+        #expect(enriched.gemmaAssessment?.filledFields.isEmpty == true)
     }
 
     @Test("recipe suggestions abstain below confidence or against deterministic family authority")
     func gemmaRecipeRecommendationAbstainsSafely() {
         let probable = GemmaVerdictEnrichment.apply(
             verdict: verdict(confidence: 0.89, profileCompatibility: .high),
-            to: classification(),
-            bundle: bundle()
+            to: classification(family: .ubuntu),
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
         #expect(probable.gemmaAssessment?.suggestedRecipeID == nil)
 
         let conflicting = GemmaVerdictEnrichment.apply(
             verdict: verdict(profileCompatibility: .high),
             to: classification(family: .fedora),
-            bundle: bundle()
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
         #expect(conflicting.family == .fedora)
         #expect(conflicting.gemmaAssessment?.suggestedRecipeID == nil)
@@ -152,7 +149,8 @@ struct GemmaVerdictEnrichmentTests {
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(family: .fedora),
             to: classification(family: .ubuntu),
-            bundle: bundle()
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
         #expect(enriched.family == .ubuntu)
     }
@@ -162,7 +160,8 @@ struct GemmaVerdictEnrichmentTests {
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(architecture: .arm64),
             to: classification(architecture: .x86_64),
-            bundle: bundle()
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
         #expect(enriched.architecture == .x86_64)
     }
@@ -172,7 +171,8 @@ struct GemmaVerdictEnrichmentTests {
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(kernelArguments: ["nomodeset"]),
             to: classification(kernelArguments: ["autoinstall"]),
-            bundle: bundle()
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
         #expect(enriched.kernelArguments == ["autoinstall"])
     }
@@ -183,38 +183,114 @@ struct GemmaVerdictEnrichmentTests {
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(confidence: 0.4),
             to: original,
-            bundle: bundle()
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
         #expect(enriched == original)
         #expect(enriched.gemmaAssessment == nil)
     }
 
-    @Test("the summary records only the fields the model actually filled")
-    func assessmentTracksFilledFieldsHonestly() {
-        // Everything except family is already resolved deterministically,
-        // and the verdict carries no boot modes: only "family" may be filled.
+    @Test("an unprovenanced reevaluation discards a stale assessment")
+    func unprovenancedReevaluationDiscardsStaleAssessment() throws {
+        let original = classification()
+        let first = GemmaVerdictEnrichment.apply(
+            verdict: verdict(),
+            to: original,
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
+        )
+        _ = try #require(first.gemmaAssessment)
+
+        let reevaluated = GemmaVerdictEnrichment.apply(
+            verdict: verdict(family: .fedora),
+            to: first,
+            bundle: bundle(),
+            modelIdentity: nil
+        )
+        #expect(reevaluated.gemmaAssessment == nil)
+        #expect(reevaluated == original)
+    }
+
+    @Test("the advisory summary omits fields already resolved deterministically")
+    func assessmentNeverClaimsCanonicalFields() {
+        let original = classification(
+            family: .ubuntu,
+            architecture: .x86_64,
+            kernelArguments: ["autoinstall"],
+            recommendation: "Deterministic recommendation",
+            observedFirmware: [.uefiX64]
+        )
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(bootModes: []),
-            to: classification(
-                family: .unknown,
-                architecture: .x86_64,
-                kernelArguments: ["autoinstall"],
-                recommendation: "Deterministic recommendation",
-                observedFirmware: [.uefiX64]
-            ),
+            to: original,
             bundle: bundle(),
-            modelIdentity: "abcdef0123456789"
+            modelIdentity: Self.modelIdentity
         )
+        var canonicalProjection = enriched
+        canonicalProjection.gemmaAssessment = nil
+        #expect(canonicalProjection == original)
         let assessment = enriched.gemmaAssessment
         #expect(assessment != nil)
-        #expect(assessment?.filledFields == ["family"])
-        #expect(assessment?.suggestedFamily == .ubuntu)
+        #expect(assessment?.filledFields.isEmpty == true)
+        #expect(assessment?.suggestedFamily == nil)
         #expect(assessment?.suggestedArchitecture == nil)
         #expect(assessment?.suggestedFirmwareModes == nil)
         #expect(assessment?.suggestedKernelArguments == nil)
         #expect(assessment?.suggestedEdition == "Server")
-        #expect(assessment?.modelIdentity == "abcdef0123456789")
+        #expect(assessment?.modelIdentity == Self.modelIdentity)
         #expect(assessment?.confidence == 0.95)
+        #expect(assessment?.requiresUserReview == true)
+    }
+
+    @Test("missing or non-composite model identity discards the assessment")
+    func unprovenancedAssessmentIsDiscarded() {
+        let original = classification()
+        let invalidIdentities: [String?] = [
+            nil,
+            "short",
+            String(repeating: "A", count: 64),
+        ]
+        for identity in invalidIdentities {
+            let enriched = GemmaVerdictEnrichment.apply(
+                verdict: verdict(),
+                to: original,
+                bundle: bundle(),
+                modelIdentity: identity
+            )
+            #expect(enriched == original)
+            #expect(enriched.gemmaAssessment == nil)
+        }
+    }
+
+    @Test("a high-confidence malicious verdict cannot mutate canonical authority")
+    func maliciousVerdictCannotMutateCanonicalAuthority() {
+        let original = classification()
+        let enriched = GemmaVerdictEnrichment.apply(
+            verdict: verdict(
+                family: .fedora,
+                architecture: .arm64,
+                bootModes: [.legacyBIOS, .uefiX64],
+                kernelArguments: ["init=/bin/sh", "evil;rm -rf /"],
+                confidence: 1,
+                profileCompatibility: .high,
+                profileSuggestion: "enable-everything"
+            ),
+            to: original,
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
+        )
+
+        var canonicalProjection = enriched
+        canonicalProjection.gemmaAssessment = nil
+        #expect(canonicalProjection == original)
+        #expect(enriched.recipeID == nil)
+        #expect(enriched.recipePackID == nil)
+        #expect(enriched.supportedFirmware == original.supportedFirmware)
+        #expect(enriched.gemmaAssessment?.suggestedFamily == .fedora)
+        #expect(enriched.gemmaAssessment?.suggestedArchitecture == .arm64)
+        #expect(enriched.gemmaAssessment?.suggestedKernelArguments == ["init=/bin/sh"])
+        #expect(enriched.gemmaAssessment?.suggestedRecipeID == nil)
+        #expect(enriched.gemmaAssessment?.requiresUserReview == true)
     }
 
     @Test("legacy assessment rows decode without the draft-suggestion fields")
@@ -242,6 +318,131 @@ struct GemmaVerdictEnrichmentTests {
         #expect(decoded.evidence == nil)
         #expect(decoded.suggestedProfile == nil)
         #expect(decoded.suggestedRecipeID == nil)
+        #expect(GemmaVerdictEnrichment.persistedAssessmentData(for: decoded) == nil)
+    }
+
+    @Test("the persistence codec round-trips only bounded review-required provenance")
+    func advisoryPersistenceCodecRoundTrips() throws {
+        let enriched = GemmaVerdictEnrichment.apply(
+            verdict: verdict(),
+            to: classification(),
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
+        )
+        let assessment = try #require(enriched.gemmaAssessment)
+        let data = try #require(
+            GemmaVerdictEnrichment.persistedAssessmentData(for: assessment)
+        )
+        #expect(data.count <= GemmaVerdictEnrichment.maximumPersistedAssessmentBytes)
+        #expect(GemmaVerdictEnrichment.assessment(fromPersistedData: data) == assessment)
+
+        var unreviewed = assessment
+        unreviewed.requiresUserReview = false
+        #expect(GemmaVerdictEnrichment.persistedAssessmentData(for: unreviewed) == nil)
+
+        var unprovenanced = assessment
+        unprovenanced.modelIdentity = nil
+        #expect(GemmaVerdictEnrichment.persistedAssessmentData(for: unprovenanced) == nil)
+
+        var authorityBearing = assessment
+        authorityBearing.filledFields = ["family"]
+        #expect(GemmaVerdictEnrichment.persistedAssessmentData(for: authorityBearing) == nil)
+
+        var oversized = assessment
+        oversized.explanation = String(repeating: "x", count: 1_025)
+        #expect(GemmaVerdictEnrichment.persistedAssessmentData(for: oversized) == nil)
+    }
+
+    @Test("the persistence decoder independently discards malformed or unprovenanced data")
+    func advisoryPersistenceDecoderFailsClosed() {
+        let unreviewed = """
+        {
+          "schemaVersion": 1,
+          "assessment": {
+            "bootFramework": "casper",
+            "deploymentStyle": "serverInstaller",
+            "confidence": 0.95,
+            "requiresUserReview": false,
+            "filledFields": [],
+            "modelIdentity": "\(Self.modelIdentity)"
+          }
+        }
+        """
+        let unprovenanced = """
+        {
+          "schemaVersion": 1,
+          "assessment": {
+            "bootFramework": "casper",
+            "deploymentStyle": "serverInstaller",
+            "confidence": 0.95,
+            "requiresUserReview": true,
+            "filledFields": [],
+            "modelIdentity": null
+          }
+        }
+        """
+        let authorityBearing = """
+        {
+          "schemaVersion": 1,
+          "assessment": {
+            "bootFramework": "casper",
+            "deploymentStyle": "serverInstaller",
+            "confidence": 0.95,
+            "requiresUserReview": true,
+            "filledFields": ["family"],
+            "modelIdentity": "\(Self.modelIdentity)"
+          }
+        }
+        """
+        let unknownAuthorityField = """
+        {
+          "schemaVersion": 1,
+          "assessment": {
+            "bootFramework": "casper",
+            "deploymentStyle": "serverInstaller",
+            "confidence": 0.95,
+            "requiresUserReview": true,
+            "filledFields": [],
+            "modelIdentity": "\(Self.modelIdentity)",
+            "canonicalFamily": "ubuntu"
+          }
+        }
+        """
+        let unknownVersion = """
+        {
+          "schemaVersion": 2,
+          "assessment": {
+            "bootFramework": "casper",
+            "deploymentStyle": "serverInstaller",
+            "confidence": 0.95,
+            "requiresUserReview": true,
+            "filledFields": [],
+            "modelIdentity": "\(Self.modelIdentity)"
+          }
+        }
+        """
+        for payload in [
+            "{",
+            unreviewed,
+            unprovenanced,
+            authorityBearing,
+            unknownAuthorityField,
+            unknownVersion,
+        ] {
+            #expect(
+                GemmaVerdictEnrichment.assessment(
+                    fromPersistedData: Data(payload.utf8)
+                ) == nil
+            )
+        }
+        #expect(
+            GemmaVerdictEnrichment.assessment(
+                fromPersistedData: Data(
+                    repeating: 0,
+                    count: GemmaVerdictEnrichment.maximumPersistedAssessmentBytes + 1
+                )
+            ) == nil
+        )
     }
 
     @Test("client sessions round-trip with and without a failure insight")
@@ -270,26 +471,30 @@ struct GemmaVerdictEnrichmentTests {
         #expect(decoded.failureInsight?.remediations.first?.action == .verifyHTTPRootfsURL)
     }
 
-    @Test("boot modes unsupported by parser facts are dropped before the merge")
+    @Test("boot modes unsupported by parser facts are dropped from the advisory assessment")
     func parserContradictedBootModesAreDropped() {
         // The bundle has no BIOS El Torito entry: the validator must strip
-        // legacyBIOS before the merge, so observedFirmware only gains uefiX64.
+        // legacyBIOS before the advisory projection.
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(bootModes: [.legacyBIOS, .uefiX64]),
             to: classification(),
-            bundle: bundle(bios: false)
+            bundle: bundle(bios: false),
+            modelIdentity: Self.modelIdentity
         )
-        #expect(enriched.observedFirmware == [.uefiX64])
+        #expect(enriched.observedFirmware == nil)
+        #expect(enriched.gemmaAssessment?.suggestedFirmwareModes == [.uefiX64])
     }
 
-    @Test("unsafe kernel arguments are filtered by the validator before the merge")
+    @Test("unsafe kernel arguments are filtered before advisory persistence")
     func unsafeKernelArgumentsAreFiltered() {
         let enriched = GemmaVerdictEnrichment.apply(
             verdict: verdict(kernelArguments: ["autoinstall", "evil;rm -rf /"]),
             to: classification(),
-            bundle: bundle()
+            bundle: bundle(),
+            modelIdentity: Self.modelIdentity
         )
-        #expect(enriched.kernelArguments == ["autoinstall"])
+        #expect(enriched.kernelArguments == nil)
+        #expect(enriched.gemmaAssessment?.suggestedKernelArguments == ["autoinstall"])
     }
 
     // MARK: - ManagedLibrary seam
@@ -315,6 +520,8 @@ struct GemmaVerdictEnrichmentTests {
 
     private struct StubGemmaClassifier: GemmaEvidenceClassifying {
         let verdict: GemmaEvidenceVerdict?
+        var modelIdentity: String? { GemmaVerdictEnrichmentTests.modelIdentity }
+
         func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
             verdict
         }
@@ -334,130 +541,8 @@ struct GemmaVerdictEnrichmentTests {
         func unmount(_ image: MountedDiskImage) async throws {}
     }
 
-    private static let sector = ISOEvidenceBundleExtractor.sectorSize
-
-    private static func pad(_ data: Data, to length: Int) -> Data {
-        var result = data
-        while result.count < length { result.append(0) }
-        return result
-    }
-
-    private static func littleEndianUInt16(_ value: UInt16) -> Data {
-        Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)])
-    }
-
-    private static func littleEndianUInt32(_ value: UInt32) -> Data {
-        Data([
-            UInt8(value & 0xFF),
-            UInt8((value >> 8) & 0xFF),
-            UInt8((value >> 16) & 0xFF),
-            UInt8((value >> 24) & 0xFF),
-        ])
-    }
-
-    private static func directoryRecord(
-        identifier: String,
-        extent: UInt32,
-        dataLength: Int64,
-        isDirectory: Bool
-    ) -> Data {
-        var record = Data()
-        let nameBytes = Data(identifier.utf8)
-        let length = 33 + nameBytes.count
-        record.append(UInt8(length))
-        record.append(0)
-        record.append(littleEndianUInt32(extent))
-        record.append(littleEndianUInt32(extent))
-        record.append(littleEndianUInt32(UInt32(dataLength)))
-        record.append(littleEndianUInt32(UInt32(dataLength)))
-        record.append(contentsOf: repeatElement(0, count: 7))
-        record.append(isDirectory ? 0x02 : 0x00)
-        record.append(0)
-        record.append(0)
-        record.append(littleEndianUInt16(1))
-        record.append(littleEndianUInt16(1))
-        record.append(UInt8(nameBytes.count))
-        record.append(nameBytes)
-        if length % 2 == 1 { record.append(0) }
-        return record
-    }
-
-    /// Minimal ISO9660 image the extractor can parse: PVD + path table +
-    /// root directory with an EFI/BOOT/BOOTX64.EFI layout.
     private static func makeISO() -> Data {
-        var image = Data(count: sector * 32)
-
-        var pvd = Data(count: sector)
-        pvd[0] = 1
-        pvd.replaceSubrange(1..<6, with: Data("CD001".utf8))
-        pvd[6] = 1
-        let label = Data("UBUNTU 24.04.4 DESKTOP".utf8)
-        pvd.replaceSubrange(40..<(40 + label.count), with: label)
-        pvd.replaceSubrange(40 + label.count..<72, with: Data(repeating: 0x20, count: 72 - 40 - label.count))
-        pvd.replaceSubrange(128..<130, with: littleEndianUInt16(2_048))
-        pvd.replaceSubrange(130..<132, with: Data([0x08, 0x00]))
-        pvd.replaceSubrange(156..<158, with: littleEndianUInt16(10))
-        pvd.replaceSubrange(158..<162, with: littleEndianUInt32(18))
-        pvd.replaceSubrange(162..<166, with: Data([18, 0, 0, 0]))
-        image.replaceSubrange(sector * 16..<sector * 17, with: pvd)
-
-        var bootRecord = Data(count: sector)
-        bootRecord[0] = 0
-        bootRecord.replaceSubrange(1..<6, with: Data("CD001".utf8))
-        bootRecord.replaceSubrange(7..<39, with: Data("EL TORITO SPECIFICATION".utf8))
-        bootRecord.replaceSubrange(71..<74, with: littleEndianUInt32(20).prefix(3))
-        image.replaceSubrange(sector * 17..<sector * 18, with: bootRecord)
-
-        var pathTable = Data()
-        pathTable.append(1)
-        pathTable.append(0)
-        pathTable.append(littleEndianUInt32(21))
-        pathTable.append(littleEndianUInt16(1))
-        pathTable.append(0)
-        pathTable.append(0)
-        pathTable.append(0)
-        image.replaceSubrange(sector * 18..<sector * 19, with: pad(pathTable, to: sector))
-
-        var catalogue = Data(count: sector)
-        catalogue[0] = 0x01
-        catalogue[1] = 0x00
-        catalogue.replaceSubrange(4..<28, with: Data("PXEASE EL TORITO TEST".utf8))
-        var checksum: UInt16 = 0
-        for offset in stride(from: 0, to: 32, by: 2) {
-            checksum = checksum &+ UInt16(catalogue[offset]) &+ UInt16(catalogue[offset + 1]) << 8
-        }
-        let correction = UInt16(truncatingIfNeeded: 0 &- checksum)
-        catalogue[28] = UInt8(correction & 0xFF)
-        catalogue[29] = UInt8((correction >> 8) & 0xFF)
-        catalogue.replaceSubrange(32..<64, with: [
-            0x90, 0x00, 1, 0, 4, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-        ])
-        image.replaceSubrange(sector * 20..<sector * 21, with: catalogue)
-
-        var rootDirectory = Data()
-        rootDirectory.append(directoryRecord(identifier: "\u{0}", extent: 21, dataLength: Int64(sector), isDirectory: true))
-        rootDirectory.append(directoryRecord(identifier: "\u{1}", extent: 21, dataLength: Int64(sector), isDirectory: true))
-        rootDirectory.append(directoryRecord(identifier: "EFI", extent: 24, dataLength: Int64(sector), isDirectory: true))
-        image.replaceSubrange(sector * 21..<sector * 22, with: pad(rootDirectory, to: sector))
-
-        var efiDirectory = Data()
-        efiDirectory.append(directoryRecord(identifier: "\u{0}", extent: 24, dataLength: Int64(sector), isDirectory: true))
-        efiDirectory.append(directoryRecord(identifier: "\u{1}", extent: 24, dataLength: Int64(sector), isDirectory: true))
-        efiDirectory.append(directoryRecord(identifier: "BOOT", extent: 27, dataLength: Int64(sector), isDirectory: true))
-        image.replaceSubrange(sector * 24..<sector * 25, with: pad(efiDirectory, to: sector))
-
-        var bootDirectory = Data()
-        bootDirectory.append(directoryRecord(identifier: "\u{0}", extent: 27, dataLength: Int64(sector), isDirectory: true))
-        bootDirectory.append(directoryRecord(identifier: "\u{1}", extent: 27, dataLength: Int64(sector), isDirectory: true))
-        bootDirectory.append(directoryRecord(identifier: "BOOTX64.EFI", extent: 28, dataLength: 128, isDirectory: false))
-        image.replaceSubrange(sector * 27..<sector * 28, with: pad(bootDirectory, to: sector))
-
-        let efi = Data([0x4D, 0x5A])
-        image.replaceSubrange(sector * 28..<sector * 28 + efi.count, with: efi)
-        return image
+        ISO9660FixtureBuilder.makeStandardsShapedISO().image
     }
 
     private struct Fixture {
@@ -468,7 +553,7 @@ struct GemmaVerdictEnrichmentTests {
         let observation: DiscoveredLibraryImage
     }
 
-    private static func makeFixture() async throws -> Fixture {
+    private static func makeFixture(isoData: Data = makeISO()) async throws -> Fixture {
         let parentRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
             "PXEGemmaEnrichmentTests-\(UUID().uuidString)",
             isDirectory: true
@@ -479,7 +564,7 @@ struct GemmaVerdictEnrichmentTests {
         let sourceRoot = parentRoot.appendingPathComponent("User ISOs", isDirectory: true)
         try FileManager.default.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
         let observedISO = sourceRoot.appendingPathComponent("ubuntu-24.04.4-desktop-amd64.iso")
-        try makeISO().write(to: observedISO)
+        try isoData.write(to: observedISO)
         let source = LibrarySource(
             id: UUID(),
             name: "Mounted-evidence ISOs",
@@ -542,8 +627,8 @@ struct GemmaVerdictEnrichmentTests {
         return request
     }
 
-    @Test("mounted-evidence admission merges a validated Gemma verdict")
-    func mountedAdmissionMergesGemmaVerdict() async throws {
+    @Test("mounted-evidence admission adds only a provenance-bound advisory assessment")
+    func mountedAdmissionAddsOnlyAdvisoryAssessment() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
@@ -564,17 +649,157 @@ struct GemmaVerdictEnrichmentTests {
             Issue.record("The verification preparation was not verified")
             return
         }
-        #expect(verified.classification.family == .ubuntu)
-        #expect(verified.classification.architecture == .x86_64)
-        #expect(verified.classification.kernelArguments == ["autoinstall", "quiet"])
-        #expect(verified.classification.recommendation?.contains("ubuntu-casper") == true)
-        #expect(verified.classification.observedFirmware == [.uefiX64])
-        // The projection survives the full admission seam for the UI.
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.architecture == .unknown)
+        #expect(verified.classification.kernelArguments == nil)
+        #expect(verified.classification.recommendation == nil)
+        #expect(verified.classification.observedFirmware == nil)
+        #expect(verified.classification.supportedFirmware.isEmpty)
+        #expect(verified.classification.recipeID == nil)
+        #expect(verified.classification.recipePackID == nil)
+        #expect(verified.classification.detectedBaseFamily == nil)
         let assessment = verified.classification.gemmaAssessment
         #expect(assessment != nil)
         #expect(assessment?.suggestedFamily == .ubuntu)
         #expect(assessment?.bootFramework == .casper)
         #expect(assessment?.confidence == 0.95)
+        #expect(assessment?.requiresUserReview == true)
+        #expect(assessment?.filledFields.isEmpty == true)
+        #expect(assessment?.modelIdentity == Self.modelIdentity)
+    }
+
+    @Test("malformed mounted media never reaches the Gemma classifier")
+    func malformedMountedMediaSkipsGemma() async throws {
+        let fixture = try await Self.makeFixture(isoData: Data("not-an-iso".utf8))
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: UUID()
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The malformed-media preparation was not verified")
+            return
+        }
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 0)
+    }
+
+    @Test("verify commit and reload retain only bounded advisory provenance")
+    func committedAssessmentRoundTripsWithoutAuthorityMutation() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: StubGemmaClassifier(verdict: verdict(profileCompatibility: .high))
+        )
+
+        let metadataBefore = try await library.catalogMetadataSnapshot()
+        let verifyPreparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: UUID()
+        )
+        guard case .verified(let verified) = verifyPreparation else {
+            Issue.record("The verification preparation was not verified")
+            return
+        }
+        let verifiedAssessment = try #require(verified.classification.gemmaAssessment)
+        #expect(verifiedAssessment.modelIdentity == Self.modelIdentity)
+        #expect(verifiedAssessment.requiresUserReview)
+        #expect(verifiedAssessment.filledFields.isEmpty)
+        #expect(verifiedAssessment.suggestedRecipeID == nil)
+
+        let verificationCommit = try await library.commitLibrarySourceObservationReconciliation(
+            verified,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        #expect(verificationCommit.result.disposition == .verifiedUnmatched)
+
+        let identity = verificationCommit.result.identity
+        var admissionRequest = LibrarySourceObservationReconciliationRequest(
+            sourceID: fixture.source.id,
+            observationID: fixture.observation.id,
+            expectedSourceRevision: verificationCommit.result.sourceRevision,
+            bookmarkData: try sourceObservationRuntimeBookmark(for: fixture.observedISO),
+            intent: .addReference,
+            admissionEvidence: .init(identity: identity)
+        )
+        admissionRequest.sourceLease = try sourceObservationRuntimeLease(
+            for: admissionRequest,
+            observationFingerprintSHA256: identity.observationFingerprintSHA256,
+            contentSHA256: identity.contentSHA256,
+            byteCount: identity.verifiedByteCount
+        )
+        let admissionPreparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: admissionRequest,
+            commandID: UUID()
+        )
+        guard case .verified(let admitted) = admissionPreparation else {
+            Issue.record("The admission preparation was not verified")
+            return
+        }
+        #expect(admitted.classification.gemmaAssessment == verifiedAssessment)
+        let admissionCommit = try await library.commitLibrarySourceObservationReconciliation(
+            admitted,
+            revalidatingReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            commandID: UUID(),
+            deadline: Date().addingTimeInterval(30)
+        )
+        #expect(admissionCommit.result.disposition == .admittedReferenced)
+
+        let imageID = try #require(admissionCommit.result.canonicalImageID)
+        let reopenedStore = CatalogStore(
+            catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3")
+        )
+        let reloadedImage = try #require(
+            try await reopenedStore.load().images.first { $0.id == imageID }
+        )
+        #expect(reloadedImage.classification.family == .unknown)
+        #expect(reloadedImage.classification.architecture == .unknown)
+        #expect(reloadedImage.classification.supportedFirmware.isEmpty)
+        #expect(reloadedImage.classification.observedFirmware == nil)
+        #expect(reloadedImage.classification.requiredRelativePaths.isEmpty)
+        #expect(reloadedImage.classification.recommendation == nil)
+        #expect(reloadedImage.classification.kernelArguments == nil)
+        #expect(reloadedImage.classification.recipeID == nil)
+        #expect(reloadedImage.classification.recipePackID == nil)
+        #expect(reloadedImage.classification.recipePackVersion == nil)
+        #expect(reloadedImage.classification.recipePackManifestSHA256 == nil)
+        #expect(reloadedImage.classification.windowsMedia == nil)
+        #expect(reloadedImage.classification.partitionLayout == nil)
+        #expect(reloadedImage.classification.detectedBaseFamily == nil)
+        #expect(reloadedImage.state == .actionRequired)
+        #expect(reloadedImage.classification.gemmaAssessment == verifiedAssessment)
+        #expect(reloadedImage.classification.gemmaAssessment?.requiresUserReview == true)
+        #expect(reloadedImage.classification.gemmaAssessment?.filledFields.isEmpty == true)
+
+        let metadataAfter = try await reopenedStore.catalogMetadataSnapshot()
+        #expect(metadataAfter.profiles == metadataBefore.profiles)
+        #expect(metadataAfter.recipes == metadataBefore.recipes)
+        #expect(metadataAfter.evidence == metadataBefore.evidence)
+        #expect(metadataAfter.profiles.isEmpty)
     }
 
     @Test("an absent or failing Gemma tier leaves the deterministic classification untouched")
@@ -603,6 +828,46 @@ struct GemmaVerdictEnrichmentTests {
         #expect(verified.classification.kernelArguments == nil)
         #expect(verified.classification.recommendation == nil)
         #expect(verified.classification.observedFirmware == nil)
+    }
+
+    @Test("a disabled Gemma policy makes zero calls and preserves deterministic classification")
+    func disabledPolicyPreservesDeterministicClassification() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: String(repeating: "d", count: 64),
+            verdict: verdict()
+        )
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: {
+                .available(modelIdentity: String(repeating: "d", count: 64))
+            }
+        )
+        let status = try await controller.status()
+        #expect(status.policy == .disabled)
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: controller
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: UUID()
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 0)
+        #expect(controller.modelIdentity == nil)
     }
 
     @Test("a throwing Gemma tier never fails admission")
@@ -702,7 +967,10 @@ struct GemmaVerdictEnrichmentTests {
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-        let classifier = CountingGemmaClassifier(identity: "test-model", verdict: verdict())
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
         let library = try ManagedLibrary(
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
@@ -724,12 +992,73 @@ struct GemmaVerdictEnrichmentTests {
         }
 
         let first = try await reconcile()
-        #expect(first.family == .ubuntu)
+        #expect(first.family == .unknown)
+        #expect(first.architecture == .unknown)
+        #expect(first.recipeID == nil)
+        #expect(first.gemmaAssessment?.modelIdentity == Self.modelIdentity)
         #expect(classifier.calls == 1)
         let second = try await reconcile()
-        #expect(second.family == .ubuntu)
+        #expect(second.family == .unknown)
+        #expect(second.gemmaAssessment?.modelIdentity == Self.modelIdentity)
         #expect(second == first)
         #expect(classifier.calls == 1, "the second admission must reuse the cached verdict")
+    }
+
+    @Test("a model identity swap invalidates cached verdict provenance")
+    func modelIdentitySwapInvalidatesCachedVerdict() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+
+        func reconcile(using library: ManagedLibrary) async throws -> ISOClassification {
+            let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: UUID()
+            )
+            guard case .verified(let verified) = preparation else {
+                Issue.record("The verification preparation was not verified")
+                return ISOClassification(family: .unknown, displayName: "")
+            }
+            return verified.classification
+        }
+
+        let firstClassifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict(family: .ubuntu)
+        )
+        let firstLibrary = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: firstClassifier
+        )
+        let first = try await reconcile(using: firstLibrary)
+        #expect(first.family == .unknown)
+        #expect(first.gemmaAssessment?.suggestedFamily == .ubuntu)
+        #expect(first.gemmaAssessment?.modelIdentity == Self.modelIdentity)
+        #expect(firstClassifier.calls == 1)
+
+        let swappedClassifier = CountingGemmaClassifier(
+            identity: Self.swappedModelIdentity,
+            verdict: verdict(family: .fedora)
+        )
+        let swappedLibrary = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: swappedClassifier
+        )
+        let swapped = try await reconcile(using: swappedLibrary)
+        #expect(swapped.family == .unknown)
+        #expect(swapped.gemmaAssessment?.suggestedFamily == .fedora)
+        #expect(swapped.gemmaAssessment?.modelIdentity == Self.swappedModelIdentity)
+        #expect(swappedClassifier.calls == 1, "the prior model's cache entry must not be reused")
+
+        let repeatedSwap = try await reconcile(using: swappedLibrary)
+        #expect(repeatedSwap == swapped)
+        #expect(swappedClassifier.calls == 1, "the exact swapped model identity may reuse its own cache entry")
     }
 
     // MARK: - Tokenizer conformance vectors (landed payload)

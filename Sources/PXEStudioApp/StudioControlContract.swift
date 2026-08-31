@@ -75,6 +75,9 @@ enum StudioControlID {
 
     enum Settings {
         static let appearance = "settings.appearance.preference"
+        static let gemmaAssistance = "settings.aiFeatures.gemmaAssistance"
+        static let gemmaStatus = "settings.aiFeatures.modelStatus"
+        static let gemmaStatusDetail = "settings.aiFeatures.modelStatusDetail"
         static let alertOK = "settings.alert.ok"
         static let accountConnection = "settings.account.connection"
         static let accountService = "settings.account.service"

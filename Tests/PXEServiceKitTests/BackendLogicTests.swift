@@ -1783,9 +1783,7 @@ func cancelledPrivateISOMountIsCleanedUp() async throws {
     )
 
     let operation = Task { try await mounter.mountReadOnly(imageURL: imageURL) }
-    let deadline = ContinuousClock.now + .seconds(5)
-    while !(await runner.mountStarted), ContinuousClock.now < deadline { await Task.yield() }
-    try #require(await runner.mountStarted)
+    await runner.waitUntilMountStarted()
     operation.cancel()
     await #expect(throws: CancellationError.self) { try await operation.value }
     #expect(await runner.unmountTargets.count == 1)
@@ -2252,6 +2250,14 @@ private actor CancellingMountCommandRunner: CommandRunning {
     private var attachedImagePath = "/tmp/unknown.iso"
     private var isAttached = true
     private var isMounted = false
+    private var mountStartedWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func waitUntilMountStarted() async {
+        guard !mountStarted else { return }
+        await withCheckedContinuation { continuation in
+            mountStartedWaiters.append(continuation)
+        }
+    }
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
         if arguments == ["image", "attach", "-help"] {
@@ -2314,6 +2320,8 @@ private actor CancellingMountCommandRunner: CommandRunning {
         }
         if executable.path == "/sbin/mount_cd9660" {
             mountStarted = true
+            mountStartedWaiters.forEach { $0.resume() }
+            mountStartedWaiters.removeAll()
             isMounted = true
             try await Task.sleep(for: .seconds(30))
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())

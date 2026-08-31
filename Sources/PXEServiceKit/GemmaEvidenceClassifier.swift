@@ -2,6 +2,7 @@ import CoreML
 import CryptoKit
 import Foundation
 import PXECore
+import Synchronization
 
 // MARK: - Errors
 
@@ -34,10 +35,10 @@ public protocol GemmaEvidenceClassifying: Sendable {
         profileDisplayName: String?
     ) async throws -> GemmaFailureVerdict?
 
-    /// Stable identity of the model weights backing this classifier (the
-    /// bundled payload's tree-manifest digest). Enrichment caches key on it
-    /// so a model swap invalidates cached verdicts. Nil disables caching
-    /// (absent payload or a test double).
+    /// Stable composite SHA-256 of the verified model tree, vocabulary,
+    /// tokenizer vectors/framing, provenance, and scanner/prompt/policy ABI.
+    /// Enrichment caches key on it so any executable payload change invalidates
+    /// cached verdicts. Nil disables caching (absent payload or a test double).
     var modelIdentity: String? { get }
 }
 
@@ -63,6 +64,8 @@ public extension GemmaEvidenceClassifying {
 /// ~50-150 token budget (design 13c).
 public enum GemmaEvidencePrompt {
     public static let maximumPromptCharacters = 640
+    public static let maximumFilenameCharacters = 64
+    public static let maximumVolumeLabelCharacters = 48
     public static let maximumInterestingFileCharacters = 160
     public static let maximumInterestingFilesBudget = 480
     public static let maximumObservedStringCount = 32
@@ -95,36 +98,74 @@ public enum GemmaEvidencePrompt {
             observed.append(capped)
         }
 
-        // Hand-rolled JSON: JSONEncoder key order is not stable across
-        // encoder instances on this SDK, and the volume label must survive
-        // the total-budget truncation, so the critical parser facts are
-        // written first in a fixed order and only the sampled-excerpt tail
-        // can be cut.
-        var json = "{"
-        json += "\"volumeLabel\":" + jsonString(bundle.volumeLabel)
-        json += ",\"filename\":" + jsonString(bundle.filename)
-        json += ",\"elTorito\":{\"bios\":\(bundle.elTorito.bios),\"uefi\":\(bundle.elTorito.uefi)}"
-        json += ",\"efiFiles\":[" + Array(bundle.efiFiles.prefix(maximumEFIFileCount))
-            .map(jsonString)
-            .joined(separator: ",") + "]"
-        json += ",\"kernelCandidates\":[" + bundle.kernelCandidates
-            .prefix(8)
-            .map(jsonString)
-            .joined(separator: ",") + "]"
-        json += ",\"initrdCandidates\":[" + bundle.initrdCandidates
-            .prefix(8)
-            .map(jsonString)
-            .joined(separator: ",") + "]"
-        json += ",\"iso9660\":\(bundle.iso9660)"
-        json += ",\"interestingFiles\":[" + interesting
-            .map { "{\"path\":" + jsonString($0.path) + ",\"prefix\":" + jsonString($0.prefix) + "}" }
-            .joined(separator: ",") + "]"
-        json += ",\"observedStrings\":[" + observed.map(jsonString).joined(separator: ",") + "]"
-        json += "}"
-        let combined = instruction + json
-        return combined.count > maximumPromptCharacters
-            ? String(combined.prefix(maximumPromptCharacters))
-            : combined
+        // Keep the instruction and JSON object structurally complete. Evidence
+        // is admitted only at field/array-element boundaries; the old raw
+        // prefix cut could hand the model malformed JSON and erase the schema
+        // boundary it was meant to follow.
+        var filename = String(bundle.filename.prefix(maximumFilenameCharacters))
+        var volumeLabel = String(bundle.volumeLabel.prefix(maximumVolumeLabelCharacters))
+        func criticalFields() -> [String] {
+            [
+                "\"volumeLabel\":" + jsonString(volumeLabel),
+                "\"filename\":" + jsonString(filename),
+                "\"elTorito\":{\"bios\":\(bundle.elTorito.bios),\"uefi\":\(bundle.elTorito.uefi)}",
+                "\"iso9660\":\(bundle.iso9660)",
+            ]
+        }
+        func render(_ fields: [String]) -> String {
+            instruction + "{" + fields.joined(separator: ",") + "}"
+        }
+
+        var fields = criticalFields()
+        while render(fields).count > maximumPromptCharacters,
+              !filename.isEmpty || !volumeLabel.isEmpty {
+            if filename.count >= volumeLabel.count, !filename.isEmpty {
+                filename.removeLast()
+            } else if !volumeLabel.isEmpty {
+                volumeLabel.removeLast()
+            }
+            fields = criticalFields()
+        }
+
+        func appendArrayField(name: String, encodedValues: [String]) {
+            var accepted: [String] = []
+            for value in encodedValues {
+                let candidateValues = accepted + [value]
+                let candidate = "\"\(name)\":[" + candidateValues.joined(separator: ",") + "]"
+                guard render(fields + [candidate]).count <= maximumPromptCharacters else { break }
+                accepted = candidateValues
+            }
+            guard !accepted.isEmpty else { return }
+            fields.append("\"\(name)\":[" + accepted.joined(separator: ",") + "]")
+        }
+
+        appendArrayField(
+            name: "efiFiles",
+            encodedValues: Array(bundle.efiFiles.prefix(maximumEFIFileCount)).map {
+                jsonString(String($0.prefix(96)))
+            }
+        )
+        appendArrayField(
+            name: "kernelCandidates",
+            encodedValues: Array(bundle.kernelCandidates.prefix(8)).map {
+                jsonString(String($0.prefix(96)))
+            }
+        )
+        appendArrayField(
+            name: "initrdCandidates",
+            encodedValues: Array(bundle.initrdCandidates.prefix(8)).map {
+                jsonString(String($0.prefix(96)))
+            }
+        )
+        appendArrayField(
+            name: "interestingFiles",
+            encodedValues: interesting.map {
+                "{\"path\":" + jsonString(String($0.path.prefix(96)))
+                    + ",\"prefix\":" + jsonString($0.prefix) + "}"
+            }
+        )
+        appendArrayField(name: "observedStrings", encodedValues: observed.map(jsonString))
+        return render(fields)
     }
 
     /// Minimal JSON string escaping for the prompt fields. Every field is
@@ -281,22 +322,31 @@ public enum GemmaFailureInterpreter {
         initrdOutputExcerpt: String?,
         profileDisplayName: String?
     ) -> String {
-        var json = "{"
-        json += "\"stageReached\":" + quote(stageReached ?? "")
-        json += ",\"errorDescriptions\":[" + errorDescriptions
-            .prefix(8)
-            .map { quote(String($0.prefix(256))) }
-            .joined(separator: ",") + "]"
-        json += ",\"kernelOutputExcerpt\":" + quote(String((kernelOutputExcerpt ?? "").prefix(512)))
-        json += ",\"initrdOutputExcerpt\":" + quote(String((initrdOutputExcerpt ?? "").prefix(512)))
-        json += ",\"profileDisplayName\":" + quote(String((profileDisplayName ?? "").prefix(120)))
-        json += "}"
         let instruction = "Interpret this PXE boot failure evidence. Reply with one JSON "
             + "object only: {failureClass,probableCause,suggestion,confidence,explanation}\n"
-        let combined = instruction + json
-        return combined.count > maximumPromptCharacters
-            ? String(combined.prefix(maximumPromptCharacters))
-            : combined
+        func render(_ fields: [String]) -> String {
+            instruction + "{" + fields.joined(separator: ",") + "}"
+        }
+        var fields = [
+            "\"stageReached\":" + quote(String((stageReached ?? "").prefix(80))),
+            "\"profileDisplayName\":" + quote(String((profileDisplayName ?? "").prefix(120))),
+        ]
+        func appendIfBounded(_ field: String) {
+            guard render(fields + [field]).count <= maximumPromptCharacters else { return }
+            fields.append(field)
+        }
+        appendIfBounded(
+            "\"errorDescriptions\":[" + errorDescriptions.prefix(8)
+                .map { quote(String($0.prefix(256))) }
+                .joined(separator: ",") + "]"
+        )
+        appendIfBounded(
+            "\"kernelOutputExcerpt\":" + quote(String((kernelOutputExcerpt ?? "").prefix(512)))
+        )
+        appendIfBounded(
+            "\"initrdOutputExcerpt\":" + quote(String((initrdOutputExcerpt ?? "").prefix(512)))
+        )
+        return render(fields)
     }
 
     public static func decode(from text: String) throws -> GemmaFailureVerdict {
@@ -364,13 +414,121 @@ public enum GemmaFailureInterpreter {
 
 // MARK: - Model payload and locator
 
-public struct GemmaModelPayload: Sendable, Equatable {
-    public var modelDirectory: URL
-    public var vocabURL: URL
+public enum GemmaGenerationMode: String, Codable, Sendable, Equatable {
+    /// The converter emits the complete causal prefix on every prediction
+    /// (`use_cache=False`). No Core ML state is present or constructed.
+    case statelessFullPrefix
+}
 
-    public init(modelDirectory: URL, vocabURL: URL) {
+public enum GemmaPromptFormat: String, Codable, Sendable, Equatable {
+    case gemma3InstructionTurn
+}
+
+public enum GemmaTensorDataType: String, Codable, Sendable, Equatable {
+    case int32
+    case float16
+}
+
+public struct GemmaPromptFramingContract: Codable, Sendable, Equatable {
+    public let format: GemmaPromptFormat
+    public let prefixTokenIDs: [Int]
+    public let suffixTokenIDs: [Int]
+    public let stopTokenIDs: [Int]
+
+    public init(
+        format: GemmaPromptFormat,
+        prefixTokenIDs: [Int],
+        suffixTokenIDs: [Int],
+        stopTokenIDs: [Int]
+    ) {
+        self.format = format
+        self.prefixTokenIDs = prefixTokenIDs
+        self.suffixTokenIDs = suffixTokenIDs
+        self.stopTokenIDs = stopTokenIDs
+    }
+}
+
+/// Converter-emitted ABI for the exact compiled model. Runtime behavior is
+/// selected from this hash-bound contract rather than inferred from a model
+/// filename or from historical stateful-LLM assumptions.
+public struct GemmaRuntimeContract: Codable, Sendable, Equatable {
+    public let generationMode: GemmaGenerationMode
+    public let inputFeatureName: String
+    public let outputFeatureName: String
+    public let inputDataType: GemmaTensorDataType
+    public let outputDataType: GemmaTensorDataType
+    public let minimumSequenceLength: Int
+    public let maximumSequenceLength: Int
+    public let logitsVocabularySize: Int
+    public let promptFraming: GemmaPromptFramingContract
+
+    public init(
+        generationMode: GemmaGenerationMode,
+        inputFeatureName: String,
+        outputFeatureName: String,
+        inputDataType: GemmaTensorDataType,
+        outputDataType: GemmaTensorDataType,
+        minimumSequenceLength: Int,
+        maximumSequenceLength: Int,
+        logitsVocabularySize: Int,
+        promptFraming: GemmaPromptFramingContract
+    ) {
+        self.generationMode = generationMode
+        self.inputFeatureName = inputFeatureName
+        self.outputFeatureName = outputFeatureName
+        self.inputDataType = inputDataType
+        self.outputDataType = outputDataType
+        self.minimumSequenceLength = minimumSequenceLength
+        self.maximumSequenceLength = maximumSequenceLength
+        self.logitsVocabularySize = logitsVocabularySize
+        self.promptFraming = promptFraming
+    }
+}
+
+public struct GemmaModelIdentity: Sendable, Equatable {
+    public let source: String
+    public let revision: String
+    public let classifierTreeManifestSHA256: String
+    public let vocabularySHA256: String
+    public let tokenizerTestVectorsSHA256: String
+    public let compositeSHA256: String
+
+    public init(
+        source: String,
+        revision: String,
+        classifierTreeManifestSHA256: String,
+        vocabularySHA256: String,
+        tokenizerTestVectorsSHA256: String,
+        compositeSHA256: String
+    ) {
+        self.source = source
+        self.revision = revision
+        self.classifierTreeManifestSHA256 = classifierTreeManifestSHA256
+        self.vocabularySHA256 = vocabularySHA256
+        self.tokenizerTestVectorsSHA256 = tokenizerTestVectorsSHA256
+        self.compositeSHA256 = compositeSHA256
+    }
+}
+
+public struct GemmaModelPayload: Sendable, Equatable {
+    public let modelDirectory: URL
+    public let vocabURL: URL
+    public let tokenizerTestVectorsURL: URL
+    public let runtimeContract: GemmaRuntimeContract
+    public let identity: GemmaModelIdentity
+
+    public init(
+        modelDirectory: URL,
+        vocabURL: URL,
+        tokenizerTestVectorsURL: URL,
+        runtimeContract: GemmaRuntimeContract,
+        identity: GemmaModelIdentity
+    ) {
         self.modelDirectory = modelDirectory
         self.vocabURL = vocabURL
+        self.tokenizerTestVectorsURL = tokenizerTestVectorsURL
+        self.runtimeContract = runtimeContract
+        self.identity = identity
     }
 }
 
@@ -380,14 +538,71 @@ public struct GemmaModelPayload: Sendable, Equatable {
 /// anything absent or mismatched fails closed.
 public struct GemmaModelLocator: Sendable {
     private let resourceRoot: @Sendable () -> URL?
+    private let verificationCache: VerificationCache
+
+    /// App-bundle resources are immutable for the lifetime of a running,
+    /// code-signed process. Cache the first complete verification result so
+    /// status/modelIdentity/classification lookups do not repeatedly hash the
+    /// 143 MB compiled tree. Tests construct a fresh locator per mutable
+    /// fixture, preserving tamper coverage without a production invalidation
+    /// path that could weaken the signed-resource assumption.
+    private final class VerificationCache: Sendable {
+        private enum Resolution: Sendable {
+            case success(GemmaModelPayload?)
+            case failure(GemmaClassificationError)
+        }
+
+        private struct State: Sendable {
+            var resolution: Resolution?
+            var completedVerificationCount = 0
+        }
+
+        private let state = Mutex(State())
+
+        func resolve(
+            _ body: () throws -> GemmaModelPayload?
+        ) throws -> GemmaModelPayload? {
+            try state.withLock { state in
+                if let cached = state.resolution {
+                    switch cached {
+                    case .success(let payload): return payload
+                    case .failure(let error): throw error
+                    }
+                }
+                do {
+                    let payload = try body()
+                    state.completedVerificationCount += 1
+                    state.resolution = .success(payload)
+                    return payload
+                } catch let error as GemmaClassificationError {
+                    state.completedVerificationCount += 1
+                    state.resolution = .failure(error)
+                    throw error
+                } catch {
+                    state.completedVerificationCount += 1
+                    let redacted = GemmaClassificationError.integrityFailed(
+                        "The bundled Gemma classifier payload could not be verified."
+                    )
+                    state.resolution = .failure(redacted)
+                    throw redacted
+                }
+            }
+        }
+
+        var verificationCount: Int {
+            state.withLock { $0.completedVerificationCount }
+        }
+    }
 
     public init(bundle: Bundle = .main) {
         let resourceURL = bundle.resourceURL
         self.resourceRoot = { resourceURL }
+        self.verificationCache = VerificationCache()
     }
 
     public init(resourceRoot: URL?) {
         self.resourceRoot = { resourceRoot }
+        self.verificationCache = VerificationCache()
     }
 
     private struct Manifest: Decodable {
@@ -399,15 +614,59 @@ public struct GemmaModelLocator: Sendable {
             let path: String
             let sha256: String
         }
+        struct TestVectorsComponent: Decodable {
+            let path: String
+            let sha256: String
+        }
         struct Components: Decodable {
             let classifier: ClassifierComponent
             let vocab: VocabComponent
+            let testVectors: TestVectorsComponent
+        }
+        struct Provenance: Decodable {
+            let source: String
+            let revision: String
         }
         let schemaVersion: Int
         let components: Components
+        let runtime: GemmaRuntimeContract
+        let provenance: Provenance
+    }
+
+    private struct TokenizerTestVectors: Decodable {
+        struct ChatTemplate: Decodable {
+            let format: GemmaPromptFormat
+            let prefixTokenIDs: [Int]
+            let suffixTokenIDs: [Int]
+            let stopTokenIDs: [Int]
+            let probeText: String
+            let probeTokenIDs: [Int]
+
+            var framing: GemmaPromptFramingContract {
+                GemmaPromptFramingContract(
+                    format: format,
+                    prefixTokenIDs: prefixTokenIDs,
+                    suffixTokenIDs: suffixTokenIDs,
+                    stopTokenIDs: stopTokenIDs
+                )
+            }
+        }
+
+        let schemaVersion: Int
+        let chatTemplate: ChatTemplate
     }
 
     public func locate() throws -> GemmaModelPayload? {
+        try verificationCache.resolve {
+            try locateUncached()
+        }
+    }
+
+    var verificationCountForTesting: Int {
+        verificationCache.verificationCount
+    }
+
+    private func locateUncached() throws -> GemmaModelPayload? {
         guard let root = resourceRoot() else { return nil }
         let directory = root
             .appendingPathComponent("ThirdParty", isDirectory: true)
@@ -423,11 +682,12 @@ public struct GemmaModelLocator: Sendable {
                 "The bundled Gemma classifier payload has no readable model-manifest.json."
             )
         }
-        guard manifest.schemaVersion == 1 else {
+        guard manifest.schemaVersion == 2 else {
             throw GemmaClassificationError.integrityFailed(
                 "The bundled Gemma classifier manifest has an unknown schema version."
             )
         }
+        try Self.validateRuntimeContract(manifest.runtime)
         let modelURL = try Self.componentURL(
             manifest.components.classifier.path,
             in: directory,
@@ -438,10 +698,28 @@ public struct GemmaModelLocator: Sendable {
             in: directory,
             expectedDirectory: false
         )
+        let testVectorsURL = try Self.componentURL(
+            manifest.components.testVectors.path,
+            in: directory,
+            expectedDirectory: false
+        )
         let vocabDigest = try Self.sha256Hex(of: vocabURL)
         guard vocabDigest == manifest.components.vocab.sha256 else {
             throw GemmaClassificationError.integrityFailed(
                 "The bundled Gemma vocabulary hash does not match its manifest."
+            )
+        }
+        let tokenizer: GemmaTokenizer
+        do {
+            tokenizer = try GemmaTokenizer(contentsOf: vocabURL)
+        } catch {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma vocabulary does not satisfy its runtime contract."
+            )
+        }
+        guard tokenizer.vocabularySize == manifest.runtime.logitsVocabularySize else {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma vocabulary size does not match its logits contract."
             )
         }
         let modelDigest = try Self.treeManifestSHA256(of: modelURL)
@@ -450,7 +728,115 @@ public struct GemmaModelLocator: Sendable {
                 "The bundled Gemma classifier model hash does not match its manifest."
             )
         }
-        return GemmaModelPayload(modelDirectory: modelURL, vocabURL: vocabURL)
+        let testVectorsDigest = try Self.sha256Hex(of: testVectorsURL)
+        guard testVectorsDigest == manifest.components.testVectors.sha256 else {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma tokenizer test-vector hash does not match its manifest."
+            )
+        }
+        let vectors: TokenizerTestVectors
+        do {
+            vectors = try JSONDecoder().decode(
+                TokenizerTestVectors.self,
+                from: Data(contentsOf: testVectorsURL)
+            )
+        } catch {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma tokenizer test vectors do not decode."
+            )
+        }
+        var expectedProbeTokenIDs = vectors.chatTemplate.prefixTokenIDs
+        expectedProbeTokenIDs.append(contentsOf: tokenizer.encode(vectors.chatTemplate.probeText))
+        expectedProbeTokenIDs.append(contentsOf: vectors.chatTemplate.suffixTokenIDs)
+        guard vectors.schemaVersion == 1,
+              vectors.chatTemplate.probeText.utf8.count <= 256,
+              vectors.chatTemplate.framing == manifest.runtime.promptFraming,
+              vectors.chatTemplate.probeTokenIDs == expectedProbeTokenIDs else {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma prompt framing is not bound to its tokenizer test vectors."
+            )
+        }
+        guard !manifest.provenance.source.isEmpty, !manifest.provenance.revision.isEmpty else {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma classifier provenance is incomplete."
+            )
+        }
+        let identity = try Self.makeCompositeIdentity(
+            source: manifest.provenance.source,
+            revision: manifest.provenance.revision,
+            classifierTreeManifestSHA256: modelDigest,
+            vocabularySHA256: vocabDigest,
+            tokenizerTestVectorsSHA256: testVectorsDigest,
+            runtimeContract: manifest.runtime
+        )
+        return GemmaModelPayload(
+            modelDirectory: modelURL,
+            vocabURL: vocabURL,
+            tokenizerTestVectorsURL: testVectorsURL,
+            runtimeContract: manifest.runtime,
+            identity: identity
+        )
+    }
+
+    private static func validateRuntimeContract(_ contract: GemmaRuntimeContract) throws {
+        guard contract.generationMode == .statelessFullPrefix,
+              contract.inputFeatureName == "inputIds",
+              contract.outputFeatureName == "logits",
+              contract.inputDataType == .int32,
+              contract.outputDataType == .float16,
+              contract.minimumSequenceLength == 1,
+              contract.maximumSequenceLength == 1_024,
+              contract.logitsVocabularySize > 0,
+              contract.promptFraming.format == .gemma3InstructionTurn,
+              !contract.promptFraming.prefixTokenIDs.isEmpty,
+              !contract.promptFraming.suffixTokenIDs.isEmpty,
+              !contract.promptFraming.stopTokenIDs.isEmpty,
+              contract.promptFraming.prefixTokenIDs.count
+                + contract.promptFraming.suffixTokenIDs.count
+                < contract.maximumSequenceLength else {
+            throw GemmaClassificationError.integrityFailed(
+                "The bundled Gemma runtime contract is unsupported or incomplete."
+            )
+        }
+    }
+
+    private static func makeCompositeIdentity(
+        source: String,
+        revision: String,
+        classifierTreeManifestSHA256: String,
+        vocabularySHA256: String,
+        tokenizerTestVectorsSHA256: String,
+        runtimeContract: GemmaRuntimeContract
+    ) throws -> GemmaModelIdentity {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let runtimeJSON = try encoder.encode(runtimeContract)
+        var material = Data()
+        for field in [
+            "source=\(source)\n",
+            "revision=\(revision)\n",
+            "classifierTree=\(classifierTreeManifestSHA256)\n",
+            "vocabulary=\(vocabularySHA256)\n",
+            "tokenizerVectors=\(tokenizerTestVectorsSHA256)\n",
+            "scannerSchema=\(GemmaEnrichmentEnvelope.currentScannerSchemaVersion)\n",
+            "promptVersion=\(GemmaEnrichmentEnvelope.currentPromptVersion)\n",
+            "policyVersion=\(GemmaEnrichmentEnvelope.currentPolicyVersion)\n",
+            "runtime=",
+        ] {
+            material.append(contentsOf: field.utf8)
+        }
+        material.append(runtimeJSON)
+        let composite = SHA256.hash(data: material)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return GemmaModelIdentity(
+            source: source,
+            revision: revision,
+            classifierTreeManifestSHA256: classifierTreeManifestSHA256,
+            vocabularySHA256: vocabularySHA256,
+            tokenizerTestVectorsSHA256: tokenizerTestVectorsSHA256,
+            compositeSHA256: composite
+        )
     }
 
     private static func readManifest(_ url: URL) throws -> Manifest {
@@ -581,12 +967,12 @@ public struct GemmaModelLocator: Sendable {
 
 // MARK: - Generation engine seam
 
-/// The model execution seam. The production implementation drives the Core ML
-/// stateful generation loop; tests substitute a stub so the pipeline is
-/// exercised without a model file.
+/// The model execution seam. The production implementation drives the
+/// manifest-selected Core ML generation loop; tests substitute a stub so the
+/// advisory pipeline is exercised without a model file.
 public protocol GemmaGenerationEngine: Sendable {
     func generate(prompt: String, maxNewTokens: Int) async throws -> String
-    func unload()
+    func unload() async
 }
 
 // MARK: - Tokenizer
@@ -624,6 +1010,11 @@ public struct GemmaTokenizer: Sendable {
     public let unkID: Int
     public let bosID: Int
     public let eosID: Int
+    public let vocabularySize: Int
+
+    func exactPieceText(for id: Int) -> String? {
+        pieceTextByID[id]
+    }
 
     public init(contentsOf vocabURL: URL) throws {
         let data: Data
@@ -674,6 +1065,7 @@ public struct GemmaTokenizer: Sendable {
         self.unkID = file.unkId
         self.bosID = file.bosId
         self.eosID = file.eosId
+        self.vocabularySize = file.pieces.count
     }
 
     private static func byteFallbackValue(_ piece: String) -> UInt8? {
@@ -862,184 +1254,324 @@ public struct GemmaTokenizer: Sendable {
 
 // MARK: - Core ML engine
 
-/// Core ML's state-construction API raises an Objective-C exception, rather
-/// than a Swift error, when it is called for a stateless model. Inspect the
-/// public model contract before crossing that boundary so an incompatible
-/// optional payload degrades to the deterministic classifier instead of
-/// terminating PXEase.
-enum CoreMLGemmaStatePolicy {
-    static func validate(stateFeatureNames: [String]) throws {
-        guard !stateFeatureNames.isEmpty else {
-            throw GemmaClassificationError.generationFailed(
-                "The bundled Gemma classifier is stateless and cannot be used by the stateful generation engine."
-            )
-        }
-    }
-}
-
 /// Production generation engine: loads the bundled `.mlmodelc` on demand,
-/// runs the stateful token-generation loop with greedy sampling, and unmaps
-/// the model when `unload()` is called. The I/O contract (features `inputIds`
-/// / optional `causalMask`, output `logits`) is the coremltools stateful-LLM
-/// convention pinned by the conversion script.
-public final class CoreMLGemmaGenerationEngine: GemmaGenerationEngine, @unchecked Sendable {
-    public static let maximumSequenceLength = 2_048
-
+/// verifies its description against the hash-bound converter ABI, runs
+/// stateless full-prefix greedy generation, and releases all engine-held Core
+/// ML references when `unload()` is called. Actor isolation serializes model
+/// load/generation/unload without an unchecked Sendable escape hatch.
+public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
     private let modelDirectory: URL
     private let tokenizer: GemmaTokenizer
+    private let runtimeContract: GemmaRuntimeContract
     private let configuration: MLModelConfiguration
     private var model: MLModel?
-    private var state: MLState?
 
     public init(
-        modelDirectory: URL,
-        vocabURL: URL,
+        payload: GemmaModelPayload,
         configuration: MLModelConfiguration = MLModelConfiguration()
     ) throws {
-        self.modelDirectory = modelDirectory
-        self.tokenizer = try GemmaTokenizer(contentsOf: vocabURL)
+        self.modelDirectory = payload.modelDirectory
+        self.tokenizer = try GemmaTokenizer(contentsOf: payload.vocabURL)
+        self.runtimeContract = payload.runtimeContract
         self.configuration = configuration
+        guard tokenizer.vocabularySize == payload.runtimeContract.logitsVocabularySize else {
+            throw GemmaClassificationError.integrityFailed(
+                "The Gemma vocabulary size does not match the manifest-declared logits contract."
+            )
+        }
+        try Self.validatePromptFraming(
+            payload.runtimeContract.promptFraming,
+            tokenizer: tokenizer
+        )
     }
 
     public func generate(prompt: String, maxNewTokens: Int) async throws -> String {
-        try await loadIfNeeded()
-        let promptIDs = tokenizer.encode(prompt)
-        guard !promptIDs.isEmpty else {
+        try Task.checkCancellation()
+        let contentIDs = tokenizer.encode(prompt)
+        guard !contentIDs.isEmpty else {
             throw GemmaClassificationError.generationFailed(
                 "The evidence prompt produced no tokens."
             )
         }
+        guard maxNewTokens > 0 else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma generation budget must be positive."
+            )
+        }
+        var contextIDs = runtimeContract.promptFraming.prefixTokenIDs
+        contextIDs.append(contentsOf: contentIDs)
+        contextIDs.append(contentsOf: runtimeContract.promptFraming.suffixTokenIDs)
+        guard contextIDs.count >= runtimeContract.minimumSequenceLength,
+              contextIDs.count < runtimeContract.maximumSequenceLength else {
+            throw GemmaClassificationError.generationFailed(
+                "The framed Gemma prompt exceeds the verified model sequence range."
+            )
+        }
+        try Task.checkCancellation()
+        try loadIfNeeded()
+        try Task.checkCancellation()
+
         var generated: [Int] = []
-        var sequenceLength = promptIDs.count
-        let budget = max(1, maxNewTokens)
+        let availableTokenCount = runtimeContract.maximumSequenceLength - contextIDs.count
+        let budget = min(maxNewTokens, availableTokenCount)
         for _ in 0..<budget {
-            if Task.isCancelled {
-                throw CancellationError()
-            }
-            let stepInput = generated.isEmpty ? promptIDs : [generated[generated.count - 1]]
-            let nextID = try await predictNext(inputIDs: stepInput)
-            if nextID == tokenizer.eosID { break }
+            try Task.checkCancellation()
+            let nextID = try predictNext(inputIDs: contextIDs)
+            try Task.checkCancellation()
+            if runtimeContract.promptFraming.stopTokenIDs.contains(nextID) { break }
             generated.append(nextID)
-            sequenceLength += 1
-            if sequenceLength >= Self.maximumSequenceLength { break }
+            contextIDs.append(nextID)
         }
         return tokenizer.decode(generated)
     }
 
-    public func unload() {
+    public func unload() async {
         model = nil
-        state = nil
     }
 
-    private func loadIfNeeded() async throws {
+    var isLoadedForTesting: Bool { model != nil }
+
+    private func loadIfNeeded() throws {
         guard model == nil else { return }
+        try Task.checkCancellation()
         do {
-            let loaded = try await MLModel.load(
+            let loaded = try MLModel(
                 contentsOf: modelDirectory,
                 configuration: configuration
             )
-            try CoreMLGemmaStatePolicy.validate(
-                stateFeatureNames: Array(
-                    loaded.modelDescription.stateDescriptionsByName.keys
-                )
-            )
-            let loadedState = loaded.makeState()
-            state = loadedState
+            try Task.checkCancellation()
+            try validateModelContract(loaded)
             model = loaded
         } catch let error as GemmaClassificationError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw GemmaClassificationError.generationFailed(
-                "The Gemma classifier model could not be loaded: \(error.localizedDescription)"
+                "The Gemma classifier model could not be loaded (Core ML load failure)."
             )
         }
     }
 
-    private func predictNext(inputIDs: [Int]) async throws -> Int {
-        guard let model, let state else {
+    private func predictNext(inputIDs: [Int]) throws -> Int {
+        do {
+            return try predictNextVerified(inputIDs: inputIDs)
+        } catch let error as GemmaClassificationError {
+            throw error
+        } catch {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma classifier prediction failed (Core ML prediction failure)."
+            )
+        }
+    }
+
+    private func predictNextVerified(inputIDs: [Int]) throws -> Int {
+        guard let model else {
             throw GemmaClassificationError.generationFailed(
                 "The Gemma classifier model is not loaded."
+            )
+        }
+        guard inputIDs.count >= runtimeContract.minimumSequenceLength,
+              inputIDs.count <= runtimeContract.maximumSequenceLength else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma input crossed the verified model sequence range."
             )
         }
         let inputArray = try MLMultiArray(
             shape: [1, NSNumber(value: inputIDs.count)],
             dataType: .int32
         )
-        for (index, id) in inputIDs.enumerated() {
-            inputArray[[0, NSNumber(value: index)]] = NSNumber(value: Int32(id))
-        }
-        var featureDictionary: [String: MLFeatureValue] = [
-            "inputIds": MLFeatureValue(multiArray: inputArray),
-        ]
-        if model.modelDescription.inputDescriptionsByName["causalMask"] != nil {
-            let mask = try MLMultiArray(
-                shape: [1, 1, NSNumber(value: inputIDs.count)],
-                dataType: .float32
-            )
-            for index in 0..<inputIDs.count {
-                mask[[0, 0, NSNumber(value: index)]] = NSNumber(value: 1.0)
+        try inputArray.withUnsafeMutableBytes { rawBuffer, strides in
+            guard strides.count == 2, strides[1] > 0 else {
+                throw GemmaClassificationError.generationFailed(
+                    "The Gemma input array has unsupported strides."
+                )
             }
-            featureDictionary["causalMask"] = MLFeatureValue(multiArray: mask)
+            let values = rawBuffer.bindMemory(to: Int32.self)
+            for (index, id) in inputIDs.enumerated() {
+                guard let tokenID = Int32(exactly: id),
+                      id >= 0,
+                      id < runtimeContract.logitsVocabularySize else {
+                    throw GemmaClassificationError.generationFailed(
+                        "The Gemma tokenizer emitted an out-of-range token id."
+                    )
+                }
+                let offset = index * strides[1]
+                guard values.indices.contains(offset) else {
+                    throw GemmaClassificationError.generationFailed(
+                        "The Gemma input array storage is smaller than its declared shape."
+                    )
+                }
+                values[offset] = tokenID
+            }
         }
-        let provider = try MLDictionaryFeatureProvider(dictionary: featureDictionary)
+        let inputValue = MLFeatureValue(multiArray: inputArray)
+        guard let inputDescription = model.modelDescription.inputDescriptionsByName[
+            runtimeContract.inputFeatureName
+        ], inputDescription.isAllowedValue(inputValue) else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma input does not satisfy the verified Core ML feature constraint."
+            )
+        }
+        let provider = try MLDictionaryFeatureProvider(dictionary: [
+            runtimeContract.inputFeatureName: inputValue,
+        ])
         let options = MLPredictionOptions()
-        let output = try await model.prediction(from: provider, using: state, options: options)
-        guard let logits = output.featureValue(for: "logits")?.multiArrayValue else {
+        let output = try model.prediction(from: provider, options: options)
+        try Task.checkCancellation()
+        guard let logits = output.featureValue(
+            for: runtimeContract.outputFeatureName
+        )?.multiArrayValue else {
             throw GemmaClassificationError.generationFailed(
                 "The Gemma classifier model did not produce logits."
             )
         }
-        return try argmax(logits)
+        return try argmax(logits, expectedSequenceLength: inputIDs.count)
     }
 
-    private func argmax(_ logits: MLMultiArray) throws -> Int {
+    private func validateModelContract(_ loaded: MLModel) throws {
+        let description = loaded.modelDescription
+        guard description.stateDescriptionsByName.isEmpty,
+              Set(description.inputDescriptionsByName.keys) == [runtimeContract.inputFeatureName],
+              Set(description.outputDescriptionsByName.keys) == [runtimeContract.outputFeatureName],
+              let input = description.inputDescriptionsByName[runtimeContract.inputFeatureName],
+              input.type == .multiArray,
+              let inputConstraint = input.multiArrayConstraint,
+              inputConstraint.dataType == .int32,
+              let output = description.outputDescriptionsByName[runtimeContract.outputFeatureName],
+              output.type == .multiArray,
+              output.multiArrayConstraint?.dataType == .float16 else {
+            throw GemmaClassificationError.generationFailed(
+                "The compiled Gemma model does not match the manifest-declared stateless I/O contract."
+            )
+        }
+        let shapeConstraint = inputConstraint.shapeConstraint
+        guard shapeConstraint.type == .range,
+              shapeConstraint.sizeRangeForDimension.count == 2 else {
+            throw GemmaClassificationError.generationFailed(
+                "The compiled Gemma model has an unsupported input shape contract."
+            )
+        }
+        let batchRange = shapeConstraint.sizeRangeForDimension[0].rangeValue
+        let sequenceRange = shapeConstraint.sizeRangeForDimension[1].rangeValue
+        guard batchRange.location == 1, batchRange.length == 1,
+              sequenceRange.length > 0,
+              sequenceRange.location == runtimeContract.minimumSequenceLength,
+              sequenceRange.location + sequenceRange.length - 1
+                == runtimeContract.maximumSequenceLength else {
+            throw GemmaClassificationError.generationFailed(
+                "The compiled Gemma sequence range does not match its manifest."
+            )
+        }
+    }
+
+    private static func validatePromptFraming(
+        _ framing: GemmaPromptFramingContract,
+        tokenizer: GemmaTokenizer
+    ) throws {
+        let expectedPrefixPieces = ["<bos>", "<start_of_turn>", "user", "\n"]
+        let expectedSuffixPieces = ["<end_of_turn>", "\n", "<start_of_turn>", "model", "\n"]
+        let prefixPieces = framing.prefixTokenIDs.map(tokenizer.exactPieceText(for:))
+        let suffixPieces = framing.suffixTokenIDs.map(tokenizer.exactPieceText(for:))
+        let stopPieces = framing.stopTokenIDs.compactMap(tokenizer.exactPieceText(for:))
+        guard framing.format == .gemma3InstructionTurn,
+              prefixPieces == expectedPrefixPieces.map(Optional.some),
+              suffixPieces == expectedSuffixPieces.map(Optional.some),
+              framing.prefixTokenIDs.first == tokenizer.bosID,
+              framing.stopTokenIDs.contains(tokenizer.eosID),
+              stopPieces.count == framing.stopTokenIDs.count,
+              Set(stopPieces) == ["<eos>", "<end_of_turn>"] else {
+            throw GemmaClassificationError.integrityFailed(
+                "The Gemma prompt framing does not match the bundled Gemma 3 IT tokenizer."
+            )
+        }
+    }
+
+    private func argmax(_ logits: MLMultiArray, expectedSequenceLength: Int) throws -> Int {
         let shape = logits.shape.map { $0.intValue }
-        guard let vocabSize = shape.last, vocabSize > 0 else {
+        guard shape.count == 3,
+              shape[0] == 1,
+              shape[1] == expectedSequenceLength,
+              shape[2] == runtimeContract.logitsVocabularySize else {
             throw GemmaClassificationError.generationFailed(
                 "The Gemma classifier logits have an unsupported shape."
             )
         }
+        let vocabSize = shape[2]
         let lastStride = logits.strides[shape.count - 1].intValue
-        // Stateful conversions emit [1, 1, vocab]; accept [1, seq, vocab]
-        // by reading the final sequence position.
-        let positionOffset = shape.count >= 2 && shape[1] > 1
-            ? (shape[1] - 1) * logits.strides[1].intValue
-            : 0
+        let sequenceStride = logits.strides[1].intValue
+        guard lastStride > 0, sequenceStride > 0 else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma classifier logits have unsupported strides."
+            )
+        }
+        let positionOffset = (shape[1] - 1) * sequenceStride
         var bestIndex = 0
         var bestValue = -Double.greatestFiniteMagnitude
+        var foundFiniteValue = false
         switch logits.dataType {
         case .float16:
-            let pointer = logits.dataPointer.assumingMemoryBound(to: UInt16.self)
-            for index in 0..<vocabSize {
-                let value = halfPrecisionBitsToDouble(
-                    pointer[positionOffset + index * lastStride]
-                )
-                if value > bestValue {
-                    bestValue = value
-                    bestIndex = index
+            try logits.withUnsafeBytes { rawBuffer in
+                let values = rawBuffer.bindMemory(to: UInt16.self)
+                for index in 0..<vocabSize {
+                    let offset = positionOffset + index * lastStride
+                    guard values.indices.contains(offset) else {
+                        throw GemmaClassificationError.generationFailed(
+                            "The Gemma logits storage is smaller than its declared shape."
+                        )
+                    }
+                    let value = halfPrecisionBitsToDouble(values[offset])
+                    if value.isFinite, !foundFiniteValue || value > bestValue {
+                        foundFiniteValue = true
+                        bestValue = value
+                        bestIndex = index
+                    }
                 }
             }
         case .float32:
-            let pointer = logits.dataPointer.assumingMemoryBound(to: Float.self)
-            for index in 0..<vocabSize {
-                let value = Double(pointer[positionOffset + index * lastStride])
-                if value > bestValue {
-                    bestValue = value
-                    bestIndex = index
+            try logits.withUnsafeBytes { rawBuffer in
+                let values = rawBuffer.bindMemory(to: Float.self)
+                for index in 0..<vocabSize {
+                    let offset = positionOffset + index * lastStride
+                    guard values.indices.contains(offset) else {
+                        throw GemmaClassificationError.generationFailed(
+                            "The Gemma logits storage is smaller than its declared shape."
+                        )
+                    }
+                    let value = Double(values[offset])
+                    if value.isFinite, !foundFiniteValue || value > bestValue {
+                        foundFiniteValue = true
+                        bestValue = value
+                        bestIndex = index
+                    }
                 }
             }
-        case .double:
-            let pointer = logits.dataPointer.assumingMemoryBound(to: Double.self)
-            for index in 0..<vocabSize {
-                let value = pointer[positionOffset + index * lastStride]
-                if value > bestValue {
-                    bestValue = value
-                    bestIndex = index
+        case .float64:
+            try logits.withUnsafeBytes { rawBuffer in
+                let values = rawBuffer.bindMemory(to: Double.self)
+                for index in 0..<vocabSize {
+                    let offset = positionOffset + index * lastStride
+                    guard values.indices.contains(offset) else {
+                        throw GemmaClassificationError.generationFailed(
+                            "The Gemma logits storage is smaller than its declared shape."
+                        )
+                    }
+                    let value = values[offset]
+                    if value.isFinite, !foundFiniteValue || value > bestValue {
+                        foundFiniteValue = true
+                        bestValue = value
+                        bestIndex = index
+                    }
                 }
             }
         default:
             throw GemmaClassificationError.generationFailed(
                 "The Gemma classifier logits use an unsupported data type."
+            )
+        }
+        guard foundFiniteValue else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma classifier logits contain no finite values."
             )
         }
         return bestIndex
@@ -1080,10 +1612,7 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
         locator: GemmaModelLocator = GemmaModelLocator(),
         engineFactory: @escaping @Sendable (GemmaModelPayload) throws -> any GemmaGenerationEngine = {
             payload in
-            try CoreMLGemmaGenerationEngine(
-                modelDirectory: payload.modelDirectory,
-                vocabURL: payload.vocabURL
-            )
+            try CoreMLGemmaGenerationEngine(payload: payload)
         },
         maximumNewTokens: Int = CoreMLGemmaEvidenceClassifier.defaultMaximumNewTokens
     ) {
@@ -1095,9 +1624,8 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
     public func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
         guard let payload = try locator.locate() else { return nil }
         let engine = try engineFactory(payload)
-        defer { engine.unload() }
         let prompt = GemmaEvidencePrompt.makePrompt(for: bundle)
-        let response = try await engine.generate(prompt: prompt, maxNewTokens: maximumNewTokens)
+        let response = try await generateAndUnload(engine, prompt: prompt)
         let verdict = try GemmaEvidenceVerdictDecoder.decode(from: response)
         return GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
     }
@@ -1111,7 +1639,6 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
     ) async throws -> GemmaFailureVerdict? {
         guard let payload = try locator.locate() else { return nil }
         let engine = try engineFactory(payload)
-        defer { engine.unload() }
         let prompt = GemmaFailureInterpreter.makePrompt(
             stageReached: stageReached,
             errorDescriptions: errorDescriptions,
@@ -1119,15 +1646,28 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
             initrdOutputExcerpt: initrdOutputExcerpt,
             profileDisplayName: profileDisplayName
         )
-        let response = try await engine.generate(prompt: prompt, maxNewTokens: maximumNewTokens)
+        let response = try await generateAndUnload(engine, prompt: prompt)
         return try GemmaFailureInterpreter.decode(from: response)
     }
 
-    public nonisolated var modelIdentity: String? {
-        guard let payload = try? locator.locate(),
-              let digest = try? GemmaModelLocator.treeManifestSHA256(of: payload.modelDirectory) else {
-            return nil
+    private func generateAndUnload(
+        _ engine: any GemmaGenerationEngine,
+        prompt: String
+    ) async throws -> String {
+        do {
+            let response = try await engine.generate(
+                prompt: prompt,
+                maxNewTokens: maximumNewTokens
+            )
+            await engine.unload()
+            return response
+        } catch {
+            await engine.unload()
+            throw error
         }
-        return digest
+    }
+
+    public nonisolated var modelIdentity: String? {
+        try? locator.locate()?.identity.compositeSHA256
     }
 }

@@ -158,11 +158,13 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 /// driver-source inventory summaries without retaining source authority or
 /// enabling extraction/injection. Schema 23 binds retained client sessions to
 /// the helper-issued local service instance and immutable publication that
-/// admitted them, without retroactively grouping legacy sessions.
+/// admitted them, without retroactively grouping legacy sessions. Schema 24
+/// persists revision-bound watched-folder family inspection separately from
+/// canonical deterministic and bounded advisory presentation metadata.
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 23
+    static let databaseSchemaVersion: Int32 = 24
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -187,6 +189,9 @@ public actor CatalogStore {
         observation.file_resource_identifier, observation.volume_identifier,
         observation.discovered_at, observation.availability,
         observation.last_seen_at, observation.missing_since,
+        observation.discovery_inspection_state, observation.discovery_family,
+        observation.discovery_source_revision,
+        observation.discovery_observation_fingerprint_sha256,
         identity.observation_fingerprint_sha256, identity.state,
         identity.content_sha256, identity.verified_byte_count, identity.verified_at,
         identity.matched_canonical_image_id, identity.image_location_id
@@ -2147,14 +2152,17 @@ public actor CatalogStore {
                   sqlite3_step(statement) == SQLITE_DONE else {
                 throw currentSQLiteError(database, context: "write a library source", operation: .write)
             }
-            if currentRevision != nil,
-               !source.isEnabled || source.availability == .unknown
-                   || priorBookmarkDigest != source.bookmarkSHA256 {
-                try markDiscoveredImagesUnavailable(
-                    sourceID: source.id,
-                    availability: .offline,
-                    database: database
-                )
+            if currentRevision != nil {
+                if !source.isEnabled || source.availability == .unknown
+                    || priorBookmarkDigest != source.bookmarkSHA256 {
+                    try markDiscoveredImagesUnavailable(
+                        sourceID: source.id,
+                        availability: .offline,
+                        database: database
+                    )
+                } else {
+                    try clearDiscoveredImageInspections(sourceID: source.id, database: database)
+                }
             }
             try persistLibrarySourceOrder(
                 orderedSourceIDs,
@@ -3628,6 +3636,7 @@ public actor CatalogStore {
                   sqlite3_changes(database) == 1 else {
                 throw currentSQLiteError(database, context: "update library source ordering", operation: .write)
             }
+            try clearDiscoveredImageInspections(sourceID: sourceID, database: database)
         }
     }
 
@@ -4215,7 +4224,11 @@ public actor CatalogStore {
             recipePackVersion: nil,
             recipePackManifestSHA256: nil,
             windowsMedia: nil,
-            partitionLayout: nil
+            partitionLayout: nil,
+            detectedBaseFamily: nil,
+            gemmaAssessment: normalizedPersistableAssessment(
+                classification.gemmaAssessment
+            )
         )
     }
 
@@ -4245,7 +4258,21 @@ public actor CatalogStore {
             recipePackVersion: classification.recipePackVersion,
             recipePackManifestSHA256: classification.recipePackManifestSHA256,
             windowsMedia: classification.windowsMedia,
-            partitionLayout: classification.partitionLayout
+            partitionLayout: classification.partitionLayout,
+            detectedBaseFamily: classification.detectedBaseFamily,
+            gemmaAssessment: normalizedPersistableAssessment(
+                classification.gemmaAssessment
+            )
+        )
+    }
+
+    private func normalizedPersistableAssessment(
+        _ assessment: PXECore.GemmaAssessmentSummary?
+    ) -> PXECore.GemmaAssessmentSummary? {
+        GemmaVerdictEnrichment.assessment(
+            fromPersistedData: GemmaVerdictEnrichment.persistedAssessmentData(
+                for: assessment
+            )
         )
     }
 
@@ -4757,6 +4784,7 @@ public actor CatalogStore {
                 "The library source changed before observation reconciliation was committed."
             )
         }
+        try clearDiscoveredImageInspections(sourceID: sourceID, database: database)
         return nextRevision
     }
 
@@ -4773,7 +4801,12 @@ public actor CatalogStore {
         )
         let sql = """
             UPDATE discovered_library_image
-            SET availability = 'missing', missing_since = COALESCE(missing_since, ?)
+            SET availability = 'missing',
+                missing_since = COALESCE(missing_since, ?),
+                discovery_inspection_state = 'unavailable',
+                discovery_family = NULL,
+                discovery_source_revision = NULL,
+                discovery_observation_fingerprint_sha256 = NULL
             WHERE source_id = ?
             """
         var statement: OpaquePointer?
@@ -4808,7 +4841,12 @@ public actor CatalogStore {
         )
         let sql = """
             UPDATE discovered_library_image
-            SET availability = ?, missing_since = NULL
+            SET availability = ?,
+                missing_since = NULL,
+                discovery_inspection_state = 'unavailable',
+                discovery_family = NULL,
+                discovery_source_revision = NULL,
+                discovery_observation_fingerprint_sha256 = NULL
             WHERE source_id = ? AND availability != 'missing'
             """
         var statement: OpaquePointer?
@@ -4875,6 +4913,39 @@ public actor CatalogStore {
         }
     }
 
+    private func clearDiscoveredImageInspections(
+        sourceID: UUID,
+        database: OpaquePointer
+    ) throws {
+        let sql = """
+            UPDATE discovered_library_image
+            SET discovery_inspection_state = 'unavailable',
+                discovery_family = NULL,
+                discovery_source_revision = NULL,
+                discovery_observation_fingerprint_sha256 = NULL
+            WHERE source_id = ?
+              AND discovery_inspection_state != 'unavailable'
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare discovery-inspection invalidation",
+                operation: .write
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        guard bind(sourceID.uuidString, at: 1, to: statement) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_DONE else {
+            throw currentSQLiteError(
+                database,
+                context: "invalidate stale discovery inspection",
+                operation: .write
+            )
+        }
+    }
+
     private func reconcileDiscoveredImage(
         _ image: PXECore.DiscoveredLibraryImage,
         seenAt: Date,
@@ -4887,23 +4958,32 @@ public actor CatalogStore {
         )
         let availability: PXECore.DiscoveredLibraryImageAvailability
         let isUnchanged: Bool
-        if let prior,
+        let inspection: PXECore.LibrarySourceDiscoveryInspection
+        if image.availability == .changed {
+            availability = .changed
+            isUnchanged = false
+            inspection = .unavailable
+        } else if let prior,
            prior.observationFingerprintSHA256 == image.observationFingerprintSHA256 {
             availability = .available
             isUnchanged = true
+            inspection = image.discoveryInspection
         } else if prior != nil {
             availability = .changed
             isUnchanged = false
+            inspection = .unavailable
         } else {
             availability = .available
             isUnchanged = false
+            inspection = image.discoveryInspection
         }
         let sql = """
             INSERT INTO discovered_library_image(
                 id, source_id, relative_path, filename, byte_count, modification_date,
                 file_resource_identifier, volume_identifier, discovered_at, availability,
-                last_seen_at, missing_since
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                last_seen_at, missing_since, discovery_inspection_state, discovery_family,
+                discovery_source_revision, discovery_observation_fingerprint_sha256
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 relative_path = excluded.relative_path,
                 filename = excluded.filename,
@@ -4913,7 +4993,12 @@ public actor CatalogStore {
                 volume_identifier = excluded.volume_identifier,
                 availability = excluded.availability,
                 last_seen_at = excluded.last_seen_at,
-                missing_since = NULL
+                missing_since = NULL,
+                discovery_inspection_state = excluded.discovery_inspection_state,
+                discovery_family = excluded.discovery_family,
+                discovery_source_revision = excluded.discovery_source_revision,
+                discovery_observation_fingerprint_sha256 =
+                    excluded.discovery_observation_fingerprint_sha256
             """
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -4931,6 +5016,10 @@ public actor CatalogStore {
               sqlite3_bind_double(statement, 9, image.discoveredAt.timeIntervalSince1970) == SQLITE_OK,
               sqlite3_bind_text(statement, 10, availability.rawValue, -1, sqliteTransient) == SQLITE_OK,
               sqlite3_bind_double(statement, 11, seenAt.timeIntervalSince1970) == SQLITE_OK,
+              bind(inspection.state.rawValue, at: 12, to: statement) == SQLITE_OK,
+              bind(inspection.family?.rawValue, at: 13, to: statement) == SQLITE_OK,
+              bind(inspection.sourceRevision.map(Int64.init), at: 14, to: statement) == SQLITE_OK,
+              bind(inspection.observationFingerprintSHA256, at: 15, to: statement) == SQLITE_OK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write discovered image metadata", operation: .write)
         }
@@ -5030,6 +5119,8 @@ public actor CatalogStore {
                 recipe_pack_manifest_sha256 = NULL,
                 windows_media_json = NULL,
                 partition_layout = NULL,
+                detected_base_family = NULL,
+                gemma_assessment_json = NULL,
                 source_integrity_state = NULL,
                 source_integrity_byte_count = NULL,
                 source_integrity_sha256 = NULL,
@@ -5171,29 +5262,60 @@ public actor CatalogStore {
               let relativePath = text(at: 2, from: statement),
               let filename = text(at: 3, from: statement),
               let availabilityText = text(at: 9, from: statement),
-              let availability = PXECore.DiscoveredLibraryImageAvailability(rawValue: availabilityText) else {
+              let availability = PXECore.DiscoveredLibraryImageAvailability(rawValue: availabilityText),
+              let inspectionStateText = text(at: 12, from: statement),
+              let inspectionState = PXECore.LibrarySourceDiscoveryInspectionState(
+                rawValue: inspectionStateText
+              ) else {
             throw ServiceError.catalogCorrupt("Discovered image metadata has an invalid identity or availability.")
         }
+        let discoveryInspection: PXECore.LibrarySourceDiscoveryInspection
+        switch inspectionState {
+        case .unavailable:
+            guard (13...15).allSatisfy({
+                sqlite3_column_type(statement, Int32($0)) == SQLITE_NULL
+            }) else {
+                throw ServiceError.catalogCorrupt(
+                    "An unavailable discovery inspection retains classification authority."
+                )
+            }
+            discoveryInspection = .unavailable
+        case .inspected:
+            guard let familyText = text(at: 13, from: statement),
+                  let family = PXECore.LibrarySourceDiscoveryFamily(rawValue: familyText),
+                  sqlite3_column_type(statement, 14) == SQLITE_INTEGER,
+                  sqlite3_column_int64(statement, 14) > 0,
+                  let fingerprint = text(at: 15, from: statement) else {
+                throw ServiceError.catalogCorrupt(
+                    "A persisted discovery inspection is incomplete."
+                )
+            }
+            discoveryInspection = .inspected(
+                family: family,
+                sourceRevision: UInt64(sqlite3_column_int64(statement, 14)),
+                observationFingerprintSHA256: fingerprint
+            )
+        }
         let identity: PXECore.LibrarySourceObservationIdentity?
-        if sqlite3_column_type(statement, 13) == SQLITE_NULL {
-            guard (12...18).allSatisfy({ sqlite3_column_type(statement, Int32($0)) == SQLITE_NULL }) else {
+        if sqlite3_column_type(statement, 17) == SQLITE_NULL {
+            guard (16...22).allSatisfy({ sqlite3_column_type(statement, Int32($0)) == SQLITE_NULL }) else {
                 throw ServiceError.catalogCorrupt(
                     "A source-observation identity row is incomplete."
                 )
             }
             identity = nil
         } else {
-            guard let fingerprint = text(at: 12, from: statement),
-                  let stateText = text(at: 13, from: statement),
+            guard let fingerprint = text(at: 16, from: statement),
+                  let stateText = text(at: 17, from: statement),
                   let state = PXECore.LibrarySourceObservationIdentityState(rawValue: stateText),
-                  sqlite3_column_type(statement, 15) != SQLITE_NULL,
-                  sqlite3_column_type(statement, 16) != SQLITE_NULL else {
+                  sqlite3_column_type(statement, 19) != SQLITE_NULL,
+                  sqlite3_column_type(statement, 20) != SQLITE_NULL else {
                 throw ServiceError.catalogCorrupt("A source-observation identity row is invalid.")
             }
             // Nil for the metadata-fast pending-verification identity.
-            let contentSHA256 = text(at: 14, from: statement)
+            let contentSHA256 = text(at: 18, from: statement)
             let canonicalImageID: UUID?
-            if let canonicalText = text(at: 17, from: statement) {
+            if let canonicalText = text(at: 21, from: statement) {
                 guard let parsed = UUID(uuidString: canonicalText) else {
                     throw ServiceError.catalogCorrupt(
                         "A source-observation canonical identifier is invalid."
@@ -5204,7 +5326,7 @@ public actor CatalogStore {
                 canonicalImageID = nil
             }
             let imageLocationID: UUID?
-            if let locationText = text(at: 18, from: statement) {
+            if let locationText = text(at: 22, from: statement) {
                 guard let parsed = UUID(uuidString: locationText) else {
                     throw ServiceError.catalogCorrupt(
                         "A source-observation location identifier is invalid."
@@ -5218,8 +5340,8 @@ public actor CatalogStore {
                 state: state,
                 observationFingerprintSHA256: fingerprint,
                 contentSHA256: contentSHA256,
-                verifiedByteCount: sqlite3_column_int64(statement, 15),
-                verifiedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 16)),
+                verifiedByteCount: sqlite3_column_int64(statement, 19),
+                verifiedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 20)),
                 canonicalImageID: canonicalImageID,
                 imageLocationID: imageLocationID
             )
@@ -5237,7 +5359,8 @@ public actor CatalogStore {
             availability: availability,
             lastSeenAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 10)),
             missingSince: date(at: 11, from: statement),
-            identity: identity
+            identity: identity,
+            discoveryInspection: discoveryInspection
         )
         do { try image.validateForPersistence() }
         catch {
@@ -5449,6 +5572,10 @@ public actor CatalogStore {
         if migratedVersion == 22 {
             try migrateFromVersionTwentyTwo(database, operation: operation)
             migratedVersion = 23
+        }
+        if migratedVersion == 23 {
+            try migrateFromVersionTwentyThree(database, operation: operation)
+            migratedVersion = 24
         }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
@@ -7241,6 +7368,107 @@ public actor CatalogStore {
         committed = true
     }
 
+    /// Schema 24: retain only a coarse deterministic watched-folder family
+    /// bound to the exact observation/revision, plus independently nullable
+    /// canonical deterministic and bounded advisory presentation metadata.
+    private func migrateFromVersionTwentyThree(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer {
+            if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
+        }
+
+        try execute(
+            """
+            ALTER TABLE canonical_image
+            ADD COLUMN detected_base_family TEXT CHECK (
+                detected_base_family IS NULL OR detected_base_family IN (
+                    'ubuntu', 'debian', 'fedora', 'archLinux', 'custom',
+                    'windows10', 'windows11', 'unknown'
+                )
+            )
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            ALTER TABLE canonical_image
+            ADD COLUMN gemma_assessment_json BLOB CHECK (
+                gemma_assessment_json IS NULL OR length(gemma_assessment_json) BETWEEN 2 AND 16384
+            )
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            ALTER TABLE discovered_library_image
+            ADD COLUMN discovery_inspection_state TEXT NOT NULL DEFAULT 'unavailable'
+                CHECK (discovery_inspection_state IN ('unavailable', 'inspected'))
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            ALTER TABLE discovered_library_image
+            ADD COLUMN discovery_family TEXT CHECK (
+                discovery_family IS NULL OR discovery_family IN ('windows', 'linux', 'unknown')
+            )
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            ALTER TABLE discovered_library_image
+            ADD COLUMN discovery_source_revision INTEGER CHECK (
+                discovery_source_revision IS NULL OR
+                discovery_source_revision BETWEEN 1 AND 9223372036854775807
+            )
+            """,
+            on: database,
+            operation: operation
+        )
+        try execute(
+            """
+            ALTER TABLE discovered_library_image
+            ADD COLUMN discovery_observation_fingerprint_sha256 TEXT
+                CHECK (
+                    discovery_observation_fingerprint_sha256 IS NULL OR (
+                        length(discovery_observation_fingerprint_sha256) = 64
+                        AND lower(discovery_observation_fingerprint_sha256)
+                            = discovery_observation_fingerprint_sha256
+                        AND discovery_observation_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'
+                    )
+                )
+                CHECK (
+                    (discovery_inspection_state = 'unavailable'
+                        AND discovery_family IS NULL
+                        AND discovery_source_revision IS NULL
+                        AND discovery_observation_fingerprint_sha256 IS NULL)
+                    OR
+                    (discovery_inspection_state = 'inspected'
+                        AND discovery_family IS NOT NULL
+                        AND discovery_source_revision IS NOT NULL
+                        AND discovery_observation_fingerprint_sha256 IS NOT NULL)
+                )
+            """,
+            on: database,
+            operation: operation
+        )
+        if failMigrationToVersion == 24 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 24", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -7327,7 +7555,8 @@ public actor CatalogStore {
                    image.source_integrity_verified_at, image.extracted_integrity_state,
                    image.extracted_integrity_present, image.kernel_arguments_present,
                    image.recipe_pack_id, image.recipe_pack_version, image.recipe_pack_manifest_sha256,
-                   image.windows_media_json, image.partition_layout
+                   image.windows_media_json, image.partition_layout,
+                   image.detected_base_family, image.gemma_assessment_json
             FROM canonical_image AS image
             JOIN image_location AS location
               ON location.canonical_image_id = image.id AND location.is_primary = 1
@@ -7437,6 +7666,30 @@ public actor CatalogStore {
             } else {
                 partitionLayout = nil
             }
+            let detectedBaseFamily: OperatingSystemFamily?
+            if let detectedBaseFamilyText = text(at: 26, from: statement) {
+                guard let decoded = OperatingSystemFamily(rawValue: detectedBaseFamilyText) else {
+                    throw ServiceError.catalogCorrupt(
+                        "A normalized detected base-family value is invalid."
+                    )
+                }
+                detectedBaseFamily = decoded
+            } else {
+                detectedBaseFamily = nil
+            }
+            let gemmaAssessmentData: Data?
+            let gemmaAssessmentByteCount = Int(sqlite3_column_bytes(statement, 27))
+            if sqlite3_column_type(statement, 27) == SQLITE_BLOB,
+               (2...GemmaVerdictEnrichment.maximumPersistedAssessmentBytes)
+                .contains(gemmaAssessmentByteCount),
+               let bytes = sqlite3_column_blob(statement, 27) {
+                gemmaAssessmentData = Data(bytes: bytes, count: gemmaAssessmentByteCount)
+            } else {
+                gemmaAssessmentData = nil
+            }
+            let gemmaAssessment = GemmaVerdictEnrichment.assessment(
+                fromPersistedData: gemmaAssessmentData
+            )
             let observedFirmwareRows = try readObservedFirmware(for: id, from: database)
             let observedFirmware: Set<FirmwareKind>? = observedFirmwareRows.isEmpty
                 ? nil
@@ -7461,7 +7714,9 @@ public actor CatalogStore {
                 recipePackVersion: recipePackVersion,
                 recipePackManifestSHA256: recipePackManifestSHA256,
                 windowsMedia: windowsMedia,
-                partitionLayout: partitionLayout
+                partitionLayout: partitionLayout,
+                detectedBaseFamily: detectedBaseFamily,
+                gemmaAssessment: gemmaAssessment
             )
             classification.normalizeMountedWindowsIdentity()
             images.append(ManagedBootImage(
@@ -7784,43 +8039,94 @@ public actor CatalogStore {
         sortOrder: Int,
         into database: OpaquePointer
     ) throws {
-        let sql = """
-            INSERT INTO canonical_image(
-                id, content_sha256, original_filename, byte_count, sort_order, imported_at, updated_at,
-                os_family, display_name, release, architecture, state, status_message, recommendation,
-                recipe_id, source_integrity_state, source_integrity_byte_count, source_integrity_sha256,
-                source_integrity_verified_at, extracted_integrity_state, extracted_integrity_present,
-                kernel_arguments_present, recipe_pack_id, recipe_pack_version,
-                recipe_pack_manifest_sha256, windows_media_json, partition_layout
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                content_sha256 = excluded.content_sha256,
-                original_filename = excluded.original_filename,
-                byte_count = excluded.byte_count,
-                sort_order = excluded.sort_order,
-                imported_at = excluded.imported_at,
-                updated_at = excluded.updated_at,
-                os_family = excluded.os_family,
-                display_name = excluded.display_name,
-                release = excluded.release,
-                architecture = excluded.architecture,
-                state = excluded.state,
-                status_message = excluded.status_message,
-                recommendation = excluded.recommendation,
-                recipe_id = excluded.recipe_id,
-                source_integrity_state = excluded.source_integrity_state,
-                source_integrity_byte_count = excluded.source_integrity_byte_count,
-                source_integrity_sha256 = excluded.source_integrity_sha256,
-                source_integrity_verified_at = excluded.source_integrity_verified_at,
-                extracted_integrity_state = excluded.extracted_integrity_state,
-                extracted_integrity_present = excluded.extracted_integrity_present,
-                kernel_arguments_present = excluded.kernel_arguments_present,
-                recipe_pack_id = excluded.recipe_pack_id,
-                recipe_pack_version = excluded.recipe_pack_version,
-                recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256,
-                windows_media_json = excluded.windows_media_json,
-                partition_layout = excluded.partition_layout
-            """
+        let canonicalColumns = try columnNames("canonical_image", in: database)
+        let persistsSchemaTwentyFourMetadata = canonicalColumns.contains("detected_base_family")
+            && canonicalColumns.contains("gemma_assessment_json")
+        let sql: String
+        if persistsSchemaTwentyFourMetadata {
+            sql = """
+                INSERT INTO canonical_image(
+                    id, content_sha256, original_filename, byte_count, sort_order, imported_at, updated_at,
+                    os_family, display_name, release, architecture, state, status_message, recommendation,
+                    recipe_id, source_integrity_state, source_integrity_byte_count, source_integrity_sha256,
+                    source_integrity_verified_at, extracted_integrity_state, extracted_integrity_present,
+                    kernel_arguments_present, recipe_pack_id, recipe_pack_version,
+                    recipe_pack_manifest_sha256, windows_media_json, partition_layout,
+                    detected_base_family, gemma_assessment_json
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    content_sha256 = excluded.content_sha256,
+                    original_filename = excluded.original_filename,
+                    byte_count = excluded.byte_count,
+                    sort_order = excluded.sort_order,
+                    imported_at = excluded.imported_at,
+                    updated_at = excluded.updated_at,
+                    os_family = excluded.os_family,
+                    display_name = excluded.display_name,
+                    release = excluded.release,
+                    architecture = excluded.architecture,
+                    state = excluded.state,
+                    status_message = excluded.status_message,
+                    recommendation = excluded.recommendation,
+                    recipe_id = excluded.recipe_id,
+                    source_integrity_state = excluded.source_integrity_state,
+                    source_integrity_byte_count = excluded.source_integrity_byte_count,
+                    source_integrity_sha256 = excluded.source_integrity_sha256,
+                    source_integrity_verified_at = excluded.source_integrity_verified_at,
+                    extracted_integrity_state = excluded.extracted_integrity_state,
+                    extracted_integrity_present = excluded.extracted_integrity_present,
+                    kernel_arguments_present = excluded.kernel_arguments_present,
+                    recipe_pack_id = excluded.recipe_pack_id,
+                    recipe_pack_version = excluded.recipe_pack_version,
+                    recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256,
+                    windows_media_json = excluded.windows_media_json,
+                    partition_layout = excluded.partition_layout,
+                    detected_base_family = excluded.detected_base_family,
+                    gemma_assessment_json = excluded.gemma_assessment_json
+                """
+        } else {
+            // During a deployed v2 catalog's v2 -> v3 data normalization the
+            // schema-24 ALTER transaction has not run yet. Preserve that exact
+            // historical shape so a failed v23 -> v24 migration rolls back all
+            // six new columns atomically.
+            sql = """
+                INSERT INTO canonical_image(
+                    id, content_sha256, original_filename, byte_count, sort_order, imported_at, updated_at,
+                    os_family, display_name, release, architecture, state, status_message, recommendation,
+                    recipe_id, source_integrity_state, source_integrity_byte_count, source_integrity_sha256,
+                    source_integrity_verified_at, extracted_integrity_state, extracted_integrity_present,
+                    kernel_arguments_present, recipe_pack_id, recipe_pack_version,
+                    recipe_pack_manifest_sha256, windows_media_json, partition_layout
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    content_sha256 = excluded.content_sha256,
+                    original_filename = excluded.original_filename,
+                    byte_count = excluded.byte_count,
+                    sort_order = excluded.sort_order,
+                    imported_at = excluded.imported_at,
+                    updated_at = excluded.updated_at,
+                    os_family = excluded.os_family,
+                    display_name = excluded.display_name,
+                    release = excluded.release,
+                    architecture = excluded.architecture,
+                    state = excluded.state,
+                    status_message = excluded.status_message,
+                    recommendation = excluded.recommendation,
+                    recipe_id = excluded.recipe_id,
+                    source_integrity_state = excluded.source_integrity_state,
+                    source_integrity_byte_count = excluded.source_integrity_byte_count,
+                    source_integrity_sha256 = excluded.source_integrity_sha256,
+                    source_integrity_verified_at = excluded.source_integrity_verified_at,
+                    extracted_integrity_state = excluded.extracted_integrity_state,
+                    extracted_integrity_present = excluded.extracted_integrity_present,
+                    kernel_arguments_present = excluded.kernel_arguments_present,
+                    recipe_pack_id = excluded.recipe_pack_id,
+                    recipe_pack_version = excluded.recipe_pack_version,
+                    recipe_pack_manifest_sha256 = excluded.recipe_pack_manifest_sha256,
+                    windows_media_json = excluded.windows_media_json,
+                    partition_layout = excluded.partition_layout
+                """
+        }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
             throw currentSQLiteError(database, context: "prepare a normalized canonical image", operation: .write)
@@ -7828,6 +8134,13 @@ public actor CatalogStore {
         defer { sqlite3_finalize(statement) }
         let sourceIntegrity = image.sourceIntegrity
         let windowsMediaJSON = try image.classification.windowsMedia.map { try encoder.encode($0) }
+        let gemmaAssessmentJSON = GemmaVerdictEnrichment.persistedAssessmentData(
+            for: image.classification.gemmaAssessment
+        )
+        let schemaTwentyFourBindingsOK = !persistsSchemaTwentyFourMetadata || (
+            bind(image.classification.detectedBaseFamily?.rawValue, at: 28, to: statement) == SQLITE_OK
+                && bind(gemmaAssessmentJSON, at: 29, to: statement) == SQLITE_OK
+        )
         guard sqlite3_bind_text(statement, 1, image.id.uuidString, -1, sqliteTransient) == SQLITE_OK,
               bind(image.sha256?.lowercased(), at: 2, to: statement) == SQLITE_OK,
               sqlite3_bind_text(statement, 3, image.originalFilename, -1, sqliteTransient) == SQLITE_OK,
@@ -7855,6 +8168,7 @@ public actor CatalogStore {
               bind(image.classification.recipePackManifestSHA256, at: 25, to: statement) == SQLITE_OK,
               bind(windowsMediaJSON, at: 26, to: statement) == SQLITE_OK,
               bind(image.classification.partitionLayout?.rawValue, at: 27, to: statement) == SQLITE_OK,
+              schemaTwentyFourBindingsOK,
               sqlite3_step(statement) == SQLITE_DONE else {
             throw currentSQLiteError(database, context: "write a normalized canonical image", operation: .write)
         }
@@ -8493,6 +8807,8 @@ public actor CatalogStore {
             OR image.recipe_pack_manifest_sha256 IS NOT NULL
             OR image.windows_media_json IS NOT NULL
             OR image.partition_layout IS NOT NULL
+            OR image.detected_base_family IS NOT NULL
+            OR image.gemma_assessment_json IS NOT NULL
             OR image.source_integrity_state IS NOT NULL
             OR image.source_integrity_byte_count IS NOT NULL
             OR image.source_integrity_sha256 IS NOT NULL
@@ -8563,6 +8879,8 @@ public actor CatalogStore {
                 recipe_pack_manifest_sha256 = NULL,
                 windows_media_json = NULL,
                 partition_layout = NULL,
+                detected_base_family = NULL,
+                gemma_assessment_json = NULL,
                 source_integrity_state = NULL,
                 source_integrity_byte_count = NULL,
                 source_integrity_sha256 = NULL,
@@ -8635,7 +8953,7 @@ public actor CatalogStore {
                 "source_integrity_byte_count", "source_integrity_sha256", "source_integrity_verified_at",
                 "extracted_integrity_state", "extracted_integrity_present", "kernel_arguments_present",
                 "recipe_pack_id", "recipe_pack_version", "recipe_pack_manifest_sha256", "windows_media_json",
-                "partition_layout",
+                "partition_layout", "detected_base_family", "gemma_assessment_json",
             ],
             "image_location": [
                 "id", "canonical_image_id", "ownership", "stored_filename", "bookmark", "bookmark_sha256",
@@ -8718,7 +9036,8 @@ public actor CatalogStore {
             "discovered_library_image": [
                 "id", "source_id", "relative_path", "filename", "byte_count", "modification_date",
                 "file_resource_identifier", "volume_identifier", "discovered_at", "availability",
-                "last_seen_at", "missing_since",
+                "last_seen_at", "missing_since", "discovery_inspection_state", "discovery_family",
+                "discovery_source_revision", "discovery_observation_fingerprint_sha256",
             ],
             "source_observation_identity": [
                 "observation_id", "observation_fingerprint_sha256", "state", "content_sha256",
@@ -8951,6 +9270,34 @@ public actor CatalogStore {
             operation: .read
         ) == 0 else {
             throw ServiceError.catalogCorrupt("SQLite schema 6 contains inconsistent source observation state.")
+        }
+        guard try scalarInt32(
+            """
+            SELECT count(*)
+            FROM discovered_library_image AS observation
+            JOIN library_source AS source ON source.id = observation.source_id
+            WHERE (observation.discovery_inspection_state = 'unavailable' AND (
+                    observation.discovery_family IS NOT NULL
+                    OR observation.discovery_source_revision IS NOT NULL
+                    OR observation.discovery_observation_fingerprint_sha256 IS NOT NULL
+                  ))
+               OR (observation.discovery_inspection_state = 'inspected' AND (
+                    observation.discovery_family IS NULL
+                    OR observation.discovery_source_revision IS NULL
+                    OR observation.discovery_source_revision != source.revision
+                    OR observation.discovery_observation_fingerprint_sha256 IS NULL
+                    OR length(observation.discovery_observation_fingerprint_sha256) != 64
+                    OR lower(observation.discovery_observation_fingerprint_sha256)
+                        != observation.discovery_observation_fingerprint_sha256
+                    OR observation.discovery_observation_fingerprint_sha256 GLOB '*[^0-9a-f]*'
+                  ))
+            """,
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "SQLite schema 24 contains stale or malformed discovery-inspection authority."
+            )
         }
         guard try scalarInt32(
             """
@@ -9410,7 +9757,7 @@ public actor CatalogStore {
             in: database
         ).isEmpty else {
             throw ServiceError.catalogCorrupt(
-                "SQLite catalog schema v23 contains an unexpected table, view, trigger, or internal table."
+                "SQLite catalog schema v24 contains an unexpected table, view, trigger, or internal table."
             )
         }
 
@@ -9425,12 +9772,12 @@ public actor CatalogStore {
         // Both inventories are closed-world manifests; no third layout is
         // accepted merely because it has the expected names or columns.
         let expectedDigests: Set<String> = [
-            "90746ce20b8090c27e37d75d2f618a93f90945edfdaac7f5ca398504f7d25fc7",
-            "4bbc6a83442a8eb98308b89cbaf057a2dc779a2646fa377fd2622e28c659022f",
+            "aa4893903a861e8b04369403dac5c78363a1865faa2dd38abf66e4540bbec59a",
+            "846d8bf26c8532a225e820b346ae15bb4a5b3a92a00a032bc27eb8a5c51f2c15",
         ]
         guard expectedDigests.contains(digest) else {
             throw ServiceError.catalogCorrupt(
-                "SQLite catalog schema v23 inventory digest is invalid (observed \(digest))."
+                "SQLite catalog schema v24 inventory digest is invalid (observed \(digest))."
             )
         }
     }
@@ -9460,7 +9807,7 @@ public actor CatalogStore {
                       let bytes = sqlite3_column_text(statement, 0),
                       names.insert(String(cString: bytes)).inserted else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains an invalid object name."
+                        "SQLite catalog schema v24 contains an invalid object name."
                     )
                 }
             case SQLITE_DONE:
@@ -9503,7 +9850,7 @@ public actor CatalogStore {
                   let tableBytes = sqlite3_column_text(schemaStatement, 2) else {
                 sqlite3_finalize(schemaStatement)
                 throw ServiceError.catalogCorrupt(
-                    "SQLite catalog schema v23 contains an unnamed persisted object."
+                    "SQLite catalog schema v24 contains an unnamed persisted object."
                 )
             }
             let sqlTokens: CatalogSchemaManifestField?
@@ -9514,7 +9861,7 @@ public actor CatalogStore {
                       let sqlBytes = sqlite3_column_text(schemaStatement, 3) else {
                     sqlite3_finalize(schemaStatement)
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains invalid persisted SQL."
+                        "SQLite catalog schema v24 contains invalid persisted SQL."
                     )
                 }
                 sqlTokens = .tokens(try canonicalCatalogSchemaTokens(
@@ -9633,7 +9980,7 @@ public actor CatalogStore {
                       let bytes = sqlite3_column_text(statement, 0),
                       names.insert(String(cString: bytes)).inserted else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains an invalid table-list name."
+                        "SQLite catalog schema v24 contains an invalid table-list name."
                     )
                 }
             case SQLITE_DONE:
@@ -9669,7 +10016,7 @@ public actor CatalogStore {
                       let bytes = sqlite3_column_text(statement, 0),
                       names.insert(String(cString: bytes)).inserted else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains an invalid index name."
+                        "SQLite catalog schema v24 contains an invalid index name."
                     )
                 }
             case SQLITE_DONE:
@@ -9715,13 +10062,13 @@ public actor CatalogStore {
                     case SQLITE_TEXT:
                         guard let bytes = sqlite3_column_text(statement, column) else {
                             throw ServiceError.catalogCorrupt(
-                                "SQLite catalog schema v23 contains invalid text metadata."
+                                "SQLite catalog schema v24 contains invalid text metadata."
                             )
                         }
                         fields.append(.text(String(cString: bytes)))
                     default:
                         throw ServiceError.catalogCorrupt(
-                            "SQLite catalog schema v23 contains unsupported metadata."
+                            "SQLite catalog schema v24 contains unsupported metadata."
                         )
                     }
                 }
@@ -9773,7 +10120,7 @@ public actor CatalogStore {
                 }
                 guard terminated else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains an unterminated comment."
+                        "SQLite catalog schema v24 contains an unterminated comment."
                     )
                 }
                 continue
@@ -9798,7 +10145,7 @@ public actor CatalogStore {
                 }
                 guard terminated else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains an unterminated string."
+                        "SQLite catalog schema v24 contains an unterminated string."
                     )
                 }
                 tokens.append(.init(
@@ -9830,7 +10177,7 @@ public actor CatalogStore {
                 }
                 guard terminated else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v23 contains an unterminated identifier."
+                        "SQLite catalog schema v24 contains an unterminated identifier."
                     )
                 }
                 tokens.append(.init(

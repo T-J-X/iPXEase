@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PXECore
 @testable import PXEStudioApp
 
 @Suite("Versioned Studio preferences", .serialized)
@@ -16,6 +17,7 @@ struct StudioPreferencesTests {
 
         #expect(!loaded.inspectorVisible)
         #expect(loaded.appearance == .system)
+        #expect(loaded.gemmaAssistancePolicy == .enabled)
         #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) != nil)
     }
 
@@ -30,7 +32,8 @@ struct StudioPreferencesTests {
             preferredInterfaceName: "en7",
             httpPort: 9_090,
             inspectorVisible: false,
-            appearance: .dark
+            appearance: .dark,
+            gemmaAssistancePolicy: .disabled
         )
 
         store.save(expected)
@@ -111,6 +114,7 @@ struct StudioPreferencesTests {
         #expect(migrated.httpPort == 8_606)
         #expect(migrated.inspectorVisible)
         #expect(migrated.appearance == .system)
+        #expect(migrated.gemmaAssistancePolicy == .enabled)
         #expect(defaults.data(forKey: PXEasePreferenceKeys.payload) != nil)
     }
 
@@ -167,18 +171,40 @@ struct StudioPreferencesTests {
         #expect(migrated.httpPort == 9_090)
         #expect(migrated.inspectorVisible)
         #expect(migrated.appearance == .system)
+        #expect(migrated.gemmaAssistancePolicy == .enabled)
     }
 
-    @Test("version two persists an explicit appearance policy")
-    func versionTwoAppearanceRoundTrip() {
+    @Test("version two migrates appearance and preserves the prior enabled behavior")
+    func versionTwoMigration() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(
+            Data(
+                """
+                {"schemaVersion":2,"showMenuBarItem":true,"preferredInterfaceName":"en4","httpPort":8080,"inspectorVisible":false,"appearance":"light"}
+                """.utf8
+            ),
+            forKey: UserDefaultsStudioPreferencesStore.payloadKey
+        )
+
+        let migrated = UserDefaultsStudioPreferencesStore(defaults: defaults).load()
+
+        #expect(migrated.appearance == .light)
+        #expect(migrated.gemmaAssistancePolicy == .enabled)
+        #expect(migrated.schemaVersion == StudioPreferences.currentSchemaVersion)
+    }
+
+    @Test("version three persists an explicit off preference")
+    func versionThreeGemmaPolicyRoundTrip() {
         let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
 
-        store.save(StudioPreferences(appearance: .light))
+        store.save(StudioPreferences(gemmaAssistancePolicy: .disabled))
 
-        #expect(store.load().appearance == .light)
+        #expect(store.load().gemmaAssistancePolicy == .disabled)
     }
 
     private func payload(interface: String, port: Int, inspectorVisible: Bool) -> Data {

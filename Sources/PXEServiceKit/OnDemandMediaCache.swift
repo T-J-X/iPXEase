@@ -57,10 +57,32 @@ public struct OnDemandMediaCacheKey: Codable, Hashable, Sendable {
     }
 
     fileprivate var storageName: String {
+        // `generation` proves that the caller holds current source authority;
+        // it is deliberately not byte identity. A source settings/scan
+        // revision must not duplicate an already verified immutable ISO.
+        let identity = "\(sourceID.uuidString.lowercased())\n\(relativePath)\n\(contentSHA256)"
+        return SHA256.hash(data: Data(identity.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+
+    fileprivate var legacyStorageName: String {
         let identity = "\(sourceID.uuidString.lowercased())\n\(generation)\n\(relativePath)\n\(contentSHA256)"
         return SHA256.hash(data: Data(identity.utf8))
             .map { String(format: "%02x", $0) }
             .joined()
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.sourceID == rhs.sourceID
+            && lhs.relativePath == rhs.relativePath
+            && lhs.contentSHA256 == rhs.contentSHA256
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(sourceID)
+        hasher.combine(relativePath)
+        hasher.combine(contentSHA256)
     }
 
     public var storageIdentifier: String { storageName }
@@ -106,6 +128,78 @@ public struct OnDemandMediaCacheLeaseBinding: Codable, Hashable, Sendable {
     }
 }
 
+public struct OnDemandMediaCacheRetention: Codable, Hashable, Sendable {
+    public let id: UUID
+    public let sessionID: UUID
+    public let expiresAt: Date
+
+    fileprivate init(
+        id: UUID = UUID(),
+        sessionID: UUID,
+        expiresAt: Date
+    ) {
+        self.id = id
+        self.sessionID = sessionID
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct OnDemandMediaCacheFileSeal: Codable, Hashable, Sendable {
+    public let device: UInt64
+    public let inode: UInt64
+    public let byteCount: Int64
+    public let ownerUserID: UInt32
+    public let permissions: UInt32
+    public let modificationSeconds: Int64
+    public let modificationNanoseconds: Int64
+    public let statusChangeSeconds: Int64
+    public let statusChangeNanoseconds: Int64
+
+    fileprivate init(metadata: stat) {
+        device = UInt64(metadata.st_dev)
+        inode = UInt64(metadata.st_ino)
+        byteCount = Int64(metadata.st_size)
+        ownerUserID = UInt32(metadata.st_uid)
+        permissions = UInt32(metadata.st_mode & mode_t(0o7777))
+        modificationSeconds = Int64(metadata.st_mtimespec.tv_sec)
+        modificationNanoseconds = Int64(metadata.st_mtimespec.tv_nsec)
+        statusChangeSeconds = Int64(metadata.st_ctimespec.tv_sec)
+        statusChangeNanoseconds = Int64(metadata.st_ctimespec.tv_nsec)
+    }
+}
+
+public struct OnDemandMediaCacheStorageAdmission: Hashable, Sendable {
+    public let key: OnDemandMediaCacheKey
+    public let byteCount: Int64
+    fileprivate let reservation: BootPayloadStorageReservation
+
+    fileprivate init(
+        key: OnDemandMediaCacheKey,
+        byteCount: Int64,
+        reservation: BootPayloadStorageReservation
+    ) {
+        self.key = key
+        self.byteCount = byteCount
+        self.reservation = reservation
+    }
+}
+
+public struct OnDemandMediaCacheHit: Sendable, Equatable {
+    public let fileURL: URL
+    public let entry: OnDemandMediaCacheEntry
+    public let retention: OnDemandMediaCacheRetention
+
+    fileprivate init(
+        fileURL: URL,
+        entry: OnDemandMediaCacheEntry,
+        retention: OnDemandMediaCacheRetention
+    ) {
+        self.fileURL = fileURL
+        self.entry = entry
+        self.retention = retention
+    }
+}
+
 public struct OnDemandMediaCacheEntry: Codable, Hashable, Sendable {
     public var key: OnDemandMediaCacheKey
     public var fileName: String
@@ -113,8 +207,12 @@ public struct OnDemandMediaCacheEntry: Codable, Hashable, Sendable {
     public var createdAt: Date
     public var lastAccessedAt: Date
     public var leaseBindings: [UUID: OnDemandMediaCacheLeaseBinding]
+    public var retentionBindings: [UUID: OnDemandMediaCacheRetention]
+    public var integritySeal: OnDemandMediaCacheFileSeal?
 
     public var leaseIDs: Set<UUID> { Set(leaseBindings.keys) }
+    public var retentionIDs: Set<UUID> { Set(retentionBindings.keys) }
+    public var pinCount: Int { leaseBindings.count + retentionBindings.count }
 
     fileprivate init(
         key: OnDemandMediaCacheKey,
@@ -122,7 +220,9 @@ public struct OnDemandMediaCacheEntry: Codable, Hashable, Sendable {
         byteCount: Int64,
         createdAt: Date,
         lastAccessedAt: Date,
-        leaseBindings: [UUID: OnDemandMediaCacheLeaseBinding]
+        leaseBindings: [UUID: OnDemandMediaCacheLeaseBinding],
+        retentionBindings: [UUID: OnDemandMediaCacheRetention] = [:],
+        integritySeal: OnDemandMediaCacheFileSeal? = nil
     ) {
         self.key = key
         self.fileName = fileName
@@ -130,6 +230,34 @@ public struct OnDemandMediaCacheEntry: Codable, Hashable, Sendable {
         self.createdAt = createdAt
         self.lastAccessedAt = lastAccessedAt
         self.leaseBindings = leaseBindings
+        self.retentionBindings = retentionBindings
+        self.integritySeal = integritySeal
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key, fileName, byteCount, createdAt, lastAccessedAt, leaseBindings
+        case retentionBindings, integritySeal
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        key = try values.decode(OnDemandMediaCacheKey.self, forKey: .key)
+        fileName = try values.decode(String.self, forKey: .fileName)
+        byteCount = try values.decode(Int64.self, forKey: .byteCount)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        lastAccessedAt = try values.decode(Date.self, forKey: .lastAccessedAt)
+        leaseBindings = try values.decode(
+            [UUID: OnDemandMediaCacheLeaseBinding].self,
+            forKey: .leaseBindings
+        )
+        retentionBindings = try values.decodeIfPresent(
+            [UUID: OnDemandMediaCacheRetention].self,
+            forKey: .retentionBindings
+        ) ?? [:]
+        integritySeal = try values.decodeIfPresent(
+            OnDemandMediaCacheFileSeal.self,
+            forKey: .integritySeal
+        )
     }
 }
 
@@ -146,6 +274,16 @@ public struct OnDemandMediaCachePruneResult: Codable, Hashable, Sendable {
         self.removedEntryCount = removedEntryCount
         self.removedByteCount = removedByteCount
         self.retainedPinnedEntryCount = retainedPinnedEntryCount
+    }
+}
+
+public struct OnDemandMediaCacheMaterialization: Sendable, Equatable {
+    public let entry: OnDemandMediaCacheEntry
+    public let reusedExactIdentity: Bool
+
+    fileprivate init(entry: OnDemandMediaCacheEntry, reusedExactIdentity: Bool) {
+        self.entry = entry
+        self.reusedExactIdentity = reusedExactIdentity
     }
 }
 
@@ -170,48 +308,102 @@ public actor OnDemandMediaCache {
         var revokedLeaseIDs: [UUID]
     }
 
-    public static let currentVersion = 2
+    public static let currentVersion = 4
     public let root: URL
     public let quotaBytes: Int64
+    public let minimumFreeSpaceReserveBytes: Int64
+    public nonisolated let storageBudget: BootPayloadStorageBudget
 
     private let availableCapacity: @Sendable (URL) throws -> Int64?
     private let persistenceHook: @Sendable (OnDemandMediaCachePersistenceBoundary) throws -> Void
+    private let integrityVerificationObserver: @Sendable (Int) -> Void
+    private let storageOwnerID: String
     private var entries: [OnDemandMediaCacheKey: OnDemandMediaCacheEntry]
     private var reservations: [UUID: OnDemandMediaCacheReservation] = [:]
     private var revokedLeaseIDs: Set<UUID> = []
+    private var verifiedSeals: [OnDemandMediaCacheKey: OnDemandMediaCacheFileSeal] = [:]
+    private var storageHandlersRegistered = false
     private let stateURL: URL
 
     public init(
         root: URL,
         quotaBytes: Int64,
+        minimumFreeSpaceReserveBytes: Int64 = 0,
         availableCapacity: @escaping @Sendable (URL) throws -> Int64? = OnDemandMediaCache.defaultAvailableCapacity,
-        persistenceHook: @escaping @Sendable (OnDemandMediaCachePersistenceBoundary) throws -> Void = { _ in }
+        persistenceHook: @escaping @Sendable (OnDemandMediaCachePersistenceBoundary) throws -> Void = { _ in },
+        storageBudget: BootPayloadStorageBudget? = nil,
+        integrityVerificationObserver: @escaping @Sendable (Int) -> Void = { _ in }
     ) throws {
-        guard root.isFileURL, root.path.hasPrefix("/"), quotaBytes > 0 else {
+        guard root.isFileURL, root.path.hasPrefix("/"), quotaBytes > 0,
+              minimumFreeSpaceReserveBytes >= 0 else {
             throw OnDemandMediaCacheError.invalid("The derived-cache root or quota is invalid.")
         }
         let canonicalRoot = root.standardizedFileURL
         try Self.createOrValidateDirectory(canonicalRoot)
         let stateURL = canonicalRoot.appendingPathComponent("state.json")
-        let persisted = try Self.loadState(from: stateURL)
+        var persisted = try Self.loadState(from: stateURL)
+        if persisted.version == 2 {
+            try Self.discardLegacyCacheArtifacts(root: canonicalRoot, state: persisted)
+            persisted = PersistedState(
+                version: Self.currentVersion,
+                entries: [],
+                reservations: [],
+                revokedLeaseIDs: persisted.revokedLeaseIDs
+            )
+            try Self.persistState(
+                stateURL: stateURL,
+                entries: [:],
+                reservations: [:],
+                revokedLeaseIDs: Set(persisted.revokedLeaseIDs),
+                persistenceHook: persistenceHook
+            )
+        }
         var restoredEntries = Dictionary(uniqueKeysWithValues: persisted.entries.map { ($0.key, $0) })
         var restoredReservations = Dictionary(uniqueKeysWithValues: persisted.reservations.map { ($0.reservationID, $0) })
         let restoredRevocations = Set(persisted.revokedLeaseIDs)
-        self.root = canonicalRoot
-        self.quotaBytes = quotaBytes
-        self.availableCapacity = availableCapacity
-        self.persistenceHook = persistenceHook
-        self.stateURL = stateURL
+        let selectedStorageBudget = try storageBudget ?? BootPayloadStorageBudget(
+            capacityRoot: canonicalRoot,
+            configuredCeilingBytes: quotaBytes,
+            minimumFreeSpaceReserveBytes: minimumFreeSpaceReserveBytes,
+            availableCapacity: availableCapacity
+        )
+        let selectedStorageOwnerID = "media-cache:\(canonicalRoot.path)"
         let swept = Self.sweepExpired(
             now: Date(),
             entries: &restoredEntries,
             reservations: &restoredReservations
         )
         try Self.reconcileFiles(root: canonicalRoot, entries: restoredEntries)
+        let storageCharges = try restoredEntries.values.map { entry in
+            try BootPayloadStorageCharge(
+                ownerID: selectedStorageOwnerID,
+                chargeID: entry.key.storageIdentifier,
+                kind: .mediaCache,
+                physicalBytes: BootPayloadStorageBudget.allocatedByteCount(
+                    of: canonicalRoot.appendingPathComponent(entry.fileName)
+                ),
+                lastAccessedAt: entry.lastAccessedAt,
+                pinCount: entry.pinCount,
+                isEvictable: entry.pinCount == 0
+            )
+        }
+        try selectedStorageBudget.replaceCharges(
+            ownerID: selectedStorageOwnerID,
+            with: storageCharges
+        )
+        self.root = canonicalRoot
+        self.quotaBytes = quotaBytes
+        self.minimumFreeSpaceReserveBytes = minimumFreeSpaceReserveBytes
+        self.availableCapacity = availableCapacity
+        self.persistenceHook = persistenceHook
+        self.integrityVerificationObserver = integrityVerificationObserver
+        self.storageBudget = selectedStorageBudget
+        self.storageOwnerID = selectedStorageOwnerID
+        self.stateURL = stateURL
         self.entries = restoredEntries
         self.reservations = restoredReservations
         self.revokedLeaseIDs = restoredRevocations
-        if swept {
+        if swept || persisted.version != Self.currentVersion {
             try Self.persistState(
                 stateURL: stateURL,
                 entries: restoredEntries,
@@ -244,10 +436,19 @@ public actor OnDemandMediaCache {
             guard existing.byteCount == byteCount else {
                 throw OnDemandMediaCacheError.cacheCorrupt("A cache identity was reused with a different size.")
             }
+            if existing.key.generation != key.generation {
+                guard lease.contentSHA256 == key.contentSHA256 else {
+                    throw OnDemandMediaCacheError.invalid(
+                        "Cross-generation cache reuse requires an exact lease content identity."
+                    )
+                }
+            }
+            try validateExistingEntryIntegrity(&existing)
             existing.leaseBindings[lease.leaseID] = OnDemandMediaCacheLeaseBinding(lease: lease)
             existing.lastAccessedAt = now
             entries[key] = existing
             try persist()
+            updateStorageCharge(for: existing)
             return OnDemandMediaCacheReservation(
                 key: key,
                 leaseID: lease.leaseID,
@@ -264,8 +465,11 @@ public actor OnDemandMediaCache {
         guard reserved <= quotaBytes, byteCount <= quotaBytes - reserved else {
             throw OnDemandMediaCacheError.quotaExceeded
         }
-        if let available = try availableCapacity(root), available < byteCount {
-            throw OnDemandMediaCacheError.insufficientDiskSpace
+        if let available = try availableCapacity(root) {
+            let (required, overflow) = byteCount.addingReportingOverflow(minimumFreeSpaceReserveBytes)
+            guard !overflow, available >= required else {
+                throw OnDemandMediaCacheError.insufficientDiskSpace
+            }
         }
         let reservation = OnDemandMediaCacheReservation(
             key: key,
@@ -278,6 +482,150 @@ public actor OnDemandMediaCache {
         reservations[reservation.reservationID] = reservation
         try persist()
         return reservation
+    }
+
+    /// Retains an exact helper-owned cache object without consulting or
+    /// reopening its original source. A process restart performs one lazy
+    /// digest verification for this selected object; subsequent hot hits use
+    /// the exact persisted/current file seal and read no payload bytes.
+    public func retainIfPresent(
+        key: OnDemandMediaCacheKey,
+        byteCount: Int64,
+        sessionID: UUID,
+        lifetime: TimeInterval = 2 * 60 * 60,
+        now: Date = Date()
+    ) throws -> OnDemandMediaCacheHit? {
+        guard byteCount > 0,
+              sessionID != PXECoreContractIdentifiers.zeroUUID,
+              lifetime >= 60,
+              lifetime <= 2 * 60 * 60 else {
+            throw OnDemandMediaCacheError.invalid(
+                "The derived-cache retention request is invalid."
+            )
+        }
+        try sweepExpiredIfNeeded(at: now)
+        guard var entry = entries[key] else { return nil }
+        guard entry.byteCount == byteCount else {
+            throw OnDemandMediaCacheError.cacheCorrupt(
+                "A cache identity was reused with a different size."
+            )
+        }
+        try validateExistingEntryIntegrity(&entry)
+        let retention = OnDemandMediaCacheRetention(
+            sessionID: sessionID,
+            expiresAt: now.addingTimeInterval(lifetime)
+        )
+        entry.retentionBindings[retention.id] = retention
+        entry.lastAccessedAt = now
+        entries[key] = entry
+        try persist()
+        updateStorageCharge(for: entry)
+        return OnDemandMediaCacheHit(
+            fileURL: root.appendingPathComponent(entry.fileName),
+            entry: entry,
+            retention: retention
+        )
+    }
+
+    /// Obtains the shared physical-storage token before a cold caller opens or
+    /// reads source media. The token accounts conservative copy fallback and
+    /// may first evict an exact unpinned LRU artifact through its owner.
+    public func preflightMaterialization(
+        key: OnDemandMediaCacheKey,
+        byteCount: Int64,
+        now: Date = Date()
+    ) async throws -> OnDemandMediaCacheStorageAdmission {
+        guard byteCount > 0 else {
+            throw OnDemandMediaCacheError.invalid(
+                "The derived-cache preflight size is invalid."
+            )
+        }
+        try ensureStorageHandlers()
+        try sweepExpiredIfNeeded(at: now)
+        try evictUnpinnedBytes(required: byteCount, now: now)
+        let maximumPhysicalBytes = try Self.conservativePhysicalReservation(
+            for: byteCount
+        )
+        let reservation = try await storageBudget.reserve(
+            ownerID: storageOwnerID,
+            chargeID: key.storageIdentifier,
+            kind: .mediaCache,
+            maximumPhysicalBytes: maximumPhysicalBytes,
+            now: now
+        )
+        return OnDemandMediaCacheStorageAdmission(
+            key: key,
+            byteCount: byteCount,
+            reservation: reservation
+        )
+    }
+
+    public nonisolated func cancelStorageAdmission(
+        _ admission: OnDemandMediaCacheStorageAdmission
+    ) {
+        storageBudget.cancel(admission.reservation)
+    }
+
+    /// Performs reservation and descriptor materialization as one actor-isolated
+    /// transaction. Concurrent requests for the same exact key therefore copy
+    /// at most once: the waiter reuses the committed entry after its digest is
+    /// revalidated instead of racing a second reservation into the same path.
+    @discardableResult
+    public func materialize(
+        key: OnDemandMediaCacheKey,
+        sourceFile: FileHandle,
+        lease: LibrarySourceLease,
+        byteCount: Int64,
+        storageAdmission proposedAdmission: OnDemandMediaCacheStorageAdmission? = nil,
+        now: Date = Date()
+    ) async throws -> OnDemandMediaCacheMaterialization {
+        let admission: OnDemandMediaCacheStorageAdmission
+        if let proposedAdmission {
+            admission = proposedAdmission
+        } else {
+            admission = try await preflightMaterialization(
+                key: key,
+                byteCount: byteCount,
+                now: now
+            )
+        }
+        guard admission.key == key, admission.byteCount == byteCount else {
+            storageBudget.cancel(admission.reservation)
+            throw OnDemandMediaCacheError.invalid(
+                "The derived-cache storage admission does not match the materialization."
+            )
+        }
+        do {
+            let reservation = try reserve(
+                key: key,
+                lease: lease,
+                byteCount: byteCount,
+                now: now
+            )
+            let entry = try commit(
+                reservation,
+                sourceFile: sourceFile,
+                lease: lease,
+                now: now
+            )
+            let physicalBytes = try BootPayloadStorageBudget.allocatedByteCount(
+                of: root.appendingPathComponent(entry.fileName)
+            )
+            try storageBudget.commit(
+                admission.reservation,
+                actualPhysicalBytes: physicalBytes,
+                lastAccessedAt: now,
+                pinCount: entry.pinCount,
+                isEvictable: entry.pinCount == 0
+            )
+            return OnDemandMediaCacheMaterialization(
+                entry: entry,
+                reusedExactIdentity: reservation.alreadyMaterialized
+            )
+        } catch {
+            storageBudget.cancel(admission.reservation)
+            throw error
+        }
     }
 
     @discardableResult
@@ -326,16 +674,23 @@ public actor OnDemandMediaCache {
             try? persist()
             throw error
         }
+        let seal = try Self.fileSeal(
+            at: destination,
+            expectedByteCount: Int64(data.count)
+        )
         let entry = OnDemandMediaCacheEntry(
             key: reservation.key,
             fileName: fileName,
             byteCount: Int64(data.count),
             createdAt: now,
             lastAccessedAt: now,
-            leaseBindings: [lease.leaseID: OnDemandMediaCacheLeaseBinding(lease: lease)]
+            leaseBindings: [lease.leaseID: OnDemandMediaCacheLeaseBinding(lease: lease)],
+            integritySeal: seal
         )
         entries[reservation.key] = entry
+        verifiedSeals[reservation.key] = seal
         try persist()
+        updateStorageCharge(for: entry)
         return entry
     }
 
@@ -450,16 +805,23 @@ public actor OnDemandMediaCache {
             try? persist()
             throw error
         }
+        let seal = try Self.fileSeal(
+            at: destination,
+            expectedByteCount: reservation.byteCount
+        )
         let entry = OnDemandMediaCacheEntry(
             key: reservation.key,
             fileName: fileName,
             byteCount: reservation.byteCount,
             createdAt: now,
             lastAccessedAt: now,
-            leaseBindings: [lease.leaseID: OnDemandMediaCacheLeaseBinding(lease: lease)]
+            leaseBindings: [lease.leaseID: OnDemandMediaCacheLeaseBinding(lease: lease)],
+            integritySeal: seal
         )
         entries[reservation.key] = entry
+        verifiedSeals[reservation.key] = seal
         try persist()
+        updateStorageCharge(for: entry)
         return entry
     }
 
@@ -495,8 +857,30 @@ public actor OnDemandMediaCache {
         for key in entries.keys {
             guard var entry = entries[key], entry.leaseBindings.removeValue(forKey: leaseID) != nil else { continue }
             entries[key] = entry
+            updateStorageCharge(for: entry)
         }
         reservations = reservations.filter { $0.value.leaseID != leaseID }
+        try persist()
+    }
+
+    public func releaseRetention(
+        _ retentionID: UUID,
+        now: Date = Date()
+    ) throws {
+        guard retentionID != PXECoreContractIdentifiers.zeroUUID else {
+            throw OnDemandMediaCacheError.invalid(
+                "The cache retention identity is invalid."
+            )
+        }
+        for key in entries.keys {
+            guard var entry = entries[key],
+                  entry.retentionBindings.removeValue(forKey: retentionID) != nil else {
+                continue
+            }
+            entry.lastAccessedAt = now
+            entries[key] = entry
+            updateStorageCharge(for: entry)
+        }
         try persist()
     }
 
@@ -507,7 +891,11 @@ public actor OnDemandMediaCache {
         for key in entries.keys {
             guard var entry = entries[key] else { continue }
             entry.leaseBindings = entry.leaseBindings.filter { $0.value.sessionID != sessionID }
+            entry.retentionBindings = entry.retentionBindings.filter {
+                $0.value.sessionID != sessionID
+            }
             entries[key] = entry
+            updateStorageCharge(for: entry)
         }
         reservations = reservations.filter { $0.value.sessionID != sessionID }
         try persist()
@@ -522,6 +910,7 @@ public actor OnDemandMediaCache {
             guard var entry = entries[key] else { continue }
             entry.leaseBindings.removeValue(forKey: leaseID)
             entries[key] = entry
+            updateStorageCharge(for: entry)
         }
         reservations = reservations.filter { $0.value.leaseID != leaseID }
         try persist()
@@ -541,11 +930,16 @@ public actor OnDemandMediaCache {
         var pinned = 0
         for key in Array(entries.keys) where key.sourceID == sourceID {
             guard let entry = entries[key] else { continue }
-            guard entry.leaseBindings.isEmpty else {
+            guard entry.pinCount == 0 else {
                 pinned += 1
                 continue
             }
             entries.removeValue(forKey: key)
+            verifiedSeals.removeValue(forKey: key)
+            storageBudget.releaseCharge(
+                ownerID: storageOwnerID,
+                chargeID: key.storageIdentifier
+            )
             removedEntries += 1
             removedBytes += entry.byteCount
             let fileURL = root.appendingPathComponent(entry.fileName)
@@ -569,6 +963,7 @@ public actor OnDemandMediaCache {
             entries: &entries,
             reservations: &reservations
         ) else { return }
+        for entry in entries.values { updateStorageCharge(for: entry) }
         try persist()
     }
 
@@ -581,8 +976,15 @@ public actor OnDemandMediaCache {
         for key in Array(entries.keys) {
             guard var entry = entries[key] else { continue }
             let retained = entry.leaseBindings.filter { $0.value.expiresAt > now }
-            guard retained.count != entry.leaseBindings.count else { continue }
+            let retainedCacheBindings = entry.retentionBindings.filter {
+                $0.value.expiresAt > now
+            }
+            guard retained.count != entry.leaseBindings.count
+                    || retainedCacheBindings.count != entry.retentionBindings.count else {
+                continue
+            }
             entry.leaseBindings = retained
+            entry.retentionBindings = retainedCacheBindings
             entries[key] = entry
             changed = true
         }
@@ -615,14 +1017,151 @@ public actor OnDemandMediaCache {
         }
     }
 
+    /// Reopen is metadata-only so daemon start never hashes every cached ISO.
+    /// The first selected object is digested once; exact same-runtime seal hits
+    /// then avoid all payload reads until filesystem identity metadata drifts.
+    private func validateExistingEntryIntegrity(
+        _ entry: inout OnDemandMediaCacheEntry
+    ) throws {
+        let fileURL = root.appendingPathComponent(entry.fileName)
+        try Self.validateEntryPath(fileURL, root: root)
+        try Self.validateRegularFile(fileURL)
+        let descriptor = open(fileURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw OnDemandMediaCacheError.cacheCorrupt("A derived-cache entry could not be opened safely.")
+        }
+        defer { close(descriptor) }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_nlink == 1,
+              metadata.st_size == entry.byteCount else {
+            throw OnDemandMediaCacheError.cacheCorrupt("A derived-cache entry changed size or type.")
+        }
+        let currentSeal = OnDemandMediaCacheFileSeal(metadata: metadata)
+        if entry.integritySeal == currentSeal,
+           verifiedSeals[entry.key] == currentSeal {
+            return
+        }
+        guard lseek(descriptor, 0, SEEK_SET) == 0 else {
+            throw OnDemandMediaCacheError.cacheCorrupt(
+                "A derived-cache entry could not be positioned for verification."
+            )
+        }
+        var hasher = SHA256()
+        var buffer = [UInt8](repeating: 0, count: 4 * 1_024 * 1_024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                Darwin.read(descriptor, bytes.baseAddress, bytes.count)
+            }
+            if count == 0 { break }
+            guard count > 0 else {
+                if errno == EINTR { continue }
+                throw OnDemandMediaCacheError.cacheCorrupt("A derived-cache entry could not be verified.")
+            }
+            integrityVerificationObserver(count)
+            buffer.withUnsafeBytes { bytes in
+                hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: bytes.prefix(count)))
+            }
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard digest == entry.key.contentSHA256 else {
+            throw OnDemandMediaCacheError.cacheCorrupt("A derived-cache entry failed its exact identity check.")
+        }
+        entry.integritySeal = currentSeal
+        verifiedSeals[entry.key] = currentSeal
+    }
+
+    private func ensureStorageHandlers() throws {
+        guard !storageHandlersRegistered else { return }
+        try storageBudget.registerEvictor(ownerID: storageOwnerID) { [weak self] chargeID in
+            guard let self else { return false }
+            return await self.evictStorageCharge(chargeID)
+        }
+        try storageBudget.registerCommittedValidator(
+            ownerID: storageOwnerID
+        ) { [weak self] chargeID, kind in
+            guard let self else { return false }
+            return await self.validateCommittedStorageCharge(
+                chargeID,
+                kind: kind
+            )
+        }
+        storageHandlersRegistered = true
+    }
+
+    private func validateCommittedStorageCharge(
+        _ chargeID: String,
+        kind: BootPayloadStorageKind
+    ) -> Bool {
+        guard kind == .mediaCache,
+              let key = entries.keys.first(where: {
+                  $0.storageIdentifier == chargeID
+              }),
+              var entry = entries[key] else {
+            return false
+        }
+        do {
+            try validateExistingEntryIntegrity(&entry)
+            entries[key] = entry
+            try persist()
+            updateStorageCharge(for: entry)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func evictStorageCharge(_ chargeID: String) -> Bool {
+        guard let key = entries.keys.first(where: {
+            $0.storageIdentifier == chargeID
+        }), let entry = entries[key], entry.pinCount == 0 else {
+            return false
+        }
+        let fileURL = root.appendingPathComponent(entry.fileName)
+        do {
+            try Self.validateEntryPath(fileURL, root: root)
+            try Self.validateRegularFile(fileURL)
+            try FileManager.default.removeItem(at: fileURL)
+            entries.removeValue(forKey: key)
+            verifiedSeals.removeValue(forKey: key)
+            try persist()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func updateStorageCharge(for entry: OnDemandMediaCacheEntry) {
+        let fileURL = root.appendingPathComponent(entry.fileName)
+        let physicalBytes = (try? BootPayloadStorageBudget.allocatedByteCount(of: fileURL))
+            ?? ((try? Self.conservativePhysicalReservation(for: entry.byteCount))
+                ?? entry.byteCount)
+        guard let charge = try? BootPayloadStorageCharge(
+            ownerID: storageOwnerID,
+            chargeID: entry.key.storageIdentifier,
+            kind: .mediaCache,
+            physicalBytes: physicalBytes,
+            lastAccessedAt: entry.lastAccessedAt,
+            pinCount: entry.pinCount,
+            isEvictable: entry.pinCount == 0
+        ) else { return }
+        storageBudget.upsertCharge(charge)
+    }
+
     private func evictUnpinnedBytes(required: Int64, now: Date) throws {
         var used = entries.values.reduce(Int64(0)) { $0 + $1.byteCount }
         guard used + required > quotaBytes else { return }
         let candidates = entries.values
-            .filter { $0.leaseBindings.isEmpty }
+            .filter { $0.pinCount == 0 }
             .sorted { $0.lastAccessedAt < $1.lastAccessedAt }
         for entry in candidates where used + required > quotaBytes {
             entries.removeValue(forKey: entry.key)
+            verifiedSeals.removeValue(forKey: entry.key)
+            storageBudget.releaseCharge(
+                ownerID: storageOwnerID,
+                chargeID: entry.key.storageIdentifier
+            )
             used -= entry.byteCount
             let fileURL = root.appendingPathComponent(entry.fileName)
             try Self.validateEntryPath(fileURL, root: root)
@@ -631,6 +1170,38 @@ public actor OnDemandMediaCache {
                 try FileManager.default.removeItem(at: fileURL)
             }
         }
+    }
+
+    private static func conservativePhysicalReservation(
+        for logicalByteCount: Int64
+    ) throws -> Int64 {
+        guard logicalByteCount > 0 else {
+            throw OnDemandMediaCacheError.invalid(
+                "The derived-cache physical reservation is invalid."
+            )
+        }
+        let block: Int64 = 4_096
+        let (adjusted, overflow) = logicalByteCount.addingReportingOverflow(block - 1)
+        guard !overflow else { throw OnDemandMediaCacheError.quotaExceeded }
+        return (adjusted / block) * block
+    }
+
+    private static func fileSeal(
+        at url: URL,
+        expectedByteCount: Int64
+    ) throws -> OnDemandMediaCacheFileSeal {
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == geteuid(),
+              metadata.st_nlink == 1,
+              metadata.st_size == expectedByteCount,
+              metadata.st_mode & mode_t(0o022) == 0 else {
+            throw OnDemandMediaCacheError.cacheCorrupt(
+                "A derived-cache entry could not be sealed safely."
+            )
+        }
+        return OnDemandMediaCacheFileSeal(metadata: metadata)
     }
 
     private func persist() throws {
@@ -679,10 +1250,47 @@ public actor OnDemandMediaCache {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let state = try decoder.decode(PersistedState.self, from: Data(contentsOf: url))
-        guard state.version == currentVersion else {
+        guard state.version == currentVersion || state.version == 3 || state.version == 2 else {
             throw OnDemandMediaCacheError.cacheCorrupt("The derived-cache state version is unsupported.")
         }
         return state
+    }
+
+    /// Version 2 included mutable source revision in artifact names. The
+    /// namespace is helper-owned and rebuildable, so migration invalidates it
+    /// in place after proving every removed item has the exact managed form.
+    private static func discardLegacyCacheArtifacts(
+        root: URL,
+        state: PersistedState
+    ) throws {
+        let expectedFiles = Set(state.entries.map {
+            "entry-\($0.key.legacyStorageName).bin"
+        })
+        for entry in state.entries {
+            guard entry.fileName == "entry-\(entry.key.legacyStorageName).bin" else {
+                throw OnDemandMediaCacheError.cacheCorrupt(
+                    "A legacy derived-cache entry name does not match its identity."
+                )
+            }
+        }
+        for item in try FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: nil
+        ) {
+            let name = item.lastPathComponent
+            if name == "state.json" {
+                try validateRegularFile(item)
+                continue
+            }
+            guard expectedFiles.contains(name) || isManagedTemporaryName(name) else {
+                throw OnDemandMediaCacheError.cacheCorrupt(
+                    "An unexpected item exists in the legacy derived-cache root."
+                )
+            }
+            try validateRegularFile(item)
+            try FileManager.default.removeItem(at: item)
+        }
+        try synchronize(directory: root)
     }
 
     private static func writeAtomically(

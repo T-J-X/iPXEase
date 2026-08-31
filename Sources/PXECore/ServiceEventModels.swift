@@ -175,6 +175,8 @@ public extension ServiceEventPayload {
             }
         case .transferObserved(let observation):
             try observation.validate()
+        case .gemmaAdvisoryAudit(let auditEvent):
+            try auditEvent.validateForPersistence()
         case .log(_, let message):
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   message.utf8.count <= 4_096,

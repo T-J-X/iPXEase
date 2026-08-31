@@ -374,6 +374,10 @@ public struct BootMenuPublicationSnapshot: Codable, Hashable, Sendable {
     public var entries: [BootMenuPublicationEntry]
     public var defaultEntryID: String?
     public var timeoutMilliseconds: Int?
+    /// Complete typed catalogue status for the immutable Active generation.
+    /// Nil identifies legacy/ordinary publications or an unavailable status
+    /// projection; clients must never reconstruct it from flat menu entries.
+    public var catalogue: BootCatalogueSnapshot?
     /// Nil means no Active generation exists or the observation could not
     /// compare against a desired catalog. A false value is an explicit
     /// desired-vs-Active mismatch and must not be presented as live truth.
@@ -388,6 +392,7 @@ public struct BootMenuPublicationSnapshot: Codable, Hashable, Sendable {
         entries: [BootMenuPublicationEntry] = [],
         defaultEntryID: String? = nil,
         timeoutMilliseconds: Int? = nil,
+        catalogue: BootCatalogueSnapshot? = nil,
         desiredMatchesActive: Bool? = nil,
         observedAt: Date = Date(),
         reason: String? = nil
@@ -398,6 +403,7 @@ public struct BootMenuPublicationSnapshot: Codable, Hashable, Sendable {
         self.entries = entries
         self.defaultEntryID = defaultEntryID
         self.timeoutMilliseconds = timeoutMilliseconds
+        self.catalogue = catalogue
         self.desiredMatchesActive = desiredMatchesActive
         self.observedAt = observedAt
         self.reason = reason

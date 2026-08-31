@@ -52,6 +52,28 @@ enum LibrarySourceObservationReconciliationPreparation: Equatable, Sendable {
     case verified(VerifiedLibrarySourceObservation)
 }
 
+public struct PreparedAttachedPublicationSource: Sendable {
+    public let fileURL: URL
+    public let cacheKey: OnDemandMediaCacheKey
+    public let sourceLease: PXECore.LibrarySourceLease?
+    public let cacheRetention: OnDemandMediaCacheRetention
+    public let reusedExactIdentity: Bool
+
+    fileprivate init(
+        fileURL: URL,
+        cacheKey: OnDemandMediaCacheKey,
+        sourceLease: PXECore.LibrarySourceLease?,
+        cacheRetention: OnDemandMediaCacheRetention,
+        reusedExactIdentity: Bool
+    ) {
+        self.fileURL = fileURL
+        self.cacheKey = cacheKey
+        self.sourceLease = sourceLease
+        self.cacheRetention = cacheRetention
+        self.reusedExactIdentity = reusedExactIdentity
+    }
+}
+
 public actor ManagedLibrary {
     public typealias ProgressHandler = @Sendable (ImportProgress) async -> Void
     public typealias PublicationHandler = @Sendable (
@@ -66,6 +88,7 @@ public actor ManagedLibrary {
     public let supportDirectory: URL
     public let recipePacksDirectory: URL
     public let operationJournalURL: URL
+    public nonisolated let bootPayloadStorageBudget: BootPayloadStorageBudget
     /// The account that owns this library's directories. The in-process lane
     /// and the daemon's operator-adopted roots (Phase-C ownership) validate
     /// against the operator account rather than the calling process's euid.
@@ -191,10 +214,18 @@ public actor ManagedLibrary {
         self.operationJournalURL = canonicalState.appendingPathComponent("library-operations.json")
         self.catalogStore = CatalogStore(catalogURL: canonicalRoot.appendingPathComponent("catalog.sqlite3"))
         self.operationJournal = try LibraryOperationJournal(journalURL: self.operationJournalURL)
+        let bootPayloadStorageBudget = try BootPayloadStorageBudget.shared(
+            for: canonicalRoot
+        )
+        self.bootPayloadStorageBudget = bootPayloadStorageBudget
         self.onDemandMediaCache = try OnDemandMediaCache(
             root: canonicalSourceCache.appendingPathComponent("OnDemand", isDirectory: true),
-            quotaBytes: 512 * 1_024 * 1_024,
-            availableCapacity: availableCapacity
+            // Large Linux live-root media must fit one exact selected ISO;
+            // quota remains logical and LRU-governed rather than preallocated.
+            quotaBytes: bootPayloadStorageBudget.configuredCeilingBytes,
+            minimumFreeSpaceReserveBytes: 0,
+            availableCapacity: availableCapacity,
+            storageBudget: bootPayloadStorageBudget
         )
         self.configuredClassifier = classifier
         self.gemmaClassifier = gemmaClassifier
@@ -2177,15 +2208,11 @@ public actor ManagedLibrary {
             relativePath: "publication/\(request.imageID.uuidString.lowercased()).iso",
             contentSHA256: expectedSHA256
         )
-        let reservation = try await onDemandMediaCache.reserve(
+        let materialization = try await onDemandMediaCache.materialize(
             key: key,
+            sourceFile: input,
             lease: lease,
             byteCount: request.expectedByteCount
-        )
-        let entry = try await onDemandMediaCache.commit(
-            reservation,
-            sourceFile: input,
-            lease: lease
         )
         do {
             try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(
@@ -2201,7 +2228,214 @@ public actor ManagedLibrary {
         }
         return sourceCacheDirectory
             .appendingPathComponent("OnDemand", isDirectory: true)
-            .appendingPathComponent(entry.fileName)
+            .appendingPathComponent(materialization.entry.fileName)
+    }
+
+    /// Reopens one exact attached source from helper-held bookmark authority
+    /// after a client selects its opaque catalogue capability. Cached bytes do
+    /// not bypass this source check: missing, stale, changed, or detached media
+    /// always fails before a cache entry can be reused.
+    public func prepareAttachedPublicationSource(
+        imageID: UUID,
+        sourceID: UUID,
+        observationID: UUID,
+        expectedSourceRevision: UInt64,
+        expectedContentSHA256: String,
+        expectedByteCount: Int64,
+        sessionID: UUID
+    ) async throws -> PreparedAttachedPublicationSource {
+        guard imageID != PXECoreContractIdentifiers.zeroUUID,
+              sourceID != PXECoreContractIdentifiers.zeroUUID,
+              observationID != PXECoreContractIdentifiers.zeroUUID,
+              sessionID != PXECoreContractIdentifiers.zeroUUID,
+              expectedContentSHA256.count == 64,
+              expectedContentSHA256.allSatisfy({
+                  ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+              }),
+              expectedByteCount > 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The selected attached-source identity is invalid."
+            )
+        }
+        let key = try OnDemandMediaCacheKey(
+            sourceID: sourceID,
+            generation: expectedSourceRevision,
+            relativePath: "publication/\(imageID.uuidString.lowercased()).iso",
+            contentSHA256: expectedContentSHA256
+        )
+        if let cached = try await onDemandMediaCache.retainIfPresent(
+            key: key,
+            byteCount: expectedByteCount,
+            sessionID: sessionID
+        ) {
+            return PreparedAttachedPublicationSource(
+                fileURL: cached.fileURL,
+                cacheKey: key,
+                sourceLease: nil,
+                cacheRetention: cached.retention,
+                reusedExactIdentity: true
+            )
+        }
+
+        // Shared physical capacity is admitted before resolving a bookmark or
+        // opening any cold source descriptor.
+        let storageAdmission = try await onDemandMediaCache.preflightMaterialization(
+            key: key,
+            byteCount: expectedByteCount
+        )
+        var storageAdmissionConsumed = false
+        defer {
+            if !storageAdmissionConsumed {
+                onDemandMediaCache.cancelStorageAdmission(storageAdmission)
+            }
+        }
+        let catalog = try await catalogStore.load()
+        guard let image = catalog.images.first(where: { $0.id == imageID }),
+              image.state == .ready,
+              image.sha256 == expectedContentSHA256,
+              image.byteCount == expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The selected attached image is no longer Ready and verified."
+            )
+        }
+        let sources = try await catalogStore.listLibrarySources()
+        guard let source = sources.first(where: { $0.id == sourceID }),
+              source.revision == expectedSourceRevision,
+              source.isEnabled,
+              !source.isAccessReleased,
+              source.availability == .available else {
+            throw ServiceError.invalidConfiguration(
+                "The selected source folder is unavailable or changed."
+            )
+        }
+        let observations = try await catalogStore.listDiscoveredLibraryImages(
+            sourceID: sourceID,
+            limit: PXECore.LibrarySourceScanResult.maximumImages
+        )
+        guard let observation = observations.first(where: { $0.id == observationID }),
+              observation.availability == .available,
+              let identity = observation.identity,
+              identity.state == .attached,
+              identity.canonicalImageID == imageID,
+              identity.contentSHA256 == expectedContentSHA256,
+              identity.verifiedByteCount == expectedByteCount,
+              observation.byteCount == expectedByteCount,
+              let locationID = identity.imageLocationID else {
+            throw ServiceError.invalidConfiguration(
+                "The selected source observation is no longer attached to the verified image."
+            )
+        }
+        let locations = try await catalogStore.listImageLocations(for: imageID)
+        guard let location = locations.locations.first(where: { $0.id == locationID }),
+              location.ownership == .referenced,
+              location.availability == .available,
+              let bookmarkData = location.bookmarkData,
+              let bookmarkSHA256 = location.bookmarkSHA256 else {
+            throw ServiceError.invalidConfiguration(
+                "The selected image no longer has an available referenced location."
+            )
+        }
+
+        var bookmarkIsStale = false
+        let fileURL: URL
+        do {
+            fileURL = try URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope, .withoutUI],
+                relativeTo: nil,
+                bookmarkDataIsStale: &bookmarkIsStale
+            )
+        } catch {
+            throw ServiceError.invalidConfiguration(
+                "The selected source ISO bookmark no longer resolves safely."
+            )
+        }
+        guard !bookmarkIsStale, fileURL.startAccessingSecurityScopedResource() else {
+            throw ServiceError.invalidConfiguration(
+                "The selected source ISO bookmark is stale or no longer grants access."
+            )
+        }
+        defer { fileURL.stopAccessingSecurityScopedResource() }
+        let descriptor = open(fileURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The selected source ISO is missing or cannot be opened read-only."
+            )
+        }
+        let sourceFile = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? sourceFile.close() }
+        let authoritySeal = try ReadOnlyISODescriptorVerifier.verifySourceObservationAuthority(
+            descriptor: descriptor,
+            source: source,
+            observation: observation,
+            fileBookmarkData: bookmarkData,
+            label: "on-demand attached publication source"
+        )
+        guard authoritySeal.byteCount == expectedByteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The selected source ISO changed size after catalogue publication."
+            )
+        }
+        let lease = try PXECore.LibrarySourceLease.issue(
+            source: source,
+            observation: observation,
+            bookmarkSHA256: bookmarkSHA256,
+            sessionID: sessionID,
+            generation: source.revision,
+            lifetime: PXECore.LibrarySourceLease.maximumLifetime
+        )
+        do {
+            let materialization = try await onDemandMediaCache.materialize(
+                key: key,
+                sourceFile: sourceFile,
+                lease: lease,
+                byteCount: expectedByteCount,
+                storageAdmission: storageAdmission
+            )
+            storageAdmissionConsumed = true
+            try ReadOnlyISODescriptorVerifier.revalidateSourceObservation(
+                descriptor: descriptor,
+                source: source,
+                observation: observation,
+                fileBookmarkData: bookmarkData,
+                expectedSeal: authoritySeal,
+                label: "on-demand attached publication source"
+            )
+            guard let cached = try await onDemandMediaCache.retainIfPresent(
+                key: key,
+                byteCount: expectedByteCount,
+                sessionID: sessionID
+            ) else {
+                throw ServiceError.invalidConfiguration(
+                    "The committed on-demand cache entry disappeared before retention."
+                )
+            }
+            return PreparedAttachedPublicationSource(
+                fileURL: cached.fileURL,
+                cacheKey: key,
+                sourceLease: lease,
+                cacheRetention: cached.retention,
+                reusedExactIdentity: materialization.reusedExactIdentity
+            )
+        } catch {
+            try? await onDemandMediaCache.revoke(leaseID: lease.leaseID)
+            throw error
+        }
+    }
+
+    public func releasePreparedAttachedPublicationSource(
+        _ prepared: PreparedAttachedPublicationSource,
+        revokingSourceLease: Bool = false
+    ) async throws {
+        try await onDemandMediaCache.releaseRetention(
+            prepared.cacheRetention.id
+        )
+        guard let sourceLease = prepared.sourceLease else { return }
+        if revokingSourceLease {
+            try await onDemandMediaCache.revoke(leaseID: sourceLease.leaseID)
+        } else {
+            try await onDemandMediaCache.release(leaseID: sourceLease.leaseID)
+        }
     }
 
     /// Materializes a publication source only after an authenticated,
@@ -2245,19 +2479,15 @@ public actor ManagedLibrary {
             relativePath: "publication/\(image.id.uuidString.lowercased()).iso",
             contentSHA256: contentSHA256
         )
-        let reservation = try await onDemandMediaCache.reserve(
+        let materialization = try await onDemandMediaCache.materialize(
             key: key,
+            sourceFile: sourceFile,
             lease: lease,
             byteCount: image.byteCount
         )
-        let entry = try await onDemandMediaCache.commit(
-            reservation,
-            sourceFile: sourceFile,
-            lease: lease
-        )
         return sourceCacheDirectory
             .appendingPathComponent("OnDemand", isDirectory: true)
-            .appendingPathComponent(entry.fileName)
+            .appendingPathComponent(materialization.entry.fileName)
     }
 
     public func readSourceDerivedMedia(

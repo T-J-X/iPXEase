@@ -3,220 +3,496 @@ import Testing
 @testable import PXEServiceKit
 import PXECore
 
-@Suite("ISO evidence-bundle extractor", .serialized)
+@Suite("ISO evidence-bundle extractor")
 struct ISOEvidenceBundleExtractorTests {
-    private static let sector = ISOEvidenceBundleExtractor.sectorSize
+    private static let sectorSize = ISOEvidenceBundleExtractor.sectorSize
+    private static let pvdOffset = ISO9660FixtureBuilder.absoluteOffset(
+        sector: UInt32(ISO9660FixtureBuilder.pvdSector)
+    )
 
-    private static func pad(_ data: Data, to length: Int) -> Data {
-        var result = data
-        while result.count < length { result.append(0) }
-        return result
-    }
+    private static func withISO<T>(
+        _ image: Data,
+        expandedByteCount: UInt64? = nil,
+        declaredByteCount: Int64? = nil,
+        body: (FileHandle, Int64) throws -> T
+    ) throws -> T {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pxe-iso-fixture-\(UUID().uuidString).iso")
+        try image.write(to: url, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: url) }
 
-    private static func littleEndianUInt16(_ value: UInt16) -> Data {
-        Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)])
-    }
-
-    private static func littleEndianUInt32(_ value: UInt32) -> Data {
-        Data([
-            UInt8(value & 0xFF),
-            UInt8((value >> 8) & 0xFF),
-            UInt8((value >> 16) & 0xFF),
-            UInt8((value >> 24) & 0xFF),
-        ])
-    }
-
-    private static func directoryRecord(
-        identifier: String,
-        extent: UInt32,
-        dataLength: Int64,
-        isDirectory: Bool
-    ) -> Data {
-        var record = Data()
-        let nameBytes = Data(identifier.utf8)
-        let length = 33 + nameBytes.count
-        record.append(UInt8(length))
-        record.append(0) // extended attribute length
-        record.append(littleEndianUInt32(extent))
-        record.append(littleEndianUInt32(extent))
-        record.append(littleEndianUInt32(UInt32(dataLength)))
-        record.append(littleEndianUInt32(UInt32(dataLength)))
-        record.append(contentsOf: repeatElement(0, count: 7)) // recording date
-        record.append(isDirectory ? 0x02 : 0x00)
-        record.append(0) // file unit size
-        record.append(0) // interleave gap
-        record.append(littleEndianUInt16(1)) // volume sequence number (LE)
-        record.append(littleEndianUInt16(1)) // volume sequence number (BE)
-        record.append(UInt8(nameBytes.count))
-        record.append(nameBytes)
-        if length % 2 == 1 { record.append(0) }
-        return record
-    }
-
-    private static func makeISO() -> Data {
-        var image = Data(count: sector * 32)
-
-        // PVD at sector 16.
-        var pvd = Data(count: sector)
-        pvd[0] = 1
-        pvd.replaceSubrange(1..<6, with: Data("CD001".utf8))
-        pvd[6] = 1
-        let label = Data("UBUNTU 24.04.4 DESKTOP".utf8)
-        pvd.replaceSubrange(40..<(40 + label.count), with: label)
-        pvd.replaceSubrange(40 + label.count..<72, with: Data(repeating: 0x20, count: 72 - 40 - label.count))
-        // Logical block size 2048 (LE at 128, BE at 130).
-        pvd.replaceSubrange(128..<130, with: littleEndianUInt16(2_048))
-        pvd.replaceSubrange(130..<132, with: Data([0x08, 0x00]))
-        // Path table: size 10 (root record: len+extAttr+extent+parent+name+pad),
-        // location 18 (LE at 158, BE at 160).
-        pvd.replaceSubrange(156..<158, with: littleEndianUInt16(10))
-        pvd.replaceSubrange(158..<162, with: littleEndianUInt32(18))
-        pvd.replaceSubrange(162..<166, with: Data([18, 0, 0, 0]))
-        image.replaceSubrange(sector * 16..<sector * 17, with: pvd)
-
-        // El Torito boot record at sector 17; catalogue at sector 20.
-        var bootRecord = Data(count: sector)
-        bootRecord[0] = 0
-        bootRecord.replaceSubrange(1..<6, with: Data("CD001".utf8))
-        bootRecord.replaceSubrange(7..<39, with: Data("EL TORITO SPECIFICATION".utf8))
-        bootRecord.replaceSubrange(71..<74, with: littleEndianUInt32(20).prefix(3))
-        image.replaceSubrange(sector * 17..<sector * 18, with: bootRecord)
-
-        // Path table at sector 18: root only (name length 1, extent 21, parent 1).
-        var pathTable = Data()
-        pathTable.append(1)
-        pathTable.append(0)
-        pathTable.append(littleEndianUInt32(21))
-        pathTable.append(littleEndianUInt16(1))
-        pathTable.append(0) // root name
-        pathTable.append(0) // pad
-        pathTable.append(0) // pad
-        image.replaceSubrange(sector * 18..<sector * 19, with: pad(pathTable, to: sector))
-
-        // Boot catalogue at sector 20: validation + BIOS initial + EFI final.
-        var catalogue = Data(count: sector)
-        catalogue[0] = 0x01
-        catalogue[1] = 0x00
-        catalogue.replaceSubrange(4..<28, with: Data("PXEASE EL TORITO TEST".utf8))
-        var checksum: UInt16 = 0
-        for offset in stride(from: 0, to: 32, by: 2) {
-            checksum = checksum &+ UInt16(catalogue[offset]) &+ UInt16(catalogue[offset + 1]) << 8
+        if let expandedByteCount {
+            let writer = try FileHandle(forWritingTo: url)
+            defer { try? writer.close() }
+            try writer.truncate(atOffset: expandedByteCount)
         }
-        // The validation entry checksum (LE uint16 at 28) must make the sum zero.
-        let correction = UInt16(truncatingIfNeeded: 0 &- checksum)
-        catalogue[28] = UInt8(correction & 0xFF)
-        catalogue[29] = UInt8((correction >> 8) & 0xFF)
-        catalogue.replaceSubrange(32..<64, with: [
-            0x90, 0x00, 1, 0, 4, 0, 0, 0, // initial entry: BIOS x86, 1 entry, 4 sectors
-            0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-        ])
-        catalogue.replaceSubrange(64..<96, with: [
-            0x91, 0xEF, 1, 0, 4, 0, 0, 0, // final entry: EFI, 1 entry
-            0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0,
-        ])
-        image.replaceSubrange(sector * 20..<sector * 21, with: catalogue)
 
-        // Root directory at sector 21.
-        var rootDirectory = Data()
-        rootDirectory.append(directoryRecord(identifier: "\u{0}", extent: 21, dataLength: Int64(sector), isDirectory: true))
-        rootDirectory.append(directoryRecord(identifier: "\u{1}", extent: 21, dataLength: Int64(sector), isDirectory: true))
-        rootDirectory.append(directoryRecord(identifier: "EFI", extent: 24, dataLength: Int64(sector), isDirectory: true))
-        rootDirectory.append(directoryRecord(identifier: ".treeinfo", extent: 25, dataLength: 96, isDirectory: false))
-        rootDirectory.append(directoryRecord(identifier: "grub.cfg", extent: 26, dataLength: 64, isDirectory: false))
-        image.replaceSubrange(sector * 21..<sector * 22, with: pad(rootDirectory, to: sector))
-
-        // EFI directory at sector 24.
-        var efiDirectory = Data()
-        efiDirectory.append(directoryRecord(identifier: "\u{0}", extent: 24, dataLength: Int64(sector), isDirectory: true))
-        efiDirectory.append(directoryRecord(identifier: "\u{1}", extent: 24, dataLength: Int64(sector), isDirectory: true))
-        efiDirectory.append(directoryRecord(identifier: "BOOT", extent: 27, dataLength: Int64(sector), isDirectory: true))
-        image.replaceSubrange(sector * 24..<sector * 25, with: pad(efiDirectory, to: sector))
-
-        // BOOT directory at sector 27.
-        var bootDirectory = Data()
-        bootDirectory.append(directoryRecord(identifier: "\u{0}", extent: 27, dataLength: Int64(sector), isDirectory: true))
-        bootDirectory.append(directoryRecord(identifier: "\u{1}", extent: 27, dataLength: Int64(sector), isDirectory: true))
-        bootDirectory.append(directoryRecord(identifier: "BOOTX64.EFI", extent: 28, dataLength: 128, isDirectory: false))
-        image.replaceSubrange(sector * 27..<sector * 28, with: pad(bootDirectory, to: sector))
-
-        // File contents.
-        let treeinfo = Data("[treeinfo]\nfamily = Ubuntu\nvariant = Server\nversion = 24.04.4\n".utf8)
-        image.replaceSubrange(sector * 25..<sector * 25 + treeinfo.count, with: treeinfo)
-        let grub = Data("set timeout=5\nmenuentry 'Ubuntu' { linux /casper/vmlinuz }\n".utf8)
-        image.replaceSubrange(sector * 26..<sector * 26 + grub.count, with: grub)
-        let efi = Data([0x4D, 0x5A]) // MZ
-        image.replaceSubrange(sector * 28..<sector * 28 + efi.count, with: efi)
-        return image
-    }
-
-    @Test("the extractor produces the full evidence bundle from the ISO header")
-    func extractsFullEvidenceBundle() async throws {
-        let image = Self.makeISO()
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("evidence-bundle-\(UUID().uuidString).iso")
-        try image.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-
-        let bundle = try ISOEvidenceBundleExtractor.extract(
-            from: handle,
-            filename: "ubuntu-24.04.4-desktop-amd64.iso",
-            byteCount: Int64(image.count)
-        )
-        #expect(bundle.filename == "ubuntu-24.04.4-desktop-amd64.iso")
-        #expect(bundle.volumeLabel == "UBUNTU 24.04.4 DESKTOP")
-        #expect(bundle.iso9660)
-        #expect(bundle.elTorito.bios)
-        #expect(bundle.elTorito.uefi)
-        #expect(bundle.efiFiles.contains("EFI/BOOT/BOOTX64.EFI"))
-        #expect(bundle.interestingFiles[".treeinfo"]?.contains("family = Ubuntu") == true)
-        #expect(bundle.interestingFiles["grub.cfg"]?.contains("menuentry") == true)
-        #expect(bundle.observedStrings.contains("Ubuntu"))
-        #expect(bundle.observedStrings.contains("treeinfo"))
+        let defaultByteCount = expandedByteCount ?? UInt64(image.count)
+        return try body(handle, declaredByteCount ?? Int64(defaultByteCount))
     }
 
-    @Test("the extractor rejects a non-ISO header")
-    func rejectsNonISO() async throws {
-        var image = Data(count: ISOEvidenceBundleExtractor.sectorSize * 17)
-        image[0] = 0xAA
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("evidence-bundle-notiso-\(UUID().uuidString).iso")
-        try image.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        #expect(throws: ISOEvidenceBundleExtractor.ExtractionError.notISO9660) {
-            _ = try ISOEvidenceBundleExtractor.extract(
+    private static func extract(
+        _ image: Data,
+        expandedByteCount: UInt64? = nil,
+        declaredByteCount: Int64? = nil,
+        filename: String = "fixture.iso"
+    ) throws -> ISOEvidenceBundle {
+        try withISO(
+            image,
+            expandedByteCount: expandedByteCount,
+            declaredByteCount: declaredByteCount
+        ) { handle, byteCount in
+            try ISOEvidenceBundleExtractor.extract(
                 from: handle,
-                filename: "not-an-iso.bin",
-                byteCount: Int64(image.count)
+                filename: filename,
+                byteCount: byteCount
             )
         }
     }
 
-    @Test("an image without an El Torito catalogue reports no firmware evidence")
-    func reportsNoElToritoWithoutCatalogue() async throws {
-        var image = Self.makeISO()
-        // Blank the boot record descriptor so the catalogue is unreachable.
-        let sector = ISOEvidenceBundleExtractorTests.sector
-        image.replaceSubrange(sector * 17..<sector * 18, with: Data(count: sector))
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("evidence-bundle-noeltorito-\(UUID().uuidString).iso")
-        try image.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
+    private static func extractionError(
+        _ image: Data,
+        declaredByteCount: Int64? = nil
+    ) throws -> ISOEvidenceBundleExtractor.ExtractionError? {
+        do {
+            _ = try extract(image, declaredByteCount: declaredByteCount)
+            return nil
+        } catch let error as ISOEvidenceBundleExtractor.ExtractionError {
+            return error
+        }
+    }
+
+    private static func extractWithEvents(
+        _ image: Data,
+        expandedByteCount: UInt64? = nil
+    ) throws -> (ISOEvidenceBundle, [ISOEvidenceBundleExtractor.ReadEvent]) {
+        var events: [ISOEvidenceBundleExtractor.ReadEvent] = []
+        let bundle = try withISO(image, expandedByteCount: expandedByteCount) {
+            handle,
+            byteCount in
+            try ISOEvidenceBundleExtractor.extract(
+                from: handle,
+                filename: "fixture.iso",
+                byteCount: byteCount,
+                readObserver: { events.append($0) }
+            )
+        }
+        return (bundle, events)
+    }
+
+    @Test("standards-shaped metadata produces bounded boot evidence")
+    func extractsStandardsShapedEvidence() throws {
+        let fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let bundle = try Self.extract(fixture.image)
+
+        #expect(bundle.filename == "fixture.iso")
+        #expect(bundle.volumeLabel == "PXE STANDARDS FIXTURE")
+        #expect(bundle.iso9660)
+        #expect(bundle.elTorito.bios)
+        #expect(bundle.elTorito.uefi)
+        #expect(bundle.efiFiles == ["EFI/BOOT/BOOTX64.EFI"])
+        #expect(bundle.interestingFiles[".TREEINFO"]?.contains("family = Ubuntu") == true)
+        #expect(bundle.interestingFiles["GRUB.CFG"]?.contains("menuentry") == true)
+        #expect(bundle.interestingFiles["GRUB.CFG"]?.utf8.count == ISOEvidenceBundleExtractor.maximumInterestingFilePrefix)
+        #expect(bundle.observedStrings.contains("Ubuntu"))
+        #expect(bundle.kernelCandidates == ["CASPER/VMLINUZ"])
+        #expect(bundle.initrdCandidates == ["CASPER/INITRD.IMG"])
+        #expect(bundle.windowsMedia == ISOEvidenceBundle.WindowsMediaEvidence(
+            sourcesBootWIM: true,
+            bootBCD: true,
+            bootSDI: true,
+            bootManager: true
+        ))
+    }
+
+    @Test("Windows-media facts require each exact normalized ISO path")
+    func reportsOnlyExactWindowsMediaPaths() throws {
+        let cases: [(
+            UInt32,
+            String,
+            String,
+            KeyPath<ISOEvidenceBundle.WindowsMediaEvidence, Bool>
+        )] = [
+            (
+                ISO9660FixtureBuilder.sourcesDirectorySector,
+                "BOOT.WIM;1",
+                "BOOT.WIX;1",
+                \.sourcesBootWIM
+            ),
+            (
+                ISO9660FixtureBuilder.windowsBootDirectorySector,
+                "BCD;1",
+                "BCX;1",
+                \.bootBCD
+            ),
+            (
+                ISO9660FixtureBuilder.windowsBootDirectorySector,
+                "BOOT.SDI;1",
+                "BOOT.SDX;1",
+                \.bootSDI
+            ),
+            (
+                ISO9660FixtureBuilder.rootDirectorySector,
+                "BOOTMGR;1",
+                "BOOTMGX;1",
+                \.bootManager
+            ),
+        ]
+
+        for (sector, identifier, replacement, keyPath) in cases {
+            var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+            ISO9660FixtureBuilder.replaceIdentifier(
+                identifier,
+                with: replacement,
+                inSector: sector,
+                image: &fixture.image
+            )
+            let evidence = try Self.extract(fixture.image).windowsMedia
+            #expect(evidence[keyPath: keyPath] == false)
+            let trueCount = [
+                evidence.sourcesBootWIM,
+                evidence.bootBCD,
+                evidence.bootSDI,
+                evidence.bootManager,
+            ].filter { $0 }.count
+            #expect(trueCount == 3)
+        }
+    }
+
+    @Test("Windows-like labels and filenames cannot create path facts")
+    func doesNotGuessWindowsMediaFromStrings() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        ISO9660FixtureBuilder.replaceIdentifier(
+            "BOOT.WIM;1",
+            with: "BOOT.WIX;1",
+            inSector: ISO9660FixtureBuilder.sourcesDirectorySector,
+            image: &fixture.image
+        )
+        ISO9660FixtureBuilder.replaceIdentifier(
+            "BCD;1",
+            with: "BCX;1",
+            inSector: ISO9660FixtureBuilder.windowsBootDirectorySector,
+            image: &fixture.image
+        )
+        ISO9660FixtureBuilder.replaceIdentifier(
+            "BOOT.SDI;1",
+            with: "BOOT.SDX;1",
+            inSector: ISO9660FixtureBuilder.windowsBootDirectorySector,
+            image: &fixture.image
+        )
+        ISO9660FixtureBuilder.replaceIdentifier(
+            "BOOTMGR;1",
+            with: "BOOTMGX;1",
+            inSector: ISO9660FixtureBuilder.rootDirectorySector,
+            image: &fixture.image
+        )
+        ISO9660FixtureBuilder.replaceVolumeLabel(
+            "WINDOWS BOOT.WIM BOOTMGR",
+            in: &fixture.image
+        )
+
+        let bundle = try Self.extract(
+            fixture.image,
+            filename: "windows-11-sources-boot.wim.iso"
+        )
+        #expect(bundle.windowsMedia == .none)
+    }
+
+    @Test("malformed Windows-like path components fail closed")
+    func rejectsMalformedWindowsPathComponent() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        ISO9660FixtureBuilder.replaceIdentifier(
+            "BCD;1",
+            with: "B\\D;1",
+            inSector: ISO9660FixtureBuilder.windowsBootDirectorySector,
+            image: &fixture.image
+        )
+        #expect(try Self.extractionError(fixture.image) == .malformedDirectoryRecord)
+    }
+
+    @Test("a non-ISO descriptor is rejected")
+    func rejectsNonISO() throws {
+        let image = Data(count: Self.sectorSize * 17)
+        #expect(try Self.extractionError(image) == .notISO9660)
+    }
+
+    @Test("an ISO without an El Torito boot record reports no firmware evidence")
+    func reportsNoElToritoEvidence() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image[ISO9660FixtureBuilder.absoluteOffset(
+            sector: UInt32(ISO9660FixtureBuilder.bootRecordSector)
+        )] = 2
+
+        let bundle = try Self.extract(fixture.image)
+        #expect(bundle.elTorito.bios == false)
+        #expect(bundle.elTorito.uefi == false)
+    }
+
+    @Test("a short physical file cannot satisfy a larger declared header")
+    func rejectsTruncatedHeader() throws {
+        let fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let prefix = Data(fixture.image.prefix(Self.sectorSize * 17))
+        #expect(
+            try Self.extractionError(
+                prefix,
+                declaredByteCount: Int64(fixture.image.count)
+            ) == .truncatedHeader
+        )
+    }
+
+    @Test("PVD both-endian mirrors must agree")
+    func rejectsMismatchedPVDMirrors() throws {
+        let mirrorOffsets = [
+            Self.pvdOffset + 84,  // volume space size, big-endian half
+            Self.pvdOffset + 130, // logical block size, big-endian half
+            Self.pvdOffset + 136, // path-table size, big-endian half
+            Self.pvdOffset + 162, // root extent, big-endian half
+            Self.pvdOffset + 170, // root data length, big-endian half
+        ]
+
+        for offset in mirrorOffsets {
+            var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+            fixture.image[offset] ^= 0x01
+            #expect(try Self.extractionError(fixture.image) == .malformedVolumeDescriptor)
+        }
+    }
+
+    @Test("the Type-L path table location is the full little-endian field at PVD byte 140")
+    func validatesStandardTypeLPathTableLocation() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        ISO9660FixtureBuilder.replaceLittleEndianUInt32(
+            UInt32.max,
+            at: Self.pvdOffset + 140,
+            in: &fixture.image
+        )
+        #expect(try Self.extractionError(fixture.image) == .malformedPathTable)
+    }
+
+    @Test("the mandatory Type-M path table location is the big-endian field at PVD byte 148")
+    func validatesStandardTypeMPathTableLocation() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image[Self.pvdOffset + 148] = 1
+        #expect(try Self.extractionError(fixture.image) == .malformedPathTable)
+
+        fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image.replaceSubrange(
+            (Self.pvdOffset + 148)..<(Self.pvdOffset + 152),
+            with: Data(repeating: 0, count: 4)
+        )
+        #expect(try Self.extractionError(fixture.image) == .malformedPathTable)
+    }
+
+    @Test("path-table size is exact and trailing bytes are not ignored")
+    func rejectsPathTableTrailingByte() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(
+            UInt32(fixture.pathTableByteCount + 1),
+            at: Self.pvdOffset + 132,
+            in: &fixture.image
+        )
+        #expect(try Self.extractionError(fixture.image) == .malformedPathTable)
+    }
+
+    @Test("path tables over 64 KiB fail closed before a metadata read")
+    func rejectsOversizedPathTable() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(
+            UInt32(ISOEvidenceBundleExtractor.maximumPathTableBytes + 1),
+            at: Self.pvdOffset + 132,
+            in: &fixture.image
+        )
+        #expect(try Self.extractionError(fixture.image) == .resourceLimitExceeded)
+    }
+
+    @Test("the root path-table record must name itself as parent")
+    func rejectsInvalidRootParent() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let parentOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.typeLPathTableSector,
+            byte: 6
+        )
+        fixture.image[parentOffset] = 0
+        fixture.image[parentOffset + 1] = 0
+        #expect(try Self.extractionError(fixture.image) == .malformedPathTable)
+    }
+
+    @Test("odd-length path-table identifiers require a zero padding byte")
+    func rejectsNonzeroPathTablePadding() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image[ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.typeLPathTableSector,
+            byte: 9
+        )] = 1
+        #expect(try Self.extractionError(fixture.image) == .malformedPathTable)
+    }
+
+    @Test("path-table depth is bounded")
+    func rejectsExcessiveDirectoryDepth() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let table = ISO9660FixtureBuilder.makeDeepPathTable(
+            depth: ISOEvidenceBundleExtractor.maximumDirectoryDepth + 1
+        )
+        ISO9660FixtureBuilder.replaceTypeLPathTable(table, in: &fixture.image)
+        #expect(try Self.extractionError(fixture.image) == .resourceLimitExceeded)
+    }
+
+    @Test("path-table directory count is bounded")
+    func rejectsExcessiveDirectoryCount() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO(
+            volumeSectorCount: 512
+        )
+        let table = ISO9660FixtureBuilder.makeWidePathTable(
+            directoryCount: ISOEvidenceBundleExtractor.maximumDirectoryCount + 1
+        )
+        ISO9660FixtureBuilder.replaceTypeLPathTable(table, in: &fixture.image)
+        #expect(try Self.extractionError(fixture.image) == .resourceLimitExceeded)
+    }
+
+    @Test("directory-record both-endian mirrors must agree")
+    func rejectsMismatchedDirectoryMirror() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let bigEndianExtentOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.rootDirectorySector,
+            byte: 6
+        )
+        fixture.image[bigEndianExtentOffset] ^= 0x01
+        #expect(try Self.extractionError(fixture.image) == .malformedDirectoryRecord)
+    }
+
+    @Test("directory record lengths and identifiers are validated before slicing")
+    func rejectsOversizedDirectoryIdentifier() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image[ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.rootDirectorySector,
+            byte: 32
+        )] = .max
+        #expect(try Self.extractionError(fixture.image) == .malformedDirectoryRecord)
+    }
+
+    @Test("current and parent must be the first two directory records")
+    func rejectsReorderedSpecialDirectoryRecords() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let rootOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.rootDirectorySector
+        )
+        let current = Data(fixture.image[rootOffset..<(rootOffset + 34)])
+        let parent = Data(fixture.image[(rootOffset + 34)..<(rootOffset + 68)])
+        fixture.image.replaceSubrange(rootOffset..<(rootOffset + 34), with: parent)
+        fixture.image.replaceSubrange((rootOffset + 34)..<(rootOffset + 68), with: current)
+        #expect(try Self.extractionError(fixture.image) == .malformedDirectoryRecord)
+    }
+
+    @Test("a single directory extent cannot exceed 64 KiB")
+    func rejectsOversizedDirectoryExtent() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let oversizedLength = UInt32(
+            ISOEvidenceBundleExtractor.maximumDirectoryBytes + Self.sectorSize
+        )
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(
+            oversizedLength,
+            at: Self.pvdOffset + 166,
+            in: &fixture.image
+        )
+        #expect(try Self.extractionError(fixture.image) == .resourceLimitExceeded)
+    }
+
+    @Test("the El Torito catalogue pointer uses all four little-endian bytes")
+    func rejectsCataloguePointerHighByte() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image[ISO9660FixtureBuilder.absoluteOffset(
+            sector: UInt32(ISO9660FixtureBuilder.bootRecordSector),
+            byte: 74
+        )] = 1
+        #expect(try Self.extractionError(fixture.image) == .malformedBootCatalogue)
+    }
+
+    @Test("El Torito validation-entry checksum is mandatory")
+    func rejectsCatalogueChecksumMismatch() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        fixture.image[ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.bootCatalogueSector,
+            byte: 4
+        )] ^= 0x01
+        #expect(try Self.extractionError(fixture.image) == .malformedBootCatalogue)
+    }
+
+    @Test("El Torito section-entry count is little-endian and bounded by one sector")
+    func rejectsOversizedCatalogueSection() throws {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let countOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.bootCatalogueSector,
+            byte: 66
+        )
+        fixture.image[countOffset] = 0
+        fixture.image[countOffset + 1] = 1
+        #expect(try Self.extractionError(fixture.image) == .malformedBootCatalogue)
+    }
+
+    @Test("read budget is exact and independent of sparse file size")
+    func provesBoundedRandomReadBudget() throws {
+        let fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let (baseBundle, baseEvents) = try Self.extractWithEvents(fixture.image)
+        let (sparseBundle, sparseEvents) = try Self.extractWithEvents(
+            fixture.image,
+            expandedByteCount: 64 * 1_024 * 1_024
+        )
+
+        #expect(baseBundle == sparseBundle)
+        #expect(baseEvents == sparseEvents)
+        #expect(baseEvents.reduce(0) { $0 + $1.actualByteCount } == fixture.expectedReadByteCount)
+        #expect(baseEvents.reduce(0) { $0 + $1.actualByteCount } <= ISOEvidenceBundleExtractor.maximumTotalReadBytes)
+        #expect(baseEvents.allSatisfy { $0.requestedByteCount == $0.actualByteCount })
+
+        let firstEvent = try #require(baseEvents.first)
+        #expect(firstEvent.purpose == .header)
+        #expect(firstEvent.offset == 0)
+        #expect(firstEvent.actualByteCount == ISOEvidenceBundleExtractor.maximumHeaderBytes)
+        #expect(baseEvents.dropFirst().allSatisfy {
+            $0.offset >= UInt64(ISOEvidenceBundleExtractor.maximumHeaderBytes)
+        })
+        #expect(baseEvents.filter { $0.purpose == .interestingFile }.allSatisfy {
+            $0.actualByteCount <= ISOEvidenceBundleExtractor.maximumInterestingFilePrefix
+        })
+        let windowsPayloadOffsets = Set([
+            ISO9660FixtureBuilder.bootWIMSector,
+            ISO9660FixtureBuilder.bcdSector,
+            ISO9660FixtureBuilder.bootSDISector,
+            ISO9660FixtureBuilder.bootManagerSector,
+        ].map { UInt64($0) * UInt64(Self.sectorSize) })
+        #expect(baseEvents.allSatisfy { windowsPayloadOffsets.contains($0.offset) == false })
+    }
+
+    @Test("xorriso 1.5.8 dual-boot fixture follows the same standards path")
+    func extractsRealToolFixture() throws {
+        let url = try #require(Bundle.module.url(
+            forResource: "xorriso-1.5.8-dual-boot",
+            withExtension: "iso"
+        ))
+        let values = try url.resourceValues(forKeys: [.fileSizeKey])
+        let byteCount = try #require(values.fileSize)
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        var events: [ISOEvidenceBundleExtractor.ReadEvent] = []
+
         let bundle = try ISOEvidenceBundleExtractor.extract(
             from: handle,
-            filename: "plain.iso",
-            byteCount: Int64(image.count)
+            filename: url.lastPathComponent,
+            byteCount: Int64(byteCount),
+            readObserver: { events.append($0) }
         )
-        #expect(!bundle.elTorito.bios)
-        #expect(!bundle.elTorito.uefi)
+
+        #expect(bundle.volumeLabel == "PXE_STD_FIXTURE")
+        #expect(bundle.elTorito.bios)
+        #expect(bundle.elTorito.uefi)
+        #expect(bundle.efiFiles == ["EFI/BOOT/BOOTX64.EFI"])
+        #expect(bundle.interestingFiles["GRUB.CFG"]?.isEmpty == false)
+        #expect(events == [ISOEvidenceBundleExtractor.ReadEvent(
+            purpose: .header,
+            offset: 0,
+            requestedByteCount: ISOEvidenceBundleExtractor.maximumHeaderBytes,
+            actualByteCount: ISOEvidenceBundleExtractor.maximumHeaderBytes
+        )])
     }
 }

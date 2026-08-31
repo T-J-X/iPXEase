@@ -58,6 +58,53 @@ func observedFirmwareRoundTrip() async throws {
     #expect(loaded.classification.supportedFirmware.isEmpty)
 }
 
+@Test("schema 24 round-trips deterministic lineage and bounded advisory metadata independently")
+func schemaTwentyFourCanonicalMetadataRoundTripAndAdvisoryFailure() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    var image = catalogTestImage()
+    image.classification.detectedBaseFamily = .archLinux
+    image.classification.gemmaAssessment = advisoryAssessmentFixture()
+    let store = CatalogStore(catalogURL: databaseURL)
+    try await store.save(ImageCatalog(revision: 1, images: [image]))
+
+    let reopened = CatalogStore(catalogURL: databaseURL)
+    let roundTripped = try #require(try await reopened.load().images.first)
+    #expect(roundTripped.classification.detectedBaseFamily == .archLinux)
+    #expect(roundTripped.classification.gemmaAssessment == advisoryAssessmentFixture())
+    #expect(roundTripped == image)
+
+    // A bounded but structurally invalid advisory blob is discarded without
+    // changing deterministic/canonical fields or preventing catalog reload.
+    try SQLiteCatalogProbe.execute(
+        at: databaseURL,
+        sql: "UPDATE canonical_image SET gemma_assessment_json = X'7b7d' WHERE id = '\(image.id.uuidString)'"
+    )
+    let afterMalformedAdvisory = try #require(
+        try await CatalogStore(catalogURL: databaseURL).load().images.first
+    )
+    var canonicalExpected = image
+    canonicalExpected.classification.gemmaAssessment = nil
+    #expect(afterMalformedAdvisory == canonicalExpected)
+    #expect(afterMalformedAdvisory.classification.detectedBaseFamily == .archLinux)
+
+    // Deterministic enum corruption remains strict and cannot be converted
+    // into advisory absence.
+    try SQLiteCatalogProbe.execute(
+        at: databaseURL,
+        sql: """
+            PRAGMA ignore_check_constraints = ON;
+            UPDATE canonical_image SET detected_base_family = 'not-a-family'
+            WHERE id = '\(image.id.uuidString)';
+            PRAGMA ignore_check_constraints = OFF;
+            """
+    )
+    await expectCatalogCorrupt {
+        _ = try await CatalogStore(catalogURL: databaseURL).load()
+    }
+}
+
 @Test("schema 16 driver-source migration rolls back and recovers")
 func catalogSchemaSixteenDriverSourceMigrationRollbackAndRecovery() async throws {
     let root = try makeCatalogTestDirectory()
@@ -887,6 +934,58 @@ func catalogSchemaTwentyThreeDeploymentRunMigrationRollbackAndRecovery() async t
         try await recovered.catalogMetadataSnapshot().sessions.first { $0.id == session.id }
     )
     #expect(roundTripped.deploymentRun == deploymentRun)
+}
+
+@Test("schema 24 discovery and advisory migration is atomic, nullable, and reopenable")
+func catalogSchemaTwentyFourMigrationRollbackAndRecovery() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let expected = ImageCatalog(revision: 24, images: [catalogTestImage()])
+    try createExactCatalogSchemaTwo(at: databaseURL, catalog: expected)
+
+    let versionTwentyThreeBuilder = CatalogStore(
+        catalogURL: databaseURL,
+        failMigrationToVersion: 24
+    )
+    await #expect(throws: ServiceError.self) {
+        _ = try await versionTwentyThreeBuilder.load()
+    }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 23)
+    for (table, column) in [
+        ("canonical_image", "detected_base_family"),
+        ("canonical_image", "gemma_assessment_json"),
+        ("discovered_library_image", "discovery_inspection_state"),
+        ("discovered_library_image", "discovery_family"),
+        ("discovered_library_image", "discovery_source_revision"),
+        ("discovered_library_image", "discovery_observation_fingerprint_sha256"),
+    ] {
+        #expect(try SQLiteCatalogProbe.int(
+            at: databaseURL,
+            sql: "SELECT count(*) FROM pragma_table_info('\(table)') WHERE name = '\(column)'"
+        ) == 0)
+    }
+
+    let failingMigration = CatalogStore(catalogURL: databaseURL, failMigrationToVersion: 24)
+    await #expect(throws: ServiceError.self) {
+        _ = try await failingMigration.listLibrarySources()
+    }
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL, sql: "PRAGMA user_version") == 23)
+    let backupURL = preMigrationBackupURL(for: databaseURL, fromVersion: 23)
+    #expect(FileManager.default.fileExists(atPath: backupURL.path))
+    #expect(try SQLiteCatalogProbe.int(at: backupURL, sql: "PRAGMA user_version") == 23)
+
+    let recovered = CatalogStore(catalogURL: databaseURL)
+    #expect(try await recovered.load() == expected)
+    try expectCurrentCatalogSchema(at: databaseURL)
+    #expect(try SQLiteCatalogProbe.text(
+        at: databaseURL,
+        sql: "SELECT detected_base_family FROM canonical_image LIMIT 1"
+    ) == nil)
+    #expect(try SQLiteCatalogProbe.data(
+        at: databaseURL,
+        sql: "SELECT gemma_assessment_json FROM canonical_image LIMIT 1"
+    ) == nil)
 }
 
 @Test("schema 11 rejects malformed identity checks, orphan foreign keys, and duplicate locations")
@@ -2749,6 +2848,26 @@ private func catalogTestImage(
             kernelArguments: ["ip=dhcp", "boot=casper"]
         ),
         state: .ready
+    )
+}
+
+private func advisoryAssessmentFixture() -> GemmaAssessmentSummary {
+    GemmaAssessmentSummary(
+        suggestedFamily: .ubuntu,
+        suggestedArchitecture: .x86_64,
+        suggestedFirmwareModes: [.legacyBIOS, .uefiX64],
+        suggestedKernelArguments: ["autoinstall", "quiet"],
+        suggestedEdition: "Server",
+        explanation: "The bounded evidence matches Ubuntu server media.",
+        evidence: "casper kernel and initrd",
+        suggestedProfile: "Ubuntu Server",
+        suggestedRecipeID: "org.pxestudio.ubuntu.lts",
+        bootFramework: .casper,
+        deploymentStyle: .serverInstaller,
+        confidence: 0.95,
+        requiresUserReview: true,
+        filledFields: [],
+        modelIdentity: String(repeating: "b", count: 64)
     )
 }
 

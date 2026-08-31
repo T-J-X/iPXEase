@@ -15,6 +15,30 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
         }
     }
 
+    /// Exact Windows setup-media path facts observed by the bounded ISO9660
+    /// directory parser. These flags report presence only; no WIM, BCD, SDI,
+    /// or boot-manager payload bytes are read to populate them.
+    public struct WindowsMediaEvidence: Codable, Hashable, Sendable {
+        public var sourcesBootWIM: Bool
+        public var bootBCD: Bool
+        public var bootSDI: Bool
+        public var bootManager: Bool
+
+        public init(
+            sourcesBootWIM: Bool = false,
+            bootBCD: Bool = false,
+            bootSDI: Bool = false,
+            bootManager: Bool = false
+        ) {
+            self.sourcesBootWIM = sourcesBootWIM
+            self.bootBCD = bootBCD
+            self.bootSDI = bootSDI
+            self.bootManager = bootManager
+        }
+
+        public static let none = WindowsMediaEvidence()
+    }
+
     public var filename: String
     public var volumeLabel: String
     public var iso9660: Bool
@@ -27,6 +51,7 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
     /// into these lists; arbitrary paths are never accepted.
     public var kernelCandidates: [String]
     public var initrdCandidates: [String]
+    public var windowsMedia: WindowsMediaEvidence
 
     public init(
         filename: String,
@@ -37,7 +62,8 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
         interestingFiles: [String: String],
         observedStrings: [String],
         kernelCandidates: [String] = [],
-        initrdCandidates: [String] = []
+        initrdCandidates: [String] = [],
+        windowsMedia: WindowsMediaEvidence = .none
     ) {
         self.filename = filename
         self.volumeLabel = volumeLabel
@@ -48,6 +74,39 @@ public struct ISOEvidenceBundle: Codable, Hashable, Sendable {
         self.observedStrings = observedStrings
         self.kernelCandidates = kernelCandidates
         self.initrdCandidates = initrdCandidates
+        self.windowsMedia = windowsMedia
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case filename
+        case volumeLabel
+        case iso9660
+        case elTorito
+        case efiFiles
+        case interestingFiles
+        case observedStrings
+        case kernelCandidates
+        case initrdCandidates
+        case windowsMedia
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            filename: try values.decode(String.self, forKey: .filename),
+            volumeLabel: try values.decode(String.self, forKey: .volumeLabel),
+            iso9660: try values.decode(Bool.self, forKey: .iso9660),
+            elTorito: try values.decode(ElToritoEvidence.self, forKey: .elTorito),
+            efiFiles: try values.decode([String].self, forKey: .efiFiles),
+            interestingFiles: try values.decode([String: String].self, forKey: .interestingFiles),
+            observedStrings: try values.decode([String].self, forKey: .observedStrings),
+            kernelCandidates: try values.decodeIfPresent([String].self, forKey: .kernelCandidates) ?? [],
+            initrdCandidates: try values.decodeIfPresent([String].self, forKey: .initrdCandidates) ?? [],
+            windowsMedia: try values.decodeIfPresent(
+                WindowsMediaEvidence.self,
+                forKey: .windowsMedia
+            ) ?? .none
+        )
     }
 
     /// Set of deterministic, ground-truth evidence IDs present in this bundle.

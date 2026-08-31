@@ -62,6 +62,10 @@ protocol StudioServiceFacade: AnyObject {
     /// Whether data-plane Start and runner-owned operations require registration.
     var requiresEnabledRunner: Bool { get }
     var supportsProfileEditing: Bool { get }
+    func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus
+    func setGemmaAssistancePolicy(
+        _ request: PXECore.GemmaAssistancePolicyRequest
+    ) async throws -> PXECore.GemmaAssistanceStatus
     func start(
         configuration: StudioServerConfiguration,
         hostsProxyDHCPForUserAccount: DaemonUserAccount?
@@ -183,16 +187,32 @@ protocol StudioServiceFacade: AnyObject {
     func prepareForApplicationTermination()
 }
 
+extension StudioServiceFacade {
+    func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus {
+        throw StudioServiceError.gemmaAssistanceUnavailable
+    }
+
+    func setGemmaAssistancePolicy(
+        _ request: PXECore.GemmaAssistancePolicyRequest
+    ) async throws -> PXECore.GemmaAssistanceStatus {
+        _ = request
+        throw StudioServiceError.gemmaAssistanceUnavailable
+    }
+}
+
 enum StudioServiceError: LocalizedError {
     case invalidImage
     case helperUnavailable
     case profileUnavailable
+    case gemmaAssistanceUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidImage: "The selected file is not a readable ISO image."
         case .helperUnavailable: "PXEase could not reach its privileged helper."
         case .profileUnavailable: "The selected boot profile no longer exists."
+        case .gemmaAssistanceUnavailable:
+            "PXEase could not confirm the on-device Gemma assistance policy."
         }
     }
 }
@@ -1601,6 +1621,11 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         let symbol: String
         switch event.payload {
         case .snapshotChanged, .sessionChanged:
+            return nil
+        case .gemmaAdvisoryAudit:
+            // The installed daemon is a runner-only surface and is not an
+            // authority for Gemma execution history. In-process replay owns
+            // this projection.
             return nil
         case .stateChanged(let state):
             switch state {

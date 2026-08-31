@@ -306,6 +306,8 @@ final class StudioAppModel {
     private let updater: any StudioUpdating
     private let preferencesStore: any StudioPreferencesStoring
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var gemmaAssistanceSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var gemmaAssistanceSyncGeneration = 0
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var imagePreparationTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private let interfaceDiscovery: @Sendable () -> [StudioNetworkInterface]
@@ -507,6 +509,17 @@ final class StudioAppModel {
             if appearancePreference != oldValue { persistPreferences() }
         }
     }
+    var gemmaAssistanceRequestedPolicy: GemmaAssistancePolicy {
+        didSet {
+            if gemmaAssistanceRequestedPolicy != oldValue { persistPreferences() }
+        }
+    }
+    private(set) var gemmaAssistanceStatus: GemmaAssistanceStatus?
+    private(set) var isUpdatingGemmaAssistance = false
+    private(set) var gemmaAssistanceFailure: String?
+    var isGemmaAssistanceRequested: Bool {
+        gemmaAssistanceRequestedPolicy == .enabled
+    }
     var isAdvancedModeEnabled: Bool {
         didSet {
             if isAdvancedModeEnabled != oldValue {
@@ -565,6 +578,7 @@ final class StudioAppModel {
         httpPort = preferences.httpPort
         showMenuBarItem = preferences.showMenuBarItem
         appearancePreference = preferences.appearance
+        gemmaAssistanceRequestedPolicy = preferences.gemmaAssistancePolicy
         self.service = service
         self.helperRegistration = helperRegistration
         self.updater = updater
@@ -3788,7 +3802,7 @@ final class StudioAppModel {
         }
         if let studioError = error as? StudioServiceError {
             switch studioError {
-            case .helperUnavailable:
+            case .helperUnavailable, .gemmaAssistanceUnavailable:
                 return .unavailable
             case .invalidImage, .profileUnavailable:
                 return .operation
@@ -4338,6 +4352,7 @@ final class StudioAppModel {
 
     func startHeartbeatLoop() {
         guard heartbeatTask == nil else { return }
+        synchronizeGemmaAssistancePolicy()
         heartbeatLoopStartedAt = currentDate()
         // A snapshot that already carries availability evidence means the
         // connection was observed before supervision started (e.g. a refresh
@@ -4475,6 +4490,7 @@ final class StudioAppModel {
     }
 
     func handleSystemSleep() {
+        cancelGemmaAssistanceSynchronization()
         heartbeatTask?.cancel()
         heartbeatTask = nil
         if snapshot.phase != .offline {
@@ -4572,6 +4588,7 @@ final class StudioAppModel {
     }
 
     func prepareForApplicationTermination() {
+        cancelGemmaAssistanceSynchronization()
         heartbeatTask?.cancel()
         heartbeatTask = nil
         service.prepareForApplicationTermination()
@@ -4611,9 +4628,90 @@ final class StudioAppModel {
                 preferredInterfaceName: interfaceName,
                 httpPort: httpPort,
                 inspectorVisible: isInspectorPresented,
-                appearance: appearancePreference
+                appearance: appearancePreference,
+                gemmaAssistancePolicy: gemmaAssistanceRequestedPolicy
             )
         )
+    }
+
+    func setGemmaAssistanceRequested(_ isEnabled: Bool) {
+        let policy: GemmaAssistancePolicy = isEnabled ? .enabled : .disabled
+        if gemmaAssistanceRequestedPolicy != policy {
+            gemmaAssistanceRequestedPolicy = policy
+        }
+        synchronizeGemmaAssistancePolicy()
+    }
+
+    func synchronizeGemmaAssistancePolicy() {
+        let requestedPolicy = gemmaAssistanceRequestedPolicy
+        gemmaAssistanceSyncGeneration &+= 1
+        let generation = gemmaAssistanceSyncGeneration
+        gemmaAssistanceSyncTask?.cancel()
+        isUpdatingGemmaAssistance = true
+        gemmaAssistanceFailure = nil
+        gemmaAssistanceSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var observedStatus: GemmaAssistanceStatus?
+            defer {
+                if generation == self.gemmaAssistanceSyncGeneration {
+                    self.isUpdatingGemmaAssistance = false
+                    self.gemmaAssistanceSyncTask = nil
+                }
+            }
+            do {
+                let current: GemmaAssistanceStatus
+                if requestedPolicy == .disabled,
+                   let confirmedStatus = self.gemmaAssistanceStatus {
+                    current = confirmedStatus
+                } else {
+                    current = try await self.service.gemmaAssistanceStatus()
+                }
+                try current.validate()
+                try Task.checkCancellation()
+                guard generation == self.gemmaAssistanceSyncGeneration,
+                      requestedPolicy == self.gemmaAssistanceRequestedPolicy else {
+                    return
+                }
+                observedStatus = current
+                self.gemmaAssistanceStatus = current
+                if current.policy == requestedPolicy {
+                    return
+                }
+
+                let updated = try await self.service.setGemmaAssistancePolicy(.init(
+                    policy: requestedPolicy,
+                    expectedRevision: current.revision
+                ))
+                try updated.validate()
+                try Task.checkCancellation()
+                guard generation == self.gemmaAssistanceSyncGeneration,
+                      requestedPolicy == self.gemmaAssistanceRequestedPolicy else {
+                    return
+                }
+                guard updated.policy == requestedPolicy,
+                      updated.revision > current.revision else {
+                    throw GemmaAssistanceContractError.invalid(
+                        "The service returned an inconsistent Gemma assistance mutation status."
+                    )
+                }
+                self.gemmaAssistanceStatus = updated
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == self.gemmaAssistanceSyncGeneration else { return }
+                self.gemmaAssistanceStatus = observedStatus
+                self.gemmaAssistanceFailure =
+                    "PXEase could not confirm the on-device Gemma policy. "
+                    + error.localizedDescription
+            }
+        }
+    }
+
+    private func cancelGemmaAssistanceSynchronization() {
+        gemmaAssistanceSyncGeneration &+= 1
+        gemmaAssistanceSyncTask?.cancel()
+        gemmaAssistanceSyncTask = nil
+        isUpdatingGemmaAssistance = false
     }
 
     @discardableResult
@@ -4633,6 +4731,7 @@ final class StudioAppModel {
         }
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        cancelGemmaAssistanceSynchronization()
         service.prepareForApplicationTermination()
         return true
     }

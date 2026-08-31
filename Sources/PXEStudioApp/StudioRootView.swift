@@ -463,22 +463,26 @@ private struct StudioStableInspectorColumn: View {
     }
 }
 
-private struct StudioDestinationHost: View {
+struct StudioDestinationHost: View {
     let destination: StudioDestination
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            switch destination {
-            case .overview: StudioOverviewView()
-            case .images: StudioImageLibraryView()
-            case .drivers: StudioDriverSourcesView()
-            case .downloads: StudioDownloadsView()
-            case .profiles: StudioBootProfilesView()
-            case .devices: StudioDevicesView()
-            case .network: StudioNetworkServicesView()
-            case .activity: StudioActivityView()
-            case .diagnostics: StudioDiagnosticsView()
-            }
+    /// Keep the replaceable route behind one bounded runtime type. Instruments
+    /// showed the former nine-way `_ConditionalContent` graph touching dynamic
+    /// properties from routes that were not presented during the first
+    /// Overview-to-Images transition. At this single-screen boundary, erasure
+    /// prevents that cross-route metadata fan-out without changing the stable
+    /// split-view or inspector identity.
+    var body: AnyView {
+        switch destination {
+        case .overview: return AnyView(StudioOverviewView())
+        case .images: return AnyView(StudioImageLibraryView())
+        case .drivers: return AnyView(StudioDriverSourcesView())
+        case .downloads: return AnyView(StudioDownloadsView())
+        case .profiles: return AnyView(StudioBootProfilesView())
+        case .devices: return AnyView(StudioDevicesView())
+        case .network: return AnyView(StudioNetworkServicesView())
+        case .activity: return AnyView(StudioActivityView())
+        case .diagnostics: return AnyView(StudioDiagnosticsView())
         }
     }
 }

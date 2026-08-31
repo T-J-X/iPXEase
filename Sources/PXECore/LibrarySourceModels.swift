@@ -36,6 +36,120 @@ public enum DiscoveredLibraryImageAvailability: String, Codable, CaseIterable, H
     case permissionBlocked
 }
 
+/// Coarse deterministic family available to catalogue presentation for a
+/// watched-folder observation. This is not a boot profile, readiness result,
+/// recipe match, or unattended-install authority.
+public enum LibrarySourceDiscoveryFamily: String, Codable, CaseIterable, Hashable, Sendable {
+    case windows
+    case linux
+    case unknown
+}
+
+public enum LibrarySourceDiscoveryInspectionState: String, Codable, CaseIterable, Hashable, Sendable {
+    /// No current bounded descriptor inspection is authoritative. The
+    /// observation remains visible but cannot gain a family capability.
+    case unavailable
+    /// A bounded deterministic inspection completed and is bound to the
+    /// observation fingerprint and source revision below.
+    case inspected
+}
+
+/// The only discovery-inspection data persisted for a watched-folder ISO.
+/// Raw descriptor bytes, evidence bundles, filenames-as-signals, model output,
+/// recipes, profiles, and boot capabilities are deliberately absent.
+public struct LibrarySourceDiscoveryInspection: Codable, Hashable, Sendable {
+    public private(set) var state: LibrarySourceDiscoveryInspectionState
+    public private(set) var family: LibrarySourceDiscoveryFamily?
+    public private(set) var sourceRevision: UInt64?
+    public private(set) var observationFingerprintSHA256: String?
+
+    public static let unavailable = LibrarySourceDiscoveryInspection(
+        state: .unavailable,
+        family: nil,
+        sourceRevision: nil,
+        observationFingerprintSHA256: nil
+    )
+
+    public static func inspected(
+        family: LibrarySourceDiscoveryFamily,
+        sourceRevision: UInt64,
+        observationFingerprintSHA256: String
+    ) -> LibrarySourceDiscoveryInspection {
+        LibrarySourceDiscoveryInspection(
+            state: .inspected,
+            family: family,
+            sourceRevision: sourceRevision,
+            observationFingerprintSHA256: observationFingerprintSHA256
+        )
+    }
+
+    private init(
+        state: LibrarySourceDiscoveryInspectionState,
+        family: LibrarySourceDiscoveryFamily?,
+        sourceRevision: UInt64?,
+        observationFingerprintSHA256: String?
+    ) {
+        self.state = state
+        self.family = family
+        self.sourceRevision = sourceRevision
+        self.observationFingerprintSHA256 = observationFingerprintSHA256
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case state
+        case family
+        case sourceRevision
+        case observationFingerprintSHA256
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            state: try values.decode(LibrarySourceDiscoveryInspectionState.self, forKey: .state),
+            family: try values.decodeIfPresent(LibrarySourceDiscoveryFamily.self, forKey: .family),
+            sourceRevision: try values.decodeIfPresent(UInt64.self, forKey: .sourceRevision),
+            observationFingerprintSHA256: try values.decodeIfPresent(
+                String.self,
+                forKey: .observationFingerprintSHA256
+            )
+        )
+        try validateShape()
+    }
+
+    public func validate(for image: DiscoveredLibraryImage) throws {
+        try validateShape()
+        guard state == .unavailable || observationFingerprintSHA256 == image.observationFingerprintSHA256 else {
+            throw LibrarySourceContractError.invalid(
+                "The discovery inspection is not bound to the observed ISO metadata."
+            )
+        }
+    }
+
+    private func validateShape() throws {
+        switch state {
+        case .unavailable:
+            guard family == nil, sourceRevision == nil, observationFingerprintSHA256 == nil else {
+                throw LibrarySourceContractError.invalid(
+                    "An unavailable discovery inspection cannot retain classification authority."
+                )
+            }
+        case .inspected:
+            guard family != nil,
+                  let sourceRevision,
+                  (1...UInt64(Int64.max)).contains(sourceRevision),
+                  let observationFingerprintSHA256,
+                  observationFingerprintSHA256.utf8.count == 64,
+                  observationFingerprintSHA256.utf8.allSatisfy({ byte in
+                      (48...57).contains(byte) || (97...102).contains(byte)
+                  }) else {
+                throw LibrarySourceContractError.invalid(
+                    "The discovery inspection binding is incomplete or invalid."
+                )
+            }
+        }
+    }
+}
+
 public enum OpaqueBookmarkGrant {
     public static let maximumBytes = 64 * 1_024
 
@@ -264,6 +378,7 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
     public var lastSeenAt: Date
     public var missingSince: Date?
     public var identity: LibrarySourceObservationIdentity?
+    public var discoveryInspection: LibrarySourceDiscoveryInspection
 
     public init(
         id: UUID,
@@ -278,7 +393,8 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
         availability: DiscoveredLibraryImageAvailability = .available,
         lastSeenAt: Date? = nil,
         missingSince: Date? = nil,
-        identity: LibrarySourceObservationIdentity? = nil
+        identity: LibrarySourceObservationIdentity? = nil,
+        discoveryInspection: LibrarySourceDiscoveryInspection = .unavailable
     ) {
         self.id = id
         self.sourceID = sourceID
@@ -293,6 +409,47 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
         self.lastSeenAt = lastSeenAt ?? discoveredAt
         self.missingSince = missingSince
         self.identity = identity
+        self.discoveryInspection = discoveryInspection
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case sourceID
+        case relativePath
+        case filename
+        case byteCount
+        case modificationDate
+        case fileResourceIdentifier
+        case volumeIdentifier
+        case discoveredAt
+        case availability
+        case lastSeenAt
+        case missingSince
+        case identity
+        case discoveryInspection
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(UUID.self, forKey: .id),
+            sourceID: try values.decode(UUID.self, forKey: .sourceID),
+            relativePath: try values.decode(String.self, forKey: .relativePath),
+            filename: try values.decode(String.self, forKey: .filename),
+            byteCount: try values.decode(Int64.self, forKey: .byteCount),
+            modificationDate: try values.decode(Date.self, forKey: .modificationDate),
+            fileResourceIdentifier: try values.decodeIfPresent(Data.self, forKey: .fileResourceIdentifier),
+            volumeIdentifier: try values.decodeIfPresent(Data.self, forKey: .volumeIdentifier),
+            discoveredAt: try values.decode(Date.self, forKey: .discoveredAt),
+            availability: try values.decode(DiscoveredLibraryImageAvailability.self, forKey: .availability),
+            lastSeenAt: try values.decode(Date.self, forKey: .lastSeenAt),
+            missingSince: try values.decodeIfPresent(Date.self, forKey: .missingSince),
+            identity: try values.decodeIfPresent(LibrarySourceObservationIdentity.self, forKey: .identity),
+            discoveryInspection: try values.decodeIfPresent(
+                LibrarySourceDiscoveryInspection.self,
+                forKey: .discoveryInspection
+            ) ?? .unavailable
+        )
     }
 
     public func validateForPersistence() throws {
@@ -317,6 +474,7 @@ public struct DiscoveredLibraryImage: Codable, Identifiable, Hashable, Sendable 
             throw LibrarySourceContractError.invalid("Discovered image availability metadata is inconsistent.")
         }
         try identity?.validate(for: self)
+        try discoveryInspection.validate(for: self)
     }
 }
 
@@ -377,11 +535,21 @@ public struct LibrarySourceScanResult: Codable, Hashable, Sendable {
             throw LibrarySourceContractError.invalid("Only a completed scan may replace discovered image metadata.")
         }
         var paths: Set<String> = []
+        let committedSourceRevision = expectedSourceRevision < UInt64(Int64.max)
+            ? expectedSourceRevision + 1
+            : nil
         for image in images {
             guard image.sourceID == sourceID, paths.insert(image.relativePath.lowercased()).inserted else {
                 throw LibrarySourceContractError.invalid("The source scan contains duplicate or mismatched images.")
             }
             try image.validateForPersistence()
+            if image.discoveryInspection.state == .inspected {
+                guard image.discoveryInspection.sourceRevision == committedSourceRevision else {
+                    throw LibrarySourceContractError.invalid(
+                        "A discovery inspection must bind the revision committed by its source scan."
+                    )
+                }
+            }
         }
         if let errorCode, errorCode.utf8.count > 128 {
             throw LibrarySourceContractError.invalid("The source scan error code is too long.")

@@ -3,44 +3,22 @@ import SwiftUI
 
 struct StudioActivityView: View {
     @Environment(StudioAppModel.self) private var model
-    @State private var filter: ActivityFilter = .all
+    @State private var filter: StudioActivityFilter = .all
     @State private var searchQuery = ""
     @State private var isPaused = false
     @State private var followsNewest = true
     @State private var pausedEvents: [StudioActivityEvent] = []
-
-    private enum ActivityFilter: String, CaseIterable, Identifiable {
-        case all = "All"
-        case info = "Info"
-        case success = "Success"
-        case notable = "Warnings & errors"
-        case transfers = "Transfers"
-
-        var id: String { rawValue }
-    }
 
     private var sourceEvents: [StudioActivityEvent] {
         isPaused ? pausedEvents : model.snapshot.activity
     }
 
     private var events: [StudioActivityEvent] {
-        sourceEvents.filter { event in
-            let searchMatch = searchQuery.isEmpty
-                || event.title.localizedCaseInsensitiveContains(searchQuery)
-                || event.detail.localizedCaseInsensitiveContains(searchQuery)
-            let filterMatch: Bool
-            switch filter {
-            case .all: filterMatch = true
-            case .info: filterMatch = event.level == .info
-            case .success: filterMatch = event.level == .success
-            case .notable: filterMatch = event.level == .warning || event.level == .error
-            case .transfers:
-                filterMatch = event.title.localizedCaseInsensitiveContains("transfer")
-                    || event.detail.localizedCaseInsensitiveContains("image")
-                    || event.title.localizedCaseInsensitiveContains("import")
-            }
-            return searchMatch && filterMatch
-        }
+        StudioActivityQuery.events(
+            from: sourceEvents,
+            filter: filter,
+            searchQuery: searchQuery
+        )
     }
 
     var body: some View {
@@ -48,7 +26,7 @@ struct StudioActivityView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioPageHeader(
                     title: "Activity",
-                    subtitle: "A searchable record of server, library, and diagnostic events.",
+                    subtitle: "A searchable record of server, library, on-device assistance, and diagnostic events.",
                     symbol: StudioDestination.activity.symbol,
                     accessibilityIdentifier: "screen.activity"
                 )
@@ -88,7 +66,7 @@ struct StudioActivityView: View {
                     symbol: "waveform.path.ecg.rectangle",
                     title: sourceEvents.isEmpty ? "No activity yet" : "No matching activity",
                     detail: sourceEvents.isEmpty
-                        ? "Image imports, service lifecycle, sessions, and diagnostics will appear here."
+                        ? "Image imports, service lifecycle, sessions, on-device assistance, and diagnostics will appear here."
                         : "Clear the search or choose another severity filter."
                 )
                 .padding(.horizontal, StudioSpacing.xLarge)
@@ -120,9 +98,9 @@ struct StudioActivityView: View {
 
     private var activityFilter: some View {
         Picker("Activity filter", selection: $filter) {
-            ForEach(ActivityFilter.allCases) { option in Text(option.rawValue).tag(option) }
+            ForEach(StudioActivityFilter.allCases) { option in Text(option.rawValue).tag(option) }
         }
-        .frame(maxWidth: 190)
+        .frame(maxWidth: 220)
         .accessibilityIdentifier(StudioControlID.Activity.severityFilter)
     }
 
@@ -183,7 +161,11 @@ struct StudioActivityView: View {
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, StudioSpacing.xSmall)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(event.accessibilityLabel)
+        .accessibilityValue(event.accessibilityValue)
+        .accessibilityHint(event.accessibilityHint)
+        .accessibilityIdentifier(event.accessibilityIdentifier)
         .contextMenu {
             Button("Copy Event", systemImage: "doc.on.doc") { copy(event) }
             Button("Copy Full Report", systemImage: "doc.on.doc.fill") { copyReport() }

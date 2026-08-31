@@ -557,6 +557,75 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testAIFeaturesSettingsExposesOneAccessibleOnDeviceAdvisoryToggle() throws {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+        ]
+        app.launch()
+
+        let mainWindow = try exactMainWindow(in: app)
+        let settingsButton = try requiredUniqueElement("sidebar.settings", in: mainWindow)
+        try waitForStableHittableFrame(of: settingsButton)
+        settingsButton.click()
+        let settingsWindow = try requiredUniqueWindow(
+            "com_apple_SwiftUI_Settings_window",
+            in: app
+        )
+        let aiFeaturesSection = try requiredUniqueElement(
+            "settings.section.aiFeatures",
+            in: settingsWindow
+        )
+        try waitForStableHittableFrame(of: aiFeaturesSection)
+        aiFeaturesSection.click()
+
+        let toggle = try requiredUniqueElement(
+            "settings.aiFeatures.gemmaAssistance",
+            in: settingsWindow
+        )
+        XCTAssertEqual(toggle.label, "Use Gemma assistance")
+        let toggleValue = toggle.value as? String
+        XCTAssertTrue(
+            toggleValue == "On" || toggleValue == "Off",
+            "The Gemma preference must expose one stable accessibility value"
+        )
+        XCTAssertEqual(
+            settingsWindow.descendants(matching: .any)
+                .matching(identifier: "settings.aiFeatures.gemmaAssistance").count,
+            1,
+            "AI features must contain exactly one Gemma preference toggle"
+        )
+
+        let status = try requiredUniqueElement(
+            "settings.aiFeatures.modelStatus",
+            in: settingsWindow
+        )
+        XCTAssertEqual(status.label, "Gemma model status")
+        XCTAssertTrue(
+            [
+                "Turning on…",
+                "Turning off…",
+                "Available · On-device",
+                "Available · Off",
+                "Model unavailable",
+                "Model incompatible",
+                "Status unavailable",
+                "Service status unavailable",
+                "Preference not confirmed",
+                "Off not confirmed",
+                "On not confirmed",
+            ].contains(status.value as? String ?? ""),
+            "The model status must be explicit rather than implying availability"
+        )
+        _ = try requiredUniqueElement(
+            "settings.aiFeatures.modelStatusDetail",
+            in: settingsWindow
+        )
+        XCTAssertTrue(settingsWindow.staticTexts["Advisory only"].exists)
+    }
+
+    @MainActor
     func testWideNetworkWorkspaceKeepsRailAndNativeToolbarStable() throws {
         let app = productionApplication()
         app.launchArguments += [
@@ -1111,6 +1180,7 @@ final class ProductionLaunchUITests: XCTestCase {
             (title: "Account & Licence", id: "account"),
             (title: "Storage", id: "storage"),
             (title: "Appearance", id: "appearance"),
+            (title: "AI features", id: "aiFeatures"),
             (title: "Network", id: "network"),
             (title: "Downloads", id: "downloads"),
             (title: "Recipe Packs", id: "recipes"),
@@ -2985,6 +3055,7 @@ final class ProductionLaunchUITests: XCTestCase {
         case "Account & Licence": "account"
         case "Storage": "storage"
         case "Appearance": "appearance"
+        case "AI features": "aiFeatures"
         case "Network": "network"
         case "Downloads": "downloads"
         case "Recipe Packs": "recipes"

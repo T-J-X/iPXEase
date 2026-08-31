@@ -31,6 +31,31 @@ public struct BootPublication: Sendable, Equatable {
     }
 }
 
+public struct PreparedBootSelection: Sendable, Equatable {
+    public let generationID: UUID
+    public let profileID: UUID
+    public let imageID: UUID
+    public let scriptRoute: String
+    public let preparedPayloadSHA256: String
+    public let reusedPreparedGeneration: Bool
+
+    init(
+        generationID: UUID,
+        profileID: UUID,
+        imageID: UUID,
+        scriptRoute: String,
+        preparedPayloadSHA256: String,
+        reusedPreparedGeneration: Bool
+    ) {
+        self.generationID = generationID
+        self.profileID = profileID
+        self.imageID = imageID
+        self.scriptRoute = scriptRoute
+        self.preparedPayloadSHA256 = preparedPayloadSHA256
+        self.reusedPreparedGeneration = reusedPreparedGeneration
+    }
+}
+
 enum BootPublicationFaultPoint: String, CaseIterable, Sendable {
     case afterStaging
     case beforeValidation
@@ -80,11 +105,13 @@ struct BootGenerationMenuEntry: Codable, Sendable, Equatable {
 enum BootGenerationKind: String, Codable, Sendable, Equatable {
     case normal
     case qualificationCapture
+    case catalogue
+    case onDemandSelection
 }
 
 struct BootGenerationManifest: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 4
-    static let supportedSchemaVersions: Set<Int> = [2, 3, 4]
+    static let currentSchemaVersion = 5
+    static let supportedSchemaVersions: Set<Int> = [2, 3, 4, 5]
 
     let schemaVersion: Int
     let generationID: UUID
@@ -115,6 +142,9 @@ struct BootGenerationManifest: Codable, Sendable, Equatable {
     /// Route-level helper admissions for normal publication. Nil identifies a
     /// retained schema-v2/v3 generation, not an inferred admission set.
     let qualificationAdmissions: [PXECore.QualificationPublicationAdmission]?
+    /// Present on schema-v5 catalogue generations. PXECore owns the sole
+    /// generation-bound selection capability and status contract.
+    let catalogueSnapshot: PXECore.BootCatalogueSnapshot?
     let scripts: [BootGenerationScript]
     let assets: [BootGenerationAsset]
 }
@@ -127,6 +157,13 @@ struct BootPublicationPointerState: Sendable, Equatable {
 struct BootPublicationSnapshot: Sendable {
     let manifest: BootGenerationManifest
     let generationURL: URL
+}
+
+struct BootCatalogueSelectionRoute: Sendable {
+    let generationID: UUID
+    let endpoint: PXECore.HTTPServerEndpoint
+    let entry: PXECore.BootCatalogueEntry
+    let token: String
 }
 
 struct BootPublicationStore: Sendable {
@@ -265,12 +302,13 @@ struct BootPublicationStore: Sendable {
         return destination
     }
 
-    /// Makes the selected generation the sole path-search capability granted
-    /// to the data-plane group. Retained and unreferenced generations keep
-    /// their immutable contents but lose group traversal at the generation root.
+    /// Grants path search only to Active and explicitly exposed immutable
+    /// generations. Retained rollback generations are normalized but remain
+    /// owner-only; opaque on-demand selections must be named in `exposing`.
     func restrictDataPlaneAccess(
         to activeGenerationID: UUID?,
-        retaining retainedGenerationIDs: Set<UUID> = []
+        retaining retainedGenerationIDs: Set<UUID> = [],
+        exposing exposedGenerationIDs: Set<UUID> = []
     ) throws {
         let contents = try FileManager.default.contentsOfDirectory(
             at: generationsRoot,
@@ -279,8 +317,12 @@ struct BootPublicationStore: Sendable {
         )
         for url in contents {
             guard let generationID = UUID(uuidString: url.lastPathComponent) else { continue }
-            let requiredMode: mode_t = generationID == activeGenerationID ? 0o550 : 0o500
-            if generationID == activeGenerationID || retainedGenerationIDs.contains(generationID) {
+            let isDataPlaneReadable = generationID == activeGenerationID
+                || exposedGenerationIDs.contains(generationID)
+            let requiredMode: mode_t = isDataPlaneReadable ? 0o550 : 0o500
+            if generationID == activeGenerationID
+                || retainedGenerationIDs.contains(generationID)
+                || exposedGenerationIDs.contains(generationID) {
                 try normalizeGenerationTree(at: url, rootMode: requiredMode)
             } else {
                 try restrictUnreferencedGenerationRoot(at: url)
@@ -509,6 +551,73 @@ struct BootPublicationStore: Sendable {
         }
     }
 
+    func openOnDemandRoute(
+        generationID: UUID,
+        route: String,
+        verificationCache: BootPublicationVerificationCache
+    ) throws -> BootPublicationOpenFile {
+        try requireDataPlaneAccess(to: generationID)
+        let manifestStamp = try manifestFileStamp(for: generationID)
+        let snapshot = try verificationCache.snapshot(
+            generationID: generationID,
+            manifestStamp: manifestStamp
+        ) {
+            try self.snapshot(for: generationID)
+        }
+        guard snapshot.manifest.publicationKind == .onDemandSelection else {
+            throw ServiceError.unsafePath(
+                "The requested generation is not an on-demand publication."
+            )
+        }
+        let relativePath: String
+        let expectedByteCount: Int64
+        let expectedSHA256: String
+        if let script = snapshot.manifest.scripts.first(where: { $0.route == route }) {
+            relativePath = script.relativePath
+            expectedByteCount = Int64(script.byteCount)
+            expectedSHA256 = script.sha256
+        } else if let asset = snapshot.manifest.assets.first(where: { $0.route == route }) {
+            relativePath = asset.relativePath
+            expectedByteCount = asset.byteCount
+            expectedSHA256 = asset.sha256
+        } else {
+            throw ServiceError.unsafePath(
+                "The requested route is absent from the on-demand generation."
+            )
+        }
+        let descriptor = try openRegularFile(
+            relativePath: relativePath,
+            beneath: snapshot.generationURL,
+            expectedByteCount: expectedByteCount,
+            requiresDataPlaneAccess: true
+        )
+        do {
+            let stamp = try BootPublicationFileStamp(descriptor: descriptor)
+            let key = BootPublicationVerificationCache.Key(
+                generationID: generationID,
+                relativePath: relativePath,
+                expectedSHA256: expectedSHA256
+            )
+            if !verificationCache.contains(key, stamp: stamp) {
+                if expectedByteCount <= 16 * 1_024 * 1_024,
+                   try bootPublicationSHA256(descriptor: descriptor) != expectedSHA256 {
+                    throw ServiceError.invalidConfiguration(
+                        "An on-demand boot file failed immutable digest validation."
+                    )
+                }
+                verificationCache.insert(key, stamp: stamp)
+            }
+            return BootPublicationOpenFile(
+                url: snapshot.generationURL.appendingPathComponent(relativePath),
+                byteCount: expectedByteCount,
+                descriptor: descriptor
+            )
+        } catch {
+            close(descriptor)
+            throw error
+        }
+    }
+
     func prewarmActiveSnapshot(verificationCache: BootPublicationVerificationCache) throws {
         guard let generationID = try pointerGenerationID(named: Self.activePointerName) else { return }
         try requireDataPlaneAccess(to: generationID)
@@ -519,6 +628,50 @@ struct BootPublicationStore: Sendable {
         ) {
             try self.snapshot(for: generationID)
         }
+    }
+
+    func activeCatalogueSelection(
+        token: String,
+        verificationCache: BootPublicationVerificationCache
+    ) throws -> BootCatalogueSelectionRoute {
+        guard token.count == 64,
+              token.allSatisfy({
+                  ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+              }),
+              let generationID = try pointerGenerationID(named: Self.activePointerName) else {
+            throw ServiceError.unsafePath("The catalogue selection token is invalid.")
+        }
+        try requireDataPlaneAccess(to: generationID)
+        let manifestStamp = try manifestFileStamp(for: generationID)
+        let snapshot = try verificationCache.snapshot(
+            generationID: generationID,
+            manifestStamp: manifestStamp
+        ) {
+            try self.snapshot(for: generationID)
+        }
+        let expectedPath = try PXECore.ManagedRelativePath(
+            "boot/catalogue/select/\(token).ipxe"
+        )
+        guard snapshot.manifest.publicationKind == .catalogue,
+              snapshot.manifest.scripts.contains(where: {
+                  $0.route == "/\(expectedPath.rawValue)"
+              }),
+              let entry = snapshot.manifest.catalogueSnapshot?.entries.first(where: {
+                  $0.selectionCapability?.token == token
+                      && $0.selectionCapability?.generationID == generationID
+                      && $0.selectionPath == expectedPath
+              }),
+              entry.isSelectable else {
+            throw ServiceError.unsafePath(
+                "The catalogue selection capability is absent or unavailable."
+            )
+        }
+        return BootCatalogueSelectionRoute(
+            generationID: generationID,
+            endpoint: snapshot.manifest.endpoint,
+            entry: entry,
+            token: token
+        )
     }
 
     func loadManifest(from generationURL: URL) throws -> BootGenerationManifest {
@@ -563,6 +716,25 @@ struct BootPublicationStore: Sendable {
                   : manifest.menuEntries != nil
                     && manifest.menuTimeoutMilliseconds != nil) else {
             throw ServiceError.invalidConfiguration("The boot-generation manifest schema is unsupported.")
+        }
+        if manifest.schemaVersion < 5 {
+            guard manifest.catalogueSnapshot == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A legacy boot-generation manifest carries selection capabilities."
+                )
+            }
+        } else if manifest.publicationKind == .catalogue {
+            guard manifest.catalogueSnapshot != nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A catalogue generation is missing its immutable selection capabilities."
+                )
+            }
+        } else {
+            guard manifest.catalogueSnapshot == nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A non-catalogue generation carries selection capabilities."
+                )
+            }
         }
         return manifest
     }

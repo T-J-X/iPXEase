@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import PXECore
 
@@ -115,6 +116,7 @@ public struct LibrarySourceScanner: Sendable {
 
     private let resolver: any LibrarySourceAccessResolving
     private let now: @Sendable () -> Date
+    private let discoveryInspector: any LibrarySourceDiscoveryInspecting
 
     public init(
         resolver: any LibrarySourceAccessResolving = FoundationLibrarySourceAccessResolver(),
@@ -122,6 +124,17 @@ public struct LibrarySourceScanner: Sendable {
     ) {
         self.resolver = resolver
         self.now = now
+        self.discoveryInspector = BoundedLibrarySourceDiscoveryInspector()
+    }
+
+    init(
+        resolver: any LibrarySourceAccessResolving,
+        now: @escaping @Sendable () -> Date = Date.init,
+        discoveryInspector: any LibrarySourceDiscoveryInspecting
+    ) {
+        self.resolver = resolver
+        self.now = now
+        self.discoveryInspector = discoveryInspector
     }
 
     public func scan(
@@ -228,6 +241,27 @@ public struct LibrarySourceScanner: Sendable {
                 )
             }
         }
+
+        let rootDescriptor = open(
+            root.path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        var rootMetadata = stat()
+        guard rootDescriptor >= 0,
+              fstat(rootDescriptor, &rootMetadata) == 0,
+              rootMetadata.st_mode & S_IFMT == S_IFDIR else {
+            if rootDescriptor >= 0 { Darwin.close(rootDescriptor) }
+            return failedResult(
+                sourceID: source.id,
+                expectedSourceRevision: source.revision,
+                jobID: jobID,
+                startedAt: startedAt,
+                availability: .unavailable,
+                code: "rootDescriptorUnavailable",
+                message: "The selected directory could not be opened through a safe read-only descriptor."
+            )
+        }
+        defer { Darwin.close(rootDescriptor) }
 
         let keys: [URLResourceKey] = [
             .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey,
@@ -354,6 +388,15 @@ public struct LibrarySourceScanner: Sendable {
             let comparison = $0.relativePath.localizedCaseInsensitiveCompare($1.relativePath)
             return comparison == .orderedSame ? $0.id.uuidString < $1.id.uuidString : comparison == .orderedAscending
         }
+        guard source.revision < UInt64(Int64.max) else {
+            throw LibrarySourceContractError.invalid("The library source revision cannot advance further.")
+        }
+        images = try await discoveryInspector.inspect(
+            images,
+            sourceRevision: source.revision + 1,
+            rootURL: root,
+            rootDescriptor: rootDescriptor
+        )
         let result = LibrarySourceScanResult(
             jobID: jobID,
             sourceID: source.id,

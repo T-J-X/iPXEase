@@ -328,6 +328,10 @@ struct DataRootMigrationPreExposureAuthority: Sendable, Equatable {
 /// Stateful production request dispatcher. Construction is read-only; managed directories and listeners
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
+    public typealias LibrarySourceRefresh = @Sendable (
+        PXECore.LibrarySource
+    ) async throws -> PXECore.LibrarySourceScanResult
+
     private enum MutationPhase {
         case starting, stopping, importing, removing, configuringLibrary, launchingTestClient
     }
@@ -387,6 +391,19 @@ public actor DaemonServiceRuntime {
         let serverAddress: String
         let httpPort: Int
     }
+    private struct CataloguePublicationInput: Sendable {
+        let sources: [PXECore.LibrarySource]
+        let discoveries: [PXECore.DiscoveredLibraryImage]
+    }
+    private struct AuthoritativeLazyClient: Sendable {
+        let sessionID: UUID
+        let binding: String
+    }
+    private struct LazySelectionOverlayKey: Hashable, Sendable {
+        let catalogueGenerationID: UUID
+        let capabilityToken: String
+        let clientBinding: String
+    }
 
     private static let runtimeLog = Logger(
         subsystem: "dev.pxestudio.daemon",
@@ -400,6 +417,7 @@ public actor DaemonServiceRuntime {
     private let diagnosticEngine: DiagnosticEngine
     private let serviceIdentityResolver: any ServiceIdentityResolving
     private let downloadTransport: any DownloadTransport
+    private let librarySourceRefresh: LibrarySourceRefresh
     private let qualificationPublicationContext: QualificationPublicationContext?
     private let initializedAt: Date
 
@@ -448,6 +466,13 @@ public actor DaemonServiceRuntime {
     /// stay pinned only while the authenticated runtime owns the session.
     private var activePublicationLeaseIDs: Set<UUID> = []
     private var windowsInstallSessions: WindowsInstallSessionManager?
+    private var lazyPublicationControlServer: LazyPublicationControlServer?
+    private var lazyPublicationSelectionCoordinator: LazyPublicationSelectionCoordinator?
+    private var lazyCatalogueGenerationID: UUID?
+    private var lazySelectionOverlay: [LazySelectionOverlayKey: PXECore.BootCatalogueCacheState] = [:]
+    private var lazyPublicationStopping = true
+    private var bootPayloadStorageBudget: BootPayloadStorageBudget?
+    private var activePreparedGenerationIDs: Set<UUID> = []
     private var serviceConfiguration: PXECore.ServerConfiguration?
     private var lease: ServiceLease?
     private var owner: DaemonXPCClientIdentity?
@@ -482,6 +507,10 @@ public actor DaemonServiceRuntime {
     /// verdict on the session. Nil disables the tier (deterministic-only
     /// daemon deployments).
     private let failureInsightSource: (any GemmaEvidenceClassifying)?
+    /// Optional shared evidence classifier used by ManagedLibrary ISO
+    /// enrichment. Composition roots may inject the same controller used for
+    /// failure insight so both advisory paths share one bounded gate.
+    private let gemmaClassifier: (any GemmaEvidenceClassifying)?
     private let windowsSMBAdmissionProviderOverride: (any WindowsSMBSessionAdmissionProviding)?
 
     public init(
@@ -492,9 +521,13 @@ public actor DaemonServiceRuntime {
         diagnosticEngine: DiagnosticEngine = DiagnosticEngine(),
         serviceIdentityResolver: any ServiceIdentityResolving = SystemServiceIdentityResolver(),
         downloadTransport: any DownloadTransport = URLSessionDownloadTransport(),
+        librarySourceRefresh: @escaping LibrarySourceRefresh = { source in
+            try await LibrarySourceScanner().scan(source)
+        },
         managementPolicy: ManagementOwnerPolicy? = nil,
         qualificationPublicationContext: QualificationPublicationContext? = nil,
         failureInsightSource: (any GemmaEvidenceClassifying)? = nil,
+        gemmaClassifier: (any GemmaEvidenceClassifying)? = nil,
         windowsSMBAdmissionProvider: (any WindowsSMBSessionAdmissionProviding)? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
@@ -504,9 +537,11 @@ public actor DaemonServiceRuntime {
         self.diagnosticEngine = diagnosticEngine
         self.serviceIdentityResolver = serviceIdentityResolver
         self.downloadTransport = downloadTransport
+        self.librarySourceRefresh = librarySourceRefresh
         self.qualificationPublicationContext = qualificationPublicationContext
         self.managementPolicy = managementPolicy
         self.failureInsightSource = failureInsightSource
+        self.gemmaClassifier = gemmaClassifier
         self.windowsSMBAdmissionProviderOverride = windowsSMBAdmissionProvider
         self.initializedAt = Date()
     }
@@ -4444,6 +4479,7 @@ public actor DaemonServiceRuntime {
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
         stopGeneration &+= 1
+        await stopLazyPublicationControl()
         if let coordinator {
             await recordStateTransition(.stopping)
             do {
@@ -4462,6 +4498,7 @@ public actor DaemonServiceRuntime {
                 endingSessions: true,
                 reason: "PXE service observation ended during daemon shutdown."
             )
+            await releaseLazyPreparedGenerations()
             await recordBackendObservations(await coordinator.snapshot())
             self.coordinator = nil
             self.windowsInstallSessions = nil
@@ -4473,6 +4510,7 @@ public actor DaemonServiceRuntime {
             revision &+= 1
             await recordRevisionChange()
         }
+        await releaseLazyPreparedGenerations()
         do {
             try await cleanupPublicationSessions(revoking: true)
         } catch {
@@ -4520,6 +4558,7 @@ public actor DaemonServiceRuntime {
                     && (kill(owner!.processIdentifier, 0) == 0 || errno == EPERM)
                 guard ownerProcessAlive else {
                     print("[pxedaemon] capture takeover: previous owner pid=\(owner!.processIdentifier) is gone")
+                    await stopLazyPublicationControl()
                     try? await coordinator.stop(force: true)
                     await recordStateTransition(.stopped)
                     self.owner = nil
@@ -4554,6 +4593,8 @@ public actor DaemonServiceRuntime {
             throw ServiceError.serviceAlreadyRunning
         }
         let previousOwner = owner
+        var startupCatalogueGenerationID: UUID?
+        var startupCataloguePreviousGenerationID: UUID?
         // Reserve ownership before the first launch-related await. Concurrent XPC
         // starts wait on the mutation token and can never overwrite this session.
         owner = client
@@ -4582,10 +4623,20 @@ public actor DaemonServiceRuntime {
         )
         try filesystem.sealTFTPRoot(allowedFilenames: BundledComponentLocator.stagedBootstrapNames)
 
-        let library = try ensureManagedLibrary()
-        let activeRecipePack = try await library.activeRecipePack()
-        let catalog = try await library.catalogSnapshot()
         let qualificationCapture = payload.qualificationCapture
+        let library = try ensureManagedLibrary()
+        bootPayloadStorageBudget = library.bootPayloadStorageBudget
+        let activeRecipePack = try await library.activeRecipePack()
+        let catalogueInput: CataloguePublicationInput?
+        if qualificationCapture == nil {
+            catalogueInput = try await refreshCataloguePublicationInput(
+                library: library,
+                admittedStopGeneration: admittedStopGeneration
+            )
+        } else {
+            catalogueInput = nil
+        }
+        let catalog = try await library.catalogSnapshot()
         if let qualificationCapture {
             _ = try await ensureManagementPolicy().authorize(
                 operationID: operationID,
@@ -4617,12 +4668,22 @@ public actor DaemonServiceRuntime {
             libraryRoot: libraryRoot,
             stateRoot: stateRoot
         )
+        let windowsAdmissionProvider: any WindowsSMBSessionAdmissionProviding
+        if let windowsSMBAdmissionProviderOverride {
+            windowsAdmissionProvider = windowsSMBAdmissionProviderOverride
+        } else if qualificationCapture != nil {
+            windowsAdmissionProvider = MacOSLocalWindowsSMBSessionAdmissionProvider()
+        } else {
+            // Ordinary Start is never authority to create a local SMB session.
+            // A later exact client selection must use an explicitly injected
+            // privileged provider or fail closed.
+            windowsAdmissionProvider = UnavailableWindowsSMBSessionAdmissionProvider()
+        }
         let windowsSessions = try WindowsInstallSessionManager(
             libraryRoot: libraryRoot,
             stateRoot: stateRoot,
             smb: smb,
-            admissionProvider: windowsSMBAdmissionProviderOverride
-                ?? MacOSLocalWindowsSMBSessionAdmissionProvider()
+            admissionProvider: windowsAdmissionProvider
         )
         try await windowsSessions.reconcileOrphanedAdmissions()
         self.windowsInstallSessions = windowsSessions
@@ -4663,10 +4724,7 @@ public actor DaemonServiceRuntime {
                 )
             }
         } else {
-            windowsPublicationContexts = try await windowsSessions.prepare(
-                images: WindowsInstallSessionManager.readyWindowsImagesRequiringClientBinding(from: catalog.images),
-                serverAddress: payload.address
-            )
+            windowsPublicationContexts = [:]
         }
         let qualificationRecords = try await ensureQualificationEvidenceAuthority().list()
         let qualificationCampaigns = try await ensureQualificationEvidenceAuthority().listCampaigns()
@@ -4688,33 +4746,36 @@ public actor DaemonServiceRuntime {
             qualificationCaptureImageID: qualificationCapture?.imageID,
             qualificationCaptureProfileID: qualificationCapture?.profileID,
             qualificationCaptureFirmware: qualificationCapture?.firmware,
-            qualificationCaptureSourceMode: qualificationCaptureSourceMode
+            qualificationCaptureSourceMode: qualificationCaptureSourceMode,
+            bootPayloadStorageBudget: library.bootPayloadStorageBudget
         )
         self.publisher = publisher
-        _ = try await library.reconcileOperations(publish: { catalog, record in
-            let profiles = try await library.catalogMetadataSnapshot().profiles
-            return try await self.publishOperation(
-                library: library,
-                publisher: publisher,
-                catalog: catalog,
-                profiles: profiles,
-                operationID: record.id,
-                serverAddress: payload.address,
-                httpPort: payload.httpPort,
-                libraryRoot: libraryRoot,
-                record: record
-            )
-        })
-        if let publicationContext = try await publicationContext(for: library) {
-            try await reconcileCatalogPublicationOperations(
-                library: library,
-                context: publicationContext
-            )
-        }
-        guard (await library.operationRecords(includeTerminal: false)).isEmpty else {
-            throw ServiceError.invalidConfiguration(
-                "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
-            )
+        if qualificationCapture != nil {
+            _ = try await library.reconcileOperations(publish: { catalog, record in
+                let profiles = try await library.catalogMetadataSnapshot().profiles
+                return try await self.publishOperation(
+                    library: library,
+                    publisher: publisher,
+                    catalog: catalog,
+                    profiles: profiles,
+                    operationID: record.id,
+                    serverAddress: payload.address,
+                    httpPort: payload.httpPort,
+                    libraryRoot: libraryRoot,
+                    record: record
+                )
+            })
+            if let publicationContext = try await publicationContext(for: library) {
+                try await reconcileCatalogPublicationOperations(
+                    library: library,
+                    context: publicationContext
+                )
+            }
+            guard (await library.operationRecords(includeTerminal: false)).isEmpty else {
+                throw ServiceError.invalidConfiguration(
+                    "A durable library operation could not finish publication or cleanup; service startup is fail-closed."
+                )
+            }
         }
         let initialCaptureProfiles: [PXECore.BootProfile]?
         if let qualificationCapture {
@@ -4737,17 +4798,42 @@ public actor DaemonServiceRuntime {
             initialCaptureProfiles = nil
         }
 
-        let initialPublication = try await Self.publishOperation(
-            publisher: publisher,
-            catalog: catalog,
-            profiles: qualificationCapture == nil
-                ? try await library.catalogMetadataSnapshot().profiles
-                : initialCaptureProfiles?.isEmpty == false ? initialCaptureProfiles : nil,
-            operationID: operationID,
-            serverAddress: payload.address,
-            httpPort: payload.httpPort,
-            libraryRoot: libraryRoot
-        )
+        let initialPublication: LibraryOperationPublicationReceipt
+        if let catalogueInput {
+            let publication = try await publisher.publishCatalogue(
+                catalog: catalog,
+                profiles: metadataProfiles,
+                sources: catalogueInput.sources,
+                discoveries: catalogueInput.discoveries,
+                serverAddress: payload.address,
+                httpPort: payload.httpPort,
+                operationID: operationID
+            )
+            guard publication.payloadsAreSelfContained else {
+                throw ServiceError.invalidConfiguration(
+                    "The metadata catalogue publication is not generation-local."
+                )
+            }
+            try enforceReadOnlyHTTPContent(at: libraryRoot)
+            initialPublication = LibraryOperationPublicationReceipt(
+                generationID: publication.generationID,
+                previousGenerationID: publication.previousGenerationID,
+                catalogRevision: publication.catalogRevision,
+                payloadsAreSelfContained: true
+            )
+            startupCatalogueGenerationID = publication.generationID
+            startupCataloguePreviousGenerationID = publication.previousGenerationID
+        } else {
+            initialPublication = try await Self.publishOperation(
+                publisher: publisher,
+                catalog: catalog,
+                profiles: initialCaptureProfiles?.isEmpty == false ? initialCaptureProfiles : nil,
+                operationID: operationID,
+                serverAddress: payload.address,
+                httpPort: payload.httpPort,
+                libraryRoot: libraryRoot
+            )
+        }
         try enforceReadOnlyHTTPContent(at: libraryRoot)
 
         let coreConfiguration = try PXECore.ServerConfiguration(
@@ -4794,6 +4880,47 @@ public actor DaemonServiceRuntime {
             publicationGenerationID: initialPublication.generationID,
             catalogRevision: initialCatalogRevision
         )
+        let lazyControlSocketURL: URL?
+        if catalogueInput != nil {
+            let selectionCoordinator = try LazyPublicationSelectionCoordinator(
+                maximumConcurrentPreparations: 1,
+                preparation: { [weak self] request, clientBinding in
+                    guard let self else {
+                        return .unavailable(
+                            reason: "The on-demand publication runtime is unavailable."
+                        )
+                    }
+                    return try await self.prepareLazyPublicationSelection(
+                        request,
+                        clientBinding: clientBinding
+                    )
+                }
+            )
+            let socketURL = filesystem.layout.runtimeRoot
+                .appendingPathComponent("lazy-publication-control.sock")
+            let controlServer = try LazyPublicationControlServer(
+                socketURL: socketURL,
+                allowedPeerUserID: serviceIdentity.userID,
+                readerGroupID: serviceIdentity.groupID,
+                handler: { [weak self] request in
+                    guard let self else {
+                        return LazyPublicationControlResponse(outcome: .unavailable(
+                            reason: "The on-demand publication runtime is unavailable."
+                        ))
+                    }
+                    return await self.handleLazyPublicationControl(request)
+                }
+            )
+            lazyPublicationStopping = false
+            lazyCatalogueGenerationID = initialPublication.generationID
+            lazySelectionOverlay.removeAll(keepingCapacity: true)
+            lazyPublicationSelectionCoordinator = selectionCoordinator
+            lazyPublicationControlServer = controlServer
+            try controlServer.start()
+            lazyControlSocketURL = socketURL
+        } else {
+            lazyControlSocketURL = nil
+        }
         let dnsmasq = DNSMasqSupervisor(
             executableURL: components.dnsmasq,
             configurationURL: stateRoot.appendingPathComponent("dnsmasq.conf"),
@@ -4832,7 +4959,9 @@ public actor DaemonServiceRuntime {
                     "--host", payload.address,
                     "--port", "\(payload.httpPort)",
                     "--max-connections", "64"
-                ] + serviceIdentity.httpPrivilegeDropArguments,
+                ] + (lazyControlSocketURL.map {
+                    ["--lazy-publication-control-socket", $0.path]
+                } ?? []) + serviceIdentity.httpPrivilegeDropArguments,
                 ownershipLedgerURL: stateRoot.appendingPathComponent("http-process.json")
             ),
             ownerPID: client.processIdentifier,
@@ -4870,6 +4999,11 @@ public actor DaemonServiceRuntime {
             print("[pxedaemon] startServer failed: \(startupError)")
             await recordStateTransition(.failed)
             if lease == nil {
+                await stopLazyPublicationControl()
+                if startupCatalogueGenerationID != nil,
+                   startupCataloguePreviousGenerationID != nil {
+                    _ = try? await self.publisher?.rollbackToPreviousGeneration()
+                }
                 if let failedCoordinator = coordinator {
                     do {
                         try await failedCoordinator.shutdown(maximumAttempts: 3)
@@ -4900,6 +5034,7 @@ public actor DaemonServiceRuntime {
                     endingSessions: true,
                     reason: "PXE service observation ended after startup failed."
                 )
+                await releaseLazyPreparedGenerations()
                 owner = previousOwner
                 coordinator = nil
                 windowsInstallSessions = nil
@@ -4946,12 +5081,14 @@ public actor DaemonServiceRuntime {
             }
         }
         stopGeneration &+= 1
+        await stopLazyPublicationControl()
         guard let coordinator else {
             await finishDataPlaneObservationCapture(
                 endingSessions: true,
                 reason: "PXE service observation stopped."
             )
             try await cleanupPublicationSessions(revoking: false)
+            await releaseLazyPreparedGenerations()
             self.lease = nil
             self.owner = nil
             activeDeploymentRunIdentity = nil
@@ -4987,6 +5124,7 @@ public actor DaemonServiceRuntime {
             reason: "PXE service observation stopped."
         )
         activeDeploymentRunIdentity = nil
+        await releaseLazyPreparedGenerations()
         do {
             try await cleanupPublicationSessions(revoking: false)
         } catch {
@@ -5701,7 +5839,8 @@ public actor DaemonServiceRuntime {
             qualificationCampaigns: qualificationCampaigns,
             qualificationDimensionsForImage: qualificationDimensionsProvider(),
             qualificationRouteIdentityForProfile: qualificationRouteIdentityProvider(),
-            qualificationRuntimeIdentity: try qualificationRuntimeCandidateIdentity()
+            qualificationRuntimeIdentity: try qualificationRuntimeCandidateIdentity(),
+            bootPayloadStorageBudget: library.bootPayloadStorageBudget
         )
         let publication = try await Self.publishOperation(
             publisher: replacement,
@@ -5929,6 +6068,7 @@ public actor DaemonServiceRuntime {
         try createManagedDirectory(libraryRoot, mode: 0o710)
         let library = try ManagedLibrary(
             root: libraryRoot,
+            gemmaClassifier: gemmaClassifier,
             expectedOwnerUID: resolvedLibraryOwnerUID(libraryRoot: libraryRoot),
             alternateOwnerUID: geteuid()
         )
@@ -6080,6 +6220,101 @@ public actor DaemonServiceRuntime {
         }
     }
 
+    /// Refreshes every enabled watched folder through the injected bounded
+    /// scanner, commits in deterministic source order, then re-reads the exact
+    /// persisted source/observation authority used by catalogue publication.
+    private func refreshCataloguePublicationInput(
+        library: ManagedLibrary,
+        admittedStopGeneration: UInt64
+    ) async throws -> CataloguePublicationInput {
+        let refresh = librarySourceRefresh
+        let sources = Self.orderedLibrarySources(try await library.librarySources())
+        for source in sources where source.isEnabled {
+            try Task.checkCancellation()
+            guard stopGeneration == admittedStopGeneration else {
+                throw CancellationError()
+            }
+            let result = try await refresh(source)
+            guard result.sourceID == source.id,
+                  result.expectedSourceRevision == source.revision else {
+                throw ServiceError.invalidConfiguration(
+                    "A watched-folder refresh did not return its exact source revision."
+                )
+            }
+            try result.validateForPersistence()
+            guard stopGeneration == admittedStopGeneration else {
+                throw CancellationError()
+            }
+            try await library.commitLibrarySourceScan(result)
+        }
+        guard stopGeneration == admittedStopGeneration else {
+            throw CancellationError()
+        }
+        return try await persistedCataloguePublicationInput(library: library)
+    }
+
+    /// Reads only persisted, path-free watched-folder metadata. An inspection
+    /// whose source revision or observation fingerprint no longer matches is
+    /// downgraded to unavailable before it reaches the menu publisher.
+    private func persistedCataloguePublicationInput(
+        library: ManagedLibrary
+    ) async throws -> CataloguePublicationInput {
+        let sources = Self.orderedLibrarySources(try await library.librarySources())
+            .filter(\.isEnabled)
+        var discoveries: [PXECore.DiscoveredLibraryImage] = []
+        discoveries.reserveCapacity(min(
+            PXECore.LibrarySourceScanResult.maximumImages,
+            sources.count * 8
+        ))
+        for source in sources {
+            var observed = try await library.discoveredLibraryImages(
+                sourceID: source.id,
+                limit: PXECore.LibrarySourceScanResult.maximumImages
+            )
+            guard discoveries.count <= PXECore.LibrarySourceScanResult.maximumImages - observed.count else {
+                throw ServiceError.invalidConfiguration(
+                    "The enabled watched folders exceed the bounded boot catalogue size."
+                )
+            }
+            for index in observed.indices {
+                guard observed[index].sourceID == source.id else {
+                    throw ServiceError.invalidConfiguration(
+                        "A persisted watched-folder observation has mismatched source authority."
+                    )
+                }
+                try observed[index].validateForPersistence()
+                let inspection = observed[index].discoveryInspection
+                if inspection.state == .inspected,
+                   (inspection.sourceRevision != source.revision
+                    || (try? inspection.validate(for: observed[index])) == nil) {
+                    observed[index].discoveryInspection = .unavailable
+                }
+            }
+            discoveries.append(contentsOf: observed)
+        }
+        discoveries.sort { lhs, rhs in
+            if lhs.sourceID != rhs.sourceID {
+                return lhs.sourceID.uuidString < rhs.sourceID.uuidString
+            }
+            let comparison = lhs.relativePath.localizedCaseInsensitiveCompare(rhs.relativePath)
+            return comparison == .orderedSame
+                ? lhs.id.uuidString < rhs.id.uuidString
+                : comparison == .orderedAscending
+        }
+        return CataloguePublicationInput(sources: sources, discoveries: discoveries)
+    }
+
+    private nonisolated static func orderedLibrarySources(
+        _ sources: [PXECore.LibrarySource]
+    ) -> [PXECore.LibrarySource] {
+        sources.sorted { lhs, rhs in
+            let leftOrder = lhs.sortOrder ?? Int64.max
+            let rightOrder = rhs.sortOrder ?? Int64.max
+            if leftOrder != rightOrder { return leftOrder < rightOrder }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
     private func publicationContext(for library: ManagedLibrary) async throws -> PublicationContext? {
         let libraryRoot = library.root
         let configuredContext: PublicationContext? = {
@@ -6137,6 +6372,397 @@ public actor DaemonServiceRuntime {
             }
         }
         activePublicationLeaseIDs.subtract(leaseIDs)
+    }
+
+    private func stopLazyPublicationControl() async {
+        lazyPublicationStopping = true
+        if let selectionCoordinator = lazyPublicationSelectionCoordinator {
+            await selectionCoordinator.invalidateSelections()
+        }
+        lazyPublicationControlServer?.stop()
+        lazyPublicationControlServer = nil
+        lazyPublicationSelectionCoordinator = nil
+        lazyCatalogueGenerationID = nil
+        lazySelectionOverlay.removeAll(keepingCapacity: true)
+    }
+
+    private func releaseLazyPreparedGenerations() async {
+        guard let publisher else {
+            activePreparedGenerationIDs.removeAll(keepingCapacity: true)
+            return
+        }
+        let generationIDs = activePreparedGenerationIDs
+        for generationID in generationIDs {
+            await publisher.releasePreparedGeneration(generationID)
+        }
+        activePreparedGenerationIDs.subtract(generationIDs)
+    }
+
+    private func handleLazyPublicationControl(
+        _ request: LazyPublicationControlRequest
+    ) async -> LazyPublicationControlResponse {
+        let unavailable: (String) -> LazyPublicationControlResponse = { reason in
+            LazyPublicationControlResponse(outcome: .unavailable(reason: reason))
+        }
+        guard !lazyPublicationStopping,
+              let selectionCoordinator = lazyPublicationSelectionCoordinator,
+              let publisher,
+              lazyCatalogueGenerationID == request.catalogueGenerationID,
+              activeDeploymentRunIdentity?.publicationGenerationID == request.catalogueGenerationID else {
+            return unavailable("The active catalogue changed. Reload the PXEase menu.")
+        }
+        do {
+            let entry = try await publisher.activeCatalogueEntry(
+                catalogueGenerationID: request.catalogueGenerationID,
+                capabilityToken: request.capabilityToken
+            )
+            guard entry.isSelectable,
+                  entry.selectionCapability?.token == request.capabilityToken,
+                  let client = authoritativeLazyClient(address: request.clientAddress) else {
+                return unavailable(
+                    "An authoritative current PXE client session is required for preparation."
+                )
+            }
+            let outcome = await selectionCoordinator.outcome(
+                for: request,
+                clientBinding: client.binding
+            )
+            updateLazySelectionOverlay(
+                request: request,
+                clientBinding: client.binding,
+                outcome: outcome
+            )
+            return LazyPublicationControlResponse(outcome: outcome)
+        } catch {
+            return unavailable("The catalogue selection is no longer active.")
+        }
+    }
+
+    /// Resolves network identity only from the live helper-owned deployment
+    /// run. Dictionary indexes are checked after a complete scan so duplicate
+    /// IP or MAC evidence fails closed instead of silently choosing one row.
+    private func authoritativeLazyClient(
+        address: String,
+        observedAt: Date = Date()
+    ) -> AuthoritativeLazyClient? {
+        guard telemetryMonitoringStartedAt != nil,
+              telemetryDiscontinuity == nil,
+              let deploymentRun = activeDeploymentRunIdentity,
+              let ipAddress = try? PXECore.IPv4Address(address) else { return nil }
+        let candidates = telemetrySessions.values.filter { session in
+            session.endedAt == nil
+                && session.deploymentRun == deploymentRun
+                && session.client.ipAddress == ipAddress
+        }
+        guard candidates.count == 1,
+              let session = candidates.first,
+              let lastActivity = telemetrySessionLastActivity[session.id],
+              lastActivity <= observedAt,
+              observedAt.timeIntervalSince(lastActivity) <= Self.sessionInactivityInterval,
+              telemetrySessionByIP[ipAddress] == session.id,
+              telemetrySessionByMAC[session.client.macAddress] == session.id else {
+            return nil
+        }
+        let matchingMAC = telemetrySessions.values.filter { candidate in
+            candidate.endedAt == nil
+                && candidate.deploymentRun == deploymentRun
+                && candidate.client.macAddress == session.client.macAddress
+        }
+        guard matchingMAC.count == 1 else { return nil }
+        let binding = session.client.macAddress.rawValue
+            .lowercased()
+            .replacingOccurrences(of: ":", with: "")
+        guard binding.count == 12,
+              binding.allSatisfy({
+                  ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+              }) else { return nil }
+        return AuthoritativeLazyClient(sessionID: session.id, binding: binding)
+    }
+
+    private func updateLazySelectionOverlay(
+        request: LazyPublicationControlRequest,
+        clientBinding: String,
+        outcome: PXECore.BootCatalogueSelectionOutcome
+    ) {
+        let key = LazySelectionOverlayKey(
+            catalogueGenerationID: request.catalogueGenerationID,
+            capabilityToken: request.capabilityToken,
+            clientBinding: clientBinding
+        )
+        lazySelectionOverlay[key] = switch outcome {
+        case .preparing:
+            .preparing
+        case .loaded(let identity, _):
+            .loaded(identity)
+        case .unavailable(let reason):
+            .unavailable(reason: Self.safeLazyUnavailableReason(reason))
+        }
+        revision &+= 1
+    }
+
+    private func prepareLazyPublicationSelection(
+        _ request: LazyPublicationControlRequest,
+        clientBinding: String
+    ) async throws -> LazyPublicationPreparationResult {
+        let admittedStopGeneration = stopGeneration
+        var attachedSource: PreparedAttachedPublicationSource?
+        var windowsContextInstalled = false
+        var windowsContextImageID: UUID?
+        var capacityReservation: BootPayloadStorageReservation?
+        do {
+            guard !lazyPublicationStopping,
+                  lazyCatalogueGenerationID == request.catalogueGenerationID,
+                  activeDeploymentRunIdentity?.publicationGenerationID
+                    == request.catalogueGenerationID,
+                  let publisher,
+                  let library,
+                  let configuration = serviceConfiguration,
+                  let windowsInstallSessions,
+                  let client = authoritativeLazyClient(address: request.clientAddress),
+                  client.binding == clientBinding else {
+                throw ServiceError.invalidConfiguration(
+                    "The authoritative client or catalogue generation changed."
+                )
+            }
+            let entry = try await publisher.activeCatalogueEntry(
+                catalogueGenerationID: request.catalogueGenerationID,
+                capabilityToken: request.capabilityToken
+            )
+            guard let reference = entry.profile,
+                  let capability = entry.selectionCapability,
+                  capability.token == request.capabilityToken,
+                  capability.generationID == request.catalogueGenerationID else {
+                throw ServiceError.invalidConfiguration(
+                    "The selected capability is not bound to a boot profile."
+                )
+            }
+            let catalog = try await library.catalogSnapshot()
+            let metadata = try await library.catalogMetadataSnapshot()
+            guard let profile = metadata.profiles.first(where: { $0.id == reference.profileID }),
+                  profile.revision == reference.revision,
+                  profile.isEnabled,
+                  profile.imageID == reference.media.imageID,
+                  let image = catalog.images.first(where: { $0.id == reference.media.imageID }),
+                  image.state == .ready,
+                  image.sha256 == reference.media.contentSHA256,
+                  image.byteCount == reference.media.byteCount else {
+                throw ServiceError.invalidConfiguration(
+                    "The selected profile or verified media changed."
+                )
+            }
+            if case .unattended = reference.mode {
+                guard profile.installMode == .automated,
+                      profile.automatedInstall != nil,
+                      profile.unattendedPayload != nil else {
+                    throw ServiceError.invalidConfiguration(
+                        "The unattended profile no longer has its exact typed recipe and answer payload."
+                    )
+                }
+            }
+
+            let exactCatalog = ImageCatalog(
+                schemaVersion: catalog.schemaVersion,
+                revision: catalog.revision,
+                images: [image]
+            )
+            if let budget = bootPayloadStorageBudget {
+                let logicalBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(
+                    for: exactCatalog
+                )
+                let (reservationBytes, overflow) = logicalBytes.addingReportingOverflow(
+                    16 * 1_024 * 1_024
+                )
+                guard !overflow else {
+                    throw BootPayloadStorageBudgetError.capacityExceeded
+                }
+                capacityReservation = try await budget.reserve(
+                    ownerID: "runtime-selection-admission",
+                    chargeID: UUID().uuidString.lowercased(),
+                    kind: .preparedGeneration,
+                    maximumPhysicalBytes: reservationBytes
+                )
+            }
+
+            switch reference.media.authority {
+            case .managedLibrary:
+                break
+            case .attachedSource(let sourceID, let observationID, let sourceRevision):
+                attachedSource = try await library.prepareAttachedPublicationSource(
+                    imageID: image.id,
+                    sourceID: sourceID,
+                    observationID: observationID,
+                    expectedSourceRevision: sourceRevision,
+                    expectedContentSHA256: reference.media.contentSHA256,
+                    expectedByteCount: reference.media.byteCount,
+                    sessionID: client.sessionID
+                )
+                await publisher.setPublicationSourceURLs([image.id: attachedSource!.fileURL])
+            }
+
+            if reference.mediaFamily == .windows {
+                guard windowsSMBAdmissionProviderOverride != nil,
+                      profile.windowsSMBMode == .authenticatedSession,
+                      image.storedFilename != nil else {
+                    throw ServiceError.invalidConfiguration(
+                        "The required privileged client-bound Windows source provider is unavailable for this media."
+                    )
+                }
+                let context = try await windowsInstallSessions.prepareAdditional(
+                    image: image,
+                    serverAddress: configuration.serverAddress.rawValue,
+                    clientBinding: clientBinding
+                )
+                await publisher.setWindowsPublicationContext(context)
+                windowsContextInstalled = true
+                windowsContextImageID = image.id
+                let activeWindowsContexts = await windowsInstallSessions.activeContexts()
+                await coordinator?.updateHelperOwnedSMBContexts(activeWindowsContexts)
+            }
+
+            try Task.checkCancellation()
+            guard stopGeneration == admittedStopGeneration,
+                  !lazyPublicationStopping,
+                  authoritativeLazyClient(address: request.clientAddress)?.binding == clientBinding else {
+                throw CancellationError()
+            }
+
+            // The publisher owns and commits the authoritative prepared-
+            // generation charge. Release this pre-source admission token just
+            // before entering that atomic publisher transaction.
+            if let reservation = capacityReservation,
+               let budget = bootPayloadStorageBudget {
+                budget.cancel(reservation)
+                capacityReservation = nil
+            }
+            let selection = try await publisher.publishPreparedSelection(
+                catalog: catalog,
+                profile: profile,
+                catalogueGenerationID: request.catalogueGenerationID,
+                capabilityRoute: "/\(capability.selectionPath.rawValue)",
+                clientBinding: clientBinding,
+                serverAddress: configuration.serverAddress.rawValue,
+                httpPort: configuration.httpPort,
+                minimumFreeSpaceReserve: 0
+            )
+            try await publisher.retainPreparedGeneration(selection.generationID)
+            activePreparedGenerationIDs.insert(selection.generationID)
+            await publisher.clearPublicationSourceURLs()
+            if let preparedSource = attachedSource {
+                try await library.releasePreparedAttachedPublicationSource(preparedSource)
+                attachedSource = nil
+            }
+            let identity = try PXECore.BootCataloguePayloadIdentity(
+                profile: reference,
+                preparedPayloadSHA256: selection.preparedPayloadSHA256
+            )
+            let scriptPath = try PXECore.ManagedRelativePath(
+                String(selection.scriptRoute.drop(while: { $0 == "/" }))
+            )
+            let result = LazyPublicationPreparationResult.loaded(
+                identity: identity,
+                bootScriptPath: scriptPath
+            )
+            updateLazySelectionOverlay(
+                request: request,
+                clientBinding: clientBinding,
+                outcome: .loaded(identity: identity, bootScriptPath: scriptPath)
+            )
+            return result
+        } catch {
+            if let capacityReservation {
+                bootPayloadStorageBudget?.cancel(capacityReservation)
+            }
+            await publisher?.clearPublicationSourceURLs()
+            if let attachedSource, let library {
+                try? await library.releasePreparedAttachedPublicationSource(
+                    attachedSource,
+                    revokingSourceLease: true
+                )
+            }
+            if windowsContextInstalled, let windowsContextImageID {
+                await publisher?.removeWindowsPublicationContext(for: windowsContextImageID)
+                try? await windowsInstallSessions?.stopAll()
+            }
+            let reason: String
+            if error is CancellationError {
+                reason = "Preparation was cancelled because the service stopped."
+            } else if error is BootPayloadStorageBudgetError {
+                reason = "Protected storage capacity is unavailable for this selection."
+            } else if error is WindowsSMBSessionAdmissionFailure {
+                reason = "The required client-bound Windows source session could not be established safely."
+            } else {
+                reason = "The selected source or profile changed and could not be prepared safely."
+            }
+            updateLazySelectionOverlay(
+                request: request,
+                clientBinding: clientBinding,
+                outcome: .unavailable(reason: reason)
+            )
+            return .unavailable(reason: reason)
+        }
+    }
+
+    private nonisolated static func safeLazyUnavailableReason(_ value: String) -> String {
+        let normalized = value.unicodeScalars.map { scalar -> Character in
+            scalar.value >= 32 && scalar.value != 127 ? Character(scalar) : " "
+        }
+        let trimmed = String(normalized).trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty
+            ? "The selected media could not be prepared safely."
+            : String(trimmed.prefix(512))
+    }
+
+    private func applyingLazySelectionOverlay(
+        to snapshot: PXECore.BootMenuPublicationSnapshot,
+        observedAt: Date
+    ) throws -> PXECore.BootMenuPublicationSnapshot {
+        guard let catalogue = snapshot.catalogue else { return snapshot }
+        let entries = try catalogue.entries.map { entry -> PXECore.BootCatalogueEntry in
+            guard let profile = entry.profile,
+                  let capability = entry.selectionCapability else { return entry }
+            let states = lazySelectionOverlay
+                .filter { key, _ in
+                    key.catalogueGenerationID == catalogue.generationID
+                        && key.capabilityToken == capability.token
+                }
+                .sorted { $0.key.clientBinding < $1.key.clientBinding }
+                .map { $0.value }
+            let state: PXECore.BootCatalogueCacheState
+            if let loaded = states.first(where: {
+                if case .loaded = $0 { return true }
+                return false
+            }) {
+                state = loaded
+            } else if states.contains(where: {
+                if case .preparing = $0 { return true }
+                return false
+            }) {
+                state = .preparing
+            } else if let unavailable = states.first(where: {
+                if case .unavailable = $0 { return true }
+                return false
+            }) {
+                state = unavailable
+            } else {
+                state = entry.cacheState
+            }
+            return try PXECore.BootCatalogueEntry(
+                profile: profile,
+                title: entry.title,
+                subtitle: entry.subtitle,
+                cacheState: state,
+                selectionCapability: state.isSelectable ? capability : nil
+            )
+        }
+        var result = snapshot
+        result.catalogue = try PXECore.BootCatalogueSnapshot(
+            generationID: catalogue.generationID,
+            revision: catalogue.revision,
+            entries: entries,
+            observedAt: observedAt
+        )
+        result.observedAt = observedAt
+        return result
     }
 
     private nonisolated static func publishOperation(
@@ -7033,8 +7659,9 @@ public actor DaemonServiceRuntime {
         let observedAt = Date()
         let catalog: ImageCatalog
         let profiles: [PXECore.BootProfile]
+        let catalogueInput: CataloguePublicationInput
         if let library = try existingManagedLibrary() {
-            if coordinator != nil {
+            if coordinator != nil, lazyCatalogueGenerationID == nil {
                 // Publication reconciliation (which can rebuild a boot
                 // generation) belongs to the running service and to the
                 // mutation/start/preflight paths that already invoke it.
@@ -7057,13 +7684,15 @@ public actor DaemonServiceRuntime {
             Self.runtimeLog.info("snapshot step telemetry \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
             profiles = try await library.catalogMetadataSnapshot().profiles
             catalog = try await library.catalogSnapshot()
+            catalogueInput = try await persistedCataloguePublicationInput(library: library)
             Self.runtimeLog.info("snapshot step catalog \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         } else {
             catalog = ImageCatalog()
             profiles = []
+            catalogueInput = CataloguePublicationInput(sources: [], discoveries: [])
         }
         let images = try catalog.images.map(mapImage)
-        let activeBootMenu: PXECore.BootMenuPublicationSnapshot
+        var activeBootMenu: PXECore.BootMenuPublicationSnapshot
         let menuPublisher = publisher ?? BootScriptPublisher(
             libraryRoot: baseRoot.appendingPathComponent("Library", isDirectory: true)
         )
@@ -7071,6 +7700,8 @@ public actor DaemonServiceRuntime {
             activeBootMenu = try await menuPublisher.activeMenuPublicationSnapshot(
                 catalog: catalog,
                 profiles: profiles,
+                sources: catalogueInput.sources,
+                discoveries: catalogueInput.discoveries,
                 observedAt: observedAt
             )
         } catch {
@@ -7080,6 +7711,7 @@ public actor DaemonServiceRuntime {
                 reason: String(error.localizedDescription.prefix(512))
             )
         }
+        activeBootMenu = try applyingLazySelectionOverlay(to: activeBootMenu, observedAt: observedAt)
         Self.runtimeLog.info("snapshot step menu \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         // Catalog/publication reconciliation can be materially slower than a
         // service-health observation. Re-observe the data plane at the response
@@ -7450,6 +8082,7 @@ public actor DaemonServiceRuntime {
               isDirectory.boolValue else { return nil }
         let library = try ManagedLibrary(
             root: libraryRoot,
+            gemmaClassifier: gemmaClassifier,
             expectedOwnerUID: resolvedLibraryOwnerUID(libraryRoot: libraryRoot),
             alternateOwnerUID: geteuid()
         )

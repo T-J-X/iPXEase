@@ -434,6 +434,11 @@ struct StudioBootProfilesView: View {
     private func bootMenuPreview(_ projection: StudioBootMenuProjection) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.large) {
             activeClientMenuCard
+            if let catalogue = StudioBootCatalogueStatusSource.resolve(
+                model.snapshot.activeBootMenu
+            ) {
+                StudioBootCatalogueStatusView(catalogue: catalogue)
+            }
             nextEligiblePlanCard(projection)
         }
     }

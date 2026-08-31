@@ -35,6 +35,130 @@ enum InProcessDataRootInitializationError: LocalizedError {
     }
 }
 
+/// Executes one bounded prediction against the hash-verified bundled model so
+/// an installed payload is not reported available on file identity alone.
+/// Only a successful compatibility result is cached. The generation engine is
+/// always unloaded and never retained by this probe.
+actor InProcessGemmaModelCompatibilityProbe {
+    typealias PayloadProvider = @Sendable () throws -> GemmaModelPayload?
+    typealias EngineFactory = @Sendable (GemmaModelPayload) throws -> any GemmaGenerationEngine
+
+    private struct ProbeOperation {
+        let id: UUID
+        let task: Task<GemmaAssistanceModelProbeResult, Never>
+    }
+
+    private let payloadProvider: PayloadProvider
+    private let engineFactory: EngineFactory
+    private var successfulResult: GemmaAssistanceModelProbeResult?
+    private var operation: ProbeOperation?
+
+    init(
+        locator: GemmaModelLocator,
+        engineFactory: @escaping EngineFactory = { payload in
+            try CoreMLGemmaGenerationEngine(payload: payload)
+        }
+    ) {
+        self.payloadProvider = { try locator.locate() }
+        self.engineFactory = engineFactory
+    }
+
+    init(
+        payloadProvider: @escaping PayloadProvider,
+        engineFactory: @escaping EngineFactory
+    ) {
+        self.payloadProvider = payloadProvider
+        self.engineFactory = engineFactory
+    }
+
+    func result() async -> GemmaAssistanceModelProbeResult {
+        if let successfulResult { return successfulResult }
+
+        let current: ProbeOperation
+        if let operation {
+            current = operation
+        } else {
+            let id = UUID()
+            let payloadProvider = self.payloadProvider
+            let engineFactory = self.engineFactory
+            current = ProbeOperation(
+                id: id,
+                task: Task {
+                    await Self.executeProbe(
+                        payloadProvider: payloadProvider,
+                        engineFactory: engineFactory
+                    )
+                }
+            )
+            operation = current
+        }
+
+        let result = await withTaskCancellationHandler {
+            await current.task.value
+        } onCancel: {
+            current.task.cancel()
+        }
+        if operation?.id == current.id {
+            operation = nil
+            if result.availability == .available {
+                successfulResult = result
+            }
+        }
+        return result
+    }
+
+    private static func executeProbe(
+        payloadProvider: PayloadProvider,
+        engineFactory: EngineFactory
+    ) async -> GemmaAssistanceModelProbeResult {
+        do {
+            try Task.checkCancellation()
+            guard let payload = try payloadProvider() else {
+                return .unavailable()
+            }
+            let engine = try engineFactory(payload)
+            do {
+                try Task.checkCancellation()
+                _ = try await engine.generate(
+                    prompt: compatibilityPrompt,
+                    maxNewTokens: 1
+                )
+            } catch {
+                await engine.unload()
+                if error is CancellationError {
+                    return .unknown()
+                }
+                return .incompatible()
+            }
+            await engine.unload()
+            do {
+                try Task.checkCancellation()
+                return .available(modelIdentity: payload.identity.compositeSHA256)
+            } catch {
+                return .unknown()
+            }
+        } catch is CancellationError {
+            return .unknown()
+        } catch {
+            return .incompatible()
+        }
+    }
+
+    /// A deterministic, non-secret input that exercises the landed tokenizer,
+    /// prompt framing, Core ML feature contract, prediction, and logits shape.
+    private static let compatibilityPrompt = GemmaEvidencePrompt.makePrompt(
+        for: ISOEvidenceBundle(
+            filename: "compatibility-probe.iso",
+            volumeLabel: "PXEASE_COMPATIBILITY",
+            iso9660: true,
+            elTorito: .init(bios: false, uefi: true),
+            efiFiles: [],
+            interestingFiles: [:],
+            observedStrings: []
+        )
+    )
+}
+
 /// Coordinates the local control-plane runtime and privileged runner without
 /// short-circuiting the second cleanup lane when the first one fails.
 @MainActor
@@ -152,18 +276,25 @@ final class InProcessStudioService: StudioServiceFacade {
     private let baseRoot: URL
     private let runtime: DaemonServiceRuntime
     private let runner: any PrivilegedRunnerServicing
+    private let gemmaAssistanceController: GemmaAssistanceController
     private var snapshot = StudioSnapshot.empty
     private var throughputHistory: [StudioThroughputPoint] = []
+    private var gemmaAdvisoryEventCursor: PXECore.ServiceEventCursor?
+    private var gemmaAdvisoryHistoryReplay = StudioGemmaAdvisoryHistoryReplay()
     private var initializationState: InitializationState = .idle
 
     init(
         baseRoot: URL? = nil,
         runner: any PrivilegedRunnerServicing = ProductionStudioService(
             snapshotEnrichmentMode: .runnerSurface
-        )
+        ),
+        gemmaAssistanceController: GemmaAssistanceController? = nil
     ) {
         self.baseRoot = baseRoot ?? Self.defaultBaseRoot()
         self.runner = runner
+        let assistanceController = gemmaAssistanceController
+            ?? Self.makeProductionGemmaAssistanceController()
+        self.gemmaAssistanceController = assistanceController
         // The HTTP helper lives beside the daemon in the app bundle's
         // LaunchServices directory; the in-process lane must resolve it
         // explicitly (the daemon-lane sibling heuristic does not apply).
@@ -178,14 +309,23 @@ final class InProcessStudioService: StudioServiceFacade {
             httpExecutableURL: FileManager.default.isExecutableFile(
                 atPath: bundledHTTPHelper.path
             ) ? bundledHTTPHelper : nil,
-            // Keep the in-process production lane on the same advisory-only
-            // Gemma failure-insight tier as the daemon lane. The runtime still
-            // owns every deterministic session fact; this source can attach
-            // only a host-validated diagnosis after a failed session.
-            failureInsightSource: CoreMLGemmaEvidenceClassifier(
-                locator: GemmaModelLocator(bundle: Bundle.main)
-            ),
+            // One controller gates both ISO enrichment and failure advice.
+            // The runner/daemon composition receives neither authority.
+            failureInsightSource: assistanceController,
+            gemmaClassifier: assistanceController,
             windowsSMBAdmissionProvider: windowsSMBAdmissionProvider
+        )
+    }
+
+    static func makeProductionGemmaAssistanceController(
+        bundle: Bundle = .main
+    ) -> GemmaAssistanceController {
+        let locator = GemmaModelLocator(bundle: bundle)
+        let classifier = CoreMLGemmaEvidenceClassifier(locator: locator)
+        let compatibilityProbe = InProcessGemmaModelCompatibilityProbe(locator: locator)
+        return GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { await compatibilityProbe.result() }
         )
     }
 
@@ -444,7 +584,7 @@ final class InProcessStudioService: StudioServiceFacade {
             sessionTelemetryObservedAt: backend.sessions.observedAt,
             throughputTelemetryMessage: backend.throughput.unavailableReason,
             activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
-            activity: [],
+            activity: gemmaAdvisoryHistoryReplay.activityEvents,
             diagnostics: StudioSnapshotPresentation.adaptDiagnostics(backend.diagnostics),
             importJobs: backend.importJobs,
             authoritativeActiveWorkCount: backend.activeTransferCount.value,
@@ -529,10 +669,82 @@ final class InProcessStudioService: StudioServiceFacade {
             try await runner.refreshSnapshot()
         }
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        return adapt(
+        return await adaptWithGemmaAdvisoryHistory(
             try snapshotPayload(payload),
             runnerObservation: runnerObservation
         )
+    }
+
+    private func adaptWithGemmaAdvisoryHistory(
+        _ backend: PXECore.ServiceSnapshot,
+        runnerObservation: PrivilegedRunnerObservation? = nil
+    ) async -> StudioSnapshot {
+        await refreshGemmaAdvisoryHistory()
+        return adapt(backend, runnerObservation: runnerObservation)
+    }
+
+    private func refreshGemmaAdvisoryHistory() async {
+        await synchronizeGemmaAdvisoryHistoryFailSoft { request in
+            let payload = try await self.execute(.listServiceEvents(request))
+            guard case .serviceEventsListed(let page) = payload else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return page
+        }
+    }
+
+    /// Advisory replay has no lifecycle authority. Any unavailable or invalid
+    /// page clears partial history and retries from a safe cursor later.
+    func synchronizeGemmaAdvisoryHistoryFailSoft(
+        fetchPage: @MainActor (
+            PXECore.ServiceEventListingRequest
+        ) async throws -> PXECore.ServiceEventPage
+    ) async {
+        do {
+            try await synchronizeGemmaAdvisoryHistory(fetchPage: fetchPage)
+        } catch {
+            gemmaAdvisoryEventCursor = nil
+            gemmaAdvisoryHistoryReplay.reset()
+            snapshot.activity = []
+        }
+    }
+
+    /// Replays only the in-process runtime's durable advisory events. The
+    /// privileged runner is intentionally absent from this path.
+    func synchronizeGemmaAdvisoryHistory(
+        fetchPage: @MainActor (
+            PXECore.ServiceEventListingRequest
+        ) async throws -> PXECore.ServiceEventPage
+    ) async throws {
+        var pageCount = 0
+        while true {
+            guard pageCount < 128 else {
+                throw PXECore.ServiceEventContractError.invalid(
+                    "The bounded Gemma advisory replay did not terminate."
+                )
+            }
+            pageCount += 1
+            let request = PXECore.ServiceEventListingRequest(
+                cursor: gemmaAdvisoryEventCursor
+            )
+            let page = try await fetchPage(request)
+            try page.validate(for: request)
+
+            if page.discontinuity != .none {
+                gemmaAdvisoryEventCursor = nil
+            }
+            try gemmaAdvisoryHistoryReplay.ingest(page, for: request)
+            snapshot.activity = gemmaAdvisoryHistoryReplay.activityEvents
+
+            let previousSequence = gemmaAdvisoryEventCursor?.afterSequence
+            gemmaAdvisoryEventCursor = page.cursor
+            if !page.hasMore { return }
+            guard page.cursor.afterSequence > (previousSequence ?? 0) else {
+                throw PXECore.ServiceEventContractError.invalid(
+                    "The Gemma advisory replay cursor did not advance."
+                )
+            }
+        }
     }
 
     private func observeRunner(
@@ -548,6 +760,20 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     // MARK: - StudioServiceFacade
+
+    func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus {
+        try await gemmaAssistanceController.status()
+    }
+
+    func setGemmaAssistancePolicy(
+        _ request: PXECore.GemmaAssistancePolicyRequest
+    ) async throws -> PXECore.GemmaAssistanceStatus {
+        try await gemmaAssistanceController.setPolicy(request)
+    }
+
+    var gemmaAssistanceControllerForTesting: GemmaAssistanceController {
+        gemmaAssistanceController
+    }
 
     func start(
         configuration: StudioServerConfiguration,
@@ -633,7 +859,7 @@ final class InProcessStudioService: StudioServiceFacade {
                 )
                 try await self.installMiniTFTPPayload()
                 let runnerSnapshot = try await self.runner.refreshSnapshot()
-                return self.adapt(
+                return await self.adaptWithGemmaAdvisoryHistory(
                     localSnapshot,
                     runnerObservation: .available(runnerSnapshot)
                 )
@@ -736,7 +962,7 @@ final class InProcessStudioService: StudioServiceFacade {
             } runnerStop: {
                 try await self.stopRunnerAndConfirm()
             }
-            return adapt(
+            return await adaptWithGemmaAdvisoryHistory(
                 stopped.local,
                 runnerObservation: .available(stopped.runner)
             )
@@ -1645,7 +1871,7 @@ final class InProcessStudioService: StudioServiceFacade {
             address: configuration.address,
             httpPort: configuration.httpPort
         )))
-        return adapt(try snapshotPayload(payload))
+        return await adaptWithGemmaAdvisoryHistory(try snapshotPayload(payload))
     }
 
     func heartbeat() async throws -> StudioSnapshot {
@@ -1653,7 +1879,7 @@ final class InProcessStudioService: StudioServiceFacade {
             try await runner.heartbeat()
         }
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        return adapt(
+        return await adaptWithGemmaAdvisoryHistory(
             try snapshotPayload(payload),
             runnerObservation: runnerObservation
         )

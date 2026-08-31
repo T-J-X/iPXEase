@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import PXEServiceKit
 import PXECore
@@ -61,6 +62,30 @@ struct GemmaEvidenceClassifierTests {
         return url
     }
 
+    private static func fakePromptFraming() -> [String: Any] {
+        [
+            "format": "gemma3InstructionTurn",
+            "prefixTokenIDs": [2, 105, 2364, 107],
+            "suffixTokenIDs": [106, 107, 105, 4368, 107],
+            "stopTokenIDs": [1, 106],
+        ]
+    }
+
+    private static func writeTokenizerTestVectors(at directory: URL) throws -> URL {
+        let url = directory.appendingPathComponent("tokenizer-test-vectors.json")
+        var chatTemplate = fakePromptFraming()
+        chatTemplate["probeText"] = "{}"
+        chatTemplate["probeTokenIDs"] = [2, 105, 2364, 107, 3, 3, 106, 107, 105, 4368, 107]
+        let vectors: [String: Any] = [
+            "schemaVersion": 1,
+            "encode": [],
+            "decode": [],
+            "chatTemplate": chatTemplate,
+        ]
+        try JSONSerialization.data(withJSONObject: vectors).write(to: url)
+        return url
+    }
+
     /// Builds a hash-bound fake classifier payload (model directory + vocab +
     /// manifest) in a temporary directory, mirroring the conversion script's
     /// on-disk layout. Returns the resource root containing it. When
@@ -84,10 +109,12 @@ struct GemmaEvidenceClassifierTests {
             to: modelDirectory.appendingPathComponent("weights.bin")
         )
         let vocabURL = try writeTokenizerVocabulary(at: classifierDirectory)
+        let vectorsURL = try writeTokenizerTestVectors(at: classifierDirectory)
         let modelDigest = try GemmaModelLocator.treeManifestSHA256(of: modelDirectory)
         let vocabDigest = try GemmaModelLocator.sha256Hex(of: vocabURL)
+        let vectorsDigest = try GemmaModelLocator.sha256Hex(of: vectorsURL)
         let manifest: [String: Any] = [
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "components": [
                 "classifier": [
                     "path": "GemmaClassifier.mlmodelc",
@@ -97,6 +124,25 @@ struct GemmaEvidenceClassifierTests {
                     "path": "gemma-vocab.json",
                     "sha256": vocabDigest,
                 ],
+                "testVectors": [
+                    "path": "tokenizer-test-vectors.json",
+                    "sha256": vectorsDigest,
+                ],
+            ],
+            "runtime": [
+                "generationMode": "statelessFullPrefix",
+                "inputFeatureName": "inputIds",
+                "outputFeatureName": "logits",
+                "inputDataType": "int32",
+                "outputDataType": "float16",
+                "minimumSequenceLength": 1,
+                "maximumSequenceLength": 1024,
+                "logitsVocabularySize": 19,
+                "promptFraming": fakePromptFraming(),
+            ],
+            "provenance": [
+                "source": "test/gemma",
+                "revision": "fixture-revision",
             ],
         ]
         let manifestData = try JSONSerialization.data(withJSONObject: manifest)
@@ -143,6 +189,10 @@ struct GemmaEvidenceClassifierTests {
         #expect(first.contains("EFI/BOOT/BOOTX64.EFI"))
         // The oversized prefixes must be truncated, never carried verbatim.
         #expect(!first.contains(oversizedPrefix))
+        let evidenceJSON = try #require(first.split(separator: "\n", maxSplits: 1).last)
+        #expect(JSONSerialization.isValidJSONObject(
+            try JSONSerialization.jsonObject(with: Data(evidenceJSON.utf8))
+        ))
     }
 
     // MARK: - Decoder
@@ -275,6 +325,8 @@ struct GemmaEvidenceClassifierTests {
         #expect(prompt.count <= GemmaFailureInterpreter.maximumPromptCharacters)
         #expect(prompt.contains("kernelHandoff"))
         #expect(!prompt.contains(String(repeating: "e", count: 4_000)))
+        let evidenceJSON = try #require(prompt.split(separator: "\n", maxSplits: 1).last)
+        _ = try JSONSerialization.jsonObject(with: Data(evidenceJSON.utf8))
 
         let verdict = try GemmaFailureInterpreter.decode(from: """
         {"failureClass":"rootfs-not-found",
@@ -417,22 +469,7 @@ struct GemmaEvidenceClassifierTests {
 
     // MARK: - Core ML compatibility
 
-    @Test func statefulEngineRejectsStatelessPayloadBeforeStateConstruction() {
-        Self.expectGemmaError("generationFailed", {
-            guard case .generationFailed(let detail) = $0 else { return false }
-            return detail.contains("stateless")
-        }) {
-            try CoreMLGemmaStatePolicy.validate(stateFeatureNames: [])
-        }
-    }
-
-    @Test func statefulEngineAcceptsADeclaredStateFeature() throws {
-        try CoreMLGemmaStatePolicy.validate(
-            stateFeatureNames: ["keyCache"]
-        )
-    }
-
-    @Test func landedStatelessModelFailsClosedBeforeCoreMLStateConstruction() async throws {
+    @Test func landedStatelessModelUsesManifestBoundFullPrefixOrFailsWithRedactedCoreMLCategory() async throws {
         let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -444,22 +481,23 @@ struct GemmaEvidenceClassifierTests {
             Issue.record("The landed Gemma classifier payload is missing")
             return
         }
-        let engine = try CoreMLGemmaGenerationEngine(
-            modelDirectory: payload.modelDirectory,
-            vocabURL: payload.vocabURL
-        )
-        defer { engine.unload() }
-
+        let engine = try CoreMLGemmaGenerationEngine(payload: payload)
         do {
             _ = try await engine.generate(prompt: "{}", maxNewTokens: 1)
-            Issue.record("The incompatible stateless model unexpectedly entered generation")
         } catch let error as GemmaClassificationError {
             guard case .generationFailed(let detail) = error else {
-                Issue.record("Expected generationFailed, got \(error)")
-                return
+                await engine.unload()
+                throw error
             }
-            #expect(detail.contains("stateless"))
+            #expect(detail == "The Gemma classifier prediction failed (Core ML prediction failure).")
+            #expect(!detail.contains(repositoryRoot.path))
+        } catch {
+            await engine.unload()
+            throw error
         }
+        #expect(await engine.isLoadedForTesting)
+        await engine.unload()
+        #expect(await !engine.isLoadedForTesting)
     }
 
     // MARK: - Locator
@@ -471,6 +509,50 @@ struct GemmaEvidenceClassifierTests {
         #expect(payload != nil)
         #expect(payload?.modelDirectory.lastPathComponent == "GemmaClassifier.mlmodelc")
         #expect(payload?.vocabURL.lastPathComponent == "gemma-vocab.json")
+        #expect(payload?.runtimeContract.generationMode == .statelessFullPrefix)
+        #expect(payload?.runtimeContract.maximumSequenceLength == 1024)
+        #expect(payload?.identity.source == "test/gemma")
+        #expect(payload?.identity.compositeSHA256.count == 64)
+    }
+
+    @Test func locatorCachesOneCompleteVerificationForImmutableBundleResources() throws {
+        let root = try Self.makeClassifierPayload()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let locator = GemmaModelLocator(resourceRoot: root)
+        let first = try #require(try locator.locate())
+        let second = try #require(try locator.locate())
+        #expect(first == second)
+        #expect(locator.verificationCountForTesting == 1)
+        #expect(first.identity.compositeSHA256.count == 64)
+        #expect(first.identity.compositeSHA256 == second.identity.compositeSHA256)
+    }
+
+    @Test func locatorRejectsTheHistorical2048SequenceLimitAndVocabularyDrift() throws {
+        for mutation in ["sequence", "vocabulary"] {
+            let root = try Self.makeClassifierPayload()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let manifestURL = root
+                .appendingPathComponent("ThirdParty/gemma-classifier/model-manifest.json")
+            var manifest = try #require(
+                try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL))
+                    as? [String: Any]
+            )
+            var runtime = try #require(manifest["runtime"] as? [String: Any])
+            if mutation == "sequence" {
+                runtime["maximumSequenceLength"] = 2_048
+            } else {
+                runtime["logitsVocabularySize"] = 18
+            }
+            manifest["runtime"] = runtime
+            try JSONSerialization.data(withJSONObject: manifest).write(to: manifestURL)
+
+            Self.expectGemmaError("integrityFailed", {
+                if case .integrityFailed = $0 { return true }
+                return false
+            }) {
+                _ = try GemmaModelLocator(resourceRoot: root).locate()
+            }
+        }
     }
 
     @Test func locatorFailsClosedOnTamperAndMissingManifest() throws {
@@ -513,8 +595,9 @@ struct GemmaEvidenceClassifierTests {
         )
         defer { try? FileManager.default.removeItem(at: root) }
         _ = try Self.writeTokenizerVocabulary(at: classifierDirectory)
+        let vectorsURL = try Self.writeTokenizerTestVectors(at: classifierDirectory)
         let manifest: [String: Any] = [
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "components": [
                 "classifier": [
                     "path": "../GemmaClassifier.mlmodelc",
@@ -524,7 +607,23 @@ struct GemmaEvidenceClassifierTests {
                     "path": "gemma-vocab.json",
                     "sha256": "00",
                 ],
+                "testVectors": [
+                    "path": vectorsURL.lastPathComponent,
+                    "sha256": try GemmaModelLocator.sha256Hex(of: vectorsURL),
+                ],
             ],
+            "runtime": [
+                "generationMode": "statelessFullPrefix",
+                "inputFeatureName": "inputIds",
+                "outputFeatureName": "logits",
+                "inputDataType": "int32",
+                "outputDataType": "float16",
+                "minimumSequenceLength": 1,
+                "maximumSequenceLength": 1024,
+                "logitsVocabularySize": 19,
+                "promptFraming": Self.fakePromptFraming(),
+            ],
+            "provenance": ["source": "test/gemma", "revision": "fixture"],
         ]
         let manifestData = try JSONSerialization.data(withJSONObject: manifest)
         try manifestData.write(to: classifierDirectory.appendingPathComponent("model-manifest.json"))
@@ -546,29 +645,28 @@ struct GemmaEvidenceClassifierTests {
 
     // MARK: - Pipeline
 
-    private final class StubEngineCounter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var loadCount = 0
-        private var unloadCount = 0
+    private final class StubEngineCounter: Sendable {
+        private struct State: Sendable {
+            var loadCount = 0
+            var unloadCount = 0
+        }
+
+        private let state = Mutex(State())
+
         func recordLoad() {
-            lock.lock()
-            defer { lock.unlock() }
-            loadCount += 1
+            state.withLock { $0.loadCount += 1 }
         }
+
         func recordUnload() {
-            lock.lock()
-            defer { lock.unlock() }
-            unloadCount += 1
+            state.withLock { $0.unloadCount += 1 }
         }
+
         var loads: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return loadCount
+            state.withLock { $0.loadCount }
         }
+
         var unloads: Int {
-            lock.lock()
-            defer { lock.unlock() }
-            return unloadCount
+            state.withLock { $0.unloadCount }
         }
     }
 
@@ -589,7 +687,7 @@ struct GemmaEvidenceClassifierTests {
             try response(prompt, maxNewTokens)
         }
 
-        func unload() {
+        func unload() async {
             counter.recordUnload()
         }
     }

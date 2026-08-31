@@ -300,6 +300,7 @@ public enum ServiceEventPayload: Codable, Hashable, Sendable {
     case serviceChanged(ServiceComponentSnapshot)
     case transferObserved(ServiceTransferObservation)
     case diagnosticCompleted(DiagnosticReport)
+    case gemmaAdvisoryAudit(GemmaAdvisoryAuditEvent)
     case log(level: DiagnosticSeverity, message: String)
 }
 

@@ -15,7 +15,8 @@ struct InProcessStudioServiceTests {
 
     private func makeService(
         runner: PrivilegedRunnerStub = PrivilegedRunnerStub(),
-        rootFixture: RootFixture = .initialized
+        rootFixture: RootFixture = .initialized,
+        gemmaAssistanceController: GemmaAssistanceController? = nil
     ) throws -> (InProcessStudioService, URL) {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("pxe-inprocess-facade-\(UUID().uuidString)", isDirectory: true)
@@ -40,7 +41,14 @@ struct InProcessStudioServiceTests {
         case .conflict:
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         }
-        return (InProcessStudioService(baseRoot: root, runner: runner), root)
+        return (
+            InProcessStudioService(
+                baseRoot: root,
+                runner: runner,
+                gemmaAssistanceController: gemmaAssistanceController
+            ),
+            root
+        )
     }
 
     @Test("snapshot round-trips through the in-process facade")
@@ -414,6 +422,303 @@ struct InProcessStudioServiceTests {
         #expect(calls == ["start", "localRollback", "runnerRollback"])
     }
 
+    @Test("Gemma assistance starts disabled and unknown with one shared controller")
+    func gemmaAssistanceStartsClosed() async throws {
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .unknown() }
+        )
+        let (service, _) = try makeService(gemmaAssistanceController: controller)
+
+        #expect(service.gemmaAssistanceControllerForTesting === controller)
+        #expect(controller.modelIdentity == nil)
+        #expect(try await controller.classify(gemmaEvidenceBundle()) == nil)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+
+        let status = try await service.gemmaAssistanceStatus()
+        #expect(status.policy == .disabled)
+        #expect(status.availability == .unknown)
+        #expect(status.modelIdentity == nil)
+        #expect(!status.permitsModelInvocation)
+    }
+
+    @Test("the compatibility probe executes the model ABI, caches success, and releases its engine")
+    func compatibilityProbeExecutesAndCachesSuccess() async throws {
+        let identity = String(repeating: "d", count: 64)
+        let payload = gemmaPayload(compositeIdentity: identity)
+        let harness = InProcessGemmaProbeHarness()
+        let probe = InProcessGemmaModelCompatibilityProbe(
+            payloadProvider: { payload },
+            engineFactory: { payload in try harness.makeEngine(payload: payload) }
+        )
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { await probe.result() }
+        )
+        let (service, _) = try makeService(gemmaAssistanceController: controller)
+
+        let observed = try await service.gemmaAssistanceStatus()
+        #expect(observed.policy == .disabled)
+        #expect(observed.availability == .available)
+        #expect(observed.modelIdentity == identity)
+        #expect(observed.detail == nil)
+        #expect(controller.modelIdentity == nil)
+        #expect(harness.factoryCount == 1)
+        #expect(harness.generateCount == 1)
+        #expect(harness.generatedMaxTokenCounts == [1])
+        #expect(harness.unloadCount == 1)
+        #expect(harness.lastPrompt?.contains("compatibility-probe.iso") == true)
+        #expect(harness.lastPrompt?.contains("/synthetic/model") == false)
+        #expect(!harness.retainsEngine)
+
+        let enabled = try await service.setGemmaAssistancePolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        #expect(enabled.permitsModelInvocation)
+        #expect(enabled.modelIdentity == identity)
+        #expect(controller.modelIdentity == identity)
+        #expect(harness.factoryCount == 1, "a successful executable probe must be cached")
+
+        _ = try await controller.classify(gemmaEvidenceBundle())
+        _ = try await controller.interpretSessionFailure(
+            stageReached: "tftp",
+            errorDescriptions: ["timeout"],
+            kernelOutputExcerpt: nil,
+            initrdOutputExcerpt: nil,
+            profileDisplayName: nil
+        )
+        #expect(classifier.counts == .init(classifications: 1, failureInterpretations: 1))
+
+        await #expect(throws: GemmaAssistanceContractError.revisionMismatch(
+            expected: observed.revision,
+            actual: enabled.revision
+        )) {
+            try await service.setGemmaAssistancePolicy(.init(
+                policy: .enabled,
+                expectedRevision: observed.revision
+            ))
+        }
+        #expect(controller.modelIdentity == identity)
+    }
+
+    @Test("an executable compatibility failure stays redacted, fail closed, and retryable")
+    func compatibilityProbeFailureFailsClosed() async throws {
+        let payload = gemmaPayload(compositeIdentity: String(repeating: "d", count: 64))
+        let harness = InProcessGemmaProbeHarness(shouldFailGeneration: true)
+        let probe = InProcessGemmaModelCompatibilityProbe(
+            payloadProvider: { payload },
+            engineFactory: { payload in try harness.makeEngine(payload: payload) }
+        )
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { await probe.result() }
+        )
+        let (service, _) = try makeService(gemmaAssistanceController: controller)
+
+        let observed = try await service.gemmaAssistanceStatus()
+        #expect(observed.policy == .disabled)
+        #expect(observed.availability == .incompatible)
+        #expect(observed.modelIdentity == nil)
+        #expect(observed.detail == GemmaAssistanceModelProbeResult.incompatible().detail)
+
+        let requested = try await service.setGemmaAssistancePolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        #expect(!requested.permitsModelInvocation)
+        #expect(requested.availability == .incompatible)
+        #expect(requested.modelIdentity == nil)
+        #expect(requested.detail == GemmaAssistanceModelProbeResult.incompatible().detail)
+        #expect(harness.factoryCount == 2, "failed probes must not be cached as success")
+        #expect(harness.generateCount == 2)
+        #expect(harness.unloadCount == 2)
+        #expect(!harness.retainsEngine)
+        #expect(try await controller.classify(gemmaEvidenceBundle()) == nil)
+        #expect(classifier.counts.classifications == 0)
+    }
+
+    @Test("disabling through the service cancels and suppresses admitted inference")
+    func disablingCancelsSharedControllerInference() async throws {
+        let identity = String(repeating: "e", count: 64)
+        let classifier = InProcessGemmaCancellationClassifier()
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .available(modelIdentity: identity) }
+        )
+        let (service, _) = try makeService(gemmaAssistanceController: controller)
+        let observed = try await service.gemmaAssistanceStatus()
+        let enabled = try await service.setGemmaAssistancePolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        let inference = Task { @MainActor in
+            try await service.gemmaAssistanceControllerForTesting.classify(
+                gemmaEvidenceBundle()
+            )
+        }
+        try await waitUntil { classifier.hasStarted }
+
+        let disabled = try await service.setGemmaAssistancePolicy(.init(
+            policy: .disabled,
+            expectedRevision: enabled.revision
+        ))
+
+        #expect(try await inference.value == nil)
+        #expect(disabled.policy == .disabled)
+        #expect(!disabled.permitsModelInvocation)
+        #expect(classifier.calls == 1)
+        #expect(classifier.wasCancelled)
+        #expect(controller.modelIdentity == nil)
+    }
+
+    @Test("durable advisory history is local, stable, newest-first, deduplicated, and restart-safe")
+    func durableGemmaHistoryReplaysAcrossRestart() async throws {
+        let runner = PrivilegedRunnerStub()
+        let (service, root) = try makeService(runner: runner)
+        _ = try await service.refreshSnapshot()
+
+        let journal = ServiceEventJournal(
+            databaseURL: root.appendingPathComponent("State/service-events.sqlite3")
+        )
+        let older = gemmaAudit(id: UUID())
+        let newer = gemmaAudit(id: UUID())
+        _ = try await journal.append(
+            .stateChanged(.running),
+            timestamp: Date(timeIntervalSince1970: 1_900_400_000)
+        )
+        _ = try await journal.append(
+            .gemmaAdvisoryAudit(older),
+            timestamp: Date(timeIntervalSince1970: 1_900_400_001)
+        )
+        _ = try await journal.append(
+            .gemmaAdvisoryAudit(newer),
+            timestamp: Date(timeIntervalSince1970: 1_900_400_002)
+        )
+
+        let replayed = try await service.refreshSnapshot()
+        #expect(replayed.activity.map(\.id) == [newer.id, older.id])
+        #expect(runner.calls == ["refresh", "refresh"])
+
+        let repeated = try await service.refreshSnapshot()
+        #expect(repeated.activity.map(\.id) == [newer.id, older.id])
+        #expect(runner.calls == ["refresh", "refresh", "refresh"])
+
+        let reopenedRunner = PrivilegedRunnerStub()
+        let reopened = InProcessStudioService(baseRoot: root, runner: reopenedRunner)
+        let restored = try await reopened.refreshSnapshot()
+        #expect(restored.activity.map(\.id) == [newer.id, older.id])
+        #expect(reopenedRunner.calls == ["refresh"])
+    }
+
+    @Test("synthetic advisory replay resets discontinuities, bounds rows, and rejects malformed pages")
+    func syntheticGemmaHistoryIsBoundedAndFailClosed() async throws {
+        let runner = PrivilegedRunnerStub()
+        let (service, _) = try makeService(runner: runner)
+        let oldJournalID = UUID()
+        let oldAudit = gemmaAudit(id: UUID())
+        try await service.synchronizeGemmaAdvisoryHistory { request in
+            ServiceEventPage(
+                journalID: oldJournalID,
+                events: [ServiceEvent(
+                    sequence: 1,
+                    timestamp: Date(timeIntervalSince1970: 1),
+                    payload: .gemmaAdvisoryAudit(oldAudit)
+                )],
+                cursor: .init(journalID: oldJournalID, afterSequence: 1),
+                oldestAvailableSequence: 1,
+                latestSequence: 1,
+                hasMore: false
+            )
+        }
+        #expect(service.initialSnapshot.activity.map(\.id) == [oldAudit.id])
+
+        let eventCount = StudioGemmaAdvisoryHistoryReplay.maximumActivityEvents + 8
+        let newJournalID = UUID()
+        let audits = (1...eventCount).map { _ in gemmaAudit(id: UUID()) }
+        let events = audits.enumerated().map { offset, audit in
+            ServiceEvent(
+                sequence: UInt64(offset + 1),
+                timestamp: Date(timeIntervalSince1970: Double(offset + 1)),
+                payload: .gemmaAdvisoryAudit(audit)
+            )
+        }
+        let latestSequence = UInt64(eventCount)
+
+        try await service.synchronizeGemmaAdvisoryHistory { request in
+            let isReset = request.cursor?.journalID != newJournalID
+            let afterSequence = isReset ? 0 : (request.cursor?.afterSequence ?? 0)
+            let pageEvents = Array(
+                events.dropFirst(Int(afterSequence)).prefix(request.limit)
+            )
+            let cursorSequence = pageEvents.last?.sequence ?? afterSequence
+            return ServiceEventPage(
+                journalID: newJournalID,
+                events: pageEvents,
+                cursor: .init(journalID: newJournalID, afterSequence: cursorSequence),
+                oldestAvailableSequence: 1,
+                latestSequence: latestSequence,
+                hasMore: cursorSequence < latestSequence,
+                discontinuity: isReset ? .journalReset : .none
+            )
+        }
+
+        let bounded = service.initialSnapshot.activity
+        #expect(bounded.count == StudioGemmaAdvisoryHistoryReplay.maximumActivityEvents)
+        #expect(bounded.first?.id == audits.last?.id)
+        #expect(bounded.last?.id == audits[8].id)
+        #expect(!bounded.contains(where: { $0.id == oldAudit.id }))
+
+        let finalEvent = try #require(events.last)
+        try await service.synchronizeGemmaAdvisoryHistory { request in
+            #expect(request.cursor?.journalID == newJournalID)
+            #expect(request.cursor?.afterSequence == latestSequence)
+            return ServiceEventPage(
+                journalID: newJournalID,
+                events: [finalEvent],
+                cursor: .init(journalID: newJournalID, afterSequence: latestSequence),
+                oldestAvailableSequence: 1,
+                latestSequence: latestSequence,
+                hasMore: false
+            )
+        }
+        #expect(service.initialSnapshot.activity.map(\.id) == bounded.map(\.id))
+
+        await service.synchronizeGemmaAdvisoryHistoryFailSoft { _ in
+            ServiceEventPage(
+                journalID: newJournalID,
+                events: [finalEvent],
+                cursor: .init(journalID: newJournalID, afterSequence: latestSequence - 1),
+                oldestAvailableSequence: 1,
+                latestSequence: latestSequence,
+                hasMore: false
+            )
+        }
+        #expect(service.initialSnapshot.activity.isEmpty)
+        #expect(runner.calls.isEmpty, "advisory replay must never consult the runner")
+    }
+
+    @Test("an unavailable advisory journal cannot fail snapshot refresh or Stop")
+    func advisoryJournalFailureHasNoLifecycleAuthority() async throws {
+        let runner = PrivilegedRunnerStub()
+        let (service, root) = try makeService(runner: runner)
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("State/service-events.sqlite3"),
+            withIntermediateDirectories: false
+        )
+
+        let refreshed = try await service.refreshSnapshot()
+        #expect(refreshed.activity.isEmpty)
+        #expect(runner.calls == ["refresh"])
+
+        let stopped = try await service.stop()
+        #expect(stopped.activity.isEmpty)
+        #expect(runner.calls == ["refresh", "stop"])
+    }
+
     @Test("combined readiness requires current HTTP, ProxyDHCP, and TFTP evidence")
     func combinedReadinessRequiresAllDataPlaneRoles() {
         func service(
@@ -453,6 +758,201 @@ struct InProcessStudioServiceTests {
             service(.smb, lifecycle: .stopped),
         ]
         #expect(InProcessStudioService.combinedPhase(backendState: .stopped, services: stopped) == .offline)
+    }
+
+    private func gemmaEvidenceBundle() -> ISOEvidenceBundle {
+        ISOEvidenceBundle(
+            filename: "integration.iso",
+            volumeLabel: "INTEGRATION",
+            iso9660: true,
+            elTorito: .init(bios: true, uefi: true),
+            efiFiles: [],
+            interestingFiles: [:],
+            observedStrings: []
+        )
+    }
+
+    private func gemmaPayload(compositeIdentity: String) -> GemmaModelPayload {
+        GemmaModelPayload(
+            modelDirectory: URL(fileURLWithPath: "/synthetic/model", isDirectory: true),
+            vocabURL: URL(fileURLWithPath: "/synthetic/vocab.json"),
+            tokenizerTestVectorsURL: URL(fileURLWithPath: "/synthetic/vectors.json"),
+            runtimeContract: GemmaRuntimeContract(
+                generationMode: .statelessFullPrefix,
+                inputFeatureName: "inputIds",
+                outputFeatureName: "logits",
+                inputDataType: .int32,
+                outputDataType: .float16,
+                minimumSequenceLength: 1,
+                maximumSequenceLength: 32,
+                logitsVocabularySize: 16,
+                promptFraming: .init(
+                    format: .gemma3InstructionTurn,
+                    prefixTokenIDs: [2],
+                    suffixTokenIDs: [3],
+                    stopTokenIDs: [1]
+                )
+            ),
+            identity: GemmaModelIdentity(
+                source: "synthetic",
+                revision: "integration",
+                classifierTreeManifestSHA256: String(repeating: "a", count: 64),
+                vocabularySHA256: String(repeating: "b", count: 64),
+                tokenizerTestVectorsSHA256: String(repeating: "c", count: 64),
+                compositeSHA256: compositeIdentity
+            )
+        )
+    }
+
+    private func gemmaAudit(id: UUID) -> GemmaAdvisoryAuditEvent {
+        GemmaAdvisoryAuditEvent(
+            id: id,
+            attemptID: UUID(),
+            subject: .image(imageID: UUID()),
+            operation: .evidenceClassification,
+            outcome: .classifiedEvidence,
+            executionDisposition: .modelInvoked,
+            authorityDisposition: .advisorySupplement,
+            reviewRequirement: .required,
+            modelBinding: .current(
+                modelIdentitySHA256: String(repeating: "f", count: 64)
+            )
+        )
+    }
+
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        condition: @escaping @Sendable () -> Bool
+    ) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !condition() {
+            if clock.now >= deadline { throw InProcessStudioServiceTestTimeout() }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+private struct InProcessStudioServiceTestTimeout: Error {}
+
+private struct InProcessGemmaInvocationCounts: Equatable, Sendable {
+    var classifications = 0
+    var failureInterpretations = 0
+}
+
+private final class InProcessGemmaCountingClassifier: GemmaEvidenceClassifying, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = InProcessGemmaInvocationCounts()
+
+    var counts: InProcessGemmaInvocationCounts {
+        lock.withLock { storage }
+    }
+
+    func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+        lock.withLock { storage.classifications += 1 }
+        return nil
+    }
+
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async throws -> GemmaFailureVerdict? {
+        lock.withLock { storage.failureInterpretations += 1 }
+        return nil
+    }
+}
+
+private final class InProcessGemmaCancellationClassifier: GemmaEvidenceClassifying, @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = false
+    private var cancelled = false
+    private var invocationCount = 0
+
+    var hasStarted: Bool { lock.withLock { started } }
+    var wasCancelled: Bool { lock.withLock { cancelled } }
+    var calls: Int { lock.withLock { invocationCount } }
+
+    func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+        lock.withLock {
+            started = true
+            invocationCount += 1
+        }
+        do {
+            try await Task.sleep(for: .seconds(30))
+            return nil
+        } catch is CancellationError {
+            lock.withLock { cancelled = true }
+            throw CancellationError()
+        }
+    }
+}
+
+private enum InProcessGemmaProbeError: Error {
+    case incompatibleABI
+}
+
+private final class InProcessGemmaProbeHarness: @unchecked Sendable {
+    private let lock = NSLock()
+    private let shouldFailGeneration: Bool
+    private var factoryCountStorage = 0
+    private var generateCountStorage = 0
+    private var unloadCountStorage = 0
+    private var generatedMaxTokenCountsStorage: [Int] = []
+    private var lastPromptStorage: String?
+    private weak var engineStorage: InProcessGemmaProbeEngine?
+
+    init(shouldFailGeneration: Bool = false) {
+        self.shouldFailGeneration = shouldFailGeneration
+    }
+
+    var factoryCount: Int { lock.withLock { factoryCountStorage } }
+    var generateCount: Int { lock.withLock { generateCountStorage } }
+    var unloadCount: Int { lock.withLock { unloadCountStorage } }
+    var generatedMaxTokenCounts: [Int] { lock.withLock { generatedMaxTokenCountsStorage } }
+    var lastPrompt: String? { lock.withLock { lastPromptStorage } }
+    var retainsEngine: Bool { lock.withLock { engineStorage != nil } }
+
+    func makeEngine(payload _: GemmaModelPayload) throws -> any GemmaGenerationEngine {
+        let engine = InProcessGemmaProbeEngine(harness: self)
+        lock.withLock {
+            factoryCountStorage += 1
+            engineStorage = engine
+        }
+        return engine
+    }
+
+    func recordGeneration(prompt: String, maxNewTokens: Int) throws -> String {
+        let shouldFail = lock.withLock {
+            generateCountStorage += 1
+            generatedMaxTokenCountsStorage.append(maxNewTokens)
+            lastPromptStorage = prompt
+            return shouldFailGeneration
+        }
+        if shouldFail { throw InProcessGemmaProbeError.incompatibleABI }
+        return "{}"
+    }
+
+    func recordUnload() {
+        lock.withLock { unloadCountStorage += 1 }
+    }
+}
+
+private final class InProcessGemmaProbeEngine: GemmaGenerationEngine, @unchecked Sendable {
+    private let harness: InProcessGemmaProbeHarness
+
+    init(harness: InProcessGemmaProbeHarness) {
+        self.harness = harness
+    }
+
+    func generate(prompt: String, maxNewTokens: Int) async throws -> String {
+        try harness.recordGeneration(prompt: prompt, maxNewTokens: maxNewTokens)
+    }
+
+    func unload() async {
+        harness.recordUnload()
     }
 }
 

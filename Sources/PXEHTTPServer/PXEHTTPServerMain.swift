@@ -17,7 +17,8 @@ struct PXEHTTPServerMain {
                 host: options.host,
                 port: options.port,
                 contentRoot: options.root,
-                maximumConnections: options.maximumConnections
+                maximumConnections: options.maximumConnections,
+                lazyPublicationControlSocketURL: options.lazyPublicationControlSocketURL
             ), telemetrySink: { telemetryOutput.emit($0) })
             try await server.start()
             print("PXEase HTTP server listening on \(options.host):\(options.port)")
@@ -38,6 +39,7 @@ struct PXEHTTPServerMain {
         var maximumConnections = 64
         var userID: uid_t?
         var groupID: gid_t?
+        var lazyPublicationControlSocketURL: URL?
     }
 
     private static func parse(_ arguments: [String]) throws -> Options {
@@ -64,6 +66,9 @@ struct PXEHTTPServerMain {
             case "--run-as-group":
                 index += 1; guard index < arguments.count, let value = gid_t(arguments[index]), value > 0 else { throw ServiceError.invalidConfiguration("--run-as-group requires a non-root numeric GID") }
                 options.groupID = value
+            case "--lazy-publication-control-socket":
+                index += 1; guard index < arguments.count else { throw ServiceError.invalidConfiguration("--lazy-publication-control-socket requires a value") }
+                options.lazyPublicationControlSocketURL = URL(fileURLWithPath: arguments[index])
             case "--help", "-h": return options
             default: throw ServiceError.invalidConfiguration("Unknown argument: \(arguments[index])")
             }
@@ -76,6 +81,7 @@ struct PXEHTTPServerMain {
         """
         Usage: PXEHTTPServer --serve --root PATH [--host NUMERIC_IP] [--port PORT] [--max-connections COUNT]
                              [--run-as-user UID --run-as-group GID]
+                             [--lazy-publication-control-socket PATH]
 
         The server stays inert unless --serve is supplied.
         """

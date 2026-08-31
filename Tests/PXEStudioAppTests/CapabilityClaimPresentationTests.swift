@@ -35,7 +35,7 @@ struct CapabilityClaimPresentationTests {
         #expect(StudioNativePlanReference.business.scope.localizedCaseInsensitiveContains("organisation-managed"))
     }
 
-    @Test("Settings keyboard order follows the visible sidebar including Account")
+    @Test("Settings keyboard order follows the visible sidebar including Account and AI features")
     func settingsKeyboardOrderMatchesVisualOrder() {
         let sections = StudioSettingsView.SettingsSection.allCases
         #expect(sections == [
@@ -43,6 +43,7 @@ struct CapabilityClaimPresentationTests {
             .account,
             .storage,
             .appearance,
+            .aiFeatures,
             .network,
             .downloads,
             .recipes,
@@ -53,6 +54,8 @@ struct CapabilityClaimPresentationTests {
         ])
         #expect(StudioSettingsView.SettingsSection.moved(from: .general, offset: 1) == .account)
         #expect(StudioSettingsView.SettingsSection.moved(from: .account, offset: 1) == .storage)
+        #expect(StudioSettingsView.SettingsSection.moved(from: .appearance, offset: 1) == .aiFeatures)
+        #expect(StudioSettingsView.SettingsSection.moved(from: .aiFeatures, offset: 1) == .network)
         #expect(StudioSettingsView.SettingsSection.moved(from: .storage, offset: 1) == .appearance)
         #expect(StudioSettingsView.SettingsSection.moved(from: .appearance, offset: -1) == .storage)
     }

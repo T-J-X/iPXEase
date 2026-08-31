@@ -9,13 +9,16 @@ public actor BootScriptPublisher {
     private let faultInjector: @Sendable (BootPublicationFaultPoint, URL) throws -> Void
     private let forceSnapshotCopyFallback: Bool
     private let availableCapacity: @Sendable (URL) throws -> Int64?
+    public nonisolated let bootPayloadStorageBudget: BootPayloadStorageBudget?
+    private let storageOwnerID: String
+    private var storageHandlersRegistered = false
     private let recipeManifest: PXECore.BootRecipeManifest
     private let recipePackID: String?
     private let recipePackVersion: String?
     private let recipePackManifestSHA256: String?
     private let requireRecipePackBinding: Bool
     private let windowsWimbootURL: URL?
-    private let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
+    private var windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
     private let windowsMediaQualifications: [WindowsMediaQualification]
     private let publicationBlockReasonForFamily: @Sendable (PXECore.OperatingSystemFamily) -> PXECore.BootClientPublicationBlockReason?
     private var qualificationRecords: [PXECore.QualificationEvidenceRecord]
@@ -35,6 +38,25 @@ public actor BootScriptPublisher {
     private let qualificationCaptureFirmware: PXECore.FirmwareMode?
     private let qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode?
     private var publicationSourceURLs: [UUID: URL] = [:]
+    /// Non-nil only while `publishCatalogue` performs one synchronous build.
+    /// Actor isolation prevents another publication from observing the mode.
+    private var catalogueBuildDiscoveries: [PXECore.DiscoveredLibraryImage]?
+    private var catalogueBuildSources: [PXECore.LibrarySource]?
+    private struct OnDemandBuildContext: Sendable {
+        let catalogueGenerationID: UUID
+        let capabilityRoute: String
+    }
+    private struct PreparedGenerationRecord: Sendable {
+        let identitySHA256: String
+        let selection: PreparedBootSelection
+        let logicalByteCount: Int64
+        var lastAccessedAt: Date
+    }
+    private var onDemandBuildContext: OnDemandBuildContext?
+    private var preparedGenerations: [UUID: PreparedGenerationRecord] = [:]
+    private var preparedGenerationPins: [UUID: Int] = [:]
+    private var storageMutationInProgress = false
+    private static let maximumPreparedGenerationCount = 8
 
     public init(
         libraryRoot: URL,
@@ -62,20 +84,26 @@ public actor BootScriptPublisher {
         qualificationCaptureImageID: UUID? = nil,
         qualificationCaptureProfileID: UUID? = nil,
         qualificationCaptureFirmware: PXECore.FirmwareMode? = nil,
-        qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode? = nil
+        qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode? = nil,
+        bootPayloadStorageBudget: BootPayloadStorageBudget? = nil
     ) {
-        self.libraryRoot = libraryRoot.standardizedFileURL
+        let standardizedLibraryRoot = libraryRoot.standardizedFileURL
+        let selectedStorageBudget = bootPayloadStorageBudget
+            ?? (try? BootPayloadStorageBudget.shared(for: standardizedLibraryRoot))
+        self.libraryRoot = standardizedLibraryRoot
         if let trustedReaderGroupID {
             self.trustedReaderGroupID = trustedReaderGroupID
         } else {
             var metadata = stat()
-            self.trustedReaderGroupID = lstat(self.libraryRoot.path, &metadata) == 0
+            self.trustedReaderGroupID = lstat(standardizedLibraryRoot.path, &metadata) == 0
                 ? metadata.st_gid
                 : getegid()
         }
         self.faultInjector = { _, _ in }
         self.forceSnapshotCopyFallback = false
         self.availableCapacity = Self.volumeAvailableCapacity
+        self.bootPayloadStorageBudget = selectedStorageBudget
+        self.storageOwnerID = "boot-publication:\(standardizedLibraryRoot.path)"
         self.recipeManifest = recipeManifest
         self.recipePackID = recipePackID
         self.recipePackVersion = recipePackVersion
@@ -127,12 +155,18 @@ public actor BootScriptPublisher {
         qualificationCaptureImageID: UUID? = nil,
         qualificationCaptureProfileID: UUID? = nil,
         qualificationCaptureFirmware: PXECore.FirmwareMode? = nil,
-        qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode? = nil
+        qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode? = nil,
+        bootPayloadStorageBudget: BootPayloadStorageBudget? = nil
     ) {
-        self.libraryRoot = libraryRoot.standardizedFileURL
+        let standardizedLibraryRoot = libraryRoot.standardizedFileURL
+        let selectedStorageBudget = bootPayloadStorageBudget
+            ?? (try? BootPayloadStorageBudget.shared(for: standardizedLibraryRoot))
+        self.libraryRoot = standardizedLibraryRoot
         self.faultInjector = faultInjector
         self.forceSnapshotCopyFallback = forceSnapshotCopyFallback
         self.availableCapacity = availableCapacity
+        self.bootPayloadStorageBudget = selectedStorageBudget
+        self.storageOwnerID = "boot-publication:\(standardizedLibraryRoot.path)"
         self.trustedReaderGroupID = trustedReaderGroupID
         self.recipeManifest = recipeManifest
         self.recipePackID = recipePackID
@@ -174,6 +208,75 @@ public actor BootScriptPublisher {
         return recipeManifest.recipes.first { $0.id == recipeID }
     }
 
+    private nonisolated func catalogueBootImage(
+        _ image: ManagedBootImage
+    ) throws -> PXECore.BootImage {
+        guard let sha256 = image.sha256 else {
+            throw ServiceError.invalidConfiguration(
+                "An unverified image cannot enter the boot catalogue."
+            )
+        }
+        let architecture: PXECore.MachineArchitecture = switch image.classification.architecture {
+        case .x86_64: .x86_64
+        case .arm64: .arm64
+        case .unknown: .unknown
+        }
+        let firmware = Set(image.classification.supportedFirmware.compactMap {
+            value -> PXECore.FirmwareMode? in
+            switch value {
+            case .bios: .legacyBIOS
+            case .uefiX64: .uefiX64
+            case .secureBootX64: nil
+            }
+        }).sorted { $0.rawValue < $1.rawValue }
+        let assets = try image.classification.requiredRelativePaths.map { path in
+            let integrity = image.extractedAssetIntegrity?.first { $0.relativePath == path }
+            let lower = path.lowercased()
+            let kind: PXECore.BootAssetKind
+            if lower.contains("vmlinuz") { kind = .kernel }
+            else if lower.contains("initrd") { kind = .initrd }
+            else if lower.hasSuffix("boot.wim") { kind = .windowsBootWIM }
+            else if lower.hasSuffix("boot.sdi") { kind = .windowsBootSDI }
+            else if lower.hasSuffix("bcd") { kind = .windowsBCD }
+            else { kind = .other }
+            return PXECore.BootAsset(
+                kind: kind,
+                relativePath: try PXECore.ManagedRelativePath(
+                    "Assets/\(image.id.uuidString)/\(path)"
+                ),
+                byteCount: integrity?.byteCount,
+                sha256: integrity?.sha256
+            )
+        }
+        return PXECore.BootImage(
+            id: image.id,
+            displayName: image.classification.displayName,
+            sourceFilename: image.originalFilename,
+            sha256: sha256,
+            byteCount: image.byteCount,
+            importedAt: image.importedAt,
+            updatedAt: image.importedAt,
+            operatingSystem: PXECore.OperatingSystemDescriptor(
+                family: image.classification.family.coreFamily,
+                name: image.classification.displayName,
+                release: image.classification.version,
+                edition: image.classification.windowsMedia?.editions.joined(separator: ", "),
+                architecture: architecture
+            ),
+            recipeID: image.classification.recipeID,
+            status: .ready,
+            statusMessage: image.statusMessage,
+            relativeISOPath: try image.storedFilename.map {
+                try PXECore.ManagedRelativePath("Images/\($0)")
+            },
+            assets: assets,
+            supportedFirmware: firmware,
+            kernelArguments: image.classification.kernelArguments,
+            secureBootPolicy: .unsupported,
+            assessment: image.classification.gemmaAssessment
+        )
+    }
+
     /// Refreshes the helper-authorized evidence projection without changing
     /// the explicit dimension provider. A revoked or replaced record therefore
     /// takes effect for the next publication attempt, while an incomplete
@@ -205,6 +308,70 @@ public actor BootScriptPublisher {
 
     public func clearPublicationSourceURLs() {
         publicationSourceURLs.removeAll(keepingCapacity: true)
+    }
+
+    public func setWindowsPublicationContext(_ context: WindowsBootPublicationContext) {
+        windowsPublicationContexts[context.imageID] = context
+    }
+
+    public func removeWindowsPublicationContext(for imageID: UUID) {
+        windowsPublicationContexts.removeValue(forKey: imageID)
+    }
+
+    /// Resolves only the sole active generation-bound core capability. Runtime
+    /// composition must still bind the requesting IPv4 address to an
+    /// authoritative client session before it starts preparation.
+    public func activeCatalogueEntry(
+        catalogueGenerationID: UUID,
+        capabilityToken: String
+    ) throws -> PXECore.BootCatalogueEntry {
+        let selection = try publicationStore().activeCatalogueSelection(
+            token: capabilityToken,
+            verificationCache: BootPublicationVerificationCache()
+        )
+        guard selection.generationID == catalogueGenerationID else {
+            throw ServiceError.invalidConfiguration(
+                "The catalogue selection generation is no longer active."
+            )
+        }
+        return selection.entry
+    }
+
+    /// Publishes menu metadata and opaque preparation capabilities only. No
+    /// ISO, extracted boot payload, answer file, or SMB session artifact is
+    /// read or copied by this operation.
+    @discardableResult
+    public func publishCatalogue(
+        catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile],
+        sources: [PXECore.LibrarySource] = [],
+        discoveries: [PXECore.DiscoveredLibraryImage] = [],
+        serverAddress: String,
+        httpPort: Int,
+        operationID: UUID? = nil
+    ) throws -> BootPublication {
+        guard qualificationCaptureImageID == nil else {
+            throw ServiceError.invalidConfiguration(
+                "Qualification capture cannot use metadata-only catalogue publication."
+            )
+        }
+        guard discoveries.count <= PXECore.LibrarySourceScanResult.maximumImages else {
+            throw ServiceError.invalidConfiguration("The folder catalogue exceeds its publication bound.")
+        }
+        catalogueBuildDiscoveries = discoveries
+        catalogueBuildSources = sources
+        defer {
+            catalogueBuildDiscoveries = nil
+            catalogueBuildSources = nil
+        }
+        return try publish(
+            catalog: catalog,
+            profiles: profiles,
+            serverAddress: serverAddress,
+            httpPort: httpPort,
+            operationID: operationID,
+            minimumFreeSpaceReserve: 0
+        )
     }
 
     /// Conservative capacity needed when APFS cloning is unavailable and all
@@ -318,6 +485,8 @@ public actor BootScriptPublisher {
     public func activeMenuPublicationSnapshot(
         catalog: ImageCatalog,
         profiles: [PXECore.BootProfile],
+        sources: [PXECore.LibrarySource]? = nil,
+        discoveries: [PXECore.DiscoveredLibraryImage]? = nil,
         observedAt: Date = Date()
     ) throws -> PXECore.BootMenuPublicationSnapshot {
         let activePointerURL = libraryRoot
@@ -365,7 +534,32 @@ public actor BootScriptPublisher {
         }
 
         let desiredProfiles: [PXECore.BootProfile]? = active.manifest.profileIDs == nil ? nil : profiles
-        let desiredDigest = try publicationInputDigest(catalog: catalog, profiles: desiredProfiles)
+        let desiredDigest: String?
+        if active.manifest.publicationKind == .catalogue {
+            if let sources, let discoveries {
+                desiredDigest = try {
+                    catalogueBuildSources = sources
+                    catalogueBuildDiscoveries = discoveries
+                    defer {
+                        catalogueBuildSources = nil
+                        catalogueBuildDiscoveries = nil
+                    }
+                    return try publicationInputDigest(
+                        catalog: catalog,
+                        profiles: desiredProfiles
+                    )
+                }()
+            } else {
+                // A caller that did not supply folder truth cannot honestly
+                // compare the complete desired catalogue input.
+                desiredDigest = nil
+            }
+        } else {
+            desiredDigest = try publicationInputDigest(
+                catalog: catalog,
+                profiles: desiredProfiles
+            )
+        }
         let entries = menuEntries.map {
             PXECore.BootMenuPublicationEntry(
                 id: $0.id,
@@ -383,7 +577,10 @@ public actor BootScriptPublisher {
             entries: entries,
             defaultEntryID: active.manifest.menuDefaultEntryID,
             timeoutMilliseconds: timeoutMilliseconds,
-            desiredMatchesActive: desiredDigest == active.manifest.catalogSHA256,
+            catalogue: active.manifest.catalogueSnapshot,
+            desiredMatchesActive: desiredDigest.map {
+                $0 == active.manifest.catalogSHA256
+            },
             observedAt: observedAt
         )
     }
@@ -488,10 +685,12 @@ public actor BootScriptPublisher {
         } else {
             generationID = UUID()
         }
-        try ensureSnapshotCapacity(
-            for: capacityCatalog(catalog, profiles: profiles, generationID: generationID),
-            minimumFreeSpaceReserve: minimumFreeSpaceReserve
-        )
+        if catalogueBuildDiscoveries == nil {
+            try ensureSnapshotCapacity(
+                for: capacityCatalog(catalog, profiles: profiles, generationID: generationID),
+                minimumFreeSpaceReserve: minimumFreeSpaceReserve
+            )
+        }
         let stagingURL = try store.createStagingDirectory(generationID: generationID)
         var stagingExists = true
         var committedGenerationURL: URL?
@@ -586,6 +785,529 @@ public actor BootScriptPublisher {
         }
     }
 
+    /// Builds one immutable, generation-addressed serving snapshot without
+    /// changing the Active catalogue pointer. The caller must first project an
+    /// exact lease-backed source URL (and, for protected Windows, one exact
+    /// client-bound SMB context) into this actor.
+    public func publishPreparedSelection(
+        catalog: ImageCatalog,
+        profile selectedProfile: PXECore.BootProfile,
+        catalogueGenerationID: UUID,
+        capabilityRoute: String,
+        clientBinding: String,
+        serverAddress: String,
+        httpPort: Int,
+        minimumFreeSpaceReserve: Int64 = ImportOptions().minimumFreeSpaceReserve,
+        now: Date = Date()
+    ) async throws -> PreparedBootSelection {
+        guard clientBinding.count == 12,
+              clientBinding.allSatisfy({
+                  ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+              }) else {
+            throw ServiceError.invalidConfiguration(
+                "On-demand preparation requires one authoritative lowercase MAC binding."
+            )
+        }
+        let store = try publicationStore()
+        try store.prepareRoots()
+        let publicationLock = try store.acquireExclusivePublicationLock()
+        defer { _ = publicationLock }
+        let pointers = try store.pointerState()
+        guard pointers.active == catalogueGenerationID else {
+            throw ServiceError.invalidConfiguration(
+                "The selected catalogue capability is no longer active. Reload the boot menu."
+            )
+        }
+        let active = try store.snapshot(for: catalogueGenerationID)
+        guard active.manifest.publicationKind == .catalogue,
+              let entry = active.manifest.catalogueSnapshot?.entries.first(where: {
+                  $0.selectionPath.map { "/\($0.rawValue)" } == capabilityRoute
+              }),
+              case .profile(let catalogueProfile) = entry.origin,
+              let capability = entry.selectionCapability,
+              capability.generationID == catalogueGenerationID,
+              catalogueProfile.profileID == selectedProfile.id,
+              catalogueProfile.media.imageID == selectedProfile.imageID,
+              let image = catalog.images.first(where: {
+                  $0.id == catalogueProfile.media.imageID
+              }),
+              image.state == .ready,
+              image.sha256 == catalogueProfile.media.contentSHA256,
+              image.byteCount == catalogueProfile.media.byteCount else {
+            throw ServiceError.invalidConfiguration(
+                "The opaque catalogue capability is not bound to a current verified profile."
+            )
+        }
+
+        let identitySHA256 = try preparedSelectionIdentity(
+            catalogueGenerationID: catalogueGenerationID,
+            capability: capability,
+            profile: selectedProfile,
+            clientBinding: clientBinding,
+            serverAddress: serverAddress,
+            httpPort: httpPort
+        )
+        if var existing = preparedGenerations.values.first(where: {
+            $0.identitySHA256 == identitySHA256
+        }),
+           let snapshot = try? store.snapshot(for: existing.selection.generationID),
+           snapshot.manifest.publicationKind == .onDemandSelection,
+           (try? validateGeneration(
+               at: snapshot.generationURL,
+               expectedManifest: snapshot.manifest,
+               catalog: nil,
+               revalidateCatalog: false
+           )) != nil {
+            try store.grantDataPlaneAccess(to: existing.selection.generationID)
+            existing.lastAccessedAt = now
+            preparedGenerations[existing.selection.generationID] = existing
+            let retained = Set(preparedGenerations.keys)
+                .union([pointers.previous].compactMap { $0 })
+            try store.restrictDataPlaneAccess(
+                to: pointers.active,
+                retaining: retained,
+                exposing: Set(preparedGenerations.keys)
+            )
+            return PreparedBootSelection(
+                generationID: existing.selection.generationID,
+                profileID: existing.selection.profileID,
+                imageID: existing.selection.imageID,
+                scriptRoute: existing.selection.scriptRoute,
+                preparedPayloadSHA256: existing.selection.preparedPayloadSHA256,
+                reusedPreparedGeneration: true
+            )
+        }
+
+        let exactCatalog = ImageCatalog(
+            schemaVersion: catalog.schemaVersion,
+            revision: catalog.revision,
+            images: [image]
+        )
+        let logicalByteCount = try Self.worstCaseSnapshotByteCount(for: exactCatalog)
+        try evictPreparedGenerations(
+            requiring: logicalByteCount,
+            store: store,
+            pointers: pointers,
+            now: now
+        )
+        let generationID = UUID()
+        var storageReservation: BootPayloadStorageReservation?
+        defer {
+            if let storageReservation {
+                bootPayloadStorageBudget?.cancel(storageReservation)
+            }
+        }
+        if let bootPayloadStorageBudget {
+            try ensureStorageHandlers()
+            storageMutationInProgress = true
+            defer { storageMutationInProgress = false }
+            try refreshStorageAccounting(
+                store: store,
+                pointers: pointers,
+                now: now
+            )
+            storageReservation = try await bootPayloadStorageBudget.reserve(
+                ownerID: storageOwnerID,
+                chargeID: generationID.uuidString.lowercased(),
+                kind: .preparedGeneration,
+                maximumPhysicalBytes: try storageReservationByteCount(
+                    logicalByteCount
+                ),
+                now: now
+            )
+        }
+        try ensureSnapshotCapacity(
+            for: exactCatalog,
+            minimumFreeSpaceReserve: minimumFreeSpaceReserve
+        )
+
+        var profile = selectedProfile
+        profile.isDefault = true
+        let endpoint = try PXECore.HTTPServerEndpoint(
+            address: PXECore.IPv4Address(serverAddress),
+            port: httpPort
+        )
+        onDemandBuildContext = OnDemandBuildContext(
+            catalogueGenerationID: catalogueGenerationID,
+            capabilityRoute: capabilityRoute
+        )
+        defer { onDemandBuildContext = nil }
+        let catalogSHA256 = try publicationInputDigest(catalog: catalog, profiles: [profile])
+        let stagingURL = try store.createStagingDirectory(generationID: generationID)
+        var stagingExists = true
+        var committedURL: URL?
+        do {
+            let manifest = try buildGeneration(
+                catalog: catalog,
+                profiles: [profile],
+                endpoint: endpoint,
+                generationID: generationID,
+                operationID: nil,
+                catalogSHA256: catalogSHA256,
+                stagingURL: stagingURL
+            )
+            let preparedPayloadSHA256 = try bootPublicationSHA256(
+                of: stagingURL.appendingPathComponent(
+                    BootPublicationStore.manifestFilename
+                )
+            )
+            try sealGeneration(at: stagingURL)
+            try validateGeneration(
+                at: stagingURL,
+                expectedManifest: manifest,
+                catalog: catalog,
+                revalidateCatalog: true
+            )
+            try store.synchronizeGeneration(at: stagingURL)
+            let generationURL = try store.commit(
+                stagingURL: stagingURL,
+                generationID: generationID
+            )
+            stagingExists = false
+            committedURL = generationURL
+            try store.grantDataPlaneAccess(to: generationID)
+            let route = "/generation/\(generationID.uuidString.lowercased())"
+                + "/boot/profile/\(profile.id.uuidString).ipxe"
+            let selection = PreparedBootSelection(
+                generationID: generationID,
+                profileID: profile.id,
+                imageID: image.id,
+                scriptRoute: route,
+                preparedPayloadSHA256: preparedPayloadSHA256,
+                reusedPreparedGeneration: false
+            )
+            preparedGenerations[generationID] = PreparedGenerationRecord(
+                identitySHA256: identitySHA256,
+                selection: selection,
+                logicalByteCount: logicalByteCount,
+                lastAccessedAt: now
+            )
+            if let storageReservation, let bootPayloadStorageBudget {
+                try bootPayloadStorageBudget.commit(
+                    storageReservation,
+                    actualPhysicalBytes: try BootPayloadStorageBudget.allocatedByteCount(
+                        of: generationURL
+                    ),
+                    lastAccessedAt: now,
+                    pinCount: preparedGenerationPins[generationID, default: 0],
+                    isEvictable: false
+                )
+            }
+            let retained = Set(preparedGenerations.keys)
+                .union([pointers.previous].compactMap { $0 })
+            try store.restrictDataPlaneAccess(
+                to: pointers.active,
+                retaining: retained,
+                exposing: Set(preparedGenerations.keys)
+            )
+            return selection
+        } catch {
+            if let storageReservation {
+                bootPayloadStorageBudget?.cancel(storageReservation)
+            }
+            preparedGenerations.removeValue(forKey: generationID)
+            preparedGenerationPins.removeValue(forKey: generationID)
+            bootPayloadStorageBudget?.releaseCharge(
+                ownerID: storageOwnerID,
+                chargeID: generationID.uuidString.lowercased()
+            )
+            if let committedURL {
+                try? store.removeGeneration(at: committedURL)
+            } else if stagingExists {
+                try? store.removeStagingDirectory(at: stagingURL)
+            }
+            throw error
+        }
+    }
+
+    private func preparedSelectionIdentity(
+        catalogueGenerationID: UUID,
+        capability: PXECore.BootCatalogueSelectionCapability,
+        profile: PXECore.BootProfile,
+        clientBinding: String,
+        serverAddress: String,
+        httpPort: Int
+    ) throws -> String {
+        struct Identity: Encodable {
+            let catalogueGenerationID: UUID
+            let capability: PXECore.BootCatalogueSelectionCapability
+            let profile: PXECore.BootProfile
+            let clientBinding: String
+            let serverAddress: String
+            let httpPort: Int
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(Identity(
+            catalogueGenerationID: catalogueGenerationID,
+            capability: capability,
+            profile: profile,
+            clientBinding: clientBinding,
+            serverAddress: serverAddress,
+            httpPort: httpPort
+        ))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public func retainPreparedGeneration(_ generationID: UUID) throws {
+        guard preparedGenerations[generationID] != nil else {
+            throw ServiceError.invalidConfiguration(
+                "The prepared generation is no longer retained."
+            )
+        }
+        preparedGenerationPins[generationID, default: 0] += 1
+        bootPayloadStorageBudget?.updateCharge(
+            ownerID: storageOwnerID,
+            chargeID: generationID.uuidString.lowercased(),
+            lastAccessedAt: Date(),
+            pinCount: preparedGenerationPins[generationID, default: 0],
+            isEvictable: false
+        )
+    }
+
+    public func releasePreparedGeneration(_ generationID: UUID) {
+        let current = preparedGenerationPins[generationID, default: 0]
+        if current <= 1 { preparedGenerationPins.removeValue(forKey: generationID) }
+        else { preparedGenerationPins[generationID] = current - 1 }
+        guard let record = preparedGenerations[generationID] else { return }
+        let stale = record.lastAccessedAt <= Date().addingTimeInterval(-2 * 60 * 60)
+        bootPayloadStorageBudget?.updateCharge(
+            ownerID: storageOwnerID,
+            chargeID: generationID.uuidString.lowercased(),
+            lastAccessedAt: record.lastAccessedAt,
+            pinCount: preparedGenerationPins[generationID, default: 0],
+            isEvictable: stale && preparedGenerationPins[generationID, default: 0] == 0
+        )
+    }
+
+    @discardableResult
+    public func evictPreparedGeneration(_ generationID: UUID) throws -> Bool {
+        guard preparedGenerationPins[generationID, default: 0] == 0,
+              preparedGenerations[generationID] != nil else { return false }
+        let store = try publicationStore()
+        let pointers = try store.pointerState()
+        guard generationID != pointers.active, generationID != pointers.previous else {
+            return false
+        }
+        try store.removeGeneration(at: store.generationURL(for: generationID))
+        preparedGenerations.removeValue(forKey: generationID)
+        preparedGenerationPins.removeValue(forKey: generationID)
+        bootPayloadStorageBudget?.releaseCharge(
+            ownerID: storageOwnerID,
+            chargeID: generationID.uuidString.lowercased()
+        )
+        let retained = Set(preparedGenerations.keys)
+            .union([pointers.previous].compactMap { $0 })
+        try store.restrictDataPlaneAccess(
+            to: pointers.active,
+            retaining: retained,
+            exposing: Set(preparedGenerations.keys)
+        )
+        return true
+    }
+
+    public func refreshBootPayloadStorageAccounting(now: Date = Date()) throws {
+        let store = try publicationStore()
+        try store.prepareRoots()
+        try ensureStorageHandlers()
+        try refreshStorageAccounting(
+            store: store,
+            pointers: try store.pointerState(),
+            now: now
+        )
+    }
+
+    private func ensureStorageHandlers() throws {
+        guard !storageHandlersRegistered, let bootPayloadStorageBudget else { return }
+        try bootPayloadStorageBudget.registerEvictor(
+            ownerID: storageOwnerID
+        ) { [weak self] chargeID in
+            guard let self, let generationID = UUID(uuidString: chargeID) else {
+                return false
+            }
+            return (try? await self.evictPreparedGeneration(generationID)) == true
+        }
+        try bootPayloadStorageBudget.registerCommittedValidator(
+            ownerID: storageOwnerID
+        ) { [weak self] chargeID, kind in
+            guard let self, let generationID = UUID(uuidString: chargeID) else {
+                return false
+            }
+            return await self.validateStorageGeneration(
+                generationID,
+                kind: kind
+            )
+        }
+        storageHandlersRegistered = true
+    }
+
+    private func validateStorageGeneration(
+        _ generationID: UUID,
+        kind: BootPayloadStorageKind
+    ) -> Bool {
+        do {
+            let store = try publicationStore()
+            let pointers = try store.pointerState()
+            switch kind {
+            case .activeGeneration where pointers.active == generationID:
+                break
+            case .previousGeneration where pointers.previous == generationID:
+                break
+            case .preparedGeneration where preparedGenerations[generationID] != nil:
+                break
+            default:
+                return false
+            }
+            let snapshot = try store.snapshot(for: generationID)
+            try validateGeneration(
+                at: snapshot.generationURL,
+                expectedManifest: snapshot.manifest,
+                catalog: nil,
+                revalidateCatalog: false
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func refreshStorageAccounting(
+        store: BootPublicationStore,
+        pointers: BootPublicationPointerState,
+        now: Date
+    ) throws {
+        guard let bootPayloadStorageBudget else { return }
+        var charges: [BootPayloadStorageCharge] = []
+        var included = Set<UUID>()
+        if let active = pointers.active {
+            charges.append(try storageCharge(
+                generationID: active,
+                kind: .activeGeneration,
+                lastAccessedAt: now,
+                pinCount: 1,
+                isEvictable: false,
+                store: store
+            ))
+            included.insert(active)
+        }
+        if let previous = pointers.previous, included.insert(previous).inserted {
+            charges.append(try storageCharge(
+                generationID: previous,
+                kind: .previousGeneration,
+                lastAccessedAt: now,
+                pinCount: 1,
+                isEvictable: false,
+                store: store
+            ))
+        }
+        let staleCutoff = now.addingTimeInterval(-2 * 60 * 60)
+        for record in preparedGenerations.values
+            where included.insert(record.selection.generationID).inserted {
+            let pins = preparedGenerationPins[record.selection.generationID, default: 0]
+            charges.append(try storageCharge(
+                generationID: record.selection.generationID,
+                kind: .preparedGeneration,
+                lastAccessedAt: record.lastAccessedAt,
+                pinCount: pins,
+                isEvictable: !storageMutationInProgress
+                    && pins == 0
+                    && record.lastAccessedAt <= staleCutoff,
+                store: store
+            ))
+        }
+        try bootPayloadStorageBudget.replaceCharges(
+            ownerID: storageOwnerID,
+            with: charges
+        )
+    }
+
+    private func storageCharge(
+        generationID: UUID,
+        kind: BootPayloadStorageKind,
+        lastAccessedAt: Date,
+        pinCount: Int,
+        isEvictable: Bool,
+        store: BootPublicationStore
+    ) throws -> BootPayloadStorageCharge {
+        try BootPayloadStorageCharge(
+            ownerID: storageOwnerID,
+            chargeID: generationID.uuidString.lowercased(),
+            kind: kind,
+            physicalBytes: BootPayloadStorageBudget.allocatedByteCount(
+                of: store.generationURL(for: generationID)
+            ),
+            lastAccessedAt: lastAccessedAt,
+            pinCount: pinCount,
+            isEvictable: isEvictable
+        )
+    }
+
+    private func storageReservationByteCount(_ logicalByteCount: Int64) throws -> Int64 {
+        let overhead: Int64 = 16 * 1_024 * 1_024
+        let (value, overflow) = logicalByteCount.addingReportingOverflow(overhead)
+        guard !overflow,
+              value <= (bootPayloadStorageBudget?.configuredCeilingBytes
+                ?? BootPayloadStorageBudget.defaultConfiguredCeilingBytes) else {
+            throw ServiceError.invalidConfiguration(
+                "The selected serving generation exceeds the shared physical storage budget."
+            )
+        }
+        return value
+    }
+
+    private func evictPreparedGenerations(
+        requiring requiredBytes: Int64,
+        store: BootPublicationStore,
+        pointers: BootPublicationPointerState,
+        now: Date
+    ) throws {
+        let maximumBytes = bootPayloadStorageBudget?.configuredCeilingBytes
+            ?? BootPayloadStorageBudget.defaultConfiguredCeilingBytes
+        guard requiredBytes > 0, requiredBytes <= maximumBytes else {
+            throw ServiceError.invalidConfiguration(
+                "The selected serving generation exceeds the on-demand publication budget."
+            )
+        }
+        let staleCutoff = now.addingTimeInterval(-2 * 60 * 60)
+        var used = preparedGenerations.values.reduce(Int64(0)) { partial, record in
+            partial + record.logicalByteCount
+        }
+        let candidates = preparedGenerations.values.sorted {
+            if $0.lastAccessedAt == $1.lastAccessedAt {
+                return $0.selection.generationID.uuidString < $1.selection.generationID.uuidString
+            }
+            return $0.lastAccessedAt < $1.lastAccessedAt
+        }
+        for candidate in candidates {
+            // A recently issued generation may still be fetching its kernel,
+            // initrd, live root, or Windows payload in later HTTP requests.
+            // Capacity pressure therefore fails busy instead of tearing down
+            // a non-stale multi-request boot sequence.
+            guard candidate.lastAccessedAt <= staleCutoff else { continue }
+            guard candidate.selection.generationID != pointers.active,
+                  candidate.selection.generationID != pointers.previous,
+                  preparedGenerationPins[candidate.selection.generationID, default: 0] == 0 else {
+                continue
+            }
+            try store.removeGeneration(
+                at: store.generationURL(for: candidate.selection.generationID)
+            )
+            preparedGenerations.removeValue(forKey: candidate.selection.generationID)
+            preparedGenerationPins.removeValue(forKey: candidate.selection.generationID)
+            bootPayloadStorageBudget?.releaseCharge(
+                ownerID: storageOwnerID,
+                chargeID: candidate.selection.generationID.uuidString.lowercased()
+            )
+            used -= candidate.logicalByteCount
+        }
+        guard preparedGenerations.count < Self.maximumPreparedGenerationCount,
+              used <= maximumBytes - requiredBytes else {
+            throw ServiceError.invalidConfiguration(
+                "The bounded on-demand publication cache is busy; retry after an active selection expires."
+            )
+        }
+    }
+
     /// Restores the retained known-good generation after validating every file
     /// and asset recorded by its immutable manifest.
     @discardableResult
@@ -667,12 +1389,193 @@ public actor BootScriptPublisher {
         var scripts: [BootGenerationScript] = []
         var assets: [BootGenerationAsset] = []
         var qualificationAdmissions: [PXECore.QualificationPublicationAdmission] = []
+        var catalogueSnapshot: PXECore.BootCatalogueSnapshot?
         var imageIDs: [UUID] = []
         var profileIDs: [UUID]?
         var defaultEntryID: String?
         var timeoutMilliseconds = 8_000
 
-        if let profiles {
+        if let discoveries = catalogueBuildDiscoveries {
+            guard let profiles, let sources = catalogueBuildSources else {
+                throw ServiceError.invalidConfiguration(
+                    "Metadata-only catalogue publication requires explicit profiles and source authority."
+                )
+            }
+            let profilePlan = try validatedProfilePlan(
+                profiles,
+                catalog: catalog,
+                generationID: generationID
+            )
+            let imageByID = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
+            let sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
+            try createPrivateDirectory(
+                at: stagingURL.appendingPathComponent("Profiles", isDirectory: true)
+            )
+            var entries: [PXECore.BootCatalogueEntry] = []
+            var collectedImageIDs = Set<UUID>()
+            var representedObservationIDs = Set<UUID>()
+            var publishedProfileIDs: [UUID] = []
+            for profile in profilePlan {
+                guard let image = imageByID[profile.imageID],
+                      image.state == .ready,
+                      let contentSHA256 = image.sha256,
+                      contentSHA256.count == 64,
+                      contentSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+                      image.byteCount > 0,
+                      recipe(for: image)?.readinessTier == .ready else { continue }
+                let coreImage = try catalogueBootImage(image)
+                let media: PXECore.BootCatalogueVerifiedMediaIdentity
+                let sourceIsCurrentlyAvailable: Bool
+                if image.storedFilename != nil {
+                    media = try PXECore.BootCatalogueVerifiedMediaIdentity(managedImage: coreImage)
+                    sourceIsCurrentlyAvailable = true
+                } else {
+                    guard let observation = discoveries.first(where: { candidate in
+                        guard let identity = candidate.identity else { return false }
+                        return identity.state == .attached
+                            && identity.canonicalImageID == image.id
+                            && identity.contentSHA256 == contentSHA256
+                            && identity.verifiedByteCount == image.byteCount
+                    }), let source = sourceByID[observation.sourceID] else {
+                        continue
+                    }
+                    media = try PXECore.BootCatalogueVerifiedMediaIdentity(
+                        imageID: image.id,
+                        authority: .attachedSource(
+                            sourceID: source.id,
+                            observationID: observation.id,
+                            sourceRevision: source.revision
+                        ),
+                        contentSHA256: contentSHA256,
+                        byteCount: image.byteCount
+                    )
+                    representedObservationIDs.insert(observation.id)
+                    sourceIsCurrentlyAvailable = source.isEnabled
+                        && !source.isAccessReleased
+                        && source.availability == .available
+                        && observation.availability == .available
+                }
+                let reference = try PXECore.BootCatalogueProfileReference(
+                    profile: profile,
+                    image: coreImage,
+                    media: media
+                )
+                let token = SHA256.hash(data: Data(
+                    "\(generationID.uuidString.lowercased()):\(profile.id.uuidString.lowercased()):\(UUID().uuidString.lowercased())".utf8
+                )).map { String(format: "%02x", $0) }.joined()
+                let capability = sourceIsCurrentlyAvailable
+                    ? try PXECore.BootCatalogueSelectionCapability(
+                        generationID: generationID,
+                        token: token
+                    )
+                    : nil
+                let cacheState: PXECore.BootCatalogueCacheState = sourceIsCurrentlyAvailable
+                    ? .unloaded
+                    : .unavailable(reason: "The verified source is not currently available.")
+                let entry = try PXECore.BootCatalogueEntry(
+                    profile: reference,
+                    title: profile.name,
+                    subtitle: image.classification.version,
+                    cacheState: cacheState,
+                    selectionCapability: capability
+                )
+                entries.append(entry)
+                publishedProfileIDs.append(profile.id)
+                if collectedImageIDs.insert(image.id).inserted { imageIDs.append(image.id) }
+                if let capability {
+                    let route = "/\(capability.selectionPath.rawValue)"
+                    let relativePath = "Profiles/selection-\(capability.token).ipxe"
+                    let fallback = try PXECore.BootCatalogueIPXERenderer.renderSelection(
+                        endpoint: endpoint,
+                        entry: entry,
+                        outcome: .unavailable(
+                            reason: "The on-demand preparation service is unavailable."
+                        )
+                    )
+                    scripts.append(try writeScript(
+                        fallback,
+                        route: route,
+                        relativePath: relativePath,
+                        generationRoot: stagingURL
+                    ))
+                    let legacyEntry = try PXECore.IPXEMenuEntry(
+                        id: entry.id,
+                        title: entry.title,
+                        subtitle: entry.subtitle,
+                        allowedFirmware: entry.allowedFirmware,
+                        scriptPath: capability.selectionPath
+                    )
+                    menuEntries.append(legacyEntry)
+                    manifestMenuEntries.append(BootGenerationMenuEntry(
+                        entry: legacyEntry,
+                        profileID: profile.id,
+                        imageID: image.id
+                    ))
+                }
+                if publicationBlockReasonForFamily(image.classification.family.coreFamily) != nil {
+                    for firmware in profile.allowedFirmware {
+                        guard let admission = try qualificationAdmission(
+                            for: profile,
+                            image: image,
+                            firmware: firmware,
+                            generationID: generationID
+                        ) else {
+                            throw ServiceError.invalidConfiguration(
+                                "A catalogue profile lost its qualification admission during publication."
+                            )
+                        }
+                        qualificationAdmissions.append(admission)
+                    }
+                }
+                if profile.isDefault {
+                    defaultEntryID = entry.id
+                    timeoutMilliseconds = profile.timeoutSeconds * 1_000
+                }
+            }
+
+            // Every unrepresented folder observation remains visible and
+            // disabled. Only the exact fingerprint- and source-revision-bound
+            // discovery inspection may place it in Windows/Linux; canonical
+            // image classification and filenames are not discovery authority.
+            for (index, observation) in discoveries.sorted(by: {
+                let order = $0.filename.localizedCaseInsensitiveCompare($1.filename)
+                return order == .orderedSame
+                    ? $0.id.uuidString < $1.id.uuidString
+                    : order == .orderedAscending
+            }).enumerated() {
+                guard !representedObservationIDs.contains(observation.id) else { continue }
+                let inspection = observation.discoveryInspection
+                let category: PXECore.BootCatalogueCategory
+                if inspection.state == .inspected,
+                   inspection.sourceRevision == sourceByID[observation.sourceID]?.revision,
+                   inspection.observationFingerprintSHA256
+                    == observation.observationFingerprintSHA256 {
+                    category = switch inspection.family {
+                    case .windows: .windows
+                    case .linux: .linux
+                    case .unknown, nil: .needsReview
+                    }
+                } else {
+                    category = .needsReview
+                }
+                let discovery = try PXECore.BootCatalogueDiscoveryReference(
+                    observation: observation,
+                    category: category,
+                    sortOrder: 5_000 + index
+                )
+                entries.append(try PXECore.BootCatalogueEntry(
+                    discovery: discovery,
+                    title: observation.filename,
+                    subtitle: "Add/verify in PXEase"
+                ))
+            }
+            profileIDs = publishedProfileIDs
+            catalogueSnapshot = try PXECore.BootCatalogueSnapshot(
+                generationID: generationID,
+                revision: catalog.revision,
+                entries: entries
+            )
+        } else if let profiles {
             var activeProfiles = try validatedProfilePlan(
                 profiles,
                 catalog: catalog,
@@ -831,7 +1734,11 @@ public actor BootScriptPublisher {
                 let relativePath = "Profiles/\(filename)"
                 let route = "/boot/profile/\(filename)"
                 scripts.append(try writeScript(
-                    PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry),
+                    routedScript(
+                        PXECore.IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: bootEntry),
+                        endpoint: endpoint,
+                        generationID: generationID
+                    ),
                     route: route,
                     relativePath: relativePath,
                     generationRoot: stagingURL
@@ -912,7 +1819,7 @@ public actor BootScriptPublisher {
                 let relativePath = "Images/\(filename)"
                 let route = "/boot/image/\(filename)"
                 scripts.append(try writeScript(
-                    script,
+                    routedScript(script, endpoint: endpoint, generationID: generationID),
                     route: route,
                     relativePath: relativePath,
                     generationRoot: stagingURL
@@ -948,7 +1855,13 @@ public actor BootScriptPublisher {
         }
 
         let menu: String
-        if qualificationCaptureImageID != nil,
+        if let catalogueSnapshot {
+            menu = try PXECore.BootCatalogueIPXERenderer.renderMenu(
+                endpoint: endpoint,
+                catalogue: catalogueSnapshot,
+                fallbackTimeoutMilliseconds: timeoutMilliseconds
+            )
+        } else if qualificationCaptureImageID != nil,
            qualificationCaptureFirmware == .legacyBIOS {
             menu = try PXECore.IPXEScriptRenderer.renderLegacyCaptureMenu(
                 endpoint: endpoint,
@@ -965,7 +1878,7 @@ public actor BootScriptPublisher {
             )
         }
         scripts.append(try writeScript(
-            menu,
+            routedScript(menu, endpoint: endpoint, generationID: generationID),
             route: "/boot/menu.ipxe",
             relativePath: "menu.ipxe",
             generationRoot: stagingURL
@@ -998,10 +1911,15 @@ public actor BootScriptPublisher {
             menuEntries: manifestMenuEntries,
             menuDefaultEntryID: defaultEntryID,
             menuTimeoutMilliseconds: timeoutMilliseconds,
-            publicationKind: qualificationCaptureImageID == nil ? .normal : .qualificationCapture,
+            publicationKind: catalogueBuildDiscoveries != nil
+                ? .catalogue
+                : onDemandBuildContext != nil
+                    ? .onDemandSelection
+                    : qualificationCaptureImageID == nil ? .normal : .qualificationCapture,
             qualificationRequiredProfileIDs: Array(Set(qualificationAdmissions.map(\.profileID)))
                 .sorted { $0.uuidString < $1.uuidString },
             qualificationAdmissions: qualificationAdmissions,
+            catalogueSnapshot: catalogueSnapshot,
             scripts: scripts,
             assets: assets
         )
@@ -1031,6 +1949,11 @@ public actor BootScriptPublisher {
             var profiles: [PXECore.BootProfile]?
             var qualificationRecords: [PXECore.QualificationEvidenceRecord]
             var qualificationCampaigns: [PXECore.QualificationCampaignRecord]
+            var catalogueOnly: Bool
+            var sources: [PXECore.LibrarySource]
+            var discoveries: [PXECore.DiscoveredLibraryImage]
+            var catalogueGenerationID: UUID?
+            var capabilityRoute: String?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -1039,7 +1962,15 @@ public actor BootScriptPublisher {
             catalog: catalog,
             profiles: profiles,
             qualificationRecords: qualificationRecords.sorted { $0.id.uuidString < $1.id.uuidString },
-            qualificationCampaigns: qualificationCampaigns.sorted { $0.id.uuidString < $1.id.uuidString }
+            qualificationCampaigns: qualificationCampaigns.sorted { $0.id.uuidString < $1.id.uuidString },
+            catalogueOnly: catalogueBuildDiscoveries != nil,
+            sources: (catalogueBuildSources ?? []).sorted { $0.id.uuidString < $1.id.uuidString },
+            discoveries: (catalogueBuildDiscoveries ?? []).sorted { lhs, rhs in
+                if lhs.sourceID != rhs.sourceID { return lhs.sourceID.uuidString < rhs.sourceID.uuidString }
+                return lhs.id.uuidString < rhs.id.uuidString
+            },
+            catalogueGenerationID: onDemandBuildContext?.catalogueGenerationID,
+            capabilityRoute: onDemandBuildContext?.capabilityRoute
         ))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -2010,6 +2941,18 @@ public actor BootScriptPublisher {
         )
     }
 
+    private func routedScript(
+        _ script: String,
+        endpoint: PXECore.HTTPServerEndpoint,
+        generationID: UUID
+    ) -> String {
+        guard onDemandBuildContext != nil else { return script }
+        let origin = endpoint.origin + "/"
+        let generationOrigin = endpoint.origin
+            + "/generation/\(generationID.uuidString.lowercased())/"
+        return script.replacingOccurrences(of: origin, with: generationOrigin)
+    }
+
     private func writePrivateFile(_ data: Data, to destination: URL) throws {
         try data.write(to: destination, options: [.withoutOverwriting])
         guard chmod(destination.path, 0o600) == 0 else {
@@ -2091,8 +3034,22 @@ public actor BootScriptPublisher {
                 }
             }
             for imageID in decodedManifest.imageIDs {
-                guard let image = catalogImages[imageID], image.state == .ready else {
+                guard let image = catalogImages[imageID], image.state == .ready,
+                      image.sha256 != nil else {
                     throw ServiceError.invalidConfiguration("A staged image is no longer Ready in the catalog.")
+                }
+                if decodedManifest.publicationKind == .catalogue {
+                    guard decodedManifest.catalogueSnapshot?.entries.contains(where: { entry in
+                        guard case .profile(let profile) = entry.origin else { return false }
+                        return profile.media.imageID == imageID
+                            && profile.media.contentSHA256 == image.sha256
+                            && profile.media.byteCount == image.byteCount
+                    }) == true else {
+                        throw ServiceError.invalidConfiguration(
+                            "A metadata-only catalogue capability is not bound to the current verified image."
+                        )
+                    }
+                    continue
                 }
                 let readiness = readinessValidator().assess(
                     image: image,
@@ -2183,18 +3140,35 @@ public actor BootScriptPublisher {
                 throw ServiceError.invalidConfiguration("A generated iPXE script failed immutable digest or syntax validation.")
             }
             for route in try referencedRoutes(in: script, endpoint: manifest.endpoint) {
-                guard allowedRoutes.contains(route) || isUnattendedRoute(route) else {
+                let normalizedRoute = normalizedGenerationRoute(route, manifest: manifest)
+                guard allowedRoutes.contains(normalizedRoute) || isUnattendedRoute(normalizedRoute) else {
                     throw ServiceError.invalidConfiguration(
                         "A generated iPXE script references a route outside its generation manifest."
                     )
                 }
             }
             if scriptRecord.route != "/boot/menu.ipxe" {
-                guard menu.contains(manifest.endpoint.origin + scriptRecord.route) else {
+                let expectedMenuRoute = manifest.publicationKind == .onDemandSelection
+                    ? manifest.endpoint.origin
+                        + "/generation/\(manifest.generationID.uuidString.lowercased())"
+                        + scriptRecord.route
+                    : manifest.endpoint.origin + scriptRecord.route
+                guard menu.contains(expectedMenuRoute) else {
                     throw ServiceError.invalidConfiguration("The boot menu omits a generated image script.")
                 }
             }
         }
+    }
+
+    private func normalizedGenerationRoute(
+        _ route: String,
+        manifest: BootGenerationManifest
+    ) -> String {
+        guard manifest.publicationKind == .onDemandSelection else { return route }
+        let prefix = "/generation/\(manifest.generationID.uuidString.lowercased())"
+        guard route.hasPrefix(prefix) else { return route }
+        let normalized = String(route.dropFirst(prefix.count))
+        return normalized.isEmpty ? "/" : normalized
     }
 
     private func validateManifestRoutes(_ manifest: BootGenerationManifest) throws {
@@ -2206,6 +3180,15 @@ public actor BootScriptPublisher {
               manifest.catalogSHA256.count == 64,
               manifest.catalogSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
             throw ServiceError.invalidConfiguration("A boot generation contains duplicate image identifiers.")
+        }
+
+        if manifest.publicationKind == .catalogue {
+            try validateCatalogueManifestRoutes(
+                manifest,
+                profileIDs: profileIDs,
+                imageIDs: imageIDs
+            )
+            return
         }
 
         let expectedScriptRoutes: Set<String>
@@ -2293,6 +3276,77 @@ public actor BootScriptPublisher {
         }
 
         try validateMenuMetadata(manifest, profileIDs: profileIDs, imageIDs: imageIDs)
+        try validateQualificationAdmissions(manifest, profileIDs: profileIDs)
+    }
+
+    private func validateCatalogueManifestRoutes(
+        _ manifest: BootGenerationManifest,
+        profileIDs: Set<UUID>?,
+        imageIDs: Set<UUID>
+    ) throws {
+        guard manifest.schemaVersion >= 5,
+              let profileIDs,
+              let catalogue = manifest.catalogueSnapshot,
+              catalogue.generationID == manifest.generationID,
+              catalogue.revision == manifest.catalogRevision,
+              manifest.assets.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "A metadata-only catalogue has invalid generation or revision authority."
+            )
+        }
+        let profileEntries = catalogue.entries.compactMap { entry -> PXECore.BootCatalogueProfileReference? in
+            guard case .profile(let profile) = entry.origin else { return nil }
+            return profile
+        }
+        guard Set(profileEntries.map(\.profileID)) == profileIDs,
+              Set(profileEntries.map { $0.media.imageID }) == imageIDs else {
+            throw ServiceError.invalidConfiguration(
+                "The catalogue snapshot does not match its admitted profile and image sets."
+            )
+        }
+        let selectableEntries = catalogue.entries.filter(\.isSelectable)
+        let capabilityRoutes = Set(selectableEntries.compactMap {
+            $0.selectionPath.map { "/\($0.rawValue)" }
+        })
+        guard capabilityRoutes.count == selectableEntries.count,
+              Set(manifest.scripts.map(\.route)) == capabilityRoutes.union(["/boot/menu.ipxe"]) else {
+            throw ServiceError.invalidConfiguration(
+                "The catalogue scripts do not exactly match PXECore selection capabilities."
+            )
+        }
+
+        guard let entries = manifest.menuEntries,
+              entries.count == selectableEntries.count,
+              Set(entries.map(\.id)).count == entries.count,
+              Set(entries.map(\.scriptPath)).count == entries.count,
+              (0...300_000).contains(manifest.menuTimeoutMilliseconds ?? -1) else {
+            throw ServiceError.invalidConfiguration("A catalogue menu is duplicated or out of bounds.")
+        }
+        let catalogueEntryByID = Dictionary(uniqueKeysWithValues: selectableEntries.map { ($0.id, $0) })
+        for entry in entries {
+            let route = "/\(entry.scriptPath.rawValue)"
+            guard let catalogueEntry = catalogueEntryByID[entry.id],
+                  catalogueEntry.selectionPath == entry.scriptPath,
+                  case .profile(let profile) = catalogueEntry.origin,
+                  entry.profileID == profile.profileID,
+                  entry.imageID == profile.media.imageID,
+                  capabilityRoutes.contains(route),
+                  (try? PXECore.IPXEMenuEntry(
+                id: entry.id,
+                title: entry.title,
+                allowedFirmware: entry.allowedFirmware,
+                scriptPath: entry.scriptPath
+            )) != nil else {
+                throw ServiceError.invalidConfiguration(
+                    "A catalogue capability is not bound to its exact PXECore profile entry."
+                )
+            }
+        }
+        guard manifest.menuDefaultEntryID.map({ defaultID in
+            catalogue.entries.contains(where: { $0.id == defaultID })
+        }) ?? catalogue.entries.allSatisfy({ !$0.isDefault }) else {
+            throw ServiceError.invalidConfiguration("The catalogue default entry is absent.")
+        }
         try validateQualificationAdmissions(manifest, profileIDs: profileIDs)
     }
 
@@ -2404,7 +3458,7 @@ public actor BootScriptPublisher {
                     "A qualification-capture generation cannot carry normal publication admissions."
                 )
             }
-        case .normal:
+        case .normal, .catalogue, .onDemandSelection:
             if requiredProfileIDs.isEmpty {
                 guard admissions.isEmpty else {
                     throw ServiceError.invalidConfiguration(

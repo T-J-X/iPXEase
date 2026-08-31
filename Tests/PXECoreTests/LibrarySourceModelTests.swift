@@ -166,4 +166,81 @@ struct LibrarySourceModelTests {
         )
         #expect(throws: LibrarySourceContractError.self) { try failedWithImage.validateForPersistence() }
     }
+
+    @Test("legacy observations decode unavailable and inspected evidence binds the committed scan revision")
+    func discoveryInspectionCompatibilityAndBinding() throws {
+        let sourceID = UUID()
+        var image = DiscoveredLibraryImage(
+            id: UUID(),
+            sourceID: sourceID,
+            relativePath: "media.iso",
+            filename: "media.iso",
+            byteCount: 4_096,
+            modificationDate: Date(timeIntervalSince1970: 1_900_000_000)
+        )
+        let encoded = try JSONEncoder().encode(image)
+        var legacyObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObject.removeValue(forKey: "discoveryInspection")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+        let legacy = try JSONDecoder().decode(DiscoveredLibraryImage.self, from: legacyData)
+        #expect(legacy.discoveryInspection == .unavailable)
+
+        image.discoveryInspection = .inspected(
+            family: .linux,
+            sourceRevision: 2,
+            observationFingerprintSHA256: image.observationFingerprintSHA256
+        )
+        try image.validateForPersistence()
+        let scan = LibrarySourceScanResult(
+            sourceID: sourceID,
+            expectedSourceRevision: 1,
+            startedAt: Date(timeIntervalSince1970: 1_900_000_001),
+            completedAt: Date(timeIntervalSince1970: 1_900_000_002),
+            outcome: .completed,
+            availability: .available,
+            images: [image]
+        )
+        try scan.validateForPersistence()
+
+        var staleRevision = image
+        staleRevision.discoveryInspection = .inspected(
+            family: .linux,
+            sourceRevision: 1,
+            observationFingerprintSHA256: staleRevision.observationFingerprintSHA256
+        )
+        var staleScan = scan
+        staleScan.images = [staleRevision]
+        #expect(throws: LibrarySourceContractError.self) {
+            try staleScan.validateForPersistence()
+        }
+
+        var changed = image
+        changed.byteCount += 1
+        #expect(throws: LibrarySourceContractError.self) {
+            try changed.validateForPersistence()
+        }
+    }
+
+    @Test("legacy ISO evidence defaults exact Windows path facts to false")
+    func legacyISOEvidenceDefaultsWindowsFacts() throws {
+        let evidence = ISOEvidenceBundle(
+            filename: "fixture.iso",
+            volumeLabel: "FIXTURE",
+            iso9660: true,
+            elTorito: .init(bios: true, uefi: false),
+            efiFiles: [],
+            interestingFiles: [:],
+            observedStrings: [],
+            kernelCandidates: ["CASPER/VMLINUZ"],
+            initrdCandidates: ["CASPER/INITRD"]
+        )
+        let encoded = try JSONEncoder().encode(evidence)
+        var legacyObject = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacyObject.removeValue(forKey: "windowsMedia")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
+        let decoded = try JSONDecoder().decode(ISOEvidenceBundle.self, from: legacyData)
+        #expect(decoded.windowsMedia == .none)
+        #expect(decoded.kernelCandidates == evidence.kernelCandidates)
+        #expect(decoded.initrdCandidates == evidence.initrdCandidates)
+    }
 }

@@ -13,19 +13,22 @@ public struct HTTPServerConfiguration: Codable, Sendable, Equatable {
     /// UID that owns immutable boot publications. It is intentionally
     /// independent from the unprivileged UID that reads them over HTTP.
     public var trustedPublisherUserID: UInt32?
+    public var lazyPublicationControlSocketURL: URL?
 
     public init(
         host: String = "0.0.0.0",
         port: Int = 8080,
         contentRoot: URL,
         maximumConnections: Int = 64,
-        trustedPublisherUserID: UInt32? = nil
+        trustedPublisherUserID: UInt32? = nil,
+        lazyPublicationControlSocketURL: URL? = nil
     ) {
         self.host = host
         self.port = port
         self.contentRoot = contentRoot
         self.maximumConnections = maximumConnections
         self.trustedPublisherUserID = trustedPublisherUserID
+        self.lazyPublicationControlSocketURL = lazyPublicationControlSocketURL
     }
 
     public func validated() throws -> Self {
@@ -43,6 +46,9 @@ public struct HTTPServerConfiguration: Codable, Sendable, Equatable {
             libraryRoot: contentRoot,
             trustedOwnerUserID: trustedPublisherUserID.map { uid_t($0) }
         )
+        if let lazyPublicationControlSocketURL {
+            _ = try LazyPublicationControlClient(socketURL: lazyPublicationControlSocketURL)
+        }
         var validated = self
         validated.trustedPublisherUserID = UInt32(store.trustedOwnerUserID)
         return validated
@@ -106,10 +112,15 @@ public struct HTTPAssetRouter: Sendable {
     private let publicationStore: BootPublicationStore
     private let verificationCache = BootPublicationVerificationCache()
     private let contentRoot: URL
+    private let lazyPublicationControlClient: LazyPublicationControlClient?
 
     var manifestValidationCount: Int { verificationCache.manifestValidationCount }
 
-    public init(contentRoot: URL, trustedPublisherUserID: UInt32? = nil) throws {
+    public init(
+        contentRoot: URL,
+        trustedPublisherUserID: UInt32? = nil,
+        lazyPublicationControlSocketURL: URL? = nil
+    ) throws {
         self.contentRoot = contentRoot
         // Retain the existing root validation at this public boundary. Route
         // resolution itself is constrained by the active generation manifest.
@@ -119,6 +130,9 @@ public struct HTTPAssetRouter: Sendable {
             trustedOwnerUserID: trustedPublisherUserID.map { uid_t($0) }
         )
         publicationStore = store
+        lazyPublicationControlClient = try lazyPublicationControlSocketURL.map {
+            try LazyPublicationControlClient(socketURL: $0)
+        }
         // Production constructs the router before binding NIO event loops, so
         // validate/decode the current immutable manifest here instead of on the
         // first client GET. A later Active switch invalidates by generation ID.
@@ -131,6 +145,24 @@ public struct HTTPAssetRouter: Sendable {
             return .health
         case .manifestRoute(let route, _):
             return .file(try publicationStore.resolveActiveRoute(route))
+        case .catalogueSelection(let token, _):
+            let selection = try publicationStore.activeCatalogueSelection(
+                token: token,
+                verificationCache: verificationCache
+            )
+            guard let selectionPath = selection.entry.selectionPath else {
+                throw ServiceError.unsafePath(
+                    "The catalogue entry has no selection route."
+                )
+            }
+            return .file(try publicationStore.resolveActiveRoute("/\(selectionPath.rawValue)"))
+        case .generationRoute(let generationID, let route, _):
+            let opened = try publicationStore.openOnDemandRoute(
+                generationID: generationID,
+                route: route,
+                verificationCache: verificationCache
+            )
+            return .file(opened.url)
         case .unattendedRoute(let route, _):
             if let active = try? publicationStore.resolveActiveRoute("/unattended/\(route)") {
                 return .file(active)
@@ -142,6 +174,7 @@ public struct HTTPAssetRouter: Sendable {
     enum OpenRoute {
         case health
         case file(BootPublicationOpenFile, HTTPTransferResource)
+        case catalogueSelection(BootCatalogueSelectionRoute, HTTPTransferResource)
     }
 
     func openRoute(uri: String) throws -> OpenRoute {
@@ -151,6 +184,23 @@ public struct HTTPAssetRouter: Sendable {
         case .manifestRoute(let route, let resource):
             return .file(
                 try publicationStore.openActiveRoute(route, verificationCache: verificationCache),
+                resource
+            )
+        case .catalogueSelection(let token, let resource):
+            return .catalogueSelection(
+                try publicationStore.activeCatalogueSelection(
+                    token: token,
+                    verificationCache: verificationCache
+                ),
+                resource
+            )
+        case .generationRoute(let generationID, let route, let resource):
+            return .file(
+                try publicationStore.openOnDemandRoute(
+                    generationID: generationID,
+                    route: route,
+                    verificationCache: verificationCache
+                ),
                 resource
             )
         case .unattendedRoute(let relativePath, let resource):
@@ -180,6 +230,8 @@ public struct HTTPAssetRouter: Sendable {
         case health
         case manifestRoute(String, HTTPTransferResource)
         case unattendedRoute(String, HTTPTransferResource)
+        case catalogueSelection(String, HTTPTransferResource)
+        case generationRoute(UUID, String, HTTPTransferResource)
     }
 
     private func parsedTarget(uri: String) throws -> ParsedTarget {
@@ -194,6 +246,42 @@ public struct HTTPAssetRouter: Sendable {
 
         if decoded == "/boot/menu.ipxe" {
             return .manifestRoute("/boot/menu.ipxe", .init(kind: .menu))
+        }
+        if decoded.hasPrefix("/boot/catalogue/select/"), decoded.hasSuffix(".ipxe") {
+            let token = String(decoded
+                .dropFirst("/boot/catalogue/select/".count)
+                .dropLast(".ipxe".count))
+            guard token.count == 64,
+                  token.allSatisfy({
+                      ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+                  }) else {
+                throw ServiceError.unsafePath("Invalid catalogue selection capability.")
+            }
+            return .catalogueSelection(
+                token,
+                .init(kind: .imageScript)
+            )
+        }
+        if decoded.hasPrefix("/generation/") {
+            let remainder = String(decoded.dropFirst("/generation/".count))
+            let parts = remainder.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2,
+                  let generationID = UUID(uuidString: parts[0]),
+                  parts[0] == generationID.uuidString.lowercased() else {
+                throw ServiceError.unsafePath("Invalid on-demand generation identity.")
+            }
+            let inner = "/\(parts[1])"
+            let resource: HTTPTransferResource
+            if inner.hasPrefix("/boot/profile/"), inner.hasSuffix(".ipxe") {
+                resource = .init(kind: .imageScript)
+            } else if inner.hasPrefix("/assets/") {
+                resource = .init(kind: .asset)
+            } else if inner.hasPrefix("/unattended/") {
+                resource = .init(kind: .unattended)
+            } else {
+                throw ServiceError.unsafePath("Invalid on-demand generation route.")
+            }
+            return .generationRoute(generationID, inner, resource)
         }
         if decoded.hasPrefix("/boot/image/"), decoded.hasSuffix(".ipxe") {
             let filename = String(decoded.dropFirst("/boot/image/".count))
@@ -258,6 +346,32 @@ public struct HTTPAssetRouter: Sendable {
         }
         return false
     }
+
+    func renderCatalogueSelection(
+        _ selection: BootCatalogueSelectionRoute,
+        clientAddress: String
+    ) throws -> String {
+        let outcome: PXECore.BootCatalogueSelectionOutcome
+        if let lazyPublicationControlClient {
+            let response = try lazyPublicationControlClient.request(
+                try LazyPublicationControlRequest(
+                    catalogueGenerationID: selection.generationID,
+                    capabilityToken: selection.token,
+                    clientAddress: clientAddress
+                )
+            )
+            outcome = response.outcome
+        } else {
+            outcome = .unavailable(
+                reason: "The verified on-demand preparation service is unavailable."
+            )
+        }
+        return try PXECore.BootCatalogueIPXERenderer.renderSelection(
+            endpoint: selection.endpoint,
+            entry: selection.entry,
+            outcome: outcome
+        )
+    }
 }
 
 public final class PXEHTTPServer: @unchecked Sendable {
@@ -281,7 +395,8 @@ public final class PXEHTTPServer: @unchecked Sendable {
     public func start() async throws {
         let router = try HTTPAssetRouter(
             contentRoot: configuration.contentRoot,
-            trustedPublisherUserID: configuration.trustedPublisherUserID
+            trustedPublisherUserID: configuration.trustedPublisherUserID,
+            lazyPublicationControlSocketURL: configuration.lazyPublicationControlSocketURL
         )
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 128)
@@ -650,9 +765,72 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
                     keepAlive: keepAlive,
                     context: context
                 )
+            case .catalogueSelection(let selection, _):
+                guard request.method == .GET else {
+                    sendText(
+                        status: .methodNotAllowed,
+                        text: "Catalogue preparation requires GET\n",
+                        keepAlive: keepAlive,
+                        extraHeaders: [("allow", "GET")],
+                        context: context
+                    )
+                    return
+                }
+                guard let clientAddress = context.remoteAddress?.ipAddress,
+                      (try? PXECore.IPv4Address(clientAddress)) != nil else {
+                    sendText(
+                        status: .forbidden,
+                        text: "An authoritative IPv4 client session is required\n",
+                        keepAlive: keepAlive,
+                        context: context
+                    )
+                    return
+                }
+                renderCatalogueSelection(
+                    selection,
+                    clientAddress: clientAddress,
+                    keepAlive: keepAlive,
+                    context: context
+                )
             }
         } catch {
             sendText(status: .notFound, text: "Not found\n", includeBody: request.method == .GET, keepAlive: keepAlive, context: context)
+        }
+    }
+
+    private func renderCatalogueSelection(
+        _ selection: BootCatalogueSelectionRoute,
+        clientAddress: String,
+        keepAlive: Bool,
+        context: ChannelHandlerContext
+    ) {
+        let boundContext = NIOLoopBound(context, eventLoop: context.eventLoop)
+        Self.streamingThreadPool.runIfActive(eventLoop: context.eventLoop) { [router] in
+            try router.renderCatalogueSelection(
+                selection,
+                clientAddress: clientAddress
+            )
+        }.whenComplete { [weak self] result in
+            guard let self else { return }
+            let context = boundContext.value
+            switch result {
+            case .success(let script):
+                sendText(
+                    status: .ok,
+                    text: script,
+                    includeBody: true,
+                    keepAlive: keepAlive,
+                    context: context
+                )
+            case .failure:
+                sendText(
+                    status: .serviceUnavailable,
+                    text: "Lazy publication is unavailable\n",
+                    includeBody: true,
+                    keepAlive: keepAlive,
+                    context: context
+                )
+            }
         }
     }
 

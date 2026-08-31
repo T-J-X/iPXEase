@@ -70,6 +70,97 @@ struct LibrarySourceTests {
         #expect(try await store.listDiscoveredLibraryImages().isEmpty)
     }
 
+    @Test("discovery inspection follows committed revisions and clears on change or offline scans")
+    func discoveryInspectionRevisionAndInvalidation() async throws {
+        let root = try makeSourceTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        let source = sourceFixture(name: "Inspection")
+        try await store.upsertLibrarySource(source)
+
+        var observation = discoveredFixture(
+            id: UUID(uuidString: "24000000-0000-0000-0000-000000000001")!,
+            sourceID: source.id,
+            filename: "opaque.iso",
+            byteCount: 8_192
+        )
+        let fingerprint = observation.observationFingerprintSHA256
+        observation.discoveryInspection = .inspected(
+            family: .linux,
+            sourceRevision: 2,
+            observationFingerprintSHA256: fingerprint
+        )
+        let firstScanAt = Date(timeIntervalSince1970: 2_400_000_000)
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 1,
+            startedAt: firstScanAt,
+            completedAt: firstScanAt,
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let first = try #require(try await store.listDiscoveredLibraryImages(sourceID: source.id).first)
+        #expect(try await store.listLibrarySources().first?.revision == 2)
+        #expect(first.discoveryInspection.family == .linux)
+        #expect(first.discoveryInspection.sourceRevision == 2)
+        #expect(first.discoveryInspection.observationFingerprintSHA256 == fingerprint)
+
+        observation.discoveryInspection = .inspected(
+            family: .linux,
+            sourceRevision: 3,
+            observationFingerprintSHA256: fingerprint
+        )
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 2,
+            startedAt: firstScanAt.addingTimeInterval(1),
+            completedAt: firstScanAt.addingTimeInterval(1),
+            outcome: .completed,
+            availability: .available,
+            images: [observation]
+        ))
+        let rescanned = try await store.listDiscoveredLibraryImages(sourceID: source.id)
+        #expect(rescanned.count == 1)
+        #expect(rescanned[0].id == observation.id)
+        #expect(rescanned[0].observationFingerprintSHA256 == fingerprint)
+        #expect(rescanned[0].discoveryInspection.sourceRevision == 3)
+
+        var replaced = observation
+        replaced.byteCount += 1
+        replaced.discoveryInspection = .inspected(
+            family: .windows,
+            sourceRevision: 4,
+            observationFingerprintSHA256: replaced.observationFingerprintSHA256
+        )
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 3,
+            startedAt: firstScanAt.addingTimeInterval(2),
+            completedAt: firstScanAt.addingTimeInterval(2),
+            outcome: .completed,
+            availability: .available,
+            images: [replaced]
+        ))
+        let changed = try #require(try await store.listDiscoveredLibraryImages(sourceID: source.id).first)
+        #expect(changed.availability == .changed)
+        #expect(changed.discoveryInspection == .unavailable)
+
+        try await store.commitLibrarySourceScan(.init(
+            sourceID: source.id,
+            expectedSourceRevision: 4,
+            startedAt: firstScanAt.addingTimeInterval(3),
+            completedAt: firstScanAt.addingTimeInterval(3),
+            outcome: .failed,
+            availability: .volumeMissing,
+            errorCode: "volumeMissing"
+        ))
+        let offline = try #require(try await store.listDiscoveredLibraryImages(sourceID: source.id).first)
+        #expect(try await store.listLibrarySources().first?.revision == 5)
+        #expect(offline.availability == .offline)
+        #expect(offline.discoveryInspection == .unavailable)
+    }
+
     @Test("source order persists atomically and middle removal renormalizes revisions")
     func sourceOrderPersistenceAndRemoval() async throws {
         let root = try makeSourceTestDirectory()

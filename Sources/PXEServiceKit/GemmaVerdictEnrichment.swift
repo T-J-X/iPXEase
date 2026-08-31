@@ -1,15 +1,46 @@
 import Foundation
 import PXECore
 
-/// Host-side merge of a Gemma verdict into an `ISOClassification` (design
-/// 13c/13d). The deterministic classifier stays the authority: the model can
-/// only fill fields the deterministic tier left unresolved, and only above a
-/// confidence floor. Firmware support, recipe, qualification, and layout
-/// fields are never touched by the model.
+/// Host-side projection of a Gemma verdict into an `ISOClassification` (design
+/// 13c/13d). Deterministic classification is the sole authority. A model
+/// verdict may add only a bounded, review-required advisory assessment; it
+/// never fills canonical classification, recipe, readiness, or publication
+/// fields.
 public enum GemmaVerdictEnrichment {
-    /// Verdicts at or below this confidence contribute nothing to the
-    /// classification (the deterministic result stands as-is).
+    /// Verdicts below this confidence contribute no advisory assessment.
     public static let minimumUsefulConfidence = 0.45
+
+    static let maximumPersistedAssessmentBytes = 16 * 1_024
+
+    private static let persistedAssessmentSchemaVersion = 1
+    private static let maximumSuggestedKernelArgumentCount = 32
+    private static let maximumSuggestedKernelArgumentBytes = 1_024
+    private static let knownAdvisoryRecipeIDs: Set<String> = ["org.pxestudio.ubuntu.lts"]
+    private static let persistedAssessmentKeys: Set<String> = [
+        "suggestedFamily",
+        "suggestedArchitecture",
+        "suggestedFirmwareModes",
+        "suggestedKernelArguments",
+        "suggestedEdition",
+        "explanation",
+        "evidence",
+        "suggestedProfile",
+        "suggestedRecipeID",
+        "bootFramework",
+        "deploymentStyle",
+        "confidence",
+        "requiresUserReview",
+        "filledFields",
+        "modelIdentity",
+    ]
+    private static let requiredPersistedAssessmentKeys: Set<String> = [
+        "bootFramework",
+        "deploymentStyle",
+        "confidence",
+        "requiresUserReview",
+        "filledFields",
+        "modelIdentity",
+    ]
 
     public static func apply(
         verdict: GemmaEvidenceVerdict,
@@ -17,73 +48,210 @@ public enum GemmaVerdictEnrichment {
         bundle: ISOEvidenceBundle,
         modelIdentity: String? = nil
     ) -> ISOClassification {
+        var result = classification
+        // Re-evaluation never preserves an assessment whose producing model
+        // cannot be identified exactly.
+        result.gemmaAssessment = nil
+
+        guard let modelIdentity,
+              isExactCompositeModelIdentity(modelIdentity) else {
+            return result
+        }
+
         // The classifier pipeline validates, but the seam accepts any
-        // GemmaEvidenceClassifying; re-validate so the merge never consumes
-        // an unclamped or parser-contradicted verdict.
+        // GemmaEvidenceClassifying; re-validate so the projection never
+        // consumes an unclamped or parser-contradicted verdict.
         let validated = GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
         guard validated.confidence.isFinite,
               validated.confidence >= minimumUsefulConfidence else {
-            return classification
+            return result
         }
-        var result = classification
-        var filled: [String] = []
-        if result.family == .unknown, validated.family != .unknown,
-           let family = serviceFamily(from: validated.family, edition: validated.edition) {
-            result.family = family
-            filled.append("family")
-        }
-        if result.architecture == .unknown {
-            result.architecture = imageArchitecture(from: validated.architecture)
-            if result.architecture != .unknown { filled.append("architecture") }
-        }
-        if result.kernelArguments == nil, !validated.kernelArguments.isEmpty {
-            result.kernelArguments = validated.kernelArguments
-            filled.append("kernelArguments")
-        }
-        if result.recommendation == nil {
-            result.recommendation = recommendation(from: validated)
-            if result.recommendation != nil { filled.append("recommendation") }
-        }
-        let observed = Set(validated.bootModes.compactMap(firmwareKind))
-        if !observed.isEmpty {
-            result.observedFirmware = (result.observedFirmware ?? []).union(observed)
-            filled.append("observedFirmware")
-        }
+
         let suggestedProfile = validated.profileSuggestion ?? validated.recommendedProfile
-        let suggestedRecipeID = suggestedRecipeID(
-            from: validated,
-            authoritativeFamily: result.family.coreFamily
-        )
-        // Bounded projection so the verdict survives with the image record.
-        // Presentation only: it never changes readiness or publication policy,
-        // and the UI labels every field as AI-suggested.
-        result.gemmaAssessment = GemmaAssessmentSummary(
-            suggestedFamily: filled.contains("family") ? validated.family : nil,
-            suggestedArchitecture: filled.contains("architecture") ? validated.architecture : nil,
-            suggestedFirmwareModes: filled.contains("observedFirmware")
+        let assessment = GemmaAssessmentSummary(
+            suggestedFamily: classification.family == .unknown && validated.family != .unknown
+                ? validated.family
+                : nil,
+            suggestedArchitecture: classification.architecture == .unknown
+                ? suggestedArchitecture(validated.architecture)
+                : nil,
+            suggestedFirmwareModes: classification.observedFirmware == nil
+                && !validated.bootModes.isEmpty
                 ? validated.bootModes.sorted { $0.rawValue < $1.rawValue }
                 : nil,
-            suggestedKernelArguments: filled.contains("kernelArguments")
-                ? validated.kernelArguments
+            suggestedKernelArguments: classification.kernelArguments == nil
+                && !validated.kernelArguments.isEmpty
+                ? Array(validated.kernelArguments.prefix(maximumSuggestedKernelArgumentCount))
                 : nil,
-            suggestedEdition: validated.edition.flatMap { $0.isEmpty ? nil : $0 },
-            explanation: validated.explanation.flatMap { $0.isEmpty ? nil : $0 },
-            evidence: validated.evidence.flatMap { $0.isEmpty ? nil : $0 },
-            suggestedProfile: suggestedProfile.flatMap { $0.isEmpty ? nil : $0 },
-            suggestedRecipeID: suggestedRecipeID,
+            suggestedEdition: classification.version == nil
+                ? nonempty(validated.edition)
+                : nil,
+            explanation: nonempty(validated.explanation),
+            evidence: nonempty(validated.evidence),
+            suggestedProfile: nonempty(suggestedProfile),
+            suggestedRecipeID: suggestedRecipeID(
+                from: validated,
+                authoritativeFamily: classification.family.coreFamily
+            ),
             bootFramework: validated.bootFramework,
             deploymentStyle: validated.deploymentStyle,
             confidence: validated.confidence,
-            requiresUserReview: validated.requiresUserReview,
-            filledFields: filled,
+            requiresUserReview: true,
+            filledFields: [],
             modelIdentity: modelIdentity
         )
+        guard isPersistableAssessment(assessment) else { return result }
+        result.gemmaAssessment = assessment
         return result
     }
 
+    /// Encodes only the bounded, review-required advisory partition used by
+    /// normalized catalog persistence. Invalid or legacy authority-bearing
+    /// summaries fail closed to nil.
+    static func persistedAssessmentData(
+        for assessment: GemmaAssessmentSummary?
+    ) -> Data? {
+        guard let assessment, isPersistableAssessment(assessment) else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(PersistedAssessmentEnvelope(
+            schemaVersion: persistedAssessmentSchemaVersion,
+            assessment: assessment
+        )), data.count <= maximumPersistedAssessmentBytes,
+              persistedAssessmentUsesKnownSchema(data) else {
+            return nil
+        }
+        return data
+    }
+
+    /// Decodes advisory catalog data independently from canonical image
+    /// fields. Corrupt, oversized, unversioned, unprovenanced, or non-review
+    /// data is discarded rather than promoted or allowed to fail the catalog.
+    static func assessment(
+        fromPersistedData data: Data?
+    ) -> GemmaAssessmentSummary? {
+        guard let data,
+              data.count <= maximumPersistedAssessmentBytes,
+              persistedAssessmentUsesKnownSchema(data),
+              let envelope = try? JSONDecoder().decode(PersistedAssessmentEnvelope.self, from: data),
+              envelope.schemaVersion == persistedAssessmentSchemaVersion,
+              isPersistableAssessment(envelope.assessment) else {
+            return nil
+        }
+        return envelope.assessment
+    }
+
+    private struct PersistedAssessmentEnvelope: Codable {
+        var schemaVersion: Int
+        var assessment: GemmaAssessmentSummary
+    }
+
+    private static func isPersistableAssessment(
+        _ assessment: GemmaAssessmentSummary
+    ) -> Bool {
+        guard let modelIdentity = assessment.modelIdentity,
+              assessment.requiresUserReview,
+              assessment.filledFields.isEmpty,
+              assessment.confidence.isFinite,
+              (minimumUsefulConfidence...1.0).contains(assessment.confidence),
+              isExactCompositeModelIdentity(modelIdentity),
+              assessment.suggestedFamily.map({ $0 != .unknown }) ?? true,
+              suggestedArchitectureIsBounded(assessment.suggestedArchitecture),
+              suggestedFirmwareModesAreBounded(assessment.suggestedFirmwareModes),
+              suggestedKernelArgumentsAreBounded(assessment.suggestedKernelArguments),
+              boundedText(assessment.suggestedEdition, maximumCharacters: 256),
+              boundedText(assessment.explanation, maximumCharacters: 1_024),
+              boundedText(assessment.evidence, maximumCharacters: 256),
+              boundedText(
+                  assessment.suggestedProfile,
+                  maximumCharacters: 256,
+                  allowsNewlines: false
+              ),
+              assessment.suggestedRecipeID.map({
+                  knownAdvisoryRecipeIDs.contains($0)
+              }) ?? true else {
+            return false
+        }
+        return true
+    }
+
+    private static func persistedAssessmentUsesKnownSchema(_ data: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let envelope = object as? [String: Any],
+              Set(envelope.keys) == Set(["schemaVersion", "assessment"]),
+              let assessment = envelope["assessment"] as? [String: Any] else {
+            return false
+        }
+        let keys = Set(assessment.keys)
+        return keys.isSubset(of: persistedAssessmentKeys)
+            && requiredPersistedAssessmentKeys.isSubset(of: keys)
+    }
+
+    private static func isExactCompositeModelIdentity(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (97...102).contains(byte)
+        }
+    }
+
+    private static func suggestedArchitecture(
+        _ architecture: MachineArchitecture
+    ) -> MachineArchitecture? {
+        switch architecture {
+        case .x86_64, .arm64: architecture
+        case .i386, .unknown: nil
+        }
+    }
+
+    private static func suggestedArchitectureIsBounded(
+        _ architecture: MachineArchitecture?
+    ) -> Bool {
+        architecture == nil || architecture == .x86_64 || architecture == .arm64
+    }
+
+    private static func suggestedFirmwareModesAreBounded(
+        _ modes: [FirmwareMode]?
+    ) -> Bool {
+        guard let modes else { return true }
+        guard !modes.isEmpty, modes.count <= FirmwareMode.allCases.count else { return false }
+        return modes == Array(Set(modes)).sorted { $0.rawValue < $1.rawValue }
+    }
+
+    private static func suggestedKernelArgumentsAreBounded(
+        _ arguments: [String]?
+    ) -> Bool {
+        guard let arguments else { return true }
+        return !arguments.isEmpty
+            && arguments.count <= maximumSuggestedKernelArgumentCount
+            && arguments.allSatisfy {
+                !$0.isEmpty
+                    && $0.utf8.count <= maximumSuggestedKernelArgumentBytes
+                    && IPXEScriptRenderer.isSafeKernelArgument($0)
+            }
+    }
+
+    private static func boundedText(
+        _ text: String?,
+        maximumCharacters: Int,
+        allowsNewlines: Bool = true
+    ) -> Bool {
+        guard let text else { return true }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              text.count <= maximumCharacters else {
+            return false
+        }
+        return allowsNewlines || (!text.contains("\n") && !text.contains("\r"))
+    }
+
+    private static func nonempty(_ text: String?) -> String? {
+        text.flatMap {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
     /// Maps only a host-validated, high-confidence structured verdict to a
-    /// known recipe identity. The result is stored in the advisory assessment
-    /// and deliberately never copied into the authoritative classification.
+    /// known recipe identity. The result remains inside the review-required
+    /// advisory assessment and never binds the recipe to the image.
     private static func suggestedRecipeID(
         from verdict: GemmaEvidenceVerdict,
         authoritativeFamily: PXECore.OperatingSystemFamily
@@ -101,61 +269,5 @@ public enum GemmaVerdictEnrichment {
         default:
             return nil
         }
-    }
-
-    private static func serviceFamily(
-        from core: PXECore.OperatingSystemFamily,
-        edition: String?
-    ) -> PXEServiceKit.OperatingSystemFamily? {
-        switch core {
-        case .ubuntu: return PXEServiceKit.OperatingSystemFamily.ubuntu
-        case .debian: return PXEServiceKit.OperatingSystemFamily.debian
-        case .fedora: return PXEServiceKit.OperatingSystemFamily.fedora
-        case .archLinux: return PXEServiceKit.OperatingSystemFamily.archLinux
-        case .custom: return PXEServiceKit.OperatingSystemFamily.custom
-        case .unknown: return nil
-        case .windows:
-            // PXECore collapses Windows editions; the service model splits
-            // 10/11. The edition text decides; otherwise abstain rather than
-            // guess a Windows generation.
-            if let edition, edition.localizedCaseInsensitiveContains("11") {
-                return .windows11
-            }
-            if let edition, edition.localizedCaseInsensitiveContains("10") {
-                return .windows10
-            }
-            return nil
-        }
-    }
-
-    private static func imageArchitecture(from machine: MachineArchitecture) -> ImageArchitecture {
-        switch machine {
-        case .x86_64: .x86_64
-        case .arm64: .arm64
-        case .i386, .unknown: .unknown
-        }
-    }
-
-    private static func firmwareKind(from mode: FirmwareMode) -> FirmwareKind {
-        switch mode {
-        case .legacyBIOS: .bios
-        case .uefiX64: .uefiX64
-        }
-    }
-
-    private static func recommendation(from verdict: GemmaEvidenceVerdict) -> String? {
-        let profile = verdict.profileSuggestion ?? verdict.recommendedProfile
-        var text = ""
-        if let profile, !profile.isEmpty {
-            text += "Suggested profile: \(profile)."
-        }
-        if let evidence = verdict.evidence, !evidence.isEmpty {
-            if !text.isEmpty { text += " " }
-            text += "Evidence: \(evidence)"
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty
-            ? nil
-            : String(trimmed.prefix(GemmaEvidenceVerdictValidator.maximumTextLength))
     }
 }

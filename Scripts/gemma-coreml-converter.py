@@ -1,4 +1,5 @@
 import hashlib
+import importlib.metadata
 import json
 import os
 import pathlib
@@ -156,9 +157,11 @@ _TORCH_OPS_REGISTRY["int"] = my_int
 _TORCH_OPS_REGISTRY["float"] = my_float
 _TORCH_OPS_REGISTRY["bool"] = my_bool
 
+minimum_sequence_length = 1
+maximum_sequence_length = 1024
 input_type = ct.TensorType(
     name="inputIds",
-    shape=(1, ct.RangeDim(1, 1024, default=64)),
+    shape=(1, ct.RangeDim(minimum_sequence_length, maximum_sequence_length, default=64)),
     dtype=np.int32,
 )
 mlmodel = ct.convert(
@@ -187,6 +190,27 @@ subprocess.run(
 compiled_path = compiled_root / "GemmaClassifier.mlmodelc"
 if not compiled_path.is_dir():
     raise SystemExit("coremlcompiler did not produce GemmaClassifier.mlmodelc")
+
+print("Running compiled first-token qualification probe...")
+try:
+    compiled_model = ct.models.CompiledMLModel(
+        str(compiled_path),
+        compute_units=ct.ComputeUnit.CPU_ONLY,
+    )
+    smoke_input = np.asarray([[2, 100]], dtype=np.int32)
+    smoke_output = compiled_model.predict({"inputIds": smoke_input})
+    smoke_logits = np.asarray(smoke_output["logits"])
+except Exception as error:
+    raise SystemExit(
+        "The compiled Gemma model failed its first-token prediction probe; "
+        "refusing to package an unloadable runtime payload"
+    ) from error
+expected_smoke_shape = (1, smoke_input.shape[1], int(model.config.vocab_size))
+if smoke_logits.shape != expected_smoke_shape or not np.isfinite(smoke_logits).all():
+    raise SystemExit(
+        "The compiled Gemma model emitted invalid smoke-probe logits; refusing to package it"
+    )
+del compiled_model, smoke_output, smoke_logits
 
 print("Exporting tokenizer vocabulary and test vectors...")
 processor = spm.SentencePieceProcessor(model_file=str(inputs_dir / "tokenizer.model"))
@@ -226,15 +250,65 @@ for text in encode_texts:
             "refusing to emit vectors the Swift tokenizer cannot be checked against."
         )
     vectors["decode"].append({"ids": ids, "text": round_trip})
+
+# Bind the exact instruction-turn framing used by the pinned Gemma 3 IT
+# tokenizer. The runtime consumes these token ids directly because its
+# first-party SentencePiece implementation intentionally does not synthesize
+# chat templates or special-token policy.
+chat_tokenizer = transformers.AutoTokenizer.from_pretrained(
+    str(inputs_dir),
+    local_files_only=True,
+)
+chat_probe = "{}"
+probe_ids = chat_tokenizer.encode(chat_probe, add_special_tokens=False)
+framed_probe_ids = chat_tokenizer.apply_chat_template(
+    [{"role": "user", "content": chat_probe}],
+    tokenize=True,
+    add_generation_prompt=True,
+)
+matches = [
+    index
+    for index in range(len(framed_probe_ids) - len(probe_ids) + 1)
+    if framed_probe_ids[index : index + len(probe_ids)] == probe_ids
+]
+if len(matches) != 1:
+    raise SystemExit("Could not isolate the Gemma chat-template content boundary")
+probe_start = matches[0]
+prompt_prefix_ids = framed_probe_ids[:probe_start]
+prompt_suffix_ids = framed_probe_ids[probe_start + len(probe_ids) :]
+expected_prefix_ids = [processor.bos_id(), 105, 2364, 107]
+expected_suffix_ids = [106, 107, 105, 4368, 107]
+if prompt_prefix_ids != expected_prefix_ids or prompt_suffix_ids != expected_suffix_ids:
+    raise SystemExit(
+        "Pinned Gemma 3 IT chat-template framing drifted; refusing to emit an unreviewed runtime ABI"
+    )
+generation_config = json.loads((inputs_dir / "generation_config.json").read_text(encoding="utf-8"))
+raw_stop_ids = generation_config.get("eos_token_id", processor.eos_id())
+stop_token_ids = raw_stop_ids if isinstance(raw_stop_ids, list) else [raw_stop_ids]
+if set(stop_token_ids) != {processor.eos_id(), 106}:
+    raise SystemExit(
+        "Pinned Gemma stop-token policy drifted; refusing to emit an unreviewed runtime ABI"
+    )
+prompt_framing = {
+    "format": "gemma3InstructionTurn",
+    "prefixTokenIDs": prompt_prefix_ids,
+    "suffixTokenIDs": prompt_suffix_ids,
+    "stopTokenIDs": stop_token_ids,
+}
+vectors["chatTemplate"] = {
+    **prompt_framing,
+    "probeText": chat_probe,
+    "probeTokenIDs": framed_probe_ids,
+}
 vectors_path = work_dir / "tokenizer-test-vectors.json"
-vectors_path.write_text(json.dumps(vectors, separators=(",", ":")), encoding="utf-8")
+vectors_path.write_text(json.dumps(vectors, separators=(",", ":")) + "\n", encoding="utf-8")
 
 sys.path.insert(0, str(project_root / "QWEN_DEEPSEEK_R0_RUNBOOK_V7_4"))
 from evidence_hashing import canonical_tree_manifest, sha256_bytes, sha256_file
 
 model_tree_digest = sha256_bytes(canonical_tree_manifest(compiled_path))
 manifest = {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "components": {
         "classifier": {
             "path": "GemmaClassifier.mlmodelc",
@@ -249,11 +323,25 @@ manifest = {
             "sha256": sha256_file(vectors_path),
         },
     },
+    "runtime": {
+        "generationMode": "statelessFullPrefix",
+        "inputFeatureName": "inputIds",
+        "outputFeatureName": "logits",
+        "inputDataType": "int32",
+        "outputDataType": "float16",
+        "minimumSequenceLength": minimum_sequence_length,
+        "maximumSequenceLength": maximum_sequence_length,
+        "logitsVocabularySize": processor.get_piece_size(),
+        "promptFraming": prompt_framing,
+    },
     "provenance": {
         "source": repo,
         "revision": revision,
         "conversion": {
             "coremltools": coremltools_version,
+            "torch": torch.__version__,
+            "transformers": transformers.__version__,
+            "sentencepiece": importlib.metadata.version("sentencepiece"),
             "dtype": "float16",
             "palettization": "4-bit",
         },

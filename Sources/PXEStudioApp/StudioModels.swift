@@ -661,6 +661,11 @@ enum StudioActivityLevel: String, Sendable {
     case error = "Error"
 }
 
+enum StudioActivityCategory: String, Sendable {
+    case general
+    case onDeviceAssistance
+}
+
 struct StudioActivityEvent: Identifiable, Hashable, Sendable {
     let id: UUID
     let date: Date
@@ -668,6 +673,46 @@ struct StudioActivityEvent: Identifiable, Hashable, Sendable {
     let title: String
     let detail: String
     let symbol: String
+    let category: StudioActivityCategory
+
+    init(
+        id: UUID,
+        date: Date,
+        level: StudioActivityLevel,
+        title: String,
+        detail: String,
+        symbol: String,
+        category: StudioActivityCategory = .general
+    ) {
+        self.id = id
+        self.date = date
+        self.level = level
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.category = category
+    }
+
+    var accessibilityLabel: String {
+        "\(title), \(level.rawValue)"
+    }
+
+    var accessibilityValue: String {
+        "\(detail) Recorded \(date.formatted(date: .abbreviated, time: .standard))."
+    }
+
+    var accessibilityHint: String {
+        switch category {
+        case .general:
+            "Durable activity history event."
+        case .onDeviceAssistance:
+            "Advisory history only. No Boot Profile was created, activated, or published."
+        }
+    }
+
+    var accessibilityIdentifier: String {
+        "activity.event.\(id.uuidString.lowercased())"
+    }
 }
 
 enum StudioDiagnosticStatus: String, Sendable {

@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 
 enum StudioAppearancePreference: String, Codable, CaseIterable, Identifiable, Sendable {
     case system
@@ -51,7 +52,7 @@ enum PXEaseLegacyIdentity {
 }
 
 struct StudioPreferences: Codable, Equatable, Sendable {
-    static let currentSchemaVersion = 2
+    static let currentSchemaVersion = 3
     static let defaultHTTPPort = 8_080
 
     var schemaVersion: Int
@@ -60,6 +61,7 @@ struct StudioPreferences: Codable, Equatable, Sendable {
     var httpPort: Int
     var inspectorVisible: Bool
     var appearance: StudioAppearancePreference
+    var gemmaAssistancePolicy: GemmaAssistancePolicy
 
     init(
         schemaVersion: Int = currentSchemaVersion,
@@ -67,7 +69,8 @@ struct StudioPreferences: Codable, Equatable, Sendable {
         preferredInterfaceName: String? = nil,
         httpPort: Int = defaultHTTPPort,
         inspectorVisible: Bool = false,
-        appearance: StudioAppearancePreference = .system
+        appearance: StudioAppearancePreference = .system,
+        gemmaAssistancePolicy: GemmaAssistancePolicy = .enabled
     ) {
         self.schemaVersion = schemaVersion
         self.showMenuBarItem = showMenuBarItem
@@ -75,6 +78,7 @@ struct StudioPreferences: Codable, Equatable, Sendable {
         self.httpPort = httpPort
         self.inspectorVisible = inspectorVisible
         self.appearance = appearance
+        self.gemmaAssistancePolicy = gemmaAssistancePolicy
     }
 
     var validated: StudioPreferences {
@@ -139,9 +143,15 @@ final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
                     return migrated
                 }
             case 2:
-                if let versionTwo = try? decoder.decode(StudioPreferences.self, from: payload) {
-                    let validated = versionTwo.validated
-                    if validated != versionTwo { save(validated) }
+                if let versionTwo = try? decoder.decode(StudioPreferencesV2.self, from: payload) {
+                    let migrated = versionTwo.current.validated
+                    save(migrated)
+                    return migrated
+                }
+            case 3:
+                if let versionThree = try? decoder.decode(StudioPreferences.self, from: payload) {
+                    let validated = versionThree.validated
+                    if validated != versionThree { save(validated) }
                     return validated
                 }
             default:
@@ -178,7 +188,27 @@ private struct StudioPreferencesV1: Decodable {
             preferredInterfaceName: preferredInterfaceName,
             httpPort: httpPort,
             inspectorVisible: inspectorVisible,
-            appearance: .system
+            appearance: .system,
+            gemmaAssistancePolicy: .enabled
+        )
+    }
+}
+
+private struct StudioPreferencesV2: Decodable {
+    let showMenuBarItem: Bool
+    let preferredInterfaceName: String?
+    let httpPort: Int
+    let inspectorVisible: Bool
+    let appearance: StudioAppearancePreference
+
+    var current: StudioPreferences {
+        StudioPreferences(
+            showMenuBarItem: showMenuBarItem,
+            preferredInterfaceName: preferredInterfaceName,
+            httpPort: httpPort,
+            inspectorVisible: inspectorVisible,
+            appearance: appearance,
+            gemmaAssistancePolicy: .enabled
         )
     }
 }

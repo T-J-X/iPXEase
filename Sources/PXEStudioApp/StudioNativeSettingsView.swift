@@ -176,6 +176,7 @@ struct StudioSettingsView: View {
         case account
         case storage
         case appearance
+        case aiFeatures
         case network
         case downloads
         case recipes
@@ -191,6 +192,7 @@ struct StudioSettingsView: View {
             case .general: "General"
             case .account: "Account & Licence"
             case .storage: "Storage"
+            case .aiFeatures: "AI features"
             case .network: "Network"
             case .downloads: "Downloads"
             case .recipes: "Recipe Packs"
@@ -207,6 +209,7 @@ struct StudioSettingsView: View {
             case .general: "gearshape"
             case .account: "person.crop.circle"
             case .storage: "externaldrive"
+            case .aiFeatures: "sparkles"
             case .network: "network"
             case .downloads: "arrow.down.circle"
             case .recipes: "shippingbox"
@@ -237,6 +240,7 @@ struct StudioSettingsView: View {
                     settingsRow(.account)
                     settingsRow(.storage)
                     settingsRow(.appearance)
+                    settingsRow(.aiFeatures)
                 } header: {
                     StudioSidebarSectionHeader("Application")
                 }
@@ -273,6 +277,7 @@ struct StudioSettingsView: View {
                 case .general: generalSettings
                 case .account: accountSettings
                 case .storage: storageSettings
+                case .aiFeatures: aiFeaturesSettings
                 case .network: networkSettings
                 case .downloads: StudioDownloadsSettingsView()
                 case .recipes: recipeSettings
@@ -983,6 +988,57 @@ struct StudioSettingsView: View {
             }
             Section {
                 Text("System follows the current macOS appearance. Light and Dark apply only to PXEase; accessibility settings always continue to follow macOS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .studioSettingsFormSurface()
+    }
+
+    private var aiFeaturesSettings: some View {
+        let presentation = StudioGemmaAssistancePresentation.resolve(
+            requestedPolicy: model.gemmaAssistanceRequestedPolicy,
+            status: model.gemmaAssistanceStatus,
+            isUpdating: model.isUpdatingGemmaAssistance,
+            failure: model.gemmaAssistanceFailure
+        )
+        let toggleHelp = "Use the bundled Gemma model on this Mac for advisory ISO and boot-failure suggestions. Turning it off prevents model invocation; deterministic checks and PXE services continue."
+
+        return Form {
+            Section("On-device assistance") {
+                Toggle("Use Gemma assistance", isOn: Binding(
+                    get: { model.isGemmaAssistanceRequested },
+                    set: { model.setGemmaAssistanceRequested($0) }
+                ))
+                .help(toggleHelp)
+                .accessibilityLabel("Use Gemma assistance")
+                .accessibilityValue(model.isGemmaAssistanceRequested ? "On" : "Off")
+                .accessibilityHint(toggleHelp)
+                .accessibilityIdentifier(StudioControlID.Settings.gemmaAssistance)
+
+                LabeledContent("Model status") {
+                    Label(presentation.statusTitle, systemImage: presentation.symbol)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Gemma model status")
+                .accessibilityValue(presentation.statusTitle)
+                .accessibilityHint(presentation.statusDetail)
+                .accessibilityIdentifier(StudioControlID.Settings.gemmaStatus)
+
+                Text(presentation.statusDetail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(StudioControlID.Settings.gemmaStatusDetail)
+            }
+
+            Section("Advisory only") {
+                Text("Gemma processes bounded ISO and boot-failure evidence on this Mac. Its suggestions never set readiness, publish a boot menu, qualify an image, or change Boot Profiles.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Text("When Gemma assistance is off or unavailable, PXEase continues its deterministic ISO inspection and normal service behavior without invoking the model.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

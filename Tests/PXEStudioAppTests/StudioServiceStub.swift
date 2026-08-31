@@ -14,6 +14,9 @@ final class StudioServiceStub: StudioServiceFacade {
     var requiresEnabledHelper = true
     var requiresEnabledRunner = false
     var supportsProfileEditing = false
+    var gemmaAssistanceStatusResults: [Result<GemmaAssistanceStatus, any Error>] = []
+    var gemmaAssistancePolicyResults: [Result<GemmaAssistanceStatus, any Error>] = []
+    var gemmaAssistancePolicyRequests: [GemmaAssistancePolicyRequest] = []
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceUpsertResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceUpsertHandler: ((StudioLibrarySource) async throws -> StudioLibrarySourceListing)?
@@ -499,6 +502,17 @@ final class StudioServiceStub: StudioServiceFacade {
         }
         guard !diagnosticResults.isEmpty else { return initialSnapshot }
         return try diagnosticResults.removeFirst().get()
+    }
+    func gemmaAssistanceStatus() async throws -> GemmaAssistanceStatus {
+        guard !gemmaAssistanceStatusResults.isEmpty else { throw StubError.unimplemented }
+        return try gemmaAssistanceStatusResults.removeFirst().get()
+    }
+    func setGemmaAssistancePolicy(
+        _ request: GemmaAssistancePolicyRequest
+    ) async throws -> GemmaAssistanceStatus {
+        gemmaAssistancePolicyRequests.append(request)
+        guard !gemmaAssistancePolicyResults.isEmpty else { throw StubError.unimplemented }
+        return try gemmaAssistancePolicyResults.removeFirst().get()
     }
     func heartbeat() async throws -> StudioSnapshot {
         heartbeatCalls += 1

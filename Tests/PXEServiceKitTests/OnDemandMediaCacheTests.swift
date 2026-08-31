@@ -27,7 +27,80 @@ private final class PersistenceFaultPlan: @unchecked Sendable {
     }
 }
 
+private final class IntegrityReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func add(_ count: Int) { lock.withLock { value += count } }
+    func snapshot() -> Int { lock.withLock { value } }
+}
+
 struct OnDemandMediaCacheTests {
+    @Test("selected cache object hashes once after restart and hot hits read no payload bytes")
+    func sealBackedHotHit() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = Data(repeating: 0x6B, count: 256 * 1_024)
+        var lease = try leaseFixture(
+            byteCount: Int64(bytes.count),
+            observationID: UUID()
+        )
+        let key = try cacheKey(
+            for: bytes,
+            sourceID: lease.sourceID,
+            generation: lease.generation
+        )
+        lease.contentSHA256 = key.contentSHA256
+        let initial = try OnDemandMediaCache(root: root, quotaBytes: 2 * 1_024 * 1_024)
+        let reservation = try await initial.reserve(
+            key: key,
+            lease: lease,
+            byteCount: Int64(bytes.count)
+        )
+        _ = try await initial.commit(reservation, data: bytes, lease: lease)
+        let hot = try #require(try await initial.retainIfPresent(
+            key: key,
+            byteCount: Int64(bytes.count),
+            sessionID: UUID()
+        ))
+        try await initial.releaseRetention(hot.retention.id)
+
+        let counter = IntegrityReadCounter()
+        let reopened = try OnDemandMediaCache(
+            root: root,
+            quotaBytes: 2 * 1_024 * 1_024,
+            integrityVerificationObserver: { counter.add($0) }
+        )
+        let first = try #require(try await reopened.retainIfPresent(
+            key: key,
+            byteCount: Int64(bytes.count),
+            sessionID: UUID()
+        ))
+        #expect(counter.snapshot() == bytes.count)
+        let second = try #require(try await reopened.retainIfPresent(
+            key: key,
+            byteCount: Int64(bytes.count),
+            sessionID: UUID()
+        ))
+        #expect(counter.snapshot() == bytes.count)
+        try await reopened.releaseRetention(first.retention.id)
+        try await reopened.releaseRetention(second.retention.id)
+
+        let descriptor = open(first.fileURL.path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW)
+        #expect(descriptor >= 0)
+        if descriptor >= 0 {
+            _ = pwrite(descriptor, [UInt8(0x00)], 1, 0)
+            close(descriptor)
+        }
+        await #expect(throws: OnDemandMediaCacheError.self) {
+            try await reopened.retainIfPresent(
+                key: key,
+                byteCount: Int64(bytes.count),
+                sessionID: UUID()
+            )
+        }
+    }
+
     @Test("bounded derived cache commits, reads, and reopens its checkpoint")
     func commitReadAndReplay() async throws {
         let root = try makeCacheDirectory()
@@ -313,7 +386,7 @@ struct OnDemandMediaCacheTests {
         #expect((await cache.snapshot()).isEmpty)
     }
 
-    @Test("cache identities and temporary names remain distinct under concurrent inputs")
+    @Test("cache identities deduplicate scan revisions while temporary names remain distinct")
     func distinctStorageAndTemporaryNames() async throws {
         let bytes = Data("same-size".utf8)
         let lease = try leaseFixture(byteCount: Int64(bytes.count), observationID: UUID())
@@ -325,7 +398,8 @@ struct OnDemandMediaCacheTests {
         let third = try cacheKey(for: bytes, sourceID: otherSource, generation: 1, path: "one.iso")
         #expect(first.storageIdentifier != third.storageIdentifier)
         let fourth = try cacheKey(for: bytes, sourceID: lease.sourceID, generation: 2, path: "one.iso")
-        #expect(first.storageIdentifier != fourth.storageIdentifier)
+        #expect(first.storageIdentifier == fourth.storageIdentifier)
+        #expect(first == fourth)
 
         let destination = URL(fileURLWithPath: "/private/tmp/cache-state.json")
         let firstTemporary = OnDemandMediaCache.temporaryFileName(

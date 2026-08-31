@@ -1,0 +1,13 @@
+Fixture: xorriso-1.5.8-dual-boot.iso
+Generator: GNU xorriso 1.5.8.pl02 / libisofs 1.5.8
+Generated: 2026-08-31
+
+Command (from the repository root):
+xorriso -as mkisofs -R -V PXE_STD_FIXTURE -o Tests/PXEServiceKitTests/Fixtures/xorriso-1.5.8-dual-boot.iso -graft-points .treeinfo=LICENSE grub.cfg=LICENSE EFI/BOOT/BOOTX64.EFI=LICENSE BOOT/BIOS.IMG=LICENSE EFI/BOOT/EFI.IMG=LICENSE -b BOOT/BIOS.IMG -no-emul-boot -boot-load-size 4 -eltorito-alt-boot -e EFI/BOOT/EFI.IMG -no-emul-boot
+
+Independent local verification:
+- file: ISO 9660 CD-ROM filesystem data 'PXE_STD_FIXTURE' (bootable)
+- cdrtools isoinfo: logical block size 2048; path table block 24, size 46; El Torito catalogue sector 33; validation checksum/key OK
+- xorriso report_el_torito: bootable BIOS and UEFI no-emulation entries
+- Size: 378880 bytes (185 sectors)
+- SHA-256: 031785b70cfb2efc80fc987f0d2e494952f44ff24889531592398c6d12b704aa

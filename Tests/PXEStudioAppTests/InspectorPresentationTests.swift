@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import PXEStudioApp
 
@@ -90,6 +91,14 @@ struct InspectorPresentationTests {
             StudioUITestWindowCommandPolicy.windowSizeArgument,
             "1420x880",
         ]) == nil)
+    }
+
+    @Test("every route uses the same bounded host body type")
+    func destinationHostUsesBoundedBodyType() {
+        for destination in StudioDestination.allCases {
+            let body = StudioDestinationHost(destination: destination).body
+            #expect(type(of: body) == AnyView.self)
+        }
     }
 
     @Test("UI-test presentation overrides require one valid token and one known value")
