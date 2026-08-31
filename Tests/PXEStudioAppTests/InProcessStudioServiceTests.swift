@@ -22,7 +22,15 @@ struct InProcessStudioServiceTests {
         switch rootFixture {
         case .initialized:
             let state = root.appendingPathComponent("State", isDirectory: true)
-            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: state,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: state.path
+            )
             try Data("{}".utf8).write(
                 to: state.appendingPathComponent("data-root-migration.json"),
                 options: .atomic

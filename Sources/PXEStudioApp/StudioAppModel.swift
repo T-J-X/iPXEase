@@ -4006,6 +4006,7 @@ final class StudioAppModel {
             return
         }
         let lifecycleName = usesPrivilegedService ? "privileged helper" : "privileged data-plane runner"
+        let packageName = usesPrivilegedService ? "privileged-helper package" : "privileged-runner package"
         let diagnosticTitle = usesPrivilegedService ? "Privileged helper" : "Privileged data-plane runner"
         let detail: String
         let status: StudioDiagnosticStatus
@@ -4022,7 +4023,7 @@ final class StudioAppModel {
             detail = "The \(lifecycleName) has not been registered."
             status = .warning
         case .notFound:
-            detail = "macOS cannot find an enabled privileged data-plane runner for this app. Install or repair the supported runner package before starting PXE services."
+            detail = "macOS cannot find an enabled \(lifecycleName) for this app. Install or repair the supported \(packageName) before starting PXE services."
             status = .warning
         }
 
@@ -4030,7 +4031,7 @@ final class StudioAppModel {
         case .requiresApproval:
             "Approve PXEase in System Settings → General → Login Items."
         case .notFound:
-            "Install or repair the supported privileged-runner package for this app build."
+            "Install or repair the supported \(packageName) for this app build."
         case .enabled, .notRegistered:
             nil
         }

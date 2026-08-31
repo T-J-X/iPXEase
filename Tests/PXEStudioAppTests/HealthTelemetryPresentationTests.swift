@@ -154,8 +154,8 @@ struct HealthTelemetryPresentationTests {
         #expect(model.preflightState == .notRun)
     }
 
-    @Test("an unavailable helper explains the notarization gate")
-    func unavailableHelperExplainsNotarizationGate() {
+    @Test("an unavailable helper points to the supported package lifecycle")
+    func unavailableHelperExplainsSupportedPackage() {
         let service = StudioServiceStub()
         var initial = StudioSnapshot.empty
         initial.connectionState = .available
@@ -169,8 +169,8 @@ struct HealthTelemetryPresentationTests {
         model.refreshHelperStatus()
 
         #expect(model.helperStatusTitle == "Unavailable")
-        #expect(model.snapshot.diagnostics.first?.detail.contains("code-signed, notarized") == true)
-        #expect(model.snapshot.diagnostics.first?.remediation?.contains("private ad-hoc build") == true)
+        #expect(model.snapshot.diagnostics.first?.detail.contains("supported privileged-helper package") == true)
+        #expect(model.snapshot.diagnostics.first?.remediation?.contains("supported privileged-helper package") == true)
         #expect(model.snapshot.connectionState == .unavailable)
     }
 
