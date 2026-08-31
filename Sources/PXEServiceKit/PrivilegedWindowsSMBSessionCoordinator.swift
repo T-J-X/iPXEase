@@ -156,13 +156,68 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         category: "privileged-session"
     )
 
-    private struct OwnedSession: Sendable {
-        let owner: PrivilegedWindowsSMBSessionOwner
-        let provider: MacOSLocalWindowsSMBSessionAdmissionProvider
-        let shareManager: TemporarySMBShareManager
-        let admission: WindowsSMBSessionAdmission
-        let runtimeDirectories: PrivilegedWindowsSMBRuntimeDirectories
+    private static func makeLifecycleToken() -> UUID {
+        var token = UUID()
+        while token == PXECoreContractIdentifiers.zeroUUID {
+            token = UUID()
+        }
+        return token
     }
+
+    private struct SessionOperations: Sendable {
+        let validatePathAuthority: @Sendable () throws -> Void
+        let completeVerification: @Sendable (
+            DaemonWindowsSMBVerificationProof
+        ) async throws -> Void
+        let createCredentialHandoff: @Sendable () async throws
+            -> WindowsSMBCredentialHandoff
+        let cancelVerification: @Sendable () async throws -> Void
+        let removeShare: @Sendable () async throws -> Void
+        let releaseService: @Sendable () async throws -> Void
+        let revokeCredential: @Sendable () async throws -> Void
+        let removeServiceRecovery: @Sendable () throws -> Void
+        let cleanRuntime: @Sendable () throws -> Void
+    }
+
+    private struct OwnedSession: Sendable {
+        let lifecycleToken: UUID
+        let owner: PrivilegedWindowsSMBSessionOwner
+        let admission: WindowsSMBSessionAdmission
+        let operations: SessionOperations
+    }
+
+    private struct CleanupOperation: Sendable {
+        let id: UUID
+        let lifecycleToken: UUID
+        let task: Task<Void, any Error>
+    }
+
+    private struct ExpiryOperation: Sendable {
+        let lifecycleToken: UUID
+        let task: Task<Void, Never>
+    }
+
+#if DEBUG
+    struct TestingSessionOperations: Sendable {
+        let validatePathAuthority: @Sendable () throws -> Void
+        let completeVerification: @Sendable (
+            DaemonWindowsSMBVerificationProof
+        ) async throws -> Void
+        let createCredentialHandoff: @Sendable () async throws
+            -> WindowsSMBCredentialHandoff
+        let cancelVerification: @Sendable () async throws -> Void
+        let removeShare: @Sendable () async throws -> Void
+        let releaseService: @Sendable () async throws -> Void
+        let revokeCredential: @Sendable () async throws -> Void
+        let removeServiceRecovery: @Sendable () throws -> Void
+        let cleanRuntime: @Sendable () throws -> Void
+    }
+
+    enum TestingSessionLocation: Sendable {
+        case pending
+        case active
+    }
+#endif
 
     private enum StartupRecoveryFailurePhase: Hashable {
         case verificationMount
@@ -181,7 +236,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     private let credentialReconciler: PrivilegedWindowsSMBCredentialReconciler
     private var pendingSessions: [UUID: OwnedSession] = [:]
     private var sessions: [UUID: OwnedSession] = [:]
-    private var expiryTasks: [UUID: Task<Void, Never>] = [:]
+    private var expiryTasks: [UUID: ExpiryOperation] = [:]
+    private var cleanupOperations: [UUID: CleanupOperation] = [:]
     private var preparationInFlight = false
     private var reconciliationInFlight = false
     private var startupReconciliationState: PrivilegedWindowsSMBStartupReconciliationState =
@@ -380,6 +436,13 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                   remaining.ownerDirectories.isEmpty else {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
+            // An empty rescan is not sufficient evidence of durable removal:
+            // an unlink can precede a failed parent fsync. Persist every
+            // retained recovery container before admitting a new session.
+            try layout.runtimeDirectory.synchronizeForDurability()
+            try layout.stateDirectory.synchronizeForDurability()
+            try layout.verificationDirectory.synchronizeForDurability()
+            try layout.validatePathAuthority()
             startupReconciliationState = .ready
         } catch {
             startupReconciliationState = .blocked
@@ -508,14 +571,51 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 mounterExecutable: verificationMounterExecutable
             )
             try paths.validatePathAuthority()
-            pendingSessions[payload.sessionID] = OwnedSession(
+            let lifecycleToken = Self.makeLifecycleToken()
+            let serviceController = smbServiceController
+            let session = OwnedSession(
+                lifecycleToken: lifecycleToken,
                 owner: owner,
-                provider: localProvider,
-                shareManager: localShareManager,
                 admission: admitted,
-                runtimeDirectories: paths
+                operations: SessionOperations(
+                    validatePathAuthority: {
+                        try paths.validatePathAuthority()
+                    },
+                    completeVerification: { proof in
+                        try await localProvider.completeAppAttributedVerification(
+                            admitted,
+                            proof: proof
+                        )
+                    },
+                    createCredentialHandoff: {
+                        try await localProvider.createCredentialHandoff(for: admitted)
+                    },
+                    cancelVerification: {
+                        try await localProvider.cancelAppAttributedVerification(for: admitted)
+                    },
+                    removeShare: {
+                        try await localShareManager.removeShare(named: admitted.shareName)
+                    },
+                    releaseService: {
+                        try await serviceController.release(sessionID: admitted.sessionID)
+                    },
+                    revokeCredential: {
+                        try await localProvider.revoke(admitted)
+                    },
+                    removeServiceRecovery: {
+                        try paths.removeServiceRecoveryIfPresent()
+                    },
+                    cleanRuntime: {
+                        try paths.clean()
+                    }
+                )
             )
-            scheduleExpiry(sessionID: payload.sessionID, expiresAt: challenge.expiresAt)
+            pendingSessions[payload.sessionID] = session
+            scheduleExpiry(
+                sessionID: payload.sessionID,
+                lifecycleToken: lifecycleToken,
+                expiresAt: challenge.expiresAt
+            )
             return challenge
         } catch let preparationError {
             var cleanupFailed = false
@@ -566,24 +666,18 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         }
 
         do {
-            try session.runtimeDirectories.validatePathAuthority()
-            try await session.provider.completeAppAttributedVerification(
-                payload.admission,
-                proof: payload.proof
-            )
-            let handoff = try await session.provider.createCredentialHandoff(
-                for: payload.admission
-            )
+            try requireCurrentPendingSession(session)
+            try session.operations.validatePathAuthority()
+            try requireCurrentPendingSession(session)
+            try await session.operations.completeVerification(payload.proof)
+            try requireCurrentPendingSession(session)
+            let handoff = try await session.operations.createCredentialHandoff()
+            try requireCurrentPendingSession(session)
             let result = try DaemonWindowsSMBSessionPreparation(
                 admission: payload.admission,
                 credentialHandoff: handoff
             )
-            pendingSessions.removeValue(forKey: payload.admission.sessionID)
-            sessions[payload.admission.sessionID] = session
-            scheduleExpiry(
-                sessionID: payload.admission.sessionID,
-                expiresAt: payload.admission.expiresAt
-            )
+            try promotePendingSession(session)
             return result
         } catch {
             do {
@@ -639,47 +733,330 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         }
     }
 
-    private func clean(sessionID: UUID, session: OwnedSession) async throws {
-        expiryTasks.removeValue(forKey: sessionID)?.cancel()
+    private func clean(
+        sessionID: UUID,
+        session: OwnedSession,
+        onRegistered: @escaping @Sendable () -> Void = {}
+    ) async throws {
+        guard let operation = registerCleanupOperation(
+            for: sessionID,
+            session: session
+        ) else {
+            return
+        }
+        // Registration happens before this method's first suspension. The
+        // unstructured task inherits this actor (but is not a cancellation
+        // child of the caller), so mutable directory handles remain isolated.
+        onRegistered()
+        if expiryTasks[sessionID]?.lifecycleToken == session.lifecycleToken {
+            expiryTasks.removeValue(forKey: sessionID)?.task.cancel()
+        }
+
+        do {
+            try await operation.task.value
+        } catch {
+            if retireCleanupOperation(operation, for: sessionID) {
+                startupReconciliationState = .blocked
+            }
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+
+        guard retireCleanupOperation(operation, for: sessionID),
+              removeCurrentSession(session, for: sessionID) else {
+            return
+        }
+        startupReconciliationState = .ready
+    }
+
+    private func registerCleanupOperation(
+        for sessionID: UUID,
+        session: OwnedSession
+    ) -> CleanupOperation? {
+        guard currentSession(
+            for: sessionID,
+            lifecycleToken: session.lifecycleToken
+        ) != nil else {
+            return nil
+        }
+        if let existing = cleanupOperations[sessionID] {
+            guard existing.lifecycleToken == session.lifecycleToken else {
+                return nil
+            }
+            return existing
+        }
+        let operationID = UUID()
+        let registered = CleanupOperation(
+            id: operationID,
+            lifecycleToken: session.lifecycleToken,
+            task: Task {
+                try await self.performCleanup(
+                    sessionID: sessionID,
+                    session: session,
+                    operationID: operationID
+                )
+            }
+        )
+        cleanupOperations[sessionID] = registered
+        return registered
+    }
+
+    @discardableResult
+    private func retireCleanupOperation(
+        _ operation: CleanupOperation,
+        for sessionID: UUID
+    ) -> Bool {
+        guard cleanupOperations[sessionID]?.id == operation.id,
+              cleanupOperations[sessionID]?.lifecycleToken == operation.lifecycleToken else {
+            return false
+        }
+        cleanupOperations.removeValue(forKey: sessionID)
+        return true
+    }
+
+    private func performCleanup(
+        sessionID: UUID,
+        session: OwnedSession,
+        operationID: UUID
+    ) async throws {
         var failed = false
-        do { try await session.provider.cancelAppAttributedVerification(for: session.admission) }
+        guard isCurrentCleanupOperation(
+            sessionID: sessionID,
+            lifecycleToken: session.lifecycleToken,
+            operationID: operationID
+        ) else {
+            return
+        }
+        do { try await session.operations.cancelVerification() }
         catch { failed = true }
-        do { try await session.shareManager.removeShare(named: session.admission.shareName) }
+        guard isCurrentCleanupOperation(
+            sessionID: sessionID,
+            lifecycleToken: session.lifecycleToken,
+            operationID: operationID
+        ) else {
+            return
+        }
+        do { try await session.operations.removeShare() }
         catch { failed = true }
-        do { try await smbServiceController.release(sessionID: sessionID) }
+        guard isCurrentCleanupOperation(
+            sessionID: sessionID,
+            lifecycleToken: session.lifecycleToken,
+            operationID: operationID
+        ) else {
+            return
+        }
+        do { try await session.operations.releaseService() }
         catch { failed = true }
-        do { try await session.provider.revoke(session.admission) }
+        guard isCurrentCleanupOperation(
+            sessionID: sessionID,
+            lifecycleToken: session.lifecycleToken,
+            operationID: operationID
+        ) else {
+            return
+        }
+        do { try await session.operations.revokeCredential() }
         catch { failed = true }
         if !failed {
-            do { try session.runtimeDirectories.removeServiceRecoveryIfPresent() }
+            guard isCurrentCleanupOperation(
+                sessionID: sessionID,
+                lifecycleToken: session.lifecycleToken,
+                operationID: operationID
+            ) else {
+                return
+            }
+            do { try session.operations.removeServiceRecovery() }
             catch { failed = true }
         }
         if !failed {
-            do { try session.runtimeDirectories.clean() }
+            guard isCurrentCleanupOperation(
+                sessionID: sessionID,
+                lifecycleToken: session.lifecycleToken,
+                operationID: operationID
+            ) else {
+                return
+            }
+            do { try session.operations.cleanRuntime() }
             catch { failed = true }
-        }
-        if !failed {
-            pendingSessions.removeValue(forKey: sessionID)
-            sessions.removeValue(forKey: sessionID)
-            startupReconciliationState = .ready
-        } else {
-            startupReconciliationState = .blocked
         }
         guard !failed else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
     }
 
-    private func scheduleExpiry(sessionID: UUID, expiresAt: Date) {
-        expiryTasks.removeValue(forKey: sessionID)?.cancel()
-        let delay = max(0, expiresAt.timeIntervalSinceNow)
-        expiryTasks[sessionID] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled, let self else { return }
-            await self.expire(sessionID: sessionID)
+    private func isCurrentCleanupOperation(
+        sessionID: UUID,
+        lifecycleToken: UUID,
+        operationID: UUID
+    ) -> Bool {
+        cleanupOperations[sessionID]?.id == operationID
+            && cleanupOperations[sessionID]?.lifecycleToken == lifecycleToken
+            && currentSession(for: sessionID, lifecycleToken: lifecycleToken) != nil
+    }
+
+    private func currentSession(
+        for sessionID: UUID,
+        lifecycleToken: UUID
+    ) -> OwnedSession? {
+        switch (pendingSessions[sessionID], sessions[sessionID]) {
+        case let (pending?, nil) where pending.lifecycleToken == lifecycleToken:
+            return pending
+        case let (nil, active?) where active.lifecycleToken == lifecycleToken:
+            return active
+        default:
+            return nil
         }
     }
 
-    private func expire(sessionID: UUID) async {
-        guard let session = pendingSessions[sessionID] ?? sessions[sessionID] else { return }
+    private func requireCurrentPendingSession(_ session: OwnedSession) throws {
+        guard startupReconciliationState == .ready,
+              cleanupOperations[session.admission.sessionID] == nil,
+              sessions[session.admission.sessionID] == nil,
+              pendingSessions[session.admission.sessionID]?.lifecycleToken
+                == session.lifecycleToken else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+
+    private func promotePendingSession(_ session: OwnedSession) throws {
+        try requireCurrentPendingSession(session)
+        let sessionID = session.admission.sessionID
+        pendingSessions.removeValue(forKey: sessionID)
+        sessions[sessionID] = session
+        scheduleExpiry(
+            sessionID: sessionID,
+            lifecycleToken: session.lifecycleToken,
+            expiresAt: session.admission.expiresAt
+        )
+    }
+
+    @discardableResult
+    private func removeCurrentSession(
+        _ session: OwnedSession,
+        for sessionID: UUID
+    ) -> Bool {
+        guard currentSession(
+            for: sessionID,
+            lifecycleToken: session.lifecycleToken
+        ) != nil else {
+            return false
+        }
+        pendingSessions.removeValue(forKey: sessionID)
+        sessions.removeValue(forKey: sessionID)
+        return true
+    }
+
+#if DEBUG
+    func installSessionForTesting(
+        admission: WindowsSMBSessionAdmission,
+        client: DaemonXPCClientIdentity,
+        lifecycleToken: UUID = UUID(),
+        location: TestingSessionLocation,
+        operations: TestingSessionOperations
+    ) throws {
+        guard let owner = PrivilegedWindowsSMBSessionOwner(client),
+              lifecycleToken != PXECoreContractIdentifiers.zeroUUID else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        try admission.validate()
+        let session = OwnedSession(
+            lifecycleToken: lifecycleToken,
+            owner: owner,
+            admission: admission,
+            operations: SessionOperations(
+                validatePathAuthority: operations.validatePathAuthority,
+                completeVerification: operations.completeVerification,
+                createCredentialHandoff: operations.createCredentialHandoff,
+                cancelVerification: operations.cancelVerification,
+                removeShare: operations.removeShare,
+                releaseService: operations.releaseService,
+                revokeCredential: operations.revokeCredential,
+                removeServiceRecovery: operations.removeServiceRecovery,
+                cleanRuntime: operations.cleanRuntime
+            )
+        )
+        switch location {
+        case .pending:
+            pendingSessions[admission.sessionID] = session
+            sessions.removeValue(forKey: admission.sessionID)
+        case .active:
+            sessions[admission.sessionID] = session
+            pendingSessions.removeValue(forKey: admission.sessionID)
+        }
+        startupReconciliationState = .ready
+    }
+
+    func cleanupActionForTesting(
+        sessionID: UUID,
+        lifecycleToken: UUID
+    ) -> (@Sendable () async throws -> Void)? {
+        guard let session = currentSession(
+            for: sessionID,
+            lifecycleToken: lifecycleToken
+        ) else {
+            return nil
+        }
+        return { [self] in
+            try await self.clean(sessionID: sessionID, session: session)
+        }
+    }
+
+    func cleanSessionForTesting(
+        sessionID: UUID,
+        lifecycleToken: UUID,
+        onRegistered: @escaping @Sendable () -> Void = {}
+    ) async throws {
+        guard let session = currentSession(
+            for: sessionID,
+            lifecycleToken: lifecycleToken
+        ) else {
+            return
+        }
+        try await clean(
+            sessionID: sessionID,
+            session: session,
+            onRegistered: onRegistered
+        )
+    }
+
+    func lifecycleTokenForTesting(sessionID: UUID) -> UUID? {
+        switch (pendingSessions[sessionID], sessions[sessionID]) {
+        case let (pending?, nil):
+            return pending.lifecycleToken
+        case let (nil, active?):
+            return active.lifecycleToken
+        default:
+            return nil
+        }
+    }
+
+    func isPendingForTesting(sessionID: UUID, lifecycleToken: UUID) -> Bool {
+        pendingSessions[sessionID]?.lifecycleToken == lifecycleToken
+            && sessions[sessionID] == nil
+    }
+#endif
+
+    private func scheduleExpiry(
+        sessionID: UUID,
+        lifecycleToken: UUID,
+        expiresAt: Date
+    ) {
+        expiryTasks.removeValue(forKey: sessionID)?.task.cancel()
+        let delay = max(0, expiresAt.timeIntervalSinceNow)
+        let task = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            await self.expire(sessionID: sessionID, lifecycleToken: lifecycleToken)
+        }
+        expiryTasks[sessionID] = ExpiryOperation(
+            lifecycleToken: lifecycleToken,
+            task: task
+        )
+    }
+
+    private func expire(sessionID: UUID, lifecycleToken: UUID) async {
+        guard let session = currentSession(
+            for: sessionID,
+            lifecycleToken: lifecycleToken
+        ) else {
+            return
+        }
         try? await clean(sessionID: sessionID, session: session)
     }
 

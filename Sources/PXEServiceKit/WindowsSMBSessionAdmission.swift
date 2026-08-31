@@ -162,6 +162,8 @@ enum PrivilegedWindowsSMBDirectoryFailure: Error, Equatable, Sendable {
 /// descriptor chain also gives cleanup an authority that cannot be redirected
 /// by replacing an absolute pathname.
 final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
+    typealias DirectorySyncOperation = @Sendable (Int32) throws -> Void
+
     struct Entry: Sendable, Equatable {
         let name: String
         let ownerID: uid_t
@@ -179,6 +181,12 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         case rootOwnedStickyExchange
     }
 
+    private enum RemovalState {
+        case present
+        case unlinkedNeedsParentSync
+        case durablyRemoved
+    }
+
     let url: URL
 
     private let descriptor: Int32
@@ -190,7 +198,9 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
     private let inode: ino_t
     private let parent: PrivilegedWindowsSMBDirectoryHandle?
     private let nameInParent: String?
-    private var removed = false
+    private let directorySync: DirectorySyncOperation
+    private var removalState = RemovalState.present
+    private var regularFilesAwaitingDirectorySync: Set<String> = []
 
     private init(
         url: URL,
@@ -200,7 +210,8 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         expectedPermissions: mode_t?,
         writablePolicy: WritablePolicy,
         parent: PrivilegedWindowsSMBDirectoryHandle?,
-        nameInParent: String?
+        nameInParent: String?,
+        directorySync: @escaping DirectorySyncOperation
     ) throws {
         var metadata = stat()
         guard fstat(descriptor, &metadata) == 0 else {
@@ -223,6 +234,7 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         self.inode = metadata.st_ino
         self.parent = parent
         self.nameInParent = nameInParent
+        self.directorySync = directorySync
     }
 
     deinit {
@@ -233,7 +245,12 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         at anchor: URL,
         expectedOwnerID: uid_t,
         expectedGroupID: gid_t? = nil,
-        writablePolicy: WritablePolicy = .forbidden
+        writablePolicy: WritablePolicy = .forbidden,
+        directorySync: @escaping DirectorySyncOperation = { descriptor in
+            guard Darwin.fsync(descriptor) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+        }
     ) throws -> PrivilegedWindowsSMBDirectoryHandle {
         let standardized = anchor.standardizedFileURL
         guard standardized.isFileURL, standardized.path.hasPrefix("/") else {
@@ -255,7 +272,8 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
                 expectedPermissions: nil,
                 writablePolicy: writablePolicy,
                 parent: nil,
-                nameInParent: nil
+                nameInParent: nil,
+                directorySync: directorySync
             )
         } catch {
             Darwin.close(descriptor)
@@ -289,7 +307,8 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
                 expectedPermissions: expectedPermissions,
                 writablePolicy: writablePolicy,
                 parent: self,
-                nameInParent: name
+                nameInParent: name,
+                directorySync: directorySync
             )
         } catch {
             Darwin.close(child)
@@ -345,7 +364,8 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
                 expectedPermissions: permissions,
                 writablePolicy: .forbidden,
                 parent: self,
-                nameInParent: name
+                nameInParent: name,
+                directorySync: directorySync
             )
         } catch {
             Darwin.close(child)
@@ -391,7 +411,8 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
                 expectedPermissions: permissions,
                 writablePolicy: .forbidden,
                 parent: self,
-                nameInParent: name
+                nameInParent: name,
+                directorySync: directorySync
             )
         } catch {
             Darwin.close(child)
@@ -401,7 +422,7 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
     }
 
     func validatePathIdentity() throws {
-        guard !removed else {
+        guard case .present = removalState else {
             throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
         }
         var descriptorMetadata = stat()
@@ -439,7 +460,15 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         maximumEntryCount: Int = 65_536,
         maximumDepth: Int = 64
     ) throws {
-        guard !removed else { return }
+        switch removalState {
+        case .durablyRemoved:
+            return
+        case .unlinkedNeedsParentSync:
+            try removeFromParent()
+            return
+        case .present:
+            break
+        }
         guard (1...65_536).contains(maximumEntryCount),
               (1...64).contains(maximumDepth) else {
             throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
@@ -469,8 +498,20 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
     }
 
     func removeEmptyDirectory() throws {
-        guard !removed else { return }
-        try removeFromParent()
+        switch removalState {
+        case .durablyRemoved:
+            return
+        case .unlinkedNeedsParentSync, .present:
+            try removeFromParent()
+        }
+    }
+
+    /// Persists prior namespace mutations through this retained, validated
+    /// descriptor. Recovery uses this even when a new scan finds no entries:
+    /// an earlier unlink may have succeeded before its parent fsync failed.
+    func synchronizeForDurability() throws {
+        try validatePathIdentity()
+        try synchronizeDirectory()
     }
 
     func entries(maximumCount: Int) throws -> [Entry] {
@@ -681,9 +722,10 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
             expectedPermissions: permissions,
             maximumByteCount: maximumByteCount
         )
-        guard metadata.st_size == off_t(data.count), fsync(descriptor) == 0 else {
+        guard metadata.st_size == off_t(data.count) else {
             throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
         }
+        try synchronizeDirectory()
         keepFile = true
     }
 
@@ -695,10 +737,20 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
     ) throws {
         try validatePathIdentity()
         try Self.validateComponent(name)
+        let synchronizedPendingRemoval = regularFilesAwaitingDirectorySync.contains(name)
+        if synchronizedPendingRemoval {
+            try synchronizeDirectory()
+        }
         let file = Darwin.openat(descriptor, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
         if file < 0 {
             guard errno == ENOENT else {
                 throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            // A fresh handle cannot know whether this name was never present
+            // or was just unlinked before a failed parent fsync. Persist the
+            // retained parent before reporting the idempotent removal done.
+            if !synchronizedPendingRemoval {
+                try synchronizeDirectory()
             }
             return
         }
@@ -732,14 +784,23 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         guard Darwin.unlinkat(descriptor, name, 0) == 0 || errno == ENOENT else {
             throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
         }
-        guard fsync(descriptor) == 0 else {
-            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
-        }
+        regularFilesAwaitingDirectorySync.insert(name)
+        try synchronizeDirectory()
     }
 
     private func removeFromParent() throws {
         guard let parent, let nameInParent else {
             throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        switch removalState {
+        case .durablyRemoved:
+            return
+        case .unlinkedNeedsParentSync:
+            try parent.synchronizeDirectory()
+            removalState = .durablyRemoved
+            return
+        case .present:
+            break
         }
         var pathMetadata = stat()
         guard Darwin.fstatat(
@@ -756,10 +817,14 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         guard Darwin.unlinkat(parent.descriptor, nameInParent, AT_REMOVEDIR) == 0 else {
             throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
         }
-        removed = true
-        guard fsync(parent.descriptor) == 0 else {
-            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
-        }
+        removalState = .unlinkedNeedsParentSync
+        try parent.synchronizeDirectory()
+        removalState = .durablyRemoved
+    }
+
+    private func synchronizeDirectory() throws {
+        try directorySync(descriptor)
+        regularFilesAwaitingDirectorySync.removeAll(keepingCapacity: true)
     }
 
     private static func validateDirectoryContents(

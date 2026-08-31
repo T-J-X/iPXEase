@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import Foundation
 import PXECore
 import Testing
@@ -6,6 +7,246 @@ import Testing
 
 @Suite("Privileged Windows SMB crash recovery", .serialized)
 struct PrivilegedWindowsSMBRecoveryTests {
+    @Test("concurrent cleanup triggers share one failure and a later call retries")
+    func concurrentCleanupIsCoalescedAndRetryable() async throws {
+        let fixture = try SMBRecoveryFixture(name: "cleanup-coalescing")
+        defer { fixture.cleanUp() }
+        let coordinator = makeCoordinator(
+            fixture: fixture,
+            recorder: SMBRecoveryEventRecorder()
+        )
+        let sessionID = UUID()
+        let lifecycleToken = UUID()
+        let client = fixture.makeClient()
+        let admission = try makeTestingAdmission(sessionID: sessionID)
+        let stages = SMBCleanupStageRecorder()
+        let gate = SMBCleanupFirstAttemptGate()
+        try await coordinator.installSessionForTesting(
+            admission: admission,
+            client: client,
+            lifecycleToken: lifecycleToken,
+            location: .pending,
+            operations: makeTestingOperations(
+                stages: stages,
+                cancelVerification: {
+                    stages.record(.cancelVerification)
+                    try await gate.runFirstAttempt()
+                }
+            )
+        )
+
+        let first = Task {
+            try await coordinator.cleanSessionForTesting(
+                sessionID: sessionID,
+                lifecycleToken: lifecycleToken
+            )
+        }
+        await gate.waitUntilStarted()
+
+        let secondRegistered = SMBCleanupRegistrationSignal()
+        let second = Task {
+            try await coordinator.cleanSessionForTesting(
+                sessionID: sessionID,
+                lifecycleToken: lifecycleToken,
+                onRegistered: {
+                    secondRegistered.signal()
+                }
+            )
+        }
+        await secondRegistered.wait()
+
+        #expect(stages.count(for: .cancelVerification) == 1)
+        await gate.release()
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await first.value
+        }
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await second.value
+        }
+        expectCleanupStages(stages, count: 1, filesystemCount: 0)
+        #expect(await coordinator.lifecycleTokenForTesting(sessionID: sessionID) == lifecycleToken)
+
+        try await coordinator.cleanSessionForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleToken
+        )
+        expectCleanupStages(stages, count: 2, filesystemCount: 1)
+        #expect(await coordinator.lifecycleTokenForTesting(sessionID: sessionID) == nil)
+    }
+
+    @Test("a stale lifecycle cleanup cannot tear down replacement B sharing its public UUID")
+    func staleCleanupCannotTearDownReplacementSession() async throws {
+        let fixture = try SMBRecoveryFixture(name: "stale-cleanup")
+        defer { fixture.cleanUp() }
+        let coordinator = makeCoordinator(
+            fixture: fixture,
+            recorder: SMBRecoveryEventRecorder()
+        )
+        let sessionID = UUID()
+        let client = fixture.makeClient()
+        let lifecycleA = UUID()
+        let lifecycleB = UUID()
+        let stagesA = SMBCleanupStageRecorder()
+        try await coordinator.installSessionForTesting(
+            admission: try makeTestingAdmission(sessionID: sessionID),
+            client: client,
+            lifecycleToken: lifecycleA,
+            location: .pending,
+            operations: makeTestingOperations(stages: stagesA)
+        )
+        let staleAction = try #require(await coordinator.cleanupActionForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleA
+        ))
+
+        try await coordinator.installSessionForTesting(
+            admission: try makeTestingAdmission(sessionID: sessionID),
+            client: client,
+            lifecycleToken: lifecycleB,
+            location: .pending,
+            operations: makeTestingOperations(stages: SMBCleanupStageRecorder())
+        )
+        try await staleAction()
+
+        expectCleanupStages(stagesA, count: 0)
+        #expect(await coordinator.lifecycleTokenForTesting(sessionID: sessionID) == lifecycleB)
+        #expect(await coordinator.isPendingForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleB
+        ))
+    }
+
+    @Test("completion raced by cleanup cannot publish a handoff or affect replacement B")
+    func completionRacedByCleanupCannotPublishHandoff() async throws {
+        let fixture = try SMBRecoveryFixture(name: "completion-cleanup")
+        defer { fixture.cleanUp() }
+        let coordinator = makeCoordinator(
+            fixture: fixture,
+            recorder: SMBRecoveryEventRecorder()
+        )
+        let sessionID = UUID()
+        let client = fixture.makeClient()
+        let lifecycleA = UUID()
+        let lifecycleB = UUID()
+        let admissionA = try makeTestingAdmission(sessionID: sessionID)
+        let stagesA = SMBCleanupStageRecorder()
+        let completionGate = SMBCompletionGate()
+        let handoffCounter = SMBInvocationCounter()
+        try await coordinator.installSessionForTesting(
+            admission: admissionA,
+            client: client,
+            lifecycleToken: lifecycleA,
+            location: .pending,
+            operations: makeTestingOperations(
+                stages: stagesA,
+                completeVerification: { _ in
+                    await completionGate.pause()
+                },
+                createCredentialHandoff: {
+                    handoffCounter.increment()
+                    throw SMBTestingFailure.unexpectedHandoff
+                }
+            )
+        )
+        let completionPayload = try makeTestingCompletionPayload(admission: admissionA)
+        let completion = Task {
+            try await coordinator.completePreparation(completionPayload, client: client)
+        }
+        await completionGate.waitUntilPaused()
+
+        try await coordinator.cleanSessionForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleA
+        )
+        expectCleanupStages(stagesA, count: 1)
+
+        try await coordinator.installSessionForTesting(
+            admission: try makeTestingAdmission(sessionID: sessionID),
+            client: client,
+            lifecycleToken: lifecycleB,
+            location: .pending,
+            operations: makeTestingOperations(stages: SMBCleanupStageRecorder())
+        )
+        await completionGate.release()
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
+            try await completion.value
+        }
+        #expect(handoffCounter.count == 0)
+        expectCleanupStages(stagesA, count: 1)
+        #expect(await coordinator.lifecycleTokenForTesting(sessionID: sessionID) == lifecycleB)
+        #expect(await coordinator.isPendingForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleB
+        ))
+    }
+
+    @Test("a handoff resumed after cleanup is never published to replacement B")
+    func handoffResumedAfterCleanupCannotPublishToReplacement() async throws {
+        let fixture = try SMBRecoveryFixture(name: "handoff-cleanup")
+        defer { fixture.cleanUp() }
+        let coordinator = makeCoordinator(
+            fixture: fixture,
+            recorder: SMBRecoveryEventRecorder()
+        )
+        let sessionID = UUID()
+        let client = fixture.makeClient()
+        let lifecycleA = UUID()
+        let lifecycleB = UUID()
+        let admissionA = try makeTestingAdmission(sessionID: sessionID)
+        let stagesA = SMBCleanupStageRecorder()
+        let handoffGate = SMBCompletionGate()
+        let handoffCounter = SMBInvocationCounter()
+        let handoff = try makeTestingHandoff(sessionID: sessionID)
+        try await coordinator.installSessionForTesting(
+            admission: admissionA,
+            client: client,
+            lifecycleToken: lifecycleA,
+            location: .pending,
+            operations: makeTestingOperations(
+                stages: stagesA,
+                createCredentialHandoff: {
+                    handoffCounter.increment()
+                    await handoffGate.pause()
+                    return handoff
+                }
+            )
+        )
+        let completion = Task {
+            try await coordinator.completePreparation(
+                try makeTestingCompletionPayload(admission: admissionA),
+                client: client
+            )
+        }
+        await handoffGate.waitUntilPaused()
+
+        try await coordinator.cleanSessionForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleA
+        )
+        expectCleanupStages(stagesA, count: 1)
+
+        try await coordinator.installSessionForTesting(
+            admission: try makeTestingAdmission(sessionID: sessionID),
+            client: client,
+            lifecycleToken: lifecycleB,
+            location: .pending,
+            operations: makeTestingOperations(stages: SMBCleanupStageRecorder())
+        )
+        await handoffGate.release()
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
+            try await completion.value
+        }
+        #expect(handoffCounter.count == 1)
+        expectCleanupStages(stagesA, count: 1)
+        #expect(await coordinator.lifecycleTokenForTesting(sessionID: sessionID) == lifecycleB)
+        #expect(await coordinator.isPendingForTesting(
+            sessionID: sessionID,
+            lifecycleToken: lifecycleB
+        ))
+    }
+
     @Test("unreconciled startup state rejects admission before touching runtime")
     func unreconciledStateRejectsAdmission() async throws {
         let fixture = try SMBRecoveryFixture(name: "unreconciled")
@@ -69,6 +310,46 @@ struct PrivilegedWindowsSMBRecoveryTests {
         #expect(remaining.ownerDirectories.isEmpty)
         #expect(try fixture.layout.stateDirectory.entries(maximumCount: 1).isEmpty)
         #expect(try fixture.layout.verificationDirectory.entries(maximumCount: 1).isEmpty)
+    }
+
+    @Test("an empty recovery scan fsyncs reopened recovery containers before ready")
+    func emptyRecoveryScanPersistsContainersBeforeReady() async throws {
+        let fixture = try SMBRecoveryFixture(name: "empty-container-sync")
+        defer { fixture.cleanUp() }
+        let synchronizer = SMBRecoveryFailFirstDirectorySync()
+        let directorySync: PrivilegedWindowsSMBDirectoryHandle.DirectorySyncOperation = {
+            descriptor in try synchronizer.synchronize(descriptor)
+        }
+        let recorder = SMBRecoveryEventRecorder()
+        let coordinator = PrivilegedWindowsSMBSessionCoordinator(
+            thirdPartyRoot: fixture.containerURL,
+            verificationMounterExecutable: fixture.containerURL.appendingPathComponent("unused"),
+            smbServiceController: SMBRecoveryServiceController(recorder: recorder),
+            requiredEffectiveUserID: geteuid(),
+            recoveryLayoutProvider: {
+                try fixture.reopenLayout(directorySync: directorySync)
+            },
+            verificationMountReconciler: { _, _ in
+                await recorder.append(.mount)
+            },
+            shareReconciler: { _, _, _ in
+                await recorder.append(.share)
+            },
+            credentialReconciler: { _, _ in
+                await recorder.append(.credential)
+            }
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await coordinator.reconcileOrphanedSessions()
+        }
+        #expect(await coordinator.reconciliationState() == .blocked)
+        #expect(synchronizer.invocationCount == 1)
+
+        try await coordinator.reconcileOrphanedSessions()
+        #expect(await coordinator.reconciliationState() == .ready)
+        #expect(synchronizer.invocationCount == 4)
+        #expect(await recorder.values.isEmpty)
     }
 
     @Test("a failed cleanup retains records, blocks absent revoke, and retries idempotently")
@@ -449,6 +730,14 @@ private final class SMBRecoveryFixture: @unchecked Sendable {
         try? FileManager.default.removeItem(at: containerURL)
     }
 
+    func makeClient() -> DaemonXPCClientIdentity {
+        DaemonXPCClientIdentity(
+            processIdentifier: 42,
+            effectiveUserIdentifier: ownerUserID,
+            connectionGeneration: UUID()
+        )
+    }
+
     func prepareCrash(
         sessionID: UUID,
         through phase: SMBRecoveryCrashPhase
@@ -493,6 +782,28 @@ private final class SMBRecoveryFixture: @unchecked Sendable {
             in: pxeRoot,
             sessionID: sessionID,
             ownerUserID: ownerUserID ?? self.ownerUserID,
+            privilegedOwnerID: geteuid(),
+            privilegedGroupID: getegid()
+        )
+    }
+
+    func reopenLayout(
+        directorySync: @escaping PrivilegedWindowsSMBDirectoryHandle.DirectorySyncOperation
+    ) throws -> PrivilegedWindowsSMBRecoveryLayout {
+        let reopenedAnchor = try PrivilegedWindowsSMBDirectoryHandle.openTrustedAnchor(
+            at: containerURL,
+            expectedOwnerID: geteuid(),
+            expectedGroupID: getegid(),
+            directorySync: directorySync
+        )
+        let reopenedPXERoot = try reopenedAnchor.openExistingDirectory(
+            named: "PXEase",
+            expectedOwnerID: geteuid(),
+            expectedGroupID: getegid(),
+            expectedPermissions: mode_t(0o711)
+        )
+        return try PrivilegedWindowsSMBRecoveryLayout.open(
+            in: reopenedPXERoot,
             privilegedOwnerID: geteuid(),
             privilegedGroupID: getegid()
         )
@@ -571,6 +882,262 @@ private actor SMBRecoveryOneShotFailure {
     func consumeFailure() -> Bool {
         defer { pending = false }
         return pending
+    }
+}
+
+private enum SMBCleanupStage: CaseIterable, Hashable, Sendable {
+    case cancelVerification
+    case removeShare
+    case releaseService
+    case revokeCredential
+    case removeServiceRecovery
+    case cleanRuntime
+}
+
+private final class SMBCleanupStageRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [SMBCleanupStage: Int] = [:]
+
+    func record(_ stage: SMBCleanupStage) {
+        lock.withLock { counts[stage, default: 0] += 1 }
+    }
+
+    func count(for stage: SMBCleanupStage) -> Int {
+        lock.withLock { counts[stage, default: 0] }
+    }
+}
+
+private actor SMBCleanupFirstAttemptGate {
+    private var firstAttemptStarted = false
+    private var startedWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func runFirstAttempt() async throws {
+        guard !firstAttemptStarted else { return }
+        firstAttemptStarted = true
+        startedWaiter?.resume()
+        startedWaiter = nil
+        await withCheckedContinuation { continuation in
+            releaseWaiter = continuation
+        }
+        throw SMBTestingFailure.injectedCleanupFailure
+    }
+
+    func waitUntilStarted() async {
+        if firstAttemptStarted { return }
+        await withCheckedContinuation { continuation in
+            startedWaiter = continuation
+        }
+    }
+
+    func release() {
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+}
+
+private actor SMBCompletionGate {
+    private var paused = false
+    private var pausedWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        paused = true
+        pausedWaiter?.resume()
+        pausedWaiter = nil
+        await withCheckedContinuation { continuation in
+            releaseWaiter = continuation
+        }
+    }
+
+    func waitUntilPaused() async {
+        if paused { return }
+        await withCheckedContinuation { continuation in
+            pausedWaiter = continuation
+        }
+    }
+
+    func release() {
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+}
+
+private final class SMBInvocationCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int { lock.withLock { value } }
+
+    func increment() {
+        lock.withLock { value += 1 }
+    }
+}
+
+private enum SMBTestingFailure: Error, Equatable {
+    case injectedCleanupFailure
+    case unexpectedHandoff
+}
+
+private func makeTestingOperations(
+    stages: SMBCleanupStageRecorder,
+    completeVerification: @escaping @Sendable (
+        DaemonWindowsSMBVerificationProof
+    ) async throws -> Void = { _ in },
+    createCredentialHandoff: @escaping @Sendable () async throws
+        -> WindowsSMBCredentialHandoff = {
+            throw SMBTestingFailure.unexpectedHandoff
+        },
+    cancelVerification: (@Sendable () async throws -> Void)? = nil
+) -> PrivilegedWindowsSMBSessionCoordinator.TestingSessionOperations {
+    let cancellation = cancelVerification ?? {
+        stages.record(.cancelVerification)
+    }
+    return .init(
+        validatePathAuthority: {},
+        completeVerification: completeVerification,
+        createCredentialHandoff: createCredentialHandoff,
+        cancelVerification: cancellation,
+        removeShare: {
+            stages.record(.removeShare)
+        },
+        releaseService: {
+            stages.record(.releaseService)
+        },
+        revokeCredential: {
+            stages.record(.revokeCredential)
+        },
+        removeServiceRecovery: {
+            stages.record(.removeServiceRecovery)
+        },
+        cleanRuntime: {
+            stages.record(.cleanRuntime)
+        }
+    )
+}
+
+private func makeTestingAdmission(
+    sessionID: UUID
+) throws -> WindowsSMBSessionAdmission {
+    try WindowsSMBSessionAdmission(
+        sessionID: sessionID,
+        shareName: "PXEStudio-" + sessionID.uuidString
+            .replacingOccurrences(of: "-", with: "")
+            .lowercased(),
+        principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+        clientBinding: "525400600754",
+        credentialReference: UUID(),
+        expiresAt: Date().addingTimeInterval(600)
+    )
+}
+
+private func makeTestingCompletionPayload(
+    admission: WindowsSMBSessionAdmission
+) throws -> DaemonWindowsSMBSessionCompletePayload {
+    let readProofs = try [
+        DaemonWindowsSMBReadProbeProof(
+            probeID: UUID(),
+            relativePath: "boot/bcd",
+            byteCount: 1,
+            sha256: String(repeating: "0", count: 64)
+        ),
+        DaemonWindowsSMBReadProbeProof(
+            probeID: UUID(),
+            relativePath: "setup.exe",
+            byteCount: 1,
+            sha256: String(repeating: "0", count: 64)
+        ),
+    ]
+    return DaemonWindowsSMBSessionCompletePayload(
+        admission: admission,
+        proof: try DaemonWindowsSMBVerificationProof(
+            challengeID: UUID(),
+            sessionID: admission.sessionID,
+            readProofs: readProofs,
+            setupSourceReadAccessErrno: 0,
+            writeProbeErrno: EROFS
+        )
+    )
+}
+
+private func makeTestingHandoff(sessionID: UUID) throws -> WindowsSMBCredentialHandoff {
+    let bootstrap = Data(repeating: 0xA5, count: 64 * 1_024)
+    let bootstrapSHA256 = SHA256.hash(data: bootstrap)
+        .map { String(format: "%02x", $0) }
+        .joined()
+    return try WindowsSMBCredentialHandoff(
+        sessionID: sessionID,
+        brokerAddress: try IPv4Address("192.168.68.107"),
+        brokerPort: 9_091,
+        oneTimeToken: String(repeating: "a", count: 64),
+        tokenFingerprint: String(repeating: "b", count: 16),
+        bootstrapExecutable: bootstrap,
+        bootstrapSHA256: bootstrapSHA256
+    )
+}
+
+private func expectCleanupStages(
+    _ stages: SMBCleanupStageRecorder,
+    count: Int,
+    filesystemCount: Int? = nil
+) {
+    for stage in SMBCleanupStage.allCases {
+        let expected: Int
+        switch stage {
+        case .removeServiceRecovery, .cleanRuntime:
+            expected = filesystemCount ?? count
+        default:
+            expected = count
+        }
+        #expect(stages.count(for: stage) == expected)
+    }
+}
+
+private final class SMBCleanupRegistrationSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var signaled = false
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeImmediately = lock.withLock { () -> Bool in
+                guard !signaled else { return true }
+                waiter = continuation
+                return false
+            }
+            if resumeImmediately { continuation.resume() }
+        }
+    }
+
+    func signal() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            signaled = true
+            defer { waiter = nil }
+            return waiter
+        }
+        continuation?.resume()
+    }
+}
+
+private final class SMBRecoveryFailFirstDirectorySync: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var invocationCount: Int {
+        lock.withLock { count }
+    }
+
+    func synchronize(_ descriptor: Int32) throws {
+        let shouldFail = lock.withLock {
+            count += 1
+            return count == 1
+        }
+        if shouldFail {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(EIO)
+        }
+        guard Darwin.fsync(descriptor) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
     }
 }
 

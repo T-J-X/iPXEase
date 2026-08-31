@@ -116,6 +116,83 @@ struct PrivilegedWindowsSMBDirectoryAuthorityTests {
         #expect(try Data(contentsOf: second) == Data("2".utf8))
     }
 
+    @Test("regular-file removal retries parent durability through a fresh handle")
+    func regularFileRemovalRetriesDirectorySyncAfterReopen() throws {
+        let synchronizer = SMBFailFirstDirectorySync()
+        let rootURL = try makeTrustedRootURL("file-durability")
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let directorySync: PrivilegedWindowsSMBDirectoryHandle.DirectorySyncOperation = {
+            descriptor in try synchronizer.synchronize(descriptor)
+        }
+        var firstHandle: PrivilegedWindowsSMBDirectoryHandle? = try openTrustedAnchor(
+            at: rootURL,
+            directorySync: directorySync
+        )
+        let name = "\(UUID().uuidString).json"
+        let file = rootURL.appendingPathComponent(name)
+        try Data("ledger".utf8).write(to: file)
+        #expect(chmod(file.path, mode_t(0o600)) == 0)
+
+        #expect(throws: PrivilegedWindowsSMBDirectoryFailure.operationFailed(EIO)) {
+            try #require(firstHandle).removeRegularFileIfPresent(
+                named: name,
+                expectedOwnerID: geteuid(),
+                expectedPermissions: mode_t(0o600)
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(synchronizer.invocationCount == 1)
+
+        firstHandle = nil
+        let reopenedHandle = try openTrustedAnchor(
+            at: rootURL,
+            directorySync: directorySync
+        )
+        try reopenedHandle.removeRegularFileIfPresent(
+            named: name,
+            expectedOwnerID: geteuid(),
+            expectedPermissions: mode_t(0o600)
+        )
+        #expect(synchronizer.invocationCount == 2)
+    }
+
+    @Test("directory removal retries parent durability through a fresh handle")
+    func directoryRemovalRetriesParentSyncAfterReopen() throws {
+        let synchronizer = SMBFailFirstDirectorySync()
+        let rootURL = try makeTrustedRootURL("directory-durability")
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let directorySync: PrivilegedWindowsSMBDirectoryHandle.DirectorySyncOperation = {
+            descriptor in try synchronizer.synchronize(descriptor)
+        }
+        var firstParent: PrivilegedWindowsSMBDirectoryHandle? = try openTrustedAnchor(
+            at: rootURL,
+            directorySync: directorySync
+        )
+        var child: PrivilegedWindowsSMBDirectoryHandle? = try #require(firstParent)
+            .createExclusiveSecureDirectory(
+            named: UUID().uuidString,
+            ownerID: geteuid(),
+            groupID: getegid(),
+            permissions: mode_t(0o700)
+        )
+        let childURL = try #require(child).url
+
+        #expect(throws: PrivilegedWindowsSMBDirectoryFailure.operationFailed(EIO)) {
+            try #require(child).removeEmptyDirectory()
+        }
+        #expect(!FileManager.default.fileExists(atPath: childURL.path))
+        #expect(synchronizer.invocationCount == 1)
+
+        child = nil
+        firstParent = nil
+        let reopenedParent = try openTrustedAnchor(
+            at: rootURL,
+            directorySync: directorySync
+        )
+        try reopenedParent.synchronizeForDurability()
+        #expect(synchronizer.invocationCount == 2)
+    }
+
     @Test("a user-owned PXEase ancestor is rejected before its mode is normalized")
     func userOwnedAncestorIsRejected() throws {
         let fixture = try makeTrustedAnchor("user-owned")
@@ -213,7 +290,18 @@ struct PrivilegedWindowsSMBDirectoryAuthorityTests {
         let mode: mode_t
     }
 
-    private func makeTrustedAnchor(_ name: String) throws -> Fixture {
+    private func makeTrustedAnchor(
+        _ name: String,
+        directorySync: PrivilegedWindowsSMBDirectoryHandle.DirectorySyncOperation? = nil
+    ) throws -> Fixture {
+        let url = try makeTrustedRootURL(name)
+        return Fixture(
+            url: url,
+            handle: try openTrustedAnchor(at: url, directorySync: directorySync)
+        )
+    }
+
+    private func makeTrustedRootURL(_ name: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .resolvingSymlinksInPath()
             .appendingPathComponent(
@@ -222,14 +310,29 @@ struct PrivilegedWindowsSMBDirectoryAuthorityTests {
             )
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         #expect(chmod(url.path, mode_t(0o700)) == 0)
-        return try Fixture(
-            url: url,
-            handle: PrivilegedWindowsSMBDirectoryHandle.openTrustedAnchor(
+        return url
+    }
+
+    private func openTrustedAnchor(
+        at url: URL,
+        directorySync: PrivilegedWindowsSMBDirectoryHandle.DirectorySyncOperation? = nil
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        let handle: PrivilegedWindowsSMBDirectoryHandle
+        if let directorySync {
+            handle = try PrivilegedWindowsSMBDirectoryHandle.openTrustedAnchor(
+                at: url,
+                expectedOwnerID: geteuid(),
+                expectedGroupID: getegid(),
+                directorySync: directorySync
+            )
+        } else {
+            handle = try PrivilegedWindowsSMBDirectoryHandle.openTrustedAnchor(
                 at: url,
                 expectedOwnerID: geteuid(),
                 expectedGroupID: getegid()
             )
-        )
+        }
+        return handle
     }
 
     private func ownerAndMode(at url: URL) throws -> OwnerAndMode {
@@ -244,5 +347,27 @@ struct PrivilegedWindowsSMBDirectoryAuthorityTests {
             group: metadata.st_gid,
             mode: metadata.st_mode & mode_t(0o7777)
         )
+    }
+}
+
+private final class SMBFailFirstDirectorySync: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var invocationCount: Int {
+        lock.withLock { count }
+    }
+
+    func synchronize(_ descriptor: Int32) throws {
+        let shouldFail = lock.withLock {
+            count += 1
+            return count == 1
+        }
+        if shouldFail {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(EIO)
+        }
+        guard Darwin.fsync(descriptor) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
     }
 }
