@@ -313,6 +313,18 @@ private struct DataRootMigrationSQLiteResult: Sendable {
     let userVersion: Int32
 }
 
+private struct DataRootMigrationSimulatedPublishedCrash: Error {}
+
+struct DataRootMigrationPreExposureAuthority: Sendable, Equatable {
+    let helperUserIdentifier: UInt32
+    let helperGroupIdentifier: UInt32
+    let clientUserIdentifier: UInt32
+    let clientGroupIdentifier: UInt32
+    let permissions: UInt32
+    let clientCanTraverse: Bool
+    let clientCanMutate: Bool
+}
+
 /// Stateful production request dispatcher. Construction is read-only; managed directories and listeners
 /// are created only by explicit start/import requests from an authenticated XPC client.
 public actor DaemonServiceRuntime {
@@ -448,6 +460,10 @@ public actor DaemonServiceRuntime {
     private var responseCache: [CommandKey: CachedCommandResponse] = [:]
     private var responseOrder: [CommandKey] = []
     private var pendingCommands: [CommandKey: PendingCommand] = [:]
+    /// POSIX record locks are process-scoped. Keep migration admission actor-
+    /// isolated so a reentrant call cannot open and close duplicate source
+    /// descriptors while the first transaction relies on those locks.
+    private var dataRootMigrationInFlight = false
     private var mutationPhase: MutationPhase?
     private var pendingDisconnectedOwnerIdentity: DaemonXPCClientIdentity?
     private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
@@ -958,8 +974,26 @@ public actor DaemonServiceRuntime {
         _ payload: DaemonDataRootMigrationPayload,
         client: DaemonXPCClientIdentity,
         resolvedClientContext context: RunnerClientContext,
-        copyChunkHook: (@Sendable (Int64) async throws -> Void)? = nil
+        privateMigrationRoot: URL? = nil,
+        copyChunkHook: (@Sendable (Int64) async throws -> Void)? = nil,
+        normalizedDatabaseHook: (@Sendable (URL, String) async throws -> Void)? = nil,
+        afterSQLiteAuthorityHook: (@Sendable () async throws -> Void)? = nil,
+        beforeMarkerHook: (@Sendable () async throws -> Void)? = nil,
+        afterPublicationParentRebindHook: (@Sendable () async throws -> Void)? = nil,
+        beforeFinalExposureHook: (@Sendable (
+            URL,
+            DataRootMigrationPreExposureAuthority
+        ) async throws -> Void)? = nil,
+        accessOracleClientIdentity: (userIdentifier: UInt32, groupIdentifier: UInt32)? = nil,
+        simulatePublishedCrashBeforeExposure: Bool = false,
+        recoverSameIdentityPublishedRoot: Bool = false
     ) async throws -> PXECore.DataRootMigrationResult {
+        guard !dataRootMigrationInFlight else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        dataRootMigrationInFlight = true
+        defer { dataRootMigrationInFlight = false }
+
         let targetRoot = context.dataRoot
         guard client.effectiveUserIdentifier > 0,
               context.userIdentifier == client.effectiveUserIdentifier,
@@ -981,6 +1015,16 @@ public actor DaemonServiceRuntime {
             userIdentifier: context.userIdentifier
         )
         defer { Darwin.close(parentDescriptor) }
+        if let recovered = try Self.recoverHelperOwnedPublishedMigrationIfPresent(
+            named: targetName,
+            in: parentDescriptor,
+            parentURL: parentURL,
+            sourceRootPath: baseRoot.path,
+            context: context,
+            permitSameIdentity: recoverSameIdentityPublishedRoot
+        ) {
+            return recovered
+        }
         try Self.requireMigrationDestinationAbsent(
             named: targetName,
             in: parentDescriptor
@@ -1025,37 +1069,51 @@ public actor DaemonServiceRuntime {
                 : sourceRootDescriptor
             let filename = database.source.split(separator: "/").last.map(String.init) ?? ""
             var openedForDatabase: [(suffix: String, descriptor: Int32)] = []
-            if let parent {
-                for suffix in ["", "-wal", "-shm"] {
-                    if let descriptor = try Self.openMigrationSourceFileIfPresent(
-                        named: filename + suffix,
-                        in: parent,
-                        expectedOwnerIdentifier: sourceOwnerIdentifier
-                    ) {
-                        openedForDatabase.append((suffix, descriptor))
+            do {
+                if let parent {
+                    for suffix in ["", "-wal", "-shm", "-journal"] {
+                        if let descriptor = try Self.openMigrationSourceFileIfPresent(
+                            named: filename + suffix,
+                            in: parent,
+                            expectedOwnerIdentifier: sourceOwnerIdentifier
+                        ) {
+                            openedForDatabase.append((suffix, descriptor))
+                        }
                     }
                 }
-            }
-            guard openedForDatabase.contains(where: { $0.suffix.isEmpty }) else {
-                for file in openedForDatabase { Darwin.close(file.descriptor) }
-                guard openedForDatabase.isEmpty else {
+                guard openedForDatabase.contains(where: { $0.suffix.isEmpty }) else {
+                    guard openedForDatabase.isEmpty else {
+                        throw ServiceError.catalogCorrupt(
+                            "A legacy SQLite transaction peer exists without its fixed base database."
+                        )
+                    }
+                    continue
+                }
+                guard !openedForDatabase.contains(where: { $0.suffix == "-journal" }) else {
                     throw ServiceError.catalogCorrupt(
-                        "A legacy SQLite WAL/SHM peer exists without its fixed base database."
+                        "A legacy SQLite rollback journal requires recovery before migration."
                     )
                 }
-                continue
+                openedSourceFiles.append(contentsOf: openedForDatabase.map {
+                    (
+                        sourceDatabase: database.source,
+                        destinationDatabase: database.destination,
+                        suffix: $0.suffix,
+                        descriptor: $0.descriptor
+                    )
+                })
+                openedForDatabase.removeAll(keepingCapacity: false)
+            } catch {
+                for file in openedForDatabase { Darwin.close(file.descriptor) }
+                throw error
             }
-            openedSourceFiles.append(contentsOf: openedForDatabase.map {
-                (
-                    sourceDatabase: database.source,
-                    destinationDatabase: database.destination,
-                    suffix: $0.suffix,
-                    descriptor: $0.descriptor
-                )
-            })
         }
 
         guard !openedSourceFiles.isEmpty else {
+            try Self.requireTrustedEmptyMigrationSource(
+                rootDescriptor: sourceRootDescriptor,
+                stateDescriptor: sourceStateDescriptor
+            )
             return .legacyRootAbsent()
         }
         for file in openedSourceFiles.sorted(by: {
@@ -1067,6 +1125,14 @@ public actor DaemonServiceRuntime {
             )
         }
         try Task.checkCancellation()
+
+        let privateMigrationRoot = try Self.openMigrationPrivateRoot(
+            testOverride: privateMigrationRoot
+        )
+        defer { Darwin.close(privateMigrationRoot.descriptor) }
+        try Self.removeStalePrivateMigrationWorkspaces(
+            in: privateMigrationRoot.descriptor
+        )
 
         let sourceRoot = try Self.migrationSourceObject(
             relativePath: ".",
@@ -1110,15 +1176,18 @@ public actor DaemonServiceRuntime {
         )
 
         let stagingName = ".PXEase.migration-\(UUID().uuidString.lowercased())"
+        let privateWorkspaceName = ".migration-\(UUID().uuidString.lowercased())"
         var rootDirectory: DataRootMigrationDirectoryEntry?
         var stateDirectory: DataRootMigrationDirectoryEntry?
         var libraryDirectory: DataRootMigrationDirectoryEntry?
-        var scratchDirectory: DataRootMigrationDirectoryEntry?
+        var privateWorkspace: DataRootMigrationDirectoryEntry?
+        var privateWorkspaceExists = false
         var createdFiles: [DataRootMigrationCreatedEntry] = []
-        var knownScratchNames: Set<String> = []
+        var privateCreatedFiles: [DataRootMigrationCreatedEntry] = []
+        var knownPrivateNames: Set<String> = []
         var publishedName = stagingName
         defer {
-            if let scratchDirectory { Darwin.close(scratchDirectory.descriptor) }
+            if let privateWorkspace { Darwin.close(privateWorkspace.descriptor) }
             if let libraryDirectory { Darwin.close(libraryDirectory.descriptor) }
             if let stateDirectory { Darwin.close(stateDirectory.descriptor) }
             if let rootDirectory { Darwin.close(rootDirectory.descriptor) }
@@ -1148,17 +1217,24 @@ public actor DaemonServiceRuntime {
                 userIdentifier: UInt32(geteuid()),
                 groupIdentifier: UInt32(getegid())
             )
-            scratchDirectory = try Self.createMigrationOwnedDirectory(
-                named: "Scratch",
-                in: rootDirectory.descriptor,
+            privateWorkspace = try Self.createMigrationOwnedDirectory(
+                named: privateWorkspaceName,
+                in: privateMigrationRoot.descriptor,
                 userIdentifier: UInt32(geteuid()),
                 groupIdentifier: UInt32(getegid())
             )
-            guard let stateDirectory, let libraryDirectory, let scratchDirectory else {
+            privateWorkspaceExists = true
+            guard let stateDirectory, let libraryDirectory, let privateWorkspace else {
                 throw ServiceError.invalidConfiguration(
                     "The data-root migration staging layout could not be established."
                 )
             }
+            let privateWorkspaceURL = privateMigrationRoot.url
+                .appendingPathComponent(privateWorkspaceName, isDirectory: true)
+            try Self.validateMigrationPrivateWorkspacePath(
+                privateWorkspaceURL,
+                descriptor: privateWorkspace.descriptor
+            )
 
             var databaseReceipts: [DataRootMigrationDatabaseReceipt] = []
             var copiedFiles: [String] = []
@@ -1176,7 +1252,7 @@ public actor DaemonServiceRuntime {
                     normalizedName + "-shm",
                     normalizedName + "-journal",
                 ] {
-                    knownScratchNames.insert(name)
+                    knownPrivateNames.insert(name)
                 }
 
                 var sourceFileReceipts: [DataRootMigrationSourceFileReceipt] = []
@@ -1184,11 +1260,11 @@ public actor DaemonServiceRuntime {
                     let rawName = rawBaseName + sourceFile.suffix
                     let created = try Self.createMigrationFile(
                         named: rawName,
-                        in: scratchDirectory.descriptor,
+                        in: privateWorkspace.descriptor,
                         userIdentifier: UInt32(geteuid()),
                         groupIdentifier: UInt32(getegid())
                     )
-                    createdFiles.append(created.entry)
+                    privateCreatedFiles.append(created.entry)
                     defer { Darwin.close(created.descriptor) }
                     let digest = try await Self.copyMigrationSourceFile(
                         sourceFile,
@@ -1203,30 +1279,136 @@ public actor DaemonServiceRuntime {
 
                 let normalized = try Self.createMigrationFile(
                     named: normalizedName,
-                    in: scratchDirectory.descriptor,
+                    in: privateWorkspace.descriptor,
                     userIdentifier: UInt32(geteuid()),
                     groupIdentifier: UInt32(getegid())
                 )
-                createdFiles.append(normalized.entry)
+                privateCreatedFiles.append(normalized.entry)
                 guard Darwin.close(normalized.descriptor) == 0 else {
                     throw ServiceError.invalidConfiguration(
                         "The normalized migration database could not be closed before SQLite opened it."
                     )
                 }
 
-                let scratchPath = try Self.migrationDescriptorPath(
-                    scratchDirectory.descriptor
+                try Self.validateMigrationPrivateWorkspacePath(
+                    privateWorkspaceURL,
+                    descriptor: privateWorkspace.descriptor
                 )
+                let normalizedURL = privateWorkspaceURL.appendingPathComponent(normalizedName)
                 let sqliteResult = try Self.normalizeMigrationSQLiteDatabase(
-                    sourcePath: URL(fileURLWithPath: scratchPath)
-                        .appendingPathComponent(rawBaseName).path,
-                    destinationPath: URL(fileURLWithPath: scratchPath)
-                        .appendingPathComponent(normalizedName).path
+                    sourcePath: privateWorkspaceURL.appendingPathComponent(rawBaseName).path,
+                    destinationPath: normalizedURL.path
+                )
+                try Self.validateMigrationPrivateWorkspacePath(
+                    privateWorkspaceURL,
+                    descriptor: privateWorkspace.descriptor
                 )
                 try Self.refreshTrackedMigrationFiles(
-                    names: knownScratchNames,
-                    in: scratchDirectory.descriptor,
-                    entries: &createdFiles
+                    names: knownPrivateNames,
+                    in: privateWorkspace.descriptor,
+                    entries: &privateCreatedFiles
+                )
+                if let normalizedDatabaseHook {
+                    try await normalizedDatabaseHook(
+                        normalizedURL,
+                        plan.sourceDatabase
+                    )
+                }
+                try Task.checkCancellation()
+                try Self.validateMigrationPrivateWorkspacePath(
+                    privateWorkspaceURL,
+                    descriptor: privateWorkspace.descriptor
+                )
+                try Self.refreshTrackedMigrationFiles(
+                    names: [normalizedName],
+                    in: privateWorkspace.descriptor,
+                    entries: &privateCreatedFiles
+                )
+
+                let authorityName = "database-\(index).authority.sqlite3"
+                for name in [
+                    authorityName,
+                    authorityName + "-wal",
+                    authorityName + "-shm",
+                    authorityName + "-journal",
+                ] {
+                    knownPrivateNames.insert(name)
+                }
+                let normalizedBinding = try Self.requireTrackedMigrationFile(
+                    named: normalizedName,
+                    in: privateWorkspace.descriptor,
+                    entries: privateCreatedFiles
+                )
+                let normalizedDescriptor = try Self.openTrackedMigrationFile(
+                    named: normalizedName,
+                    in: privateWorkspace.descriptor,
+                    binding: normalizedBinding
+                )
+                defer { Darwin.close(normalizedDescriptor) }
+                let normalizedAuthoritySHA256 = try Self.sha256Digest(
+                    ofDescriptor: normalizedDescriptor
+                )
+                let authority = try Self.createMigrationFile(
+                    named: authorityName,
+                    in: privateWorkspace.descriptor,
+                    userIdentifier: UInt32(geteuid()),
+                    groupIdentifier: UInt32(getegid())
+                )
+                privateCreatedFiles.append(authority.entry)
+                var authorityDescriptorIsOpen = true
+                defer {
+                    if authorityDescriptorIsOpen { Darwin.close(authority.descriptor) }
+                }
+                try Self.copyPrivateMigrationFile(
+                    from: normalizedDescriptor,
+                    to: authority.descriptor
+                )
+                guard try Self.sha256Digest(ofDescriptor: authority.descriptor)
+                        == normalizedAuthoritySHA256 else {
+                    throw ServiceError.catalogCorrupt(
+                        "The normalized migration schema-authority copy changed bytes."
+                    )
+                }
+                guard Darwin.close(authority.descriptor) == 0 else {
+                    throw ServiceError.invalidConfiguration(
+                        "The private migration schema-authority copy could not be closed."
+                    )
+                }
+                authorityDescriptorIsOpen = false
+                knownPrivateNames.formUnion(
+                    Self.migrationSQLiteAuthorityAuxiliaryNames(
+                        sourceDatabase: plan.sourceDatabase,
+                        authorityBaseName: authorityName,
+                        userVersion: sqliteResult.userVersion
+                    )
+                )
+                try Self.validateMigrationPrivateWorkspacePath(
+                    privateWorkspaceURL,
+                    descriptor: privateWorkspace.descriptor
+                )
+                try await Self.validateMigrationSQLiteAuthority(
+                    sourceDatabase: plan.sourceDatabase,
+                    databaseURL: privateWorkspaceURL.appendingPathComponent(authorityName),
+                    expectedUserVersion: sqliteResult.userVersion
+                )
+                if let afterSQLiteAuthorityHook {
+                    try await afterSQLiteAuthorityHook()
+                }
+                try Task.checkCancellation()
+                try Self.validateMigrationPrivateWorkspacePath(
+                    privateWorkspaceURL,
+                    descriptor: privateWorkspace.descriptor
+                )
+                guard try Self.sha256Digest(ofDescriptor: normalizedDescriptor)
+                        == normalizedAuthoritySHA256 else {
+                    throw ServiceError.catalogCorrupt(
+                        "The normalized migration candidate changed after schema validation."
+                    )
+                }
+                try Self.refreshTrackedMigrationFiles(
+                    names: knownPrivateNames,
+                    in: privateWorkspace.descriptor,
+                    entries: &privateCreatedFiles
                 )
 
                 let destinationComponents = plan.destinationDatabase.split(
@@ -1250,54 +1432,33 @@ public actor DaemonServiceRuntime {
                     )
                 }
 
-                let normalizedBinding = try Self.requireTrackedMigrationFile(
-                    named: normalizedName,
-                    in: scratchDirectory.descriptor,
-                    entries: createdFiles
-                )
-                guard renameatx_np(
-                    scratchDirectory.descriptor,
-                    normalizedName,
-                    destinationDirectory,
-                    String(destinationFilename),
-                    UInt32(RENAME_EXCL)
-                ) == 0 else {
-                    throw ServiceError.invalidConfiguration(
-                        "The normalized migration database could not be installed exclusively."
-                    )
-                }
-                createdFiles.removeAll {
-                    $0.parentDescriptor == scratchDirectory.descriptor
-                        && $0.name == normalizedName
-                }
-                createdFiles.append(.init(
-                    parentDescriptor: destinationDirectory,
-                    name: String(destinationFilename),
-                    binding: normalizedBinding
-                ))
-
-                for name in knownScratchNames where name != normalizedName {
-                    try Self.removeTrackedMigrationFileIfPresent(
-                        named: name,
-                        in: scratchDirectory.descriptor,
-                        entries: &createdFiles
-                    )
-                }
-                guard fsync(scratchDirectory.descriptor) == 0,
-                      fsync(destinationDirectory) == 0 else {
-                    throw ServiceError.invalidConfiguration(
-                        "The normalized migration database rename was not synchronized durably."
-                    )
-                }
-                let finalDescriptor = try Self.openTrackedMigrationFile(
+                let installed = try Self.createMigrationFile(
                     named: String(destinationFilename),
                     in: destinationDirectory,
-                    binding: normalizedBinding
+                    userIdentifier: UInt32(geteuid()),
+                    groupIdentifier: UInt32(getegid())
                 )
-                defer { Darwin.close(finalDescriptor) }
+                createdFiles.append(installed.entry)
+                defer { Darwin.close(installed.descriptor) }
+                try Self.copyPrivateMigrationFile(
+                    from: normalizedDescriptor,
+                    to: installed.descriptor
+                )
+                guard try Self.sha256Digest(ofDescriptor: normalizedDescriptor)
+                        == normalizedAuthoritySHA256,
+                      fsync(destinationDirectory) == 0 else {
+                    throw ServiceError.invalidConfiguration(
+                        "The normalized migration database copy was not synchronized durably."
+                    )
+                }
                 let logicalSHA256 = try Self.sha256Digest(
-                    ofDescriptor: finalDescriptor
+                    ofDescriptor: installed.descriptor
                 )
+                guard logicalSHA256 == normalizedAuthoritySHA256 else {
+                    throw ServiceError.catalogCorrupt(
+                        "The normalized migration database changed during installation."
+                    )
+                }
                 databaseReceipts.append(.init(
                     sourceDatabase: plan.sourceDatabase,
                     destinationDatabase: plan.destinationDatabase,
@@ -1308,10 +1469,12 @@ public actor DaemonServiceRuntime {
                 copiedFiles.append(plan.destinationDatabase)
             }
 
-            try Self.removeMigrationDirectoryEntry(
-                scratchDirectory,
-                entries: &createdFiles
+            try Self.removePrivateMigrationWorkspace(
+                privateWorkspace,
+                from: privateMigrationRoot.descriptor
             )
+            privateWorkspaceExists = false
+            privateCreatedFiles.removeAll(keepingCapacity: false)
 
             for entry in createdFiles {
                 let descriptor = try Self.openTrackedMigrationFile(
@@ -1325,12 +1488,13 @@ public actor DaemonServiceRuntime {
                     context: context
                 )
             }
-            for directory in [libraryDirectory, stateDirectory, rootDirectory] {
+            for directory in [libraryDirectory, stateDirectory] {
                 try Self.adoptMigrationDirectory(
                     directory.descriptor,
                     context: context
                 )
             }
+            try Self.validateHelperOwnedMigrationRoot(rootDirectory.descriptor)
 
             guard fsync(libraryDirectory.descriptor) == 0,
                   fsync(stateDirectory.descriptor) == 0,
@@ -1380,6 +1544,18 @@ public actor DaemonServiceRuntime {
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let markerData = try encoder.encode(receipt)
+            if let beforeMarkerHook { try await beforeMarkerHook() }
+            let markerParentDescriptor = try Self.openCanonicalMigrationDestinationParent(
+                at: parentURL,
+                expectedDescriptor: parentDescriptor,
+                targetName: targetName,
+                context: context
+            )
+            guard Darwin.close(markerParentDescriptor) == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The canonical migration parent could not be closed after marker rebinding."
+                )
+            }
             let marker = try Self.createMigrationFile(
                 named: "data-root-migration.json",
                 in: stateDirectory.descriptor,
@@ -1426,11 +1602,22 @@ public actor DaemonServiceRuntime {
                 in: parentDescriptor
             )
             try Task.checkCancellation()
+            let publicationParentDescriptor = try Self.openCanonicalMigrationDestinationParent(
+                at: parentURL,
+                expectedDescriptor: parentDescriptor,
+                targetName: targetName,
+                context: context
+            )
+            defer { Darwin.close(publicationParentDescriptor) }
+            if let afterPublicationParentRebindHook {
+                try await afterPublicationParentRebindHook()
+            }
+            try Task.checkCancellation()
 
             guard renameatx_np(
                 parentDescriptor,
                 stagingName,
-                parentDescriptor,
+                publicationParentDescriptor,
                 targetName,
                 UInt32(RENAME_EXCL)
             ) == 0 else {
@@ -1441,28 +1628,86 @@ public actor DaemonServiceRuntime {
                 )
             }
             publishedName = targetName
-            guard fsync(parentDescriptor) == 0 else {
+            guard fsync(publicationParentDescriptor) == 0 else {
                 throw ServiceError.invalidConfiguration(
                     "The published data-root migration was not synchronized durably."
                 )
             }
+            let publishedURL = parentURL.appendingPathComponent(
+                targetName,
+                isDirectory: true
+            )
+            if let beforeFinalExposureHook {
+                try await beforeFinalExposureHook(
+                    publishedURL,
+                    try Self.migrationPreExposureAuthority(
+                        rootDirectory.descriptor,
+                        clientUserIdentifier: accessOracleClientIdentity?.userIdentifier
+                            ?? context.userIdentifier,
+                        clientGroupIdentifier: accessOracleClientIdentity?.groupIdentifier
+                            ?? context.primaryGroupIdentifier
+                    )
+                )
+            }
+            if simulatePublishedCrashBeforeExposure {
+                throw DataRootMigrationSimulatedPublishedCrash()
+            }
+            try Task.checkCancellation()
             try Self.validateMigrationDirectoryBinding(
                 childDescriptor: rootDirectory.descriptor,
                 named: targetName,
-                in: parentDescriptor
+                in: publicationParentDescriptor
+            )
+            try Self.validateCanonicalPublishedMigrationDestination(
+                at: parentURL,
+                publicationParentDescriptor: publicationParentDescriptor,
+                rootDescriptor: rootDirectory.descriptor,
+                targetName: targetName,
+                context: context
+            )
+            try Self.validatePublishedMigrationContents(
+                rootDirectory: rootDirectory,
+                stateDirectory: stateDirectory,
+                libraryDirectory: libraryDirectory,
+                createdFiles: createdFiles,
+                databaseReceipts: databaseReceipts,
+                markerData: markerData,
+                context: context
+            )
+            // This descriptor-only ownership transfer is the final operation
+            // that exposes the already-published tree to the authenticated
+            // client. No await or pathname-based mutation follows it.
+            try Self.exposeMigrationRoot(
+                rootDirectory.descriptor,
+                context: context
             )
             return result
         } catch {
-            let rollbackFailures = Self.rollbackMigrationStaging(
+            if error is DataRootMigrationSimulatedPublishedCrash {
+                throw error
+            }
+            var rollbackFailures: [String] = []
+            if privateWorkspaceExists, let privateWorkspace {
+                do {
+                    try Self.removePrivateMigrationWorkspace(
+                        privateWorkspace,
+                        from: privateMigrationRoot.descriptor
+                    )
+                    privateCreatedFiles.removeAll(keepingCapacity: false)
+                } catch {
+                    rollbackFailures.append(
+                        "the helper-private SQLite workspace could not be removed"
+                    )
+                }
+            }
+            rollbackFailures.append(contentsOf: Self.rollbackMigrationStaging(
                 parentDescriptor: parentDescriptor,
                 rootDirectory: rootDirectory,
                 stateDirectory: stateDirectory,
                 libraryDirectory: libraryDirectory,
-                scratchDirectory: scratchDirectory,
                 publishedName: publishedName,
-                knownScratchNames: knownScratchNames,
                 createdFiles: &createdFiles
-            )
+            ))
             guard rollbackFailures.isEmpty else {
                 throw ServiceError.invalidConfiguration(
                     "The data-root migration failed and rollback was incomplete: "
@@ -1660,6 +1905,323 @@ public actor DaemonServiceRuntime {
         }
     }
 
+    /// A process death can occur after the atomic rename but before the final
+    /// descriptor-only ownership handoff. Such a tree is still helper-owned
+    /// 0700 and therefore inaccessible to the client. A later request may
+    /// finish that handoff only after re-opening every fixed entry with
+    /// O_NOFOLLOW and revalidating the receipt and all database digests.
+    private nonisolated static func recoverHelperOwnedPublishedMigrationIfPresent(
+        named targetName: String,
+        in parentDescriptor: Int32,
+        parentURL: URL,
+        sourceRootPath: String,
+        context: RunnerClientContext,
+        permitSameIdentity: Bool
+    ) throws -> PXECore.DataRootMigrationResult? {
+        var rootMetadata = stat()
+        errno = 0
+        guard fstatat(
+            parentDescriptor,
+            targetName,
+            &rootMetadata,
+            AT_SYMLINK_NOFOLLOW
+        ) == 0 else {
+            guard errno == ENOENT else {
+                throw ServiceError.invalidConfiguration(
+                    "The canonical data-root migration destination could not be inspected for recovery."
+                )
+            }
+            return nil
+        }
+        let ownedByHelper = rootMetadata.st_uid == geteuid()
+        let alreadyExposedToClient = rootMetadata.st_uid
+            == uid_t(context.userIdentifier)
+        guard rootMetadata.st_mode & S_IFMT == S_IFDIR,
+              rootMetadata.st_mode & mode_t(0o7777) == mode_t(0o700),
+              ownedByHelper,
+              !alreadyExposedToClient || permitSameIdentity else {
+            return nil
+        }
+
+        let rootDescriptor = Darwin.openat(
+            parentDescriptor,
+            targetName,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard rootDescriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The helper-owned published migration could not be opened for recovery."
+            )
+        }
+        defer { Darwin.close(rootDescriptor) }
+        try validateHelperOwnedMigrationRoot(rootDescriptor)
+        let rootDirectory = DataRootMigrationDirectoryEntry(
+            parentDescriptor: parentDescriptor,
+            name: targetName,
+            descriptor: rootDescriptor,
+            binding: DataRootMigrationObjectIdentity(rootMetadata).binding
+        )
+        try validateMigrationDirectoryBinding(
+            childDescriptor: rootDescriptor,
+            named: targetName,
+            in: parentDescriptor
+        )
+
+        let stateDirectory = try openPublishedMigrationDirectory(
+            named: "State",
+            in: rootDescriptor,
+            context: context
+        )
+        defer { Darwin.close(stateDirectory.descriptor) }
+        let libraryDirectory = try openPublishedMigrationDirectory(
+            named: "Library",
+            in: rootDescriptor,
+            context: context
+        )
+        defer { Darwin.close(libraryDirectory.descriptor) }
+
+        let markerName = "data-root-migration.json"
+        let markerDescriptor = Darwin.openat(
+            stateDirectory.descriptor,
+            markerName,
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard markerDescriptor >= 0 else {
+            throw ServiceError.catalogCorrupt(
+                "The helper-owned published migration has no recovery receipt."
+            )
+        }
+        defer { Darwin.close(markerDescriptor) }
+        try validatePublishedMigrationFile(markerDescriptor, context: context)
+        let markerData = try readMigrationBytes(
+            from: markerDescriptor,
+            maximumByteCount: 1 << 20
+        )
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let receipt: DataRootMigrationReceipt
+        do {
+            receipt = try decoder.decode(DataRootMigrationReceipt.self, from: markerData)
+        } catch {
+            throw ServiceError.catalogCorrupt(
+                "The helper-owned published migration receipt cannot be decoded."
+            )
+        }
+        let expectedSourceSHA256 = receipt.databases.first {
+            $0.destinationDatabase == "Library/catalog.sqlite3"
+        }?.logicalSHA256 ?? receipt.databases.first?.logicalSHA256
+        guard receipt.version == 3,
+              receipt.sourceRootPath == sourceRootPath,
+              !receipt.databases.isEmpty,
+              receipt.copiedFiles == receipt.databases.map(\.destinationDatabase),
+              receipt.sourceSHA256 == expectedSourceSHA256 else {
+            throw ServiceError.catalogCorrupt(
+                "The helper-owned published migration receipt has invalid authority."
+            )
+        }
+
+        var createdFiles: [DataRootMigrationCreatedEntry] = []
+        for database in receipt.databases {
+            let components = database.destinationDatabase.split(separator: "/")
+            guard components.count == 2 else {
+                throw ServiceError.catalogCorrupt(
+                    "The recovery receipt has an invalid database destination."
+                )
+            }
+            let parent = components[0] == "Library"
+                ? libraryDirectory.descriptor
+                : stateDirectory.descriptor
+            let filename = String(components[1])
+            createdFiles.append(try trackedPublishedMigrationFile(
+                named: filename,
+                in: parent,
+                context: context
+            ))
+        }
+        createdFiles.append(try trackedPublishedMigrationFile(
+            named: markerName,
+            in: stateDirectory.descriptor,
+            context: context
+        ))
+        try validatePublishedMigrationContents(
+            rootDirectory: rootDirectory,
+            stateDirectory: stateDirectory,
+            libraryDirectory: libraryDirectory,
+            createdFiles: createdFiles,
+            databaseReceipts: receipt.databases,
+            markerData: markerData,
+            context: context
+        )
+        let canonicalDescriptor = try RunnerSecureFilesystem.openTrustedDirectory(
+            at: parentURL,
+            userIdentifier: context.userIdentifier
+        )
+        defer { Darwin.close(canonicalDescriptor) }
+        try requireMatchingMigrationDirectoryDescriptors(
+            parentDescriptor,
+            canonicalDescriptor,
+            failure: "The canonical migration parent changed during recovery."
+        )
+        try validateMigrationDirectoryBinding(
+            childDescriptor: rootDescriptor,
+            named: targetName,
+            in: canonicalDescriptor
+        )
+
+        let result = PXECore.DataRootMigrationResult(
+            copiedFiles: receipt.copiedFiles,
+            sourceSHA256: receipt.sourceSHA256,
+            migratedAt: receipt.migratedAt
+        )
+        try result.validate()
+        try exposeMigrationRoot(rootDescriptor, context: context)
+        return result
+    }
+
+    private nonisolated static func openPublishedMigrationDirectory(
+        named name: String,
+        in parentDescriptor: Int32,
+        context: RunnerClientContext
+    ) throws -> DataRootMigrationDirectoryEntry {
+        let descriptor = Darwin.openat(
+            parentDescriptor,
+            name,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard descriptor >= 0 else {
+            throw ServiceError.catalogCorrupt(
+                "A helper-owned published migration directory is missing."
+            )
+        }
+        do {
+            try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+                descriptor,
+                userIdentifier: context.userIdentifier,
+                groupIdentifier: context.primaryGroupIdentifier
+            )
+            try validateNoMigrationExtendedAttributes(descriptor)
+            var metadata = stat()
+            guard fstat(descriptor, &metadata) == 0 else {
+                throw ServiceError.catalogCorrupt(
+                    "A helper-owned published migration directory could not be inspected."
+                )
+            }
+            let entry = DataRootMigrationDirectoryEntry(
+                parentDescriptor: parentDescriptor,
+                name: name,
+                descriptor: descriptor,
+                binding: DataRootMigrationObjectIdentity(metadata).binding
+            )
+            try validateMigrationDirectoryBinding(
+                childDescriptor: descriptor,
+                named: name,
+                in: parentDescriptor
+            )
+            return entry
+        } catch {
+            Darwin.close(descriptor)
+            throw error
+        }
+    }
+
+    private nonisolated static func trackedPublishedMigrationFile(
+        named name: String,
+        in parentDescriptor: Int32,
+        context: RunnerClientContext
+    ) throws -> DataRootMigrationCreatedEntry {
+        let descriptor = Darwin.openat(
+            parentDescriptor,
+            name,
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard descriptor >= 0 else {
+            throw ServiceError.catalogCorrupt(
+                "A helper-owned published migration file is missing."
+            )
+        }
+        defer { Darwin.close(descriptor) }
+        try validatePublishedMigrationFile(descriptor, context: context)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "A helper-owned published migration file could not be inspected."
+            )
+        }
+        return .init(
+            parentDescriptor: parentDescriptor,
+            name: name,
+            binding: DataRootMigrationObjectIdentity(metadata).binding
+        )
+    }
+
+    private nonisolated static func openCanonicalMigrationDestinationParent(
+        at parentURL: URL,
+        expectedDescriptor: Int32,
+        targetName: String,
+        context: RunnerClientContext
+    ) throws -> Int32 {
+        let canonicalDescriptor = try RunnerSecureFilesystem.openTrustedDirectory(
+            at: parentURL,
+            userIdentifier: context.userIdentifier
+        )
+        do {
+            try requireMatchingMigrationDirectoryDescriptors(
+                expectedDescriptor,
+                canonicalDescriptor,
+                failure: "The canonical data-root migration parent changed before publication."
+            )
+            try requireMigrationDestinationAbsent(
+                named: targetName,
+                in: canonicalDescriptor
+            )
+            return canonicalDescriptor
+        } catch {
+            Darwin.close(canonicalDescriptor)
+            throw error
+        }
+    }
+
+    private nonisolated static func validateCanonicalPublishedMigrationDestination(
+        at parentURL: URL,
+        publicationParentDescriptor: Int32,
+        rootDescriptor: Int32,
+        targetName: String,
+        context: RunnerClientContext
+    ) throws {
+        let canonicalDescriptor = try RunnerSecureFilesystem.openTrustedDirectory(
+            at: parentURL,
+            userIdentifier: context.userIdentifier
+        )
+        defer { Darwin.close(canonicalDescriptor) }
+        try requireMatchingMigrationDirectoryDescriptors(
+            publicationParentDescriptor,
+            canonicalDescriptor,
+            failure: "The canonical data-root migration parent changed during publication."
+        )
+        try validateMigrationDirectoryBinding(
+            childDescriptor: rootDescriptor,
+            named: targetName,
+            in: canonicalDescriptor
+        )
+    }
+
+    private nonisolated static func requireMatchingMigrationDirectoryDescriptors(
+        _ firstDescriptor: Int32,
+        _ secondDescriptor: Int32,
+        failure: String
+    ) throws {
+        var firstMetadata = stat()
+        var secondMetadata = stat()
+        guard fstat(firstDescriptor, &firstMetadata) == 0,
+              fstat(secondDescriptor, &secondMetadata) == 0,
+              firstMetadata.st_mode & S_IFMT == S_IFDIR,
+              secondMetadata.st_mode & S_IFMT == S_IFDIR,
+              firstMetadata.st_dev == secondMetadata.st_dev,
+              firstMetadata.st_ino == secondMetadata.st_ino else {
+            throw ServiceError.invalidConfiguration(failure)
+        }
+    }
+
     private nonisolated static func validateMigrationDirectoryBinding(
         childDescriptor: Int32,
         named name: String,
@@ -1727,6 +2289,80 @@ public actor DaemonServiceRuntime {
         }
     }
 
+    private nonisolated static func requireTrustedEmptyMigrationSource(
+        rootDescriptor: Int32,
+        stateDescriptor: Int32?
+    ) throws {
+        let rootEntries = try migrationDirectoryEntryNames(rootDescriptor)
+        let expectedRootEntries: Set<String> = stateDescriptor == nil ? [] : ["State"]
+        guard rootEntries == expectedRootEntries else {
+            throw ServiceError.catalogCorrupt(
+                "The legacy migration root contains residue but no fixed SQLite database."
+            )
+        }
+        if let stateDescriptor {
+            guard try migrationDirectoryEntryNames(stateDescriptor).isEmpty else {
+                throw ServiceError.catalogCorrupt(
+                    "The legacy migration State directory contains residue but no fixed SQLite database."
+                )
+            }
+        }
+    }
+
+    private nonisolated static func migrationDirectoryEntryNames(
+        _ descriptor: Int32
+    ) throws -> Set<String> {
+        let scanDescriptor = Darwin.openat(
+            descriptor,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard scanDescriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration directory could not be scanned safely."
+            )
+        }
+        guard let stream = fdopendir(scanDescriptor) else {
+            Darwin.close(scanDescriptor)
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration directory stream could not be established."
+            )
+        }
+        defer { closedir(stream) }
+
+        var names: Set<String> = []
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                guard errno == 0 else {
+                    throw ServiceError.invalidConfiguration(
+                        "A legacy migration directory could not be scanned completely."
+                    )
+                }
+                break
+            }
+            var nameBuffer = entry.pointee.d_name
+            let capacity = MemoryLayout.size(ofValue: nameBuffer)
+            let name = withUnsafePointer(to: &nameBuffer) { pointer in
+                pointer.withMemoryRebound(to: CChar.self, capacity: capacity) {
+                    String(cString: $0)
+                }
+            }
+            guard !name.isEmpty, !name.contains("/"), !name.contains("\0") else {
+                throw ServiceError.invalidConfiguration(
+                    "A legacy migration directory contains an invalid entry name."
+                )
+            }
+            if name == "." || name == ".." { continue }
+            guard names.insert(name).inserted, names.count <= 64 else {
+                throw ServiceError.catalogCorrupt(
+                    "The legacy migration root contains unbounded or duplicate residue."
+                )
+            }
+        }
+        return names
+    }
+
     private nonisolated static func openMigrationSourceFileIfPresent(
         named filename: String,
         in parentDescriptor: Int32,
@@ -1736,12 +2372,15 @@ public actor DaemonServiceRuntime {
             "catalog.sqlite3",
             "catalog.sqlite3-wal",
             "catalog.sqlite3-shm",
+            "catalog.sqlite3-journal",
             "management.sqlite3",
             "management.sqlite3-wal",
             "management.sqlite3-shm",
+            "management.sqlite3-journal",
             "service-events.sqlite3",
             "service-events.sqlite3-wal",
             "service-events.sqlite3-shm",
+            "service-events.sqlite3-journal",
         ]
         guard allowedFilenames.contains(filename) else {
             throw ServiceError.invalidConfiguration(
@@ -1883,7 +2522,7 @@ public actor DaemonServiceRuntime {
             plan.files.map { (plan.sourceDatabase + $0.suffix, $0) }
         })
         for database in fixedDatabases {
-            for suffix in ["", "-wal", "-shm"] {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
                 let relativePath = database.source + suffix
                 let parent = database.source.hasPrefix("State/")
                     ? stateDescriptor
@@ -2138,34 +2777,477 @@ public actor DaemonServiceRuntime {
         }
     }
 
-    private nonisolated static func migrationDescriptorPath(
+    /// The root is already canonical, sealed, mode 0700, ACL-free, and fully
+    /// synchronized. Changing its owner is therefore the sole exposure step.
+    /// A successful `fchown` must be followed immediately by return: once the
+    /// client can traverse the root, no fallible validation or mutation may
+    /// pretend the tree is still helper-private.
+    private nonisolated static func exposeMigrationRoot(
+        _ descriptor: Int32,
+        context: RunnerClientContext
+    ) throws {
+        guard fchown(
+            descriptor,
+            uid_t(context.userIdentifier),
+            gid_t(context.primaryGroupIdentifier)
+        ) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The sealed migration root could not be exposed to the target account."
+            )
+        }
+    }
+
+    private nonisolated static func validateHelperOwnedMigrationRoot(
         _ descriptor: Int32
-    ) throws -> String {
-        var information = vnode_fdinfowithpath()
-        let expectedSize = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
-        let loadedSize = withUnsafeMutablePointer(to: &information) { pointer in
-            proc_pidfdinfo(
-                getpid(),
+    ) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == geteuid(),
+              metadata.st_gid == getegid(),
+              metadata.st_nlink >= 1,
+              metadata.st_mode & mode_t(0o7777) == mode_t(0o700) else {
+            throw ServiceError.invalidConfiguration(
+                "The unpublished migration root lost helper-only authority."
+            )
+        }
+        try RunnerSecureFilesystem.validateNoExtendedACL(
+            descriptor,
+            role: "helper-owned unpublished migration root"
+        )
+        try validateNoMigrationExtendedAttributes(descriptor)
+    }
+
+    private nonisolated static func migrationPreExposureAuthority(
+        _ descriptor: Int32,
+        clientUserIdentifier: UInt32,
+        clientGroupIdentifier: UInt32
+    ) throws -> DataRootMigrationPreExposureAuthority {
+        try validateHelperOwnedMigrationRoot(descriptor)
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The unpublished migration root authority could not be inspected."
+            )
+        }
+        let permissions = UInt32(metadata.st_mode & mode_t(0o777))
+        let effectiveBits: UInt32
+        if uid_t(clientUserIdentifier) == metadata.st_uid {
+            effectiveBits = (permissions >> 6) & 0o7
+        } else if gid_t(clientGroupIdentifier) == metadata.st_gid {
+            effectiveBits = (permissions >> 3) & 0o7
+        } else {
+            effectiveBits = permissions & 0o7
+        }
+        let canTraverse = effectiveBits & 0o1 != 0
+        return .init(
+            helperUserIdentifier: UInt32(metadata.st_uid),
+            helperGroupIdentifier: UInt32(metadata.st_gid),
+            clientUserIdentifier: clientUserIdentifier,
+            clientGroupIdentifier: clientGroupIdentifier,
+            permissions: permissions,
+            clientCanTraverse: canTraverse,
+            clientCanMutate: canTraverse && effectiveBits & 0o2 != 0
+        )
+    }
+
+    private nonisolated static func validatePublishedMigrationContents(
+        rootDirectory: DataRootMigrationDirectoryEntry,
+        stateDirectory: DataRootMigrationDirectoryEntry,
+        libraryDirectory: DataRootMigrationDirectoryEntry,
+        createdFiles: [DataRootMigrationCreatedEntry],
+        databaseReceipts: [DataRootMigrationDatabaseReceipt],
+        markerData: Data,
+        context: RunnerClientContext
+    ) throws {
+        try validateHelperOwnedMigrationRoot(rootDirectory.descriptor)
+        try validateMigrationDirectoryBinding(
+            childDescriptor: stateDirectory.descriptor,
+            named: "State",
+            in: rootDirectory.descriptor
+        )
+        try validateMigrationDirectoryBinding(
+            childDescriptor: libraryDirectory.descriptor,
+            named: "Library",
+            in: rootDirectory.descriptor
+        )
+        try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+            stateDirectory.descriptor,
+            userIdentifier: context.userIdentifier,
+            groupIdentifier: context.primaryGroupIdentifier
+        )
+        try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+            libraryDirectory.descriptor,
+            userIdentifier: context.userIdentifier,
+            groupIdentifier: context.primaryGroupIdentifier
+        )
+        try validateNoMigrationExtendedAttributes(stateDirectory.descriptor)
+        try validateNoMigrationExtendedAttributes(libraryDirectory.descriptor)
+
+        guard try migrationDirectoryEntryNames(rootDirectory.descriptor)
+                == ["Library", "State"] else {
+            throw ServiceError.catalogCorrupt(
+                "The published migration root contains unexpected residue."
+            )
+        }
+        var expectedStateNames: Set<String> = ["data-root-migration.json"]
+        var expectedLibraryNames: Set<String> = []
+        let allowedDestinations: [String: String] = [
+            "Library/catalog.sqlite3": "catalog.sqlite3",
+            "State/management.sqlite3": "State/management.sqlite3",
+            "State/service-events.sqlite3": "State/service-events.sqlite3",
+        ]
+        guard !databaseReceipts.isEmpty,
+              Set(databaseReceipts.map(\.destinationDatabase)).count
+                == databaseReceipts.count else {
+            throw ServiceError.catalogCorrupt(
+                "The published migration receipt has duplicate database authority."
+            )
+        }
+        for receipt in databaseReceipts {
+            guard allowedDestinations[receipt.destinationDatabase]
+                    == receipt.sourceDatabase,
+                  receipt.logicalSHA256.count == 64 else {
+                throw ServiceError.catalogCorrupt(
+                    "The published migration receipt names an unsupported database."
+                )
+            }
+            let components = receipt.destinationDatabase.split(separator: "/")
+            guard components.count == 2 else {
+                throw ServiceError.catalogCorrupt(
+                    "The published migration receipt has an invalid destination."
+                )
+            }
+            let filename = String(components[1])
+            let parentDescriptor: Int32
+            if components[0] == "State" {
+                expectedStateNames.insert(filename)
+                parentDescriptor = stateDirectory.descriptor
+            } else {
+                expectedLibraryNames.insert(filename)
+                parentDescriptor = libraryDirectory.descriptor
+            }
+            let binding = try requireTrackedMigrationFile(
+                named: filename,
+                in: parentDescriptor,
+                entries: createdFiles
+            )
+            let descriptor = try openTrackedMigrationFile(
+                named: filename,
+                in: parentDescriptor,
+                binding: binding
+            )
+            defer { Darwin.close(descriptor) }
+            try validatePublishedMigrationFile(
                 descriptor,
-                PROC_PIDFDVNODEPATHINFO,
-                pointer,
-                expectedSize
+                context: context
+            )
+            guard try sha256Digest(ofDescriptor: descriptor)
+                    == receipt.logicalSHA256 else {
+                throw ServiceError.catalogCorrupt(
+                    "A published migration database no longer matches its receipt."
+                )
+            }
+        }
+        guard try migrationDirectoryEntryNames(stateDirectory.descriptor)
+                == expectedStateNames,
+              try migrationDirectoryEntryNames(libraryDirectory.descriptor)
+                == expectedLibraryNames,
+              createdFiles.count == databaseReceipts.count + 1 else {
+            throw ServiceError.catalogCorrupt(
+                "The published migration tree contains unreceipted files."
             )
         }
-        guard loadedSize == expectedSize else {
+
+        let markerName = "data-root-migration.json"
+        let markerBinding = try requireTrackedMigrationFile(
+            named: markerName,
+            in: stateDirectory.descriptor,
+            entries: createdFiles
+        )
+        let markerDescriptor = try openTrackedMigrationFile(
+            named: markerName,
+            in: stateDirectory.descriptor,
+            binding: markerBinding
+        )
+        defer { Darwin.close(markerDescriptor) }
+        try validatePublishedMigrationFile(markerDescriptor, context: context)
+        guard try readMigrationBytes(
+            from: markerDescriptor,
+            maximumByteCount: 1 << 20
+        ) == markerData else {
+            throw ServiceError.catalogCorrupt(
+                "The published migration receipt changed before final exposure."
+            )
+        }
+    }
+
+    private nonisolated static func validatePublishedMigrationFile(
+        _ descriptor: Int32,
+        context: RunnerClientContext
+    ) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == uid_t(context.userIdentifier),
+              metadata.st_gid == gid_t(context.primaryGroupIdentifier),
+              metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(0o7777) == mode_t(0o600) else {
+            throw ServiceError.catalogCorrupt(
+                "A published migration file lost its ownership authority."
+            )
+        }
+        try RunnerSecureFilesystem.validateNoExtendedACL(
+            descriptor,
+            role: "published migration file"
+        )
+        try validateNoMigrationExtendedAttributes(descriptor)
+    }
+
+    private nonisolated static func readMigrationBytes(
+        from descriptor: Int32,
+        maximumByteCount: Int
+    ) throws -> Data {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_size >= 0,
+              metadata.st_size <= off_t(maximumByteCount),
+              lseek(descriptor, 0, SEEK_SET) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "The migration receipt exceeds its trusted size bound."
+            )
+        }
+        var result = Data()
+        result.reserveCapacity(Int(metadata.st_size))
+        var buffer = [UInt8](repeating: 0, count: 16 * 1_024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes {
+                Darwin.read(descriptor, $0.baseAddress, $0.count)
+            }
+            if count == 0 { break }
+            guard count > 0 else {
+                if errno == EINTR { continue }
+                throw ServiceError.catalogCorrupt(
+                    "The migration receipt could not be read completely."
+                )
+            }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        guard result.count == Int(metadata.st_size) else {
+            throw ServiceError.catalogCorrupt(
+                "The migration receipt changed while it was read."
+            )
+        }
+        return result
+    }
+
+    /// Pathname-based SQLite APIs are confined to the fixed root-helper state
+    /// tree. Production callers cannot choose this path: prepareStateRoot()
+    /// descriptor-walks every absolute ancestor with O_NOFOLLOW, requires root
+    /// ownership and non-writable modes, and seals the final Runner leaf 0700.
+    /// The override is internal test authority only and must satisfy the same
+    /// process-owned, no-follow, exact-0700 contract.
+    private nonisolated static func openMigrationPrivateRoot(
+        testOverride: URL?
+    ) throws -> (url: URL, descriptor: Int32) {
+        let rootURL: URL
+        if let testOverride {
+            rootURL = testOverride.standardizedFileURL
+        } else {
+            guard geteuid() == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The production migration workspace requires the root helper."
+                )
+            }
+            rootURL = try RunnerPrivilegedFilesystem.prepareStateRoot()
+        }
+        guard rootURL.isFileURL,
+              rootURL.path.hasPrefix("/"),
+              testOverride != nil
+                || rootURL == RunnerPrivilegedFilesystem.stateRoot else {
             throw ServiceError.invalidConfiguration(
-                "The private migration staging path could not be resolved from its descriptor."
+                "The helper-private migration root is not the fixed absolute authority."
             )
         }
-        let path = withUnsafeBytes(of: information.pvip.vip_path) { bytes in
-            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+        let descriptor = try RunnerSecureFilesystem.openProcessOwnedDirectory(
+            at: rootURL
+        )
+        do {
+            try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+                descriptor,
+                userIdentifier: UInt32(geteuid()),
+                groupIdentifier: UInt32(getegid()),
+                permissions: mode_t(0o700)
+            )
+            try validateNoMigrationExtendedAttributes(descriptor)
+            return (rootURL, descriptor)
+        } catch {
+            Darwin.close(descriptor)
+            throw error
         }
-        guard path.hasPrefix("/"), !path.isEmpty else {
+    }
+
+    private nonisolated static func validateMigrationPrivateWorkspacePath(
+        _ workspaceURL: URL,
+        descriptor expectedDescriptor: Int32
+    ) throws {
+        let rebound = try RunnerSecureFilesystem.openProcessOwnedDirectory(
+            at: workspaceURL
+        )
+        defer { Darwin.close(rebound) }
+        try requireMatchingMigrationDirectoryDescriptors(
+            expectedDescriptor,
+            rebound,
+            failure: "The helper-private migration workspace path changed during SQLite processing."
+        )
+        try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+            rebound,
+            userIdentifier: UInt32(geteuid()),
+            groupIdentifier: UInt32(getegid()),
+            permissions: mode_t(0o700)
+        )
+        try validateNoMigrationExtendedAttributes(rebound)
+    }
+
+    /// A terminated helper may leave only a sealed `.migration-<UUID>`
+    /// directory beneath its fixed state root. The next migration validates
+    /// and removes those root-private workspaces before creating a new one;
+    /// unrelated Runner state is never inspected or deleted.
+    private nonisolated static func removeStalePrivateMigrationWorkspaces(
+        in rootDescriptor: Int32
+    ) throws {
+        let prefix = ".migration-"
+        for name in try migrationDirectoryEntryNames(rootDescriptor)
+            where name.hasPrefix(prefix) {
+            let identifier = String(name.dropFirst(prefix.count))
+            guard UUID(uuidString: identifier) != nil else {
+                throw ServiceError.invalidConfiguration(
+                    "The helper-private migration root contains an invalid workspace name."
+                )
+            }
+            let descriptor = Darwin.openat(
+                rootDescriptor,
+                name,
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+            )
+            guard descriptor >= 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "A stale helper-private migration workspace could not be opened safely."
+                )
+            }
+            var metadata = stat()
+            do {
+                try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+                    descriptor,
+                    userIdentifier: UInt32(geteuid()),
+                    groupIdentifier: UInt32(getegid()),
+                    permissions: mode_t(0o700)
+                )
+                try validateNoMigrationExtendedAttributes(descriptor)
+                guard fstat(descriptor, &metadata) == 0 else {
+                    throw ServiceError.invalidConfiguration(
+                        "A stale helper-private migration workspace could not be inspected."
+                    )
+                }
+                try removePrivateMigrationWorkspace(
+                    .init(
+                        parentDescriptor: rootDescriptor,
+                        name: name,
+                        descriptor: descriptor,
+                        binding: DataRootMigrationObjectIdentity(metadata).binding
+                    ),
+                    from: rootDescriptor
+                )
+            } catch {
+                Darwin.close(descriptor)
+                throw error
+            }
+            Darwin.close(descriptor)
+        }
+    }
+
+    private nonisolated static func removePrivateMigrationWorkspace(
+        _ workspace: DataRootMigrationDirectoryEntry,
+        from rootDescriptor: Int32
+    ) throws {
+        guard workspace.parentDescriptor == rootDescriptor else {
             throw ServiceError.invalidConfiguration(
-                "The private migration staging descriptor returned an invalid path."
+                "The helper-private migration workspace has an invalid parent authority."
             )
         }
-        return path
+        try validateMigrationDirectoryBinding(
+            childDescriptor: workspace.descriptor,
+            named: workspace.name,
+            in: rootDescriptor
+        )
+        for name in try migrationDirectoryEntryNames(workspace.descriptor) {
+            var pathMetadata = stat()
+            guard fstatat(
+                workspace.descriptor,
+                name,
+                &pathMetadata,
+                AT_SYMLINK_NOFOLLOW
+            ) == 0,
+            pathMetadata.st_mode & S_IFMT == S_IFREG,
+            pathMetadata.st_uid == geteuid(),
+            pathMetadata.st_gid == getegid(),
+            pathMetadata.st_nlink == 1,
+            pathMetadata.st_mode & mode_t(0o7777) == mode_t(0o600) else {
+                throw ServiceError.invalidConfiguration(
+                    "A helper-private migration workspace contains an unsafe crash artifact."
+                )
+            }
+            let descriptor = Darwin.openat(
+                workspace.descriptor,
+                name,
+                O_RDONLY | O_CLOEXEC | O_NOFOLLOW
+            )
+            guard descriptor >= 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "A helper-private migration crash artifact could not be opened safely."
+                )
+            }
+            do {
+                var descriptorMetadata = stat()
+                guard fstat(descriptor, &descriptorMetadata) == 0,
+                      DataRootMigrationObjectIdentity(descriptorMetadata).binding
+                        == DataRootMigrationObjectIdentity(pathMetadata).binding else {
+                    throw ServiceError.invalidConfiguration(
+                        "A helper-private migration crash artifact changed during cleanup."
+                    )
+                }
+                try RunnerSecureFilesystem.validateNoExtendedACL(
+                    descriptor,
+                    role: "helper-private migration crash artifact"
+                )
+                try validateNoMigrationExtendedAttributes(descriptor)
+            } catch {
+                Darwin.close(descriptor)
+                throw error
+            }
+            Darwin.close(descriptor)
+            guard Darwin.unlinkat(workspace.descriptor, name, 0) == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "A helper-private migration crash artifact could not be removed."
+                )
+            }
+        }
+        guard fsync(workspace.descriptor) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The helper-private migration workspace cleanup was not synchronized."
+            )
+        }
+        try validateMigrationDirectoryBinding(
+            childDescriptor: workspace.descriptor,
+            named: workspace.name,
+            in: rootDescriptor
+        )
+        guard Darwin.unlinkat(rootDescriptor, workspace.name, AT_REMOVEDIR) == 0,
+              fsync(rootDescriptor) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The helper-private migration workspace could not be removed durably."
+            )
+        }
     }
 
     private nonisolated static func refreshTrackedMigrationFiles(
@@ -2343,9 +3425,7 @@ public actor DaemonServiceRuntime {
         rootDirectory: DataRootMigrationDirectoryEntry?,
         stateDirectory: DataRootMigrationDirectoryEntry?,
         libraryDirectory: DataRootMigrationDirectoryEntry?,
-        scratchDirectory: DataRootMigrationDirectoryEntry?,
         publishedName: String,
-        knownScratchNames: Set<String>,
         createdFiles: inout [DataRootMigrationCreatedEntry]
     ) -> [String] {
         guard let rootDirectory else { return [] }
@@ -2360,17 +3440,6 @@ public actor DaemonServiceRuntime {
             return ["the exact staging-root binding could not be proven"]
         }
 
-        if let scratchDirectory {
-            do {
-                try refreshTrackedMigrationFiles(
-                    names: knownScratchNames,
-                    in: scratchDirectory.descriptor,
-                    entries: &createdFiles
-                )
-            } catch {
-                failures.append("private SQLite staging entries could not be rebound")
-            }
-        }
         let rollbackEntries = Array(createdFiles.reversed())
         for entry in rollbackEntries {
             do {
@@ -2383,7 +3452,7 @@ public actor DaemonServiceRuntime {
                 failures.append("tracked file \(entry.name) could not be removed")
             }
         }
-        for directory in [scratchDirectory, libraryDirectory, stateDirectory].compactMap({ $0 }) {
+        for directory in [libraryDirectory, stateDirectory].compactMap({ $0 }) {
             do {
                 try removeMigrationDirectoryDuringRollback(directory)
             } catch {
@@ -2466,6 +3535,101 @@ public actor DaemonServiceRuntime {
         var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
         CC_SHA256_Final(&digest, &context)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated static func migrationSQLiteAuthorityAuxiliaryNames(
+        sourceDatabase: String,
+        authorityBaseName: String,
+        userVersion: Int32
+    ) -> Set<String> {
+        guard sourceDatabase == "catalog.sqlite3",
+              userVersion > 0,
+              userVersion < CatalogStore.databaseSchemaVersion else {
+            return []
+        }
+        let backupName = "\(authorityBaseName).pre-migration-v\(userVersion)-to-v\(CatalogStore.databaseSchemaVersion)"
+        return [
+            backupName,
+            backupName + "-wal",
+            backupName + "-shm",
+            backupName + "-journal",
+        ]
+    }
+
+    private nonisolated static func validateMigrationSQLiteAuthority(
+        sourceDatabase: String,
+        databaseURL: URL,
+        expectedUserVersion: Int32
+    ) async throws {
+        switch sourceDatabase {
+        case "catalog.sqlite3":
+            try await CatalogStore(catalogURL: databaseURL)
+                .validateDataRootMigrationAuthority(
+                    expectedUserVersion: expectedUserVersion
+                )
+        case "State/management.sqlite3":
+            try await ManagementPolicyStore(databaseURL: databaseURL)
+                .validateDataRootMigrationAuthority(
+                    expectedUserVersion: expectedUserVersion
+                )
+        case "State/service-events.sqlite3":
+            try await ServiceEventJournal(databaseURL: databaseURL)
+                .validateDataRootMigrationAuthority(
+                    expectedUserVersion: expectedUserVersion
+                )
+        default:
+            throw ServiceError.invalidConfiguration(
+                "A data-root migration database has no fixed schema authority."
+            )
+        }
+    }
+
+    private nonisolated static func copyPrivateMigrationFile(
+        from sourceDescriptor: Int32,
+        to destinationDescriptor: Int32
+    ) throws {
+        guard lseek(sourceDescriptor, 0, SEEK_SET) == 0,
+              lseek(destinationDescriptor, 0, SEEK_SET) == 0,
+              ftruncate(destinationDescriptor, 0) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The private migration schema-authority copy could not be positioned."
+            )
+        }
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                Darwin.read(sourceDescriptor, bytes.baseAddress, bytes.count)
+            }
+            if count == 0 { break }
+            guard count > 0 else {
+                if errno == EINTR { continue }
+                throw ServiceError.invalidConfiguration(
+                    "The normalized migration candidate could not be cloned for schema authority."
+                )
+            }
+            var written = 0
+            while written < count {
+                let result = buffer.withUnsafeBytes { bytes in
+                    Darwin.write(
+                        destinationDescriptor,
+                        bytes.baseAddress!.advanced(by: written),
+                        count - written
+                    )
+                }
+                guard result > 0 else {
+                    if result < 0, errno == EINTR { continue }
+                    throw ServiceError.invalidConfiguration(
+                        "The private migration schema-authority copy could not be completed."
+                    )
+                }
+                written += result
+            }
+        }
+        guard fsync(destinationDescriptor) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The private migration schema-authority copy was not synchronized."
+            )
+        }
     }
 
     private nonisolated static func normalizeMigrationSQLiteDatabase(

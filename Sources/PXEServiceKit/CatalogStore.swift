@@ -1,4 +1,5 @@
 import Darwin
+import CryptoKit
 import Foundation
 import PXECore
 import SQLite3
@@ -262,6 +263,33 @@ public actor CatalogStore {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         self.decoder = decoder
+    }
+
+    /// Validates a private migration snapshot through the catalog's complete
+    /// supported migration chain. The caller supplies the version observed
+    /// before validation so an unversioned or concurrently replaced database
+    /// cannot be admitted as legacy catalog state.
+    func validateDataRootMigrationAuthority(
+        expectedUserVersion: Int32
+    ) throws {
+        guard expectedUserVersion > 0,
+              expectedUserVersion <= Self.databaseSchemaVersion else {
+            throw ServiceError.catalogCorrupt(
+                "Unsupported SQLite catalog migration schema version \(expectedUserVersion)."
+            )
+        }
+        try withDatabase(allowCreate: false) { database in
+            guard try scalarInt32(
+                "PRAGMA user_version",
+                on: database,
+                operation: .read
+            ) == expectedUserVersion else {
+                throw ServiceError.catalogCorrupt(
+                    "The private catalog migration snapshot changed schema version."
+                )
+            }
+            try configureAndMigrate(database, operation: .read)
+        }
     }
 
     public func load() throws -> ImageCatalog {
@@ -8689,6 +8717,10 @@ public actor CatalogStore {
                 throw ServiceError.catalogCorrupt("SQLite schema 13 has an incomplete \(table) table.")
             }
         }
+        try verifyExactPersistedSchemaInventory(
+            expectedUserTables: Set(expectedColumns.keys),
+            in: database
+        )
         guard !(try tableExists("catalog_state", in: database)),
               try indexExists("canonical_image_content_sha256", in: database),
               try indexExists("image_location_primary", in: database),
@@ -9221,6 +9253,608 @@ public actor CatalogStore {
             throw ServiceError.catalogCorrupt("SQLite source records violate foreign-key ownership.")
         }
         try validateMetadataBounds(in: database, operation: .read)
+    }
+
+    private enum CatalogSchemaTokenTag: UInt8 {
+        case word = 1
+        case stringLiteral = 2
+        case quotedIdentifier = 3
+        case number = 4
+        case symbol = 5
+    }
+
+    private struct CatalogSchemaToken {
+        let tag: CatalogSchemaTokenTag
+        let value: String
+    }
+
+    private enum CatalogSchemaManifestField {
+        case text(String)
+        case integer(Int64)
+        case floatingPointBits(UInt64)
+        case tokens([CatalogSchemaToken])
+    }
+
+    private func appendCatalogSchemaUInt64(
+        _ value: UInt64,
+        to data: inout Data
+    ) {
+        var bigEndian = value.bigEndian
+        withUnsafeBytes(of: &bigEndian) { bytes in
+            data.append(contentsOf: bytes)
+        }
+    }
+
+    private func catalogSchemaManifestPayload(
+        for field: CatalogSchemaManifestField
+    ) -> (tag: UInt8, bytes: Data) {
+        switch field {
+        case .text(let value):
+            return (1, Data(value.utf8))
+        case .integer(let value):
+            var bytes = Data()
+            appendCatalogSchemaUInt64(UInt64(bitPattern: value), to: &bytes)
+            return (2, bytes)
+        case .floatingPointBits(let value):
+            var bytes = Data()
+            appendCatalogSchemaUInt64(value, to: &bytes)
+            return (3, bytes)
+        case .tokens(let tokens):
+            var bytes = Data()
+            appendCatalogSchemaUInt64(UInt64(tokens.count), to: &bytes)
+            for token in tokens {
+                bytes.append(token.tag.rawValue)
+                let valueBytes = Data(token.value.utf8)
+                appendCatalogSchemaUInt64(UInt64(valueBytes.count), to: &bytes)
+                bytes.append(valueBytes)
+            }
+            return (4, bytes)
+        }
+    }
+
+    private func catalogSchemaManifestRecord(
+        kind: String,
+        fields: [CatalogSchemaManifestField?]
+    ) -> Data {
+        var record = Data()
+        record.append(0x52)
+        let kindBytes = Data(kind.utf8)
+        appendCatalogSchemaUInt64(UInt64(kindBytes.count), to: &record)
+        record.append(kindBytes)
+        appendCatalogSchemaUInt64(UInt64(fields.count), to: &record)
+        for field in fields {
+            guard let field else {
+                record.append(0)
+                appendCatalogSchemaUInt64(0, to: &record)
+                continue
+            }
+            record.append(1)
+            let payload = catalogSchemaManifestPayload(for: field)
+            record.append(payload.tag)
+            appendCatalogSchemaUInt64(UInt64(payload.bytes.count), to: &record)
+            record.append(payload.bytes)
+        }
+        return record
+    }
+
+    private func catalogSchemaManifest(records: [Data]) -> Data {
+        var manifest = Data([0x50, 0x58, 0x45, 0x43, 0x53, 0x4d, 0x02])
+        let ordered = records.sorted { left, right in
+            left.lexicographicallyPrecedes(right)
+        }
+        appendCatalogSchemaUInt64(UInt64(ordered.count), to: &manifest)
+        for record in ordered {
+            appendCatalogSchemaUInt64(UInt64(record.count), to: &manifest)
+            manifest.append(record)
+        }
+        return manifest
+    }
+
+    /// Schema v23 is an operational contract, not merely a collection of
+    /// required names. This inventory binds every persisted schema object,
+    /// table flag/column, index key/collation/order/origin/partial bit, and
+    /// foreign-key action. Canonical SQL tokens make comments irrelevant while
+    /// preserving string literals as data rather than executable authority.
+    /// Typed, length-prefixed binary framing keeps token, field, and record
+    /// boundaries injective even when persisted SQL contains control bytes.
+    private func verifyExactPersistedSchemaInventory(
+        expectedUserTables: Set<String>,
+        in database: OpaquePointer
+    ) throws {
+        guard try catalogSchemaObjectNames(
+            type: "table",
+            namePredicate: "name NOT LIKE 'sqlite_%'",
+            in: database
+        ) == expectedUserTables,
+        try catalogSchemaObjectNames(
+            type: "view",
+            namePredicate: "1",
+            in: database
+        ).isEmpty,
+        try catalogSchemaObjectNames(
+            type: "trigger",
+            namePredicate: "1",
+            in: database
+        ) == [
+            "source_observation_identity_location_delete",
+            "source_observation_identity_canonical_delete",
+        ],
+        try catalogSchemaObjectNames(
+            type: "table",
+            namePredicate: "name LIKE 'sqlite_%'",
+            in: database
+        ).isEmpty else {
+            throw ServiceError.catalogCorrupt(
+                "SQLite catalog schema v23 contains an unexpected table, view, trigger, or internal table."
+            )
+        }
+
+        let manifest = try catalogPersistedSchemaManifest(in: database)
+        let digest = SHA256.hash(data: manifest).map {
+            String(format: "%02x", $0)
+        }.joined()
+        // The first digest is the schema produced from an empty database by
+        // this build. The second is the exact, deployed schema-v2 lineage:
+        // those catalogs predate several library-source column CHECK clauses,
+        // and the additive migrations intentionally preserve that SQLite DDL.
+        // Both inventories are closed-world manifests; no third layout is
+        // accepted merely because it has the expected names or columns.
+        let expectedDigests: Set<String> = [
+            "90746ce20b8090c27e37d75d2f618a93f90945edfdaac7f5ca398504f7d25fc7",
+            "4bbc6a83442a8eb98308b89cbaf057a2dc779a2646fa377fd2622e28c659022f",
+        ]
+        guard expectedDigests.contains(digest) else {
+            throw ServiceError.catalogCorrupt(
+                "SQLite catalog schema v23 inventory digest is invalid (observed \(digest))."
+            )
+        }
+    }
+
+    private func catalogSchemaObjectNames(
+        type: String,
+        namePredicate: String,
+        in database: OpaquePointer
+    ) throws -> Set<String> {
+        var statement: OpaquePointer?
+        let sql = "SELECT name FROM sqlite_schema WHERE type = ? AND \(namePredicate)"
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement,
+              sqlite3_bind_text(statement, 1, type, -1, sqliteTransient) == SQLITE_OK else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare exact catalog schema inventory",
+                operation: .read
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        var names: Set<String> = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard sqlite3_column_type(statement, 0) == SQLITE_TEXT,
+                      let bytes = sqlite3_column_text(statement, 0),
+                      names.insert(String(cString: bytes)).inserted else {
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains an invalid object name."
+                    )
+                }
+            case SQLITE_DONE:
+                return names
+            default:
+                throw currentSQLiteError(
+                    database,
+                    context: "read exact catalog schema inventory",
+                    operation: .read
+                )
+            }
+        }
+    }
+
+    private func catalogPersistedSchemaManifest(
+        in database: OpaquePointer
+    ) throws -> Data {
+        var records: [Data] = []
+        var schemaStatement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name, tbl_name",
+            -1,
+            &schemaStatement,
+            nil
+        ) == SQLITE_OK,
+        let schemaStatement else {
+            throw currentSQLiteError(
+                database,
+                context: "prepare persisted catalog schema objects",
+                operation: .read
+            )
+        }
+        while sqlite3_step(schemaStatement) == SQLITE_ROW {
+            guard sqlite3_column_type(schemaStatement, 0) == SQLITE_TEXT,
+                  sqlite3_column_type(schemaStatement, 1) == SQLITE_TEXT,
+                  sqlite3_column_type(schemaStatement, 2) == SQLITE_TEXT,
+                  let typeBytes = sqlite3_column_text(schemaStatement, 0),
+                  let nameBytes = sqlite3_column_text(schemaStatement, 1),
+                  let tableBytes = sqlite3_column_text(schemaStatement, 2) else {
+                sqlite3_finalize(schemaStatement)
+                throw ServiceError.catalogCorrupt(
+                    "SQLite catalog schema v23 contains an unnamed persisted object."
+                )
+            }
+            let sqlTokens: CatalogSchemaManifestField?
+            if sqlite3_column_type(schemaStatement, 3) == SQLITE_NULL {
+                sqlTokens = nil
+            } else {
+                guard sqlite3_column_type(schemaStatement, 3) == SQLITE_TEXT,
+                      let sqlBytes = sqlite3_column_text(schemaStatement, 3) else {
+                    sqlite3_finalize(schemaStatement)
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains invalid persisted SQL."
+                    )
+                }
+                sqlTokens = .tokens(try canonicalCatalogSchemaTokens(
+                    String(cString: sqlBytes)
+                ))
+            }
+            records.append(catalogSchemaManifestRecord(kind: "schema", fields: [
+                .text(String(cString: typeBytes)),
+                .text(String(cString: nameBytes)),
+                .text(String(cString: tableBytes)),
+                sqlTokens,
+            ]))
+        }
+        let schemaStatus = sqlite3_errcode(database)
+        sqlite3_finalize(schemaStatement)
+        guard schemaStatus == SQLITE_OK || schemaStatus == SQLITE_DONE else {
+            throw currentSQLiteError(
+                database,
+                context: "read persisted catalog schema objects",
+                operation: .read
+            )
+        }
+
+        records.append(contentsOf: try catalogSchemaQueryRecords(
+            kind: "table-list",
+            sql: """
+                SELECT name, type, ncol, wr, strict
+                FROM pragma_table_list
+                WHERE schema = 'main'
+                ORDER BY name
+                """,
+            binding: nil,
+            in: database
+        ))
+        let tableRows = try catalogSchemaQueryRecords(
+            kind: "table-name",
+            sql: """
+                SELECT name
+                FROM pragma_table_list
+                WHERE schema = 'main' AND type = 'table' AND name <> 'sqlite_schema'
+                ORDER BY name
+                """,
+            binding: nil,
+            in: database
+        )
+        let tableNames = try catalogSchemaTableNames(in: database)
+        records.append(contentsOf: tableRows)
+        for table in tableNames.sorted() {
+            records.append(contentsOf: try catalogSchemaQueryRecords(
+                kind: "table-xinfo:\(table)",
+                sql: """
+                    SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden
+                    FROM pragma_table_xinfo(?)
+                    ORDER BY cid
+                    """,
+                binding: table,
+                in: database
+            ))
+            records.append(contentsOf: try catalogSchemaQueryRecords(
+                kind: "foreign-key:\(table)",
+                sql: """
+                    SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete, match
+                    FROM pragma_foreign_key_list(?)
+                    ORDER BY id, seq
+                    """,
+                binding: table,
+                in: database
+            ))
+            let indexes = try catalogSchemaIndexNames(for: table, in: database)
+            records.append(contentsOf: try catalogSchemaQueryRecords(
+                kind: "index-list:\(table)",
+                sql: """
+                    SELECT name, \"unique\", origin, partial
+                    FROM pragma_index_list(?)
+                    ORDER BY name
+                    """,
+                binding: table,
+                in: database
+            ))
+            for index in indexes.sorted() {
+                records.append(contentsOf: try catalogSchemaQueryRecords(
+                    kind: "index-xinfo:\(table):\(index)",
+                    sql: """
+                        SELECT seqno, cid, name, \"desc\", coll, key
+                        FROM pragma_index_xinfo(?)
+                        ORDER BY seqno
+                        """,
+                    binding: index,
+                    in: database
+                ))
+            }
+        }
+        return catalogSchemaManifest(records: records)
+    }
+
+    private func catalogSchemaTableNames(
+        in database: OpaquePointer
+    ) throws -> Set<String> {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name <> 'sqlite_schema'",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK,
+        let statement else {
+            throw currentSQLiteError(database, context: "prepare catalog table inventory", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var names: Set<String> = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard sqlite3_column_type(statement, 0) == SQLITE_TEXT,
+                      let bytes = sqlite3_column_text(statement, 0),
+                      names.insert(String(cString: bytes)).inserted else {
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains an invalid table-list name."
+                    )
+                }
+            case SQLITE_DONE:
+                return names
+            default:
+                throw currentSQLiteError(database, context: "read catalog table inventory", operation: .read)
+            }
+        }
+    }
+
+    private func catalogSchemaIndexNames(
+        for table: String,
+        in database: OpaquePointer
+    ) throws -> Set<String> {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            database,
+            "SELECT name FROM pragma_index_list(?)",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK,
+        let statement,
+        sqlite3_bind_text(statement, 1, table, -1, sqliteTransient) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "prepare catalog index inventory", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var names: Set<String> = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard sqlite3_column_type(statement, 0) == SQLITE_TEXT,
+                      let bytes = sqlite3_column_text(statement, 0),
+                      names.insert(String(cString: bytes)).inserted else {
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains an invalid index name."
+                    )
+                }
+            case SQLITE_DONE:
+                return names
+            default:
+                throw currentSQLiteError(database, context: "read catalog index inventory", operation: .read)
+            }
+        }
+    }
+
+    private func catalogSchemaQueryRecords(
+        kind: String,
+        sql: String,
+        binding: String?,
+        in database: OpaquePointer
+    ) throws -> [Data] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else {
+            throw currentSQLiteError(database, context: "prepare catalog schema detail", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        if let binding {
+            guard sqlite3_bind_text(statement, 1, binding, -1, sqliteTransient) == SQLITE_OK else {
+                throw currentSQLiteError(database, context: "bind catalog schema detail", operation: .read)
+            }
+        }
+        var result: [Data] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                var fields: [CatalogSchemaManifestField?] = []
+                for column in 0..<sqlite3_column_count(statement) {
+                    switch sqlite3_column_type(statement, column) {
+                    case SQLITE_NULL:
+                        fields.append(nil)
+                    case SQLITE_INTEGER:
+                        fields.append(.integer(sqlite3_column_int64(statement, column)))
+                    case SQLITE_FLOAT:
+                        fields.append(.floatingPointBits(
+                            sqlite3_column_double(statement, column).bitPattern
+                        ))
+                    case SQLITE_TEXT:
+                        guard let bytes = sqlite3_column_text(statement, column) else {
+                            throw ServiceError.catalogCorrupt(
+                                "SQLite catalog schema v23 contains invalid text metadata."
+                            )
+                        }
+                        fields.append(.text(String(cString: bytes)))
+                    default:
+                        throw ServiceError.catalogCorrupt(
+                            "SQLite catalog schema v23 contains unsupported metadata."
+                        )
+                    }
+                }
+                result.append(catalogSchemaManifestRecord(
+                    kind: kind,
+                    fields: fields
+                ))
+            case SQLITE_DONE:
+                return result
+            default:
+                throw currentSQLiteError(database, context: "read catalog schema detail", operation: .read)
+            }
+        }
+    }
+
+    private func canonicalCatalogSchemaTokens(_ sql: String) throws -> [CatalogSchemaToken] {
+        let bytes = Array(sql.utf8)
+        var index = 0
+        var tokens: [CatalogSchemaToken] = []
+        func isIdentifierStart(_ byte: UInt8) -> Bool {
+            byte == 95 || byte == 36
+                || (byte >= 65 && byte <= 90)
+                || (byte >= 97 && byte <= 122)
+        }
+        func isIdentifierContinuation(_ byte: UInt8) -> Bool {
+            isIdentifierStart(byte) || (byte >= 48 && byte <= 57)
+        }
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == 32 || byte == 9 || byte == 10 || byte == 13 {
+                index += 1
+                continue
+            }
+            if byte == 45, index + 1 < bytes.count, bytes[index + 1] == 45 {
+                index += 2
+                while index < bytes.count, bytes[index] != 10 { index += 1 }
+                continue
+            }
+            if byte == 47, index + 1 < bytes.count, bytes[index + 1] == 42 {
+                index += 2
+                var terminated = false
+                while index + 1 < bytes.count {
+                    if bytes[index] == 42, bytes[index + 1] == 47 {
+                        index += 2
+                        terminated = true
+                        break
+                    }
+                    index += 1
+                }
+                guard terminated else {
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains an unterminated comment."
+                    )
+                }
+                continue
+            }
+            if byte == 39 {
+                index += 1
+                var value: [UInt8] = []
+                var terminated = false
+                while index < bytes.count {
+                    if bytes[index] == 39 {
+                        if index + 1 < bytes.count, bytes[index + 1] == 39 {
+                            value.append(39)
+                            index += 2
+                            continue
+                        }
+                        index += 1
+                        terminated = true
+                        break
+                    }
+                    value.append(bytes[index])
+                    index += 1
+                }
+                guard terminated else {
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains an unterminated string."
+                    )
+                }
+                tokens.append(.init(
+                    tag: .stringLiteral,
+                    value: String(decoding: value, as: UTF8.self)
+                ))
+                continue
+            }
+            if byte == 34 || byte == 96 || byte == 91 {
+                let terminator: UInt8 = byte == 91 ? 93 : byte
+                index += 1
+                var value: [UInt8] = []
+                var terminated = false
+                while index < bytes.count {
+                    if bytes[index] == terminator {
+                        if terminator != 93,
+                           index + 1 < bytes.count,
+                           bytes[index + 1] == terminator {
+                            value.append(terminator)
+                            index += 2
+                            continue
+                        }
+                        index += 1
+                        terminated = true
+                        break
+                    }
+                    value.append(bytes[index])
+                    index += 1
+                }
+                guard terminated else {
+                    throw ServiceError.catalogCorrupt(
+                        "SQLite catalog schema v23 contains an unterminated identifier."
+                    )
+                }
+                tokens.append(.init(
+                    tag: .quotedIdentifier,
+                    value: String(decoding: value, as: UTF8.self).lowercased()
+                ))
+                continue
+            }
+            if isIdentifierStart(byte) {
+                let start = index
+                index += 1
+                while index < bytes.count, isIdentifierContinuation(bytes[index]) {
+                    index += 1
+                }
+                tokens.append(.init(
+                    tag: .word,
+                    value: String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
+                ))
+                continue
+            }
+            if byte >= 48, byte <= 57 {
+                let start = index
+                index += 1
+                while index < bytes.count,
+                      (bytes[index] >= 48 && bytes[index] <= 57)
+                        || bytes[index] == 46 {
+                    index += 1
+                }
+                tokens.append(.init(
+                    tag: .number,
+                    value: String(decoding: bytes[start..<index], as: UTF8.self)
+                ))
+                continue
+            }
+            if index + 1 < bytes.count {
+                let pair = String(decoding: bytes[index...index + 1], as: UTF8.self)
+                if ["<=", ">=", "!=", "<>", "==", "||", "<<", ">>"].contains(pair) {
+                    tokens.append(.init(tag: .symbol, value: pair))
+                    index += 2
+                    continue
+                }
+            }
+            tokens.append(.init(
+                tag: .symbol,
+                value: String(decoding: [byte], as: UTF8.self)
+            ))
+            index += 1
+        }
+        return tokens
     }
 
     private func tableExists(_ name: String, in database: OpaquePointer) throws -> Bool {

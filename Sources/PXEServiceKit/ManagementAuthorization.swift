@@ -133,13 +133,56 @@ public struct ManagementAuthorizationGrant: Sendable, Equatable {
 }
 
 public actor ManagementPolicyStore {
+    private struct MigrationSchemaColumn {
+        let ordinal: Int32
+        let type: String
+        let isNotNull: Bool
+        let defaultSQL: String?
+        let primaryKeyPosition: Int32
+        let hidden: Int32
+    }
+
+    private struct MigrationSchemaIndex: Equatable {
+        struct KeyColumn: Equatable {
+            let name: String
+            let collation: String
+            let isDescending: Bool
+        }
+
+        let isUnique: Bool
+        let origin: String
+        let isPartial: Bool
+        let keyColumns: [KeyColumn]
+    }
+
     public let databaseURL: URL
 
-    private static let schemaVersion: Int32 = 2
+    static let databaseSchemaVersion: Int32 = 2
     private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     public init(databaseURL: URL) {
         self.databaseURL = databaseURL.standardizedFileURL
+    }
+
+    func validateDataRootMigrationAuthority(
+        expectedUserVersion: Int32
+    ) throws {
+        guard expectedUserVersion > 0,
+              expectedUserVersion <= Self.databaseSchemaVersion else {
+            throw ServiceError.catalogCorrupt(
+                "Unsupported management policy migration schema version \(expectedUserVersion)."
+            )
+        }
+        try withDatabase(allowCreate: false) { database in
+            guard try scalarInt32("PRAGMA user_version", database: database)
+                    == expectedUserVersion else {
+                throw ServiceError.catalogCorrupt(
+                    "The private management migration snapshot changed schema version."
+                )
+            }
+            try configureAndMigrate(database)
+            try verifyExpectedSchema(database)
+        }
     }
 
     public func loadOwner() throws -> ManagementOwner? {
@@ -335,7 +378,7 @@ public actor ManagementPolicyStore {
     private func configureAndMigrate(_ database: OpaquePointer) throws {
         try execute("PRAGMA foreign_keys = ON", database: database)
         let version = try scalarInt32("PRAGMA user_version", database: database)
-        guard version >= 0, version <= Self.schemaVersion else {
+        guard version >= 0, version <= Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt("Unsupported management policy schema version \(version).")
         }
         try execute("PRAGMA journal_mode = WAL", database: database)
@@ -373,7 +416,7 @@ public actor ManagementPolicyStore {
                 """,
                 database: database
             )
-            try execute("PRAGMA user_version = \(Self.schemaVersion)", database: database)
+            try execute("PRAGMA user_version = \(Self.databaseSchemaVersion)", database: database)
             try execute("COMMIT", database: database)
             committed = true
         } else if version == 1 {
@@ -383,7 +426,7 @@ public actor ManagementPolicyStore {
             // Legacy rows deliberately remain NULL and therefore fail closed
             // until an administrator explicitly rebinds or resets ownership.
             try execute("ALTER TABLE management_owner ADD COLUMN account_uuid TEXT", database: database)
-            try execute("PRAGMA user_version = \(Self.schemaVersion)", database: database)
+            try execute("PRAGMA user_version = \(Self.databaseSchemaVersion)", database: database)
             try execute("COMMIT", database: database)
             committed = true
         }
@@ -391,6 +434,786 @@ public actor ManagementPolicyStore {
               try tableExists("privileged_operation_audit", database: database) else {
             throw ServiceError.catalogCorrupt("The management policy schema is incomplete.")
         }
+    }
+
+    private func verifyExpectedSchema(_ database: OpaquePointer) throws {
+        let expectedTables: Set<String> = [
+            "management_owner", "privileged_operation_audit",
+        ]
+        guard try userTableNames(database) == expectedTables else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy schema contains an unexpected table set."
+            )
+        }
+
+        let ownerColumns = try migrationSchemaColumns(
+            "management_owner",
+            database: database
+        )
+        let ownerOrder = ownerColumns["account_uuid"]?.ordinal == 2
+            ? [
+                "singleton", "user_id", "account_uuid", "established_at",
+                "established_by_pid", "authorization_kind",
+            ]
+            : [
+                "singleton", "user_id", "established_at", "established_by_pid",
+                "authorization_kind", "account_uuid",
+            ]
+        let ownerAuthority: [(String, String, Bool, Int32)] = [
+            ("singleton", "INTEGER", true, 1),
+            ("user_id", "INTEGER", true, 0),
+            ("account_uuid", "TEXT", false, 0),
+            ("established_at", "REAL", true, 0),
+            ("established_by_pid", "INTEGER", true, 0),
+            ("authorization_kind", "TEXT", true, 0),
+        ]
+        guard migrationSchemaColumns(
+            ownerColumns,
+            matchOrder: ownerOrder,
+            authority: ownerAuthority
+        ) else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy schema has an invalid management_owner table."
+            )
+        }
+
+        let auditColumns = try migrationSchemaColumns(
+            "privileged_operation_audit",
+            database: database
+        )
+        let auditOrder = [
+            "sequence", "operation_id", "operation", "caller_uid", "caller_pid",
+            "target", "decision", "detail", "occurred_at",
+        ]
+        let auditAuthority: [(String, String, Bool, Int32)] = [
+            ("sequence", "INTEGER", false, 1),
+            ("operation_id", "TEXT", true, 0),
+            ("operation", "TEXT", true, 0),
+            ("caller_uid", "INTEGER", true, 0),
+            ("caller_pid", "INTEGER", true, 0),
+            ("target", "TEXT", true, 0),
+            ("decision", "TEXT", true, 0),
+            ("detail", "TEXT", true, 0),
+            ("occurred_at", "REAL", true, 0),
+        ]
+        guard migrationSchemaColumns(
+            auditColumns,
+            matchOrder: auditOrder,
+            authority: auditAuthority
+        ) else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy schema has an invalid privileged_operation_audit table."
+            )
+        }
+
+        let freshVersionTwoLayout = ownerColumns["account_uuid"]?.ordinal == 2
+        try verifyCanonicalTableDefinitions(
+            database,
+            freshVersionTwoLayout: freshVersionTwoLayout
+        )
+        try verifySchemaObjectInventory(database)
+        try verifyOperationalConstraints(
+            database,
+            requiresAccountIdentifierCheck: freshVersionTwoLayout
+        )
+    }
+
+    private func userTableNames(_ database: OpaquePointer) throws -> Set<String> {
+        var statement: OpaquePointer?
+        try prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            database: database,
+            statement: &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        var result: Set<String> = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard let bytes = sqlite3_column_text(statement, 0) else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains an unnamed table."
+                    )
+                }
+                result.insert(String(cString: bytes))
+            case SQLITE_DONE:
+                return result
+            default:
+                throw databaseError(database, context: "inspect management policy tables")
+            }
+        }
+    }
+
+    private func migrationSchemaColumns(
+        _ table: String,
+        database: OpaquePointer
+    ) throws -> [String: MigrationSchemaColumn] {
+        var statement: OpaquePointer?
+        try prepare(
+            "SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(?)",
+            database: database,
+            statement: &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, table, -1, sqliteTransient) == SQLITE_OK else {
+            throw databaseError(database, context: "bind management policy table inspection")
+        }
+        var result: [String: MigrationSchemaColumn] = [:]
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard let nameBytes = sqlite3_column_text(statement, 1),
+                      let typeBytes = sqlite3_column_text(statement, 2) else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains an unnamed or untyped column."
+                    )
+                }
+                let name = String(cString: nameBytes)
+                let defaultSQL = sqlite3_column_text(statement, 4).map {
+                    String(cString: $0)
+                }
+                guard result[name] == nil else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains a duplicate column."
+                    )
+                }
+                result[name] = .init(
+                    ordinal: sqlite3_column_int(statement, 0),
+                    type: String(cString: typeBytes).uppercased(),
+                    isNotNull: sqlite3_column_int(statement, 3) != 0,
+                    defaultSQL: defaultSQL,
+                    primaryKeyPosition: sqlite3_column_int(statement, 5),
+                    hidden: sqlite3_column_int(statement, 6)
+                )
+            case SQLITE_DONE:
+                return result
+            default:
+                throw databaseError(database, context: "inspect management policy columns")
+            }
+        }
+    }
+
+    private func migrationSchemaColumns(
+        _ actual: [String: MigrationSchemaColumn],
+        matchOrder order: [String],
+        authority: [(String, String, Bool, Int32)]
+    ) -> Bool {
+        guard actual.count == order.count,
+              Set(actual.keys) == Set(order),
+              order.enumerated().allSatisfy({ actual[$0.element]?.ordinal == Int32($0.offset) }) else {
+            return false
+        }
+        return authority.allSatisfy { name, type, isNotNull, primaryKeyPosition in
+            guard let column = actual[name] else { return false }
+            return column.type == type
+                && column.isNotNull == isNotNull
+                && column.defaultSQL == nil
+                && column.primaryKeyPosition == primaryKeyPosition
+                && column.hidden == 0
+        }
+    }
+
+    private func migrationSchemaTokens(
+        table: String,
+        database: OpaquePointer
+    ) throws -> [String] {
+        var statement: OpaquePointer?
+        try prepare(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?",
+            database: database,
+            statement: &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, table, -1, sqliteTransient) == SQLITE_OK,
+              sqlite3_step(statement) == SQLITE_ROW,
+              let bytes = sqlite3_column_text(statement, 0) else {
+            throw databaseError(database, context: "read management policy schema authority")
+        }
+        let tokens = try canonicalMigrationSQLTokens(String(cString: bytes))
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw databaseError(database, context: "finish management policy schema authority")
+        }
+        return tokens
+    }
+
+    private func verifyCanonicalTableDefinitions(
+        _ database: OpaquePointer,
+        freshVersionTwoLayout: Bool
+    ) throws {
+        let freshOwner = """
+            CREATE TABLE management_owner (
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                user_id INTEGER NOT NULL CHECK (user_id > 0),
+                account_uuid TEXT CHECK (account_uuid IS NULL OR length(account_uuid) = 36),
+                established_at REAL NOT NULL,
+                established_by_pid INTEGER NOT NULL CHECK (established_by_pid > 0),
+                authorization_kind TEXT NOT NULL CHECK (length(authorization_kind) BETWEEN 1 AND 256)
+            ) WITHOUT ROWID
+            """
+        let migratedOwner = """
+            CREATE TABLE management_owner (
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                user_id INTEGER NOT NULL CHECK (user_id > 0),
+                established_at REAL NOT NULL,
+                established_by_pid INTEGER NOT NULL CHECK (established_by_pid > 0),
+                authorization_kind TEXT NOT NULL CHECK (length(authorization_kind) BETWEEN 1 AND 256),
+                account_uuid TEXT
+            ) WITHOUT ROWID
+            """
+        let audit = """
+            CREATE TABLE privileged_operation_audit (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation_id TEXT NOT NULL UNIQUE,
+                operation TEXT NOT NULL CHECK (length(operation) BETWEEN 1 AND 128),
+                caller_uid INTEGER NOT NULL,
+                caller_pid INTEGER NOT NULL,
+                target TEXT NOT NULL CHECK (length(target) <= 512),
+                decision TEXT NOT NULL CHECK (decision IN ('allowed', 'denied')),
+                detail TEXT NOT NULL CHECK (length(detail) <= 1024),
+                occurred_at REAL NOT NULL
+            )
+            """
+        guard try migrationSchemaTokens(table: "management_owner", database: database)
+                == canonicalMigrationSQLTokens(
+                    freshVersionTwoLayout ? freshOwner : migratedOwner
+                ),
+              try migrationSchemaTokens(
+                  table: "privileged_operation_audit",
+                  database: database
+              ) == canonicalMigrationSQLTokens(audit) else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy table definitions are not canonical."
+            )
+        }
+    }
+
+    private func verifySchemaObjectInventory(_ database: OpaquePointer) throws {
+        let sequenceColumns = try migrationSchemaColumns(
+            "sqlite_sequence",
+            database: database
+        )
+        let expectedOwnerIndexes: [String: MigrationSchemaIndex] = [
+            "sqlite_autoindex_management_owner_1": .init(
+                isUnique: true,
+                origin: "pk",
+                isPartial: false,
+                keyColumns: [.init(
+                    name: "singleton",
+                    collation: "BINARY",
+                    isDescending: false
+                )]
+            ),
+        ]
+        let expectedAuditIndexes: [String: MigrationSchemaIndex] = [
+            "sqlite_autoindex_privileged_operation_audit_1": .init(
+                isUnique: true,
+                origin: "u",
+                isPartial: false,
+                keyColumns: [.init(
+                    name: "operation_id",
+                    collation: "BINARY",
+                    isDescending: false
+                )]
+            ),
+        ]
+        guard try schemaObjectNames(
+            "SELECT name FROM sqlite_schema WHERE type = 'view'",
+            database: database
+        ).isEmpty,
+        try schemaObjectNames(
+            "SELECT name FROM sqlite_schema WHERE type = 'trigger'",
+            database: database
+        ).isEmpty,
+        try schemaObjectNames(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'sqlite_%'",
+            database: database
+        ) == ["sqlite_sequence"],
+        migrationSchemaColumns(
+            sequenceColumns,
+            matchOrder: ["name", "seq"],
+            authority: [
+                ("name", "", false, 0),
+                ("seq", "", false, 0),
+            ]
+        ),
+        try migrationSchemaIndexes("management_owner", database: database)
+            == expectedOwnerIndexes,
+        try migrationSchemaIndexes(
+            "privileged_operation_audit",
+            database: database
+        ) == expectedAuditIndexes,
+        try scalarInt32(
+            "SELECT count(*) FROM pragma_foreign_key_list('management_owner')",
+            database: database
+        ) == 0,
+        try scalarInt32(
+            "SELECT count(*) FROM pragma_foreign_key_list('privileged_operation_audit')",
+            database: database
+        ) == 0,
+        try scalarInt32(
+            "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND name = 'management_owner' AND type = 'table' AND wr = 1 AND strict = 0",
+            database: database
+        ) == 1,
+        try scalarInt32(
+            "SELECT count(*) FROM pragma_table_list WHERE schema = 'main' AND name = 'privileged_operation_audit' AND type = 'table' AND wr = 0 AND strict = 0",
+            database: database
+        ) == 1,
+        try scalarInt32(
+            """
+            SELECT count(*) FROM sqlite_sequence
+            WHERE typeof(name) <> 'text'
+               OR name <> 'privileged_operation_audit'
+               OR typeof(seq) <> 'integer'
+               OR seq <= 0
+            """,
+            database: database
+        ) == 0,
+        try scalarInt32(
+            "SELECT count(*) FROM sqlite_sequence WHERE name = 'privileged_operation_audit'",
+            database: database
+        ) <= 1,
+        try scalarInt32(
+            """
+            SELECT CASE
+                WHEN (SELECT count(*) FROM privileged_operation_audit) = 0 THEN 0
+                WHEN (SELECT count(*) FROM sqlite_sequence WHERE name = 'privileged_operation_audit') = 1
+                 AND (SELECT seq FROM sqlite_sequence WHERE name = 'privileged_operation_audit')
+                     >= (SELECT max(sequence) FROM privileged_operation_audit) THEN 0
+                ELSE 1
+            END
+            """,
+            database: database
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy schema-object inventory is not authoritative."
+            )
+        }
+    }
+
+    private func verifyOperationalConstraints(
+        _ database: OpaquePointer,
+        requiresAccountIdentifierCheck: Bool
+    ) throws {
+        let accountDataCondition = requiresAccountIdentifierCheck
+            ? " OR (account_uuid IS NOT NULL AND length(account_uuid) <> 36)"
+            : ""
+        guard try scalarInt32(
+            "SELECT count(*) FROM management_owner",
+            database: database
+        ) <= 1,
+        try scalarInt32(
+            """
+            SELECT count(*) FROM management_owner
+            WHERE singleton <> 1 OR user_id <= 0 OR established_by_pid <= 0
+               OR length(authorization_kind) NOT BETWEEN 1 AND 256
+               \(accountDataCondition)
+            """,
+            database: database
+        ) == 0,
+        try scalarInt32(
+            """
+            SELECT count(*) FROM privileged_operation_audit
+            WHERE sequence <= 0 OR length(operation) NOT BETWEEN 1 AND 128
+               OR length(target) > 512 OR decision NOT IN ('allowed', 'denied')
+               OR length(detail) > 1024
+            """,
+            database: database
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy contains rows outside its operational constraints."
+            )
+        }
+
+        try withRollbackOnlySchemaProbe(database) {
+            let account = "00000000-0000-0000-0000-000000000000"
+            func ownerInsert(
+                singleton: Int = 1,
+                userID: Int = 1,
+                accountIdentifier: String? = account,
+                processIdentifier: Int = 1,
+                authorizationKind: String = "probe"
+            ) -> String {
+                let accountSQL = accountIdentifier.map { "'\($0)'" } ?? "NULL"
+                return """
+                    INSERT INTO management_owner(
+                        singleton, user_id, account_uuid, established_at,
+                        established_by_pid, authorization_kind
+                    ) VALUES(
+                        \(singleton), \(userID), \(accountSQL), 0,
+                        \(processIdentifier), '\(authorizationKind)'
+                    )
+                    """
+            }
+
+            try execute("DELETE FROM management_owner", database: database)
+            try executeExpectingConstraint(
+                ownerInsert(singleton: 2),
+                database: database,
+                context: "management-owner singleton check"
+            )
+            try executeExpectingConstraint(
+                ownerInsert(userID: 0),
+                database: database,
+                context: "management-owner user check"
+            )
+            try executeExpectingConstraint(
+                ownerInsert(processIdentifier: 0),
+                database: database,
+                context: "management-owner process check"
+            )
+            try executeExpectingConstraint(
+                ownerInsert(authorizationKind: ""),
+                database: database,
+                context: "management-owner empty authorization check"
+            )
+            try executeExpectingConstraint(
+                ownerInsert(authorizationKind: String(repeating: "a", count: 257)),
+                database: database,
+                context: "management-owner authorization bound"
+            )
+            if requiresAccountIdentifierCheck {
+                try executeExpectingConstraint(
+                    ownerInsert(accountIdentifier: "not-a-directory-identifier"),
+                    database: database,
+                    context: "management-owner account-identifier check"
+                )
+            }
+
+            func auditInsert(
+                operationID: String,
+                operation: String = "probe",
+                target: String = "target",
+                decision: String = "allowed",
+                detail: String = "detail"
+            ) -> String {
+                """
+                INSERT INTO privileged_operation_audit(
+                    operation_id, operation, caller_uid, caller_pid,
+                    target, decision, detail, occurred_at
+                ) VALUES(
+                    '\(operationID)', '\(operation)', 1, 1,
+                    '\(target)', '\(decision)', '\(detail)', 0
+                )
+                """
+            }
+
+            let firstID = UUID().uuidString
+            try execute(auditInsert(operationID: firstID), database: database)
+            let firstSequence = sqlite3_last_insert_rowid(database)
+            try execute(
+                "DELETE FROM privileged_operation_audit WHERE sequence = \(firstSequence)",
+                database: database
+            )
+            let secondID = UUID().uuidString
+            try execute(auditInsert(operationID: secondID), database: database)
+            let secondSequence = sqlite3_last_insert_rowid(database)
+            guard firstSequence > 0, secondSequence > firstSequence else {
+                throw ServiceError.catalogCorrupt(
+                    "The management audit sequence reuses deleted identifiers."
+                )
+            }
+            try executeExpectingConstraint(
+                auditInsert(operationID: secondID),
+                database: database,
+                context: "management audit operation uniqueness"
+            )
+            try executeExpectingConstraint(
+                auditInsert(operationID: UUID().uuidString, operation: ""),
+                database: database,
+                context: "management audit empty operation check"
+            )
+            try executeExpectingConstraint(
+                auditInsert(
+                    operationID: UUID().uuidString,
+                    operation: String(repeating: "o", count: 129)
+                ),
+                database: database,
+                context: "management audit operation bound"
+            )
+            try executeExpectingConstraint(
+                auditInsert(
+                    operationID: UUID().uuidString,
+                    target: String(repeating: "t", count: 513)
+                ),
+                database: database,
+                context: "management audit target bound"
+            )
+            try executeExpectingConstraint(
+                auditInsert(operationID: UUID().uuidString, decision: "maybe"),
+                database: database,
+                context: "management audit decision check"
+            )
+            try executeExpectingConstraint(
+                auditInsert(
+                    operationID: UUID().uuidString,
+                    detail: String(repeating: "d", count: 1_025)
+                ),
+                database: database,
+                context: "management audit detail bound"
+            )
+        }
+    }
+
+    private func schemaObjectNames(
+        _ sql: String,
+        database: OpaquePointer
+    ) throws -> Set<String> {
+        var statement: OpaquePointer?
+        try prepare(sql, database: database, statement: &statement)
+        defer { sqlite3_finalize(statement) }
+        var names: Set<String> = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard let bytes = sqlite3_column_text(statement, 0) else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains an unnamed object."
+                    )
+                }
+                guard names.insert(String(cString: bytes)).inserted else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains a duplicate object."
+                    )
+                }
+            case SQLITE_DONE:
+                return names
+            default:
+                throw databaseError(database, context: "inspect management schema objects")
+            }
+        }
+    }
+
+    private func migrationSchemaIndexes(
+        _ table: String,
+        database: OpaquePointer
+    ) throws -> [String: MigrationSchemaIndex] {
+        var statement: OpaquePointer?
+        try prepare(
+            "SELECT name, \"unique\", origin, partial FROM pragma_index_list(?)",
+            database: database,
+            statement: &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, table, -1, sqliteTransient) == SQLITE_OK else {
+            throw databaseError(database, context: "bind management index inventory")
+        }
+        var indexes: [String: MigrationSchemaIndex] = [:]
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard let nameBytes = sqlite3_column_text(statement, 0),
+                      let originBytes = sqlite3_column_text(statement, 2) else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy contains an unnamed index."
+                    )
+                }
+                let name = String(cString: nameBytes)
+                guard indexes[name] == nil else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy contains a duplicate index."
+                    )
+                }
+                indexes[name] = .init(
+                    isUnique: sqlite3_column_int(statement, 1) != 0,
+                    origin: String(cString: originBytes),
+                    isPartial: sqlite3_column_int(statement, 3) != 0,
+                    keyColumns: try migrationIndexKeyColumns(
+                        name,
+                        database: database
+                    )
+                )
+            case SQLITE_DONE:
+                return indexes
+            default:
+                throw databaseError(database, context: "inspect management index inventory")
+            }
+        }
+    }
+
+    private func migrationIndexKeyColumns(
+        _ index: String,
+        database: OpaquePointer
+    ) throws -> [MigrationSchemaIndex.KeyColumn] {
+        var statement: OpaquePointer?
+        try prepare(
+            "SELECT cid, name, \"desc\", coll, key FROM pragma_index_xinfo(?) ORDER BY seqno",
+            database: database,
+            statement: &statement
+        )
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_bind_text(statement, 1, index, -1, sqliteTransient) == SQLITE_OK else {
+            throw databaseError(database, context: "bind management index-column inventory")
+        }
+        var columns: [MigrationSchemaIndex.KeyColumn] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                guard sqlite3_column_int(statement, 4) == 0
+                        || sqlite3_column_int(statement, 4) == 1 else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy index contains an invalid key marker."
+                    )
+                }
+                guard sqlite3_column_int(statement, 4) == 1 else { continue }
+                guard sqlite3_column_int(statement, 0) >= 0,
+                      let nameBytes = sqlite3_column_text(statement, 1),
+                      let collationBytes = sqlite3_column_text(statement, 3) else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy index contains an expression key."
+                    )
+                }
+                columns.append(.init(
+                    name: String(cString: nameBytes),
+                    collation: String(cString: collationBytes),
+                    isDescending: sqlite3_column_int(statement, 2) != 0
+                ))
+            case SQLITE_DONE:
+                return columns
+            default:
+                throw databaseError(database, context: "inspect management index columns")
+            }
+        }
+    }
+
+    private func withRollbackOnlySchemaProbe(
+        _ database: OpaquePointer,
+        _ body: () throws -> Void
+    ) throws {
+        let savepoint = "management_schema_authority_probe"
+        try execute("SAVEPOINT \(savepoint)", database: database)
+        do {
+            try body()
+            try execute("ROLLBACK TO \(savepoint)", database: database)
+            try execute("RELEASE \(savepoint)", database: database)
+        } catch {
+            try? execute("ROLLBACK TO \(savepoint)", database: database)
+            try? execute("RELEASE \(savepoint)", database: database)
+            throw error
+        }
+    }
+
+    private func executeExpectingConstraint(
+        _ sql: String,
+        database: OpaquePointer,
+        context: String
+    ) throws {
+        var message: UnsafeMutablePointer<CChar>?
+        let status = sqlite3_exec(database, sql, nil, nil, &message)
+        defer { if let message { sqlite3_free(message) } }
+        guard status != SQLITE_OK else {
+            throw ServiceError.catalogCorrupt(
+                "The management policy did not enforce its \(context)."
+            )
+        }
+        guard status & 0xff == SQLITE_CONSTRAINT else {
+            throw databaseError(database, context: "probe \(context)")
+        }
+    }
+
+    private func canonicalMigrationSQLTokens(_ sql: String) throws -> [String] {
+        let bytes = Array(sql.utf8)
+        var index = 0
+        var tokens: [String] = []
+        func isIdentifierStart(_ byte: UInt8) -> Bool {
+            byte == 95
+                || (byte >= 65 && byte <= 90)
+                || (byte >= 97 && byte <= 122)
+        }
+        func isIdentifierContinuation(_ byte: UInt8) -> Bool {
+            isIdentifierStart(byte) || (byte >= 48 && byte <= 57)
+        }
+        while index < bytes.count {
+            let byte = bytes[index]
+            if byte == 32 || byte == 9 || byte == 10 || byte == 13 {
+                index += 1
+                continue
+            }
+            if byte == 45, index + 1 < bytes.count, bytes[index + 1] == 45 {
+                index += 2
+                while index < bytes.count, bytes[index] != 10 { index += 1 }
+                continue
+            }
+            if byte == 47, index + 1 < bytes.count, bytes[index + 1] == 42 {
+                index += 2
+                var terminated = false
+                while index + 1 < bytes.count {
+                    if bytes[index] == 42, bytes[index + 1] == 47 {
+                        index += 2
+                        terminated = true
+                        break
+                    }
+                    index += 1
+                }
+                guard terminated else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains an unterminated comment."
+                    )
+                }
+                continue
+            }
+            if byte == 39 {
+                index += 1
+                var value: [UInt8] = []
+                var terminated = false
+                while index < bytes.count {
+                    if bytes[index] == 39 {
+                        if index + 1 < bytes.count, bytes[index + 1] == 39 {
+                            value.append(39)
+                            index += 2
+                            continue
+                        }
+                        index += 1
+                        terminated = true
+                        break
+                    }
+                    value.append(bytes[index])
+                    index += 1
+                }
+                guard terminated else {
+                    throw ServiceError.catalogCorrupt(
+                        "The management policy schema contains an unterminated string."
+                    )
+                }
+                tokens.append("string:" + String(decoding: value, as: UTF8.self))
+                continue
+            }
+            if isIdentifierStart(byte) {
+                let start = index
+                index += 1
+                while index < bytes.count, isIdentifierContinuation(bytes[index]) {
+                    index += 1
+                }
+                tokens.append(
+                    String(decoding: bytes[start..<index], as: UTF8.self).lowercased()
+                )
+                continue
+            }
+            if byte >= 48, byte <= 57 {
+                let start = index
+                index += 1
+                while index < bytes.count, bytes[index] >= 48, bytes[index] <= 57 {
+                    index += 1
+                }
+                tokens.append(String(decoding: bytes[start..<index], as: UTF8.self))
+                continue
+            }
+            if index + 1 < bytes.count {
+                let pair = String(decoding: bytes[index...index + 1], as: UTF8.self)
+                if ["<=", ">=", "!=", "<>", "=="].contains(pair) {
+                    tokens.append(pair)
+                    index += 2
+                    continue
+                }
+            }
+            guard [40, 41, 44, 46, 61, 60, 62, 43, 45, 42, 47].contains(byte) else {
+                throw ServiceError.catalogCorrupt(
+                    "The management policy schema contains unsupported SQL syntax."
+                )
+            }
+            tokens.append(String(decoding: [byte], as: UTF8.self))
+            index += 1
+        }
+        return tokens
     }
 
     private func tableExists(_ name: String, database: OpaquePointer) throws -> Bool {

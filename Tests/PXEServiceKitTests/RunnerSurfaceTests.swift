@@ -299,24 +299,24 @@ struct RunnerSurfaceTests {
     }
 }
 
-private actor MigrationCopyGate {
-    private var observedFirstChunk = false
+private actor MigrationGate {
+    private var observedPause = false
     private var released = false
-    private var firstChunkWaiter: CheckedContinuation<Void, Never>?
+    private var pauseWaiter: CheckedContinuation<Void, Never>?
     private var releaseWaiter: CheckedContinuation<Void, Never>?
 
-    func waitForFirstChunk() async {
-        if observedFirstChunk { return }
+    func waitUntilPaused() async {
+        if observedPause { return }
         await withCheckedContinuation { continuation in
-            firstChunkWaiter = continuation
+            pauseWaiter = continuation
         }
     }
 
-    func pauseAfterFirstChunk() async {
-        guard !observedFirstChunk else { return }
-        observedFirstChunk = true
-        firstChunkWaiter?.resume()
-        firstChunkWaiter = nil
+    func pause() async {
+        guard !observedPause else { return }
+        observedPause = true
+        pauseWaiter?.resume()
+        pauseWaiter = nil
         if released { return }
         await withCheckedContinuation { continuation in
             releaseWaiter = continuation
@@ -332,9 +332,16 @@ private actor MigrationCopyGate {
 
 @Suite("Data-root migration", .serialized)
 struct DataRootMigrationTests {
+    private enum SQLiteFixtureRole {
+        case catalog
+        case management
+        case serviceEvents
+    }
+
     private struct DestinationFixture {
         let home: URL
         let context: RunnerClientContext
+        let privateMigrationRoot: URL
 
         var target: URL { context.dataRoot }
         var client: DaemonXPCClientIdentity {
@@ -365,6 +372,19 @@ struct DataRootMigrationTests {
             ),
             withIntermediateDirectories: true
         )
+        let privateMigrationRoot = home.appendingPathComponent(
+            ".helper-private-migration",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: privateMigrationRoot,
+            withIntermediateDirectories: false
+        )
+        guard chmod(privateMigrationRoot.path, mode_t(0o700)) == 0 else {
+            throw MigrationFixtureError(
+                description: "could not seal the helper-private migration test root"
+            )
+        }
         let identity = try ServiceIdentity.currentUser()
         return DestinationFixture(
             home: home,
@@ -376,7 +396,8 @@ struct DataRootMigrationTests {
                     groupName: identity.groupName
                 ),
                 homeDirectory: home
-            )
+            ),
+            privateMigrationRoot: privateMigrationRoot
         )
     }
 
@@ -393,7 +414,8 @@ struct DataRootMigrationTests {
                     ?? destination.context.userIdentifier
             ),
             client: destination.client,
-            resolvedClientContext: destination.context
+            resolvedClientContext: destination.context,
+            privateMigrationRoot: destination.privateMigrationRoot
         )
     }
 
@@ -438,16 +460,47 @@ struct DataRootMigrationTests {
         }
     }
 
+    private func catalogFixtureRevision(for value: String) -> UInt64 {
+        var hash: UInt64 = 1_469_598_103_934_665_603
+        for byte in value.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 1_099_511_628_211
+        }
+        return max(1, hash & UInt64(Int64.max))
+    }
+
     private func seedSQLiteDatabase(
         at url: URL,
+        role: SQLiteFixtureRole,
         value: String,
         payloadByteCount: Int = 0,
         persistentWAL: Bool = false
-    ) throws {
+    ) async throws {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        switch role {
+        case .catalog:
+            try await CatalogStore(catalogURL: url).save(ImageCatalog(
+                revision: catalogFixtureRevision(for: value)
+            ))
+        case .management:
+            try await ManagementPolicyStore(databaseURL: url).insertInitialOwner(
+                ManagementOwner(
+                    userIdentifier: UInt32(geteuid()),
+                    accountIdentifier: UUID(),
+                    establishedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                    establishedByProcessIdentifier: max(1, ProcessInfo.processInfo.processIdentifier),
+                    authorizationKind: value
+                )
+            )
+        case .serviceEvents:
+            _ = try await ServiceEventJournal(databaseURL: url).append(
+                .log(level: .information, message: value),
+                timestamp: Date(timeIntervalSince1970: 1_700_000_000)
+            )
+        }
+
         var database: OpaquePointer?
         guard sqlite3_open_v2(
             url.path,
@@ -460,6 +513,17 @@ struct DataRootMigrationTests {
             throw MigrationFixtureError(description: "could not create SQLite fixture")
         }
         defer { sqlite3_close_v2(database) }
+        try executeSQLite("PRAGMA journal_mode=DELETE;", on: database)
+        if payloadByteCount > 0 {
+            try executeSQLite(
+                """
+                CREATE TABLE migration_fixture_padding(payload BLOB NOT NULL);
+                INSERT INTO migration_fixture_padding(payload) VALUES(zeroblob(\(payloadByteCount)));
+                DROP TABLE migration_fixture_padding;
+                """,
+                on: database
+            )
+        }
         if persistentWAL {
             try executeSQLite(
                 "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;",
@@ -474,18 +538,24 @@ struct DataRootMigrationTests {
             ) == SQLITE_OK else {
                 throw MigrationFixtureError(description: "could not persist WAL fixture")
             }
+            switch role {
+            case .catalog:
+                try executeSQLite(
+                    "BEGIN IMMEDIATE; UPDATE catalog_metadata SET updated_at = updated_at + 1 WHERE singleton = 1; COMMIT;",
+                    on: database
+                )
+            case .management:
+                try executeSQLite(
+                    "BEGIN IMMEDIATE; UPDATE management_owner SET established_at = established_at + 1 WHERE singleton = 1; COMMIT;",
+                    on: database
+                )
+            case .serviceEvents:
+                try executeSQLite(
+                    "BEGIN IMMEDIATE; UPDATE journal_metadata SET updated_at = updated_at + 1 WHERE singleton = 1; COMMIT;",
+                    on: database
+                )
+            }
         }
-        let escaped = value.replacingOccurrences(of: "'", with: "''")
-        try executeSQLite(
-            """
-            PRAGMA user_version=7;
-            CREATE TABLE records(id INTEGER PRIMARY KEY, value TEXT NOT NULL, payload BLOB NOT NULL);
-            BEGIN IMMEDIATE;
-            INSERT INTO records(value, payload) VALUES('\(escaped)', zeroblob(\(payloadByteCount)));
-            COMMIT;
-            """,
-            on: database
-        )
         if persistentWAL {
             #expect(FileManager.default.fileExists(atPath: url.path + "-wal"))
             #expect((try Data(contentsOf: URL(fileURLWithPath: url.path + "-wal"))).count > 32)
@@ -497,14 +567,15 @@ struct DataRootMigrationTests {
         value: String = "seed",
         payloadByteCount: Int = 0,
         persistentWAL: Bool = true
-    ) throws {
+    ) async throws {
         let catalogURL = root.appendingPathComponent("catalog.sqlite3")
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("State", isDirectory: true),
             withIntermediateDirectories: true
         )
-        try seedSQLiteDatabase(
+        try await seedSQLiteDatabase(
             at: catalogURL,
+            role: .catalog,
             value: value,
             payloadByteCount: payloadByteCount,
             persistentWAL: persistentWAL
@@ -539,6 +610,230 @@ struct DataRootMigrationTests {
             throw MigrationFixtureError(description: "migrated SQLite query returned multiple rows")
         }
         return value
+    }
+
+    private func setSQLiteUserVersion(_ version: Int32, at url: URL) throws {
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(
+            url.path,
+            &database,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK,
+        let database else {
+            if let database { sqlite3_close_v2(database) }
+            throw MigrationFixtureError(description: "could not open SQLite version fixture")
+        }
+        defer { sqlite3_close_v2(database) }
+        try executeSQLite("PRAGMA user_version=\(version);", on: database)
+    }
+
+    private func installHotRollbackJournalArtifact(at databaseURL: URL) throws {
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(
+            databaseURL.path,
+            &database,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK,
+        let database else {
+            if let database { sqlite3_close_v2(database) }
+            throw MigrationFixtureError(description: "could not open rollback-journal fixture")
+        }
+        defer { sqlite3_close_v2(database) }
+        try executeSQLite(
+            "PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; BEGIN IMMEDIATE; UPDATE catalog_metadata SET updated_at = updated_at + 1 WHERE singleton = 1;",
+            on: database
+        )
+        let journalURL = URL(fileURLWithPath: databaseURL.path + "-journal")
+        let journal = try Data(contentsOf: journalURL)
+        guard journal.count > 512 else {
+            throw MigrationFixtureError(description: "rollback-journal fixture was not hot")
+        }
+        try executeSQLite("ROLLBACK;", on: database)
+        try journal.write(to: journalURL)
+    }
+
+    private func createRawSQLiteDatabase(at url: URL, sql: String) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(
+            url.path,
+            &database,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK,
+        let database else {
+            if let database { sqlite3_close_v2(database) }
+            throw MigrationFixtureError(description: "could not create raw SQLite fixture")
+        }
+        defer { sqlite3_close_v2(database) }
+        try executeSQLite(sql, on: database)
+        guard chmod(url.path, mode_t(0o600)) == 0 else {
+            throw MigrationFixtureError(description: "could not secure raw SQLite fixture")
+        }
+    }
+
+    private func mutateSQLiteDatabase(at url: URL, sql: String) throws {
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(
+            url.path,
+            &database,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        ) == SQLITE_OK,
+        let database else {
+            if let database { sqlite3_close_v2(database) }
+            throw MigrationFixtureError(description: "could not mutate SQLite fixture")
+        }
+        defer { sqlite3_close_v2(database) }
+        try executeSQLite(sql, on: database)
+    }
+
+    private func replaceWithEmptySQLiteDatabase(at url: URL) throws {
+        try FileManager.default.removeItem(at: url)
+        try createRawSQLiteDatabase(
+            at: url,
+            sql: "VACUUM; PRAGMA user_version=0;"
+        )
+    }
+
+    private func createMalformedManagementDatabase(at url: URL) throws {
+        try createRawSQLiteDatabase(
+            at: url,
+            sql: """
+            CREATE TABLE management_owner(
+                singleton INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                account_uuid TEXT,
+                established_at REAL NOT NULL,
+                established_by_pid INTEGER NOT NULL,
+                authorization_kind TEXT NOT NULL
+            );
+            CREATE TABLE privileged_operation_audit(
+                sequence INTEGER,
+                operation_id TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                caller_uid INTEGER NOT NULL,
+                caller_pid INTEGER NOT NULL,
+                target TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                occurred_at REAL NOT NULL
+            );
+            PRAGMA user_version=2;
+            """
+        )
+    }
+
+    private func createCommentImpersonatingManagementDatabase(at url: URL) throws {
+        try createRawSQLiteDatabase(
+            at: url,
+            sql: """
+            CREATE TABLE management_owner(
+                singleton INTEGER PRIMARY KEY NOT NULL,
+                user_id INTEGER NOT NULL,
+                account_uuid TEXT,
+                established_at REAL NOT NULL,
+                established_by_pid INTEGER NOT NULL,
+                authorization_kind TEXT NOT NULL,
+                CHECK ('check(singleton=1) check(user_id>0) check(established_by_pid>0) check(length(authorization_kind)between1and256) check(account_uuidisnullorlength(account_uuid)=36)' <> '')
+            ) WITHOUT ROWID;
+            CREATE TABLE privileged_operation_audit(
+                sequence INTEGER PRIMARY KEY,
+                operation_id TEXT NOT NULL UNIQUE,
+                operation TEXT NOT NULL,
+                caller_uid INTEGER NOT NULL,
+                caller_pid INTEGER NOT NULL,
+                target TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                detail TEXT NOT NULL,
+                occurred_at REAL NOT NULL,
+                CHECK ('sequenceintegerprimarykeyautoincrement check(length(operation)between1and128) check(length(target)<=512) check(decisionin(''allowed'',''denied'')) check(length(detail)<=1024)' <> '')
+            );
+            PRAGMA user_version=2;
+            """
+        )
+    }
+
+    private func createLegacyManagementDatabaseV1(at url: URL) throws {
+        try createRawSQLiteDatabase(
+            at: url,
+            sql: """
+            CREATE TABLE management_owner (
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+                user_id INTEGER NOT NULL CHECK (user_id > 0),
+                established_at REAL NOT NULL,
+                established_by_pid INTEGER NOT NULL CHECK (established_by_pid > 0),
+                authorization_kind TEXT NOT NULL CHECK (length(authorization_kind) BETWEEN 1 AND 256)
+            ) WITHOUT ROWID;
+            CREATE TABLE privileged_operation_audit (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation_id TEXT NOT NULL UNIQUE,
+                operation TEXT NOT NULL CHECK (length(operation) BETWEEN 1 AND 128),
+                caller_uid INTEGER NOT NULL,
+                caller_pid INTEGER NOT NULL,
+                target TEXT NOT NULL CHECK (length(target) <= 512),
+                decision TEXT NOT NULL CHECK (decision IN ('allowed', 'denied')),
+                detail TEXT NOT NULL CHECK (length(detail) <= 1024),
+                occurred_at REAL NOT NULL
+            );
+            PRAGMA user_version=1;
+            """
+        )
+    }
+
+    private func createMalformedServiceEventDatabase(at url: URL) throws {
+        try createRawSQLiteDatabase(
+            at: url,
+            sql: """
+            CREATE TABLE journal_metadata(
+                singleton INTEGER,
+                schema_version INTEGER NOT NULL,
+                journal_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE TABLE service_event(
+                sequence INTEGER,
+                timestamp REAL NOT NULL,
+                payload BLOB NOT NULL
+            );
+            INSERT INTO journal_metadata(
+                singleton, schema_version, journal_id, created_at, updated_at
+            ) VALUES(1, 1, '\(UUID().uuidString)', 1700000000, 1700000000);
+            PRAGMA user_version=1;
+            """
+        )
+    }
+
+    private func createCommentImpersonatingServiceEventDatabase(at url: URL) throws {
+        try createRawSQLiteDatabase(
+            at: url,
+            sql: """
+            CREATE TABLE journal_metadata(
+                singleton INTEGER PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                journal_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                CHECK ('check(singleton=1) check(schema_version=1)' <> '')
+            );
+            CREATE TABLE service_event(
+                sequence INTEGER PRIMARY KEY,
+                timestamp REAL NOT NULL,
+                payload BLOB NOT NULL,
+                CHECK ('sequenceintegerprimarykeyautoincrement check(sequence>0) check(length(payload)>0andlength(payload)<=\(PXECore.ServiceEvent.maximumEncodedPayloadBytes))' <> '')
+            );
+            INSERT INTO journal_metadata(
+                singleton, schema_version, journal_id, created_at, updated_at
+            ) VALUES(1, 1, '\(UUID().uuidString)', 1700000000, 1700000000);
+            PRAGMA user_version=1;
+            """
+        )
     }
 
     private func addACL(_ rule: String, to url: URL) throws {
@@ -589,9 +884,209 @@ struct DataRootMigrationTests {
     }
 
     private func hiddenStagingEntries(for destination: DestinationFixture) throws -> [String] {
-        let parent = destination.target.deletingLastPathComponent()
+        try hiddenStagingEntries(
+            in: destination.target.deletingLastPathComponent()
+        )
+    }
+
+    private func hiddenStagingEntries(in parent: URL) throws -> [String] {
         return try FileManager.default.contentsOfDirectory(atPath: parent.path)
             .filter { $0.hasPrefix(".PXEase.migration-") }
+    }
+
+    private func privateMigrationWorkspaceEntries(
+        for destination: DestinationFixture
+    ) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(
+            atPath: destination.privateMigrationRoot.path
+        ).filter { $0.hasPrefix(".migration-") }
+    }
+
+    private func externalSQLiteWriterIsBlocked(at databaseURL: URL) throws -> Bool {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        process.arguments = [
+            databaseURL.path,
+            "PRAGMA busy_timeout=0; BEGIN IMMEDIATE; UPDATE catalog_metadata SET updated_at = updated_at + 1 WHERE singleton = 1; ROLLBACK;",
+        ]
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        process.waitUntilExit()
+        let message = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(),
+            as: UTF8.self
+        ).lowercased()
+        return process.terminationStatus != 0 && message.contains("locked")
+    }
+
+    private func processFileDescriptorCount() throws -> Int {
+        let requiredBytes = proc_pidinfo(
+            getpid(),
+            PROC_PIDLISTFDS,
+            0,
+            nil,
+            0
+        )
+        guard requiredBytes >= 0 else {
+            throw MigrationFixtureError(description: "could not size process descriptor inventory")
+        }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var bytes = [UInt8](
+            repeating: 0,
+            count: Int(requiredBytes) + (stride * 16)
+        )
+        let loadedBytes = bytes.withUnsafeMutableBytes { buffer in
+            proc_pidinfo(
+                getpid(),
+                PROC_PIDLISTFDS,
+                0,
+                buffer.baseAddress,
+                Int32(buffer.count)
+            )
+        }
+        guard loadedBytes >= 0, loadedBytes % Int32(stride) == 0 else {
+            throw MigrationFixtureError(description: "could not read process descriptor inventory")
+        }
+        return Int(loadedBytes) / stride
+    }
+
+    private func expectUnexpectedSchemaObjectRejected(
+        name: String,
+        role: SQLiteFixtureRole,
+        mutationSQL: String
+    ) async throws {
+        let source = try makeRoot("\(name)-source")
+        let databaseURL: URL
+        switch role {
+        case .management:
+            databaseURL = source.appendingPathComponent("State/management.sqlite3")
+        case .serviceEvents:
+            databaseURL = source.appendingPathComponent("State/service-events.sqlite3")
+        case .catalog:
+            throw MigrationFixtureError(
+                description: "the schema-object regression requires management or event authority"
+            )
+        }
+        try await seedSQLiteDatabase(
+            at: databaseURL,
+            role: role,
+            value: name,
+            persistentWAL: false
+        )
+        try mutateSQLiteDatabase(at: databaseURL, sql: mutationSQL)
+        let destination = try makeDestination(name)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    private func expectSequenceAuthorityRejected(
+        name: String,
+        role: SQLiteFixtureRole,
+        mutationSQL: String
+    ) async throws {
+        let source = try makeRoot("\(name)-source")
+        let databaseURL: URL
+        let setupSQL: String
+        switch role {
+        case .management:
+            databaseURL = source.appendingPathComponent("State/management.sqlite3")
+            setupSQL = """
+                INSERT INTO privileged_operation_audit(
+                    operation_id, operation, caller_uid, caller_pid,
+                    target, decision, detail, occurred_at
+                ) VALUES
+                    ('\(UUID().uuidString)', 'probe', 1, 1, 'target', 'allowed', 'one', 0),
+                    ('\(UUID().uuidString)', 'probe', 1, 1, 'target', 'allowed', 'two', 0);
+                """
+        case .serviceEvents:
+            databaseURL = source.appendingPathComponent("State/service-events.sqlite3")
+            setupSQL = "INSERT INTO service_event(timestamp, payload) VALUES(0, x'01');"
+        case .catalog:
+            throw MigrationFixtureError(
+                description: "catalog v23 has no AUTOINCREMENT sequence authority"
+            )
+        }
+        try await seedSQLiteDatabase(
+            at: databaseURL,
+            role: role,
+            value: name,
+            persistentWAL: false
+        )
+        try mutateSQLiteDatabase(
+            at: databaseURL,
+            sql: setupSQL + "\n" + mutationSQL
+        )
+        let destination = try makeDestination(name)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        do {
+            _ = try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+            Issue.record("Invalid sqlite_sequence authority was accepted")
+        } catch let error as ServiceError {
+            guard case .catalogCorrupt = error else {
+                Issue.record("Sequence authority failed with the wrong error: \(error)")
+                return
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    private func expectUnexpectedCatalogSchemaRejected(
+        name: String,
+        mutationSQL: String
+    ) async throws {
+        let source = try makeRoot("\(name)-source")
+        let catalog = source.appendingPathComponent("catalog.sqlite3")
+        try await seedSQLiteDatabase(
+            at: catalog,
+            role: .catalog,
+            value: name,
+            persistentWAL: false
+        )
+        try mutateSQLiteDatabase(at: catalog, sql: mutationSQL)
+        let destination = try makeDestination(name)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        do {
+            _ = try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+            Issue.record("Unexpected catalog schema authority was accepted")
+        } catch let error as ServiceError {
+            guard case .catalogCorrupt = error else {
+                Issue.record("Catalog schema authority failed with the wrong error: \(error)")
+                return
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
     }
 
     private func startLiveSQLiteSession(
@@ -637,12 +1132,13 @@ struct DataRootMigrationTests {
     @Test("migration normalizes a real WAL snapshot and writes a provenance receipt once")
     func migrationCopiesCatalogAndWritesMarker() async throws {
         let source = try makeRoot("source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let catalogSource = source.appendingPathComponent("catalog.sqlite3")
         try addACL("everyone deny delete", to: catalogSource)
         try setSourceExtendedAttribute(at: catalogSource)
-        try seedSQLiteDatabase(
+        try await seedSQLiteDatabase(
             at: source.appendingPathComponent("State/management.sqlite3"),
+            role: .management,
             value: "management",
             persistentWAL: false
         )
@@ -665,12 +1161,18 @@ struct DataRootMigrationTests {
         let migratedCatalog = destination.target.appendingPathComponent(
             "Library/catalog.sqlite3"
         )
-        #expect(try scalarText("SELECT value FROM records", at: migratedCatalog) == "seed")
+        #expect(try scalarText(
+            "SELECT revision FROM catalog_metadata WHERE singleton = 1",
+            at: migratedCatalog
+        ) == String(catalogFixtureRevision(for: "seed")))
         #expect(try scalarText("PRAGMA integrity_check", at: migratedCatalog) == "ok")
         #expect(!FileManager.default.fileExists(atPath: migratedCatalog.path + "-wal"))
         #expect(!FileManager.default.fileExists(atPath: migratedCatalog.path + "-shm"))
         let management = destination.target.appendingPathComponent("State/management.sqlite3")
-        #expect(try scalarText("SELECT value FROM records", at: management) == "management")
+        #expect(try scalarText(
+            "SELECT authorization_kind FROM management_owner WHERE singleton = 1",
+            at: management
+        ) == "management")
 
         let marker = destination.target.appendingPathComponent(
             "State/data-root-migration.json"
@@ -687,6 +1189,14 @@ struct DataRootMigrationTests {
             $0["destinationDatabase"] as? String == "Library/catalog.sqlite3"
         })
         #expect(catalogReceipt["logicalSHA256"] as? String == result.sourceSHA256)
+        #expect(catalogReceipt["sqliteUserVersion"] as? Int == Int(CatalogStore.databaseSchemaVersion))
+        let managementReceipt = try #require(databases.first {
+            $0["destinationDatabase"] as? String == "State/management.sqlite3"
+        })
+        #expect(
+            managementReceipt["sqliteUserVersion"] as? Int
+                == Int(ManagementPolicyStore.databaseSchemaVersion)
+        )
         let sourceFiles = try #require(catalogReceipt["sourceFiles"] as? [[String: Any]])
         let walReceipt = try #require(sourceFiles.first {
             (($0["source"] as? [String: Any])?["relativePath"] as? String)
@@ -736,11 +1246,57 @@ struct DataRootMigrationTests {
         #expect(try hiddenStagingEntries(for: destination).isEmpty)
     }
 
+    @Test("unknown legacy residue is corrupt rather than explicitly absent")
+    func migrationRejectsUnknownResidueAsAbsent() async throws {
+        let source = try makeRoot("unknown-residue-source")
+        try Data("retained legacy state".utf8).write(
+            to: source.appendingPathComponent("unexpected-state.bin")
+        )
+        let destination = try makeDestination("unknown-residue")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("an orphaned hot rollback journal is corrupt rather than explicitly absent")
+    func migrationRejectsOrphanedRollbackJournalAsAbsent() async throws {
+        let source = try makeRoot("orphan-journal-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let catalog = source.appendingPathComponent("catalog.sqlite3")
+        try installHotRollbackJournalArtifact(at: catalog)
+        try FileManager.default.removeItem(at: catalog)
+        let destination = try makeDestination("orphan-journal")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
     @Test("a management-only legacy root migrates with a logical fallback digest")
     func migrationSupportsManagementOnlyRoot() async throws {
         let source = try makeRoot("management-only-source")
-        try seedSQLiteDatabase(
+        try await seedSQLiteDatabase(
             at: source.appendingPathComponent("State/management.sqlite3"),
+            role: .management,
             value: "management-only"
         )
         let destination = try makeDestination("management-only")
@@ -756,9 +1312,70 @@ struct DataRootMigrationTests {
         #expect(result.copiedFiles == ["State/management.sqlite3"])
         #expect(result.sourceSHA256.count == 64)
         #expect(try scalarText(
-            "SELECT value FROM records",
+            "SELECT authorization_kind FROM management_owner WHERE singleton = 1",
             at: destination.target.appendingPathComponent("State/management.sqlite3")
         ) == "management-only")
+        #expect(try scalarText(
+            "SELECT count(*) FROM sqlite_sequence",
+            at: destination.target.appendingPathComponent("State/management.sqlite3")
+        ) == "0")
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("a supported management v1 schema migrates without changing the published user version")
+    func migrationSupportsLegacyManagementSchema() async throws {
+        let source = try makeRoot("management-v1-source")
+        try createLegacyManagementDatabaseV1(
+            at: source.appendingPathComponent("State/management.sqlite3")
+        )
+        let destination = try makeDestination("management-v1")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        let result = try await migrate(
+            runtime: DaemonServiceRuntime(baseRoot: source),
+            destination: destination
+        )
+        let migrated = destination.target.appendingPathComponent(
+            "State/management.sqlite3"
+        )
+        #expect(result.copiedFiles == ["State/management.sqlite3"])
+        #expect(try scalarText("PRAGMA user_version", at: migrated) == "1")
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("a real service-event journal migrates with exact sequence authority")
+    func migrationSupportsServiceEventJournal() async throws {
+        let source = try makeRoot("service-event-source")
+        try await seedSQLiteDatabase(
+            at: source.appendingPathComponent("State/service-events.sqlite3"),
+            role: .serviceEvents,
+            value: "migrated service event"
+        )
+        let destination = try makeDestination("service-event")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        let result = try await migrate(
+            runtime: DaemonServiceRuntime(baseRoot: source),
+            destination: destination
+        )
+        let migrated = destination.target.appendingPathComponent(
+            "State/service-events.sqlite3"
+        )
+        #expect(result.copiedFiles == ["State/service-events.sqlite3"])
+        #expect(try scalarText("PRAGMA user_version", at: migrated) == "1")
+        #expect(try scalarText("SELECT count(*) FROM service_event", at: migrated) == "1")
+        #expect(try scalarText(
+            "SELECT seq FROM sqlite_sequence WHERE name = 'service_event'",
+            at: migrated
+        ) == "1")
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
     }
 
     @Test("migration reports a missing final legacy root as explicitly absent")
@@ -778,7 +1395,7 @@ struct DataRootMigrationTests {
     @Test("migration rejects a real orphaned WAL peer as corrupt, not absent")
     func migrationRejectsOrphanedWAL() async throws {
         let source = try makeRoot("orphan-wal-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         try FileManager.default.removeItem(
             at: source.appendingPathComponent("catalog.sqlite3")
         )
@@ -787,6 +1404,29 @@ struct DataRootMigrationTests {
             try? FileManager.default.removeItem(at: source)
             try? FileManager.default.removeItem(at: destination.home)
         }
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("migration rejects a rollback journal even when its fixed base exists")
+    func migrationRejectsBaseWithRollbackJournal() async throws {
+        let source = try makeRoot("base-journal-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        try installHotRollbackJournalArtifact(
+            at: source.appendingPathComponent("catalog.sqlite3")
+        )
+        let destination = try makeDestination("base-journal")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
         await #expect(throws: ServiceError.self) {
             try await migrate(
                 runtime: DaemonServiceRuntime(baseRoot: source),
@@ -818,14 +1458,786 @@ struct DataRootMigrationTests {
         #expect(try hiddenStagingEntries(for: destination).isEmpty)
     }
 
+    @Test("catalog migration rejects a management database with a valid management version")
+    func migrationRejectsWrongCatalogRole() async throws {
+        let source = try makeRoot("wrong-catalog-role-source")
+        try await seedSQLiteDatabase(
+            at: source.appendingPathComponent("catalog.sqlite3"),
+            role: .management,
+            value: "wrong-role"
+        )
+        let destination = try makeDestination("wrong-catalog-role")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("management migration rejects a catalog database with a valid catalog version")
+    func migrationRejectsWrongManagementRole() async throws {
+        let source = try makeRoot("wrong-management-role-source")
+        try await seedSQLiteDatabase(
+            at: source.appendingPathComponent("State/management.sqlite3"),
+            role: .catalog,
+            value: "wrong-role"
+        )
+        let destination = try makeDestination("wrong-management-role")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("catalog migration rejects a future schema version before publication")
+    func migrationRejectsFutureCatalogVersion() async throws {
+        let source = try makeRoot("future-catalog-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        try setSQLiteUserVersion(
+            CatalogStore.databaseSchemaVersion + 1,
+            at: source.appendingPathComponent("catalog.sqlite3")
+        )
+        let destination = try makeDestination("future-catalog")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("management migration rejects a future schema version before publication")
+    func migrationRejectsFutureManagementVersion() async throws {
+        let source = try makeRoot("future-management-source")
+        let management = source.appendingPathComponent("State/management.sqlite3")
+        try await seedSQLiteDatabase(
+            at: management,
+            role: .management,
+            value: "future-version"
+        )
+        try setSQLiteUserVersion(
+            ManagementPolicyStore.databaseSchemaVersion + 1,
+            at: management
+        )
+        let destination = try makeDestination("future-management")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("schema authority validates the normalized publication candidate")
+    func migrationRejectsTamperedNormalizedCandidate() async throws {
+        let source = try makeRoot("normalized-authority-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("normalized-authority")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+
+        await #expect(throws: ServiceError.self) {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                normalizedDatabaseHook: { url, sourceDatabase in
+                    guard sourceDatabase == "catalog.sqlite3" else { return }
+                    try setSQLiteUserVersion(0, at: url)
+                }
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("service-event authority checks observed version before configuring the normalized candidate")
+    func migrationRejectsEmptyServiceEventNormalizedCandidate() async throws {
+        let source = try makeRoot("service-event-v0-authority-source")
+        try await seedSQLiteDatabase(
+            at: source.appendingPathComponent("State/service-events.sqlite3"),
+            role: .serviceEvents,
+            value: "durable service event"
+        )
+        let destination = try makeDestination("service-event-v0-authority")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+
+        await #expect(throws: ServiceError.self) {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                normalizedDatabaseHook: { url, sourceDatabase in
+                    guard sourceDatabase == "State/service-events.sqlite3" else { return }
+                    try replaceWithEmptySQLiteDatabase(at: url)
+                }
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("service-event migration authority never creates an expected-v1 file")
+    func serviceEventMigrationAuthorityRequiresExistingFile() async throws {
+        let source = try makeRoot("missing-service-event-authority")
+        let state = source.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false)
+        let missing = state.appendingPathComponent("service-events.sqlite3")
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        await #expect(throws: ServiceError.self) {
+            try await ServiceEventJournal(databaseURL: missing)
+                .validateDataRootMigrationAuthority(expectedUserVersion: 1)
+        }
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    @Test("management migration rejects same-name columns without operational constraints")
+    func migrationRejectsManagementLookalikeSchema() async throws {
+        let source = try makeRoot("management-lookalike-source")
+        try createMalformedManagementDatabase(
+            at: source.appendingPathComponent("State/management.sqlite3")
+        )
+        let destination = try makeDestination("management-lookalike")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("service-event migration rejects same-name columns without sequence authority")
+    func migrationRejectsServiceEventLookalikeSchema() async throws {
+        let source = try makeRoot("service-event-lookalike-source")
+        try createMalformedServiceEventDatabase(
+            at: source.appendingPathComponent("State/service-events.sqlite3")
+        )
+        let destination = try makeDestination("service-event-lookalike")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("helper-private SQLite authority ignores a renamed and symlink-replaced client staging path")
+    func migrationSQLiteAuthorityNeverUsesClientStagingPath() async throws {
+        let source = try makeRoot("private-sqlite-source")
+        try await seedLegacyCatalog(at: source, value: "descriptor-authority", persistentWAL: false)
+        let destination = try makeDestination("private-sqlite")
+        let canonicalParent = destination.target.deletingLastPathComponent()
+        let retainedStaging = canonicalParent.appendingPathComponent(
+            ".retained-client-staging",
+            isDirectory: true
+        )
+        let attackerRoot = try makeRoot("private-sqlite-attacker")
+        let attackerScratch = attackerRoot.appendingPathComponent("Scratch", isDirectory: true)
+        let attackerAuthority = attackerScratch.appendingPathComponent(
+            "database-0.authority.sqlite3"
+        )
+        try await seedSQLiteDatabase(
+            at: attackerAuthority,
+            role: .management,
+            value: "attacker-controlled-role",
+            persistentWAL: false
+        )
+        let attackerBytes = try Data(contentsOf: attackerAuthority)
+        let attackerEntriesBefore = try FileManager.default.contentsOfDirectory(
+            atPath: attackerScratch.path
+        ).sorted()
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+            try? FileManager.default.removeItem(at: attackerRoot)
+        }
+
+        let result = try await DaemonServiceRuntime(baseRoot: source).migrateDataRoot(
+            DaemonDataRootMigrationPayload(
+                targetRoot: destination.target,
+                targetUserIdentifier: destination.context.userIdentifier
+            ),
+            client: destination.client,
+            resolvedClientContext: destination.context,
+            privateMigrationRoot: destination.privateMigrationRoot,
+            normalizedDatabaseHook: { _, sourceDatabase in
+                guard sourceDatabase == "catalog.sqlite3" else { return }
+                let stagingNames = try FileManager.default.contentsOfDirectory(
+                    atPath: canonicalParent.path
+                ).filter { $0.hasPrefix(".PXEase.migration-") }
+                guard stagingNames.count == 1, let stagingName = stagingNames.first else {
+                    throw MigrationFixtureError(
+                        description: "could not locate the client-controlled staging root"
+                    )
+                }
+                let stagingURL = canonicalParent.appendingPathComponent(stagingName)
+                try FileManager.default.moveItem(at: stagingURL, to: retainedStaging)
+                try FileManager.default.createSymbolicLink(
+                    at: stagingURL,
+                    withDestinationURL: attackerRoot
+                )
+            },
+            afterSQLiteAuthorityHook: {
+                let stagingNames = try FileManager.default.contentsOfDirectory(
+                    atPath: canonicalParent.path
+                ).filter { $0.hasPrefix(".PXEase.migration-") }
+                guard stagingNames.count == 1, let stagingName = stagingNames.first else {
+                    throw MigrationFixtureError(
+                        description: "the substituted client staging path disappeared"
+                    )
+                }
+                let stagingURL = canonicalParent.appendingPathComponent(stagingName)
+                let bytesAfterAuthority = try Data(contentsOf: attackerAuthority)
+                let attackerEntries = try FileManager.default.contentsOfDirectory(
+                    atPath: attackerScratch.path
+                ).sorted()
+                try FileManager.default.removeItem(at: stagingURL)
+                try FileManager.default.moveItem(at: retainedStaging, to: stagingURL)
+                guard bytesAfterAuthority == attackerBytes,
+                      attackerEntries == attackerEntriesBefore else {
+                    throw MigrationFixtureError(
+                        description: "SQLite authority followed the client-substituted staging path"
+                    )
+                }
+            }
+        )
+
+        #expect(result.copiedFiles == ["Library/catalog.sqlite3"])
+        #expect(try scalarText(
+            "SELECT revision FROM catalog_metadata WHERE singleton = 1",
+            at: destination.target.appendingPathComponent("Library/catalog.sqlite3")
+        ) == String(catalogFixtureRevision(for: "descriptor-authority")))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("canonical management DDL rejects constraints impersonated by string literals")
+    func migrationRejectsManagementDDLImpersonation() async throws {
+        let source = try makeRoot("management-ddl-impersonation-source")
+        try createCommentImpersonatingManagementDatabase(
+            at: source.appendingPathComponent("State/management.sqlite3")
+        )
+        let destination = try makeDestination("management-ddl-impersonation")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("canonical service-event DDL rejects constraints impersonated by string literals")
+    func migrationRejectsServiceEventDDLImpersonation() async throws {
+        let source = try makeRoot("event-ddl-impersonation-source")
+        try createCommentImpersonatingServiceEventDatabase(
+            at: source.appendingPathComponent("State/service-events.sqlite3")
+        )
+        let destination = try makeDestination("event-ddl-impersonation")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("migration rejects destructive triggers and extra or partial indexes")
+    func migrationRejectsUnexpectedOperationalSchemaObjects() async throws {
+        try await expectUnexpectedSchemaObjectRejected(
+            name: "management-destructive-trigger",
+            role: .management,
+            mutationSQL: """
+            CREATE TRIGGER destructive_audit
+            AFTER INSERT ON privileged_operation_audit
+            BEGIN
+                DELETE FROM privileged_operation_audit WHERE sequence = NEW.sequence;
+            END;
+            """
+        )
+        try await expectUnexpectedSchemaObjectRejected(
+            name: "management-partial-index",
+            role: .management,
+            mutationSQL: """
+            CREATE UNIQUE INDEX unexpected_partial_audit
+            ON privileged_operation_audit(target)
+            WHERE decision = 'allowed';
+            """
+        )
+        try await expectUnexpectedSchemaObjectRejected(
+            name: "event-destructive-trigger",
+            role: .serviceEvents,
+            mutationSQL: """
+            CREATE TRIGGER destructive_event
+            AFTER INSERT ON service_event
+            BEGIN
+                DELETE FROM service_event WHERE sequence = NEW.sequence;
+            END;
+            """
+        )
+        try await expectUnexpectedSchemaObjectRejected(
+            name: "event-partial-index",
+            role: .serviceEvents,
+            mutationSQL: """
+            CREATE UNIQUE INDEX unexpected_partial_event
+            ON service_event(timestamp)
+            WHERE sequence > 0;
+            """
+        )
+    }
+
+    @Test("migration rejects malformed sqlite_sequence authority in both durable stores")
+    func migrationRejectsMalformedSequenceAuthority() async throws {
+        for (roleName, role, expectedName) in [
+            ("management", SQLiteFixtureRole.management, "privileged_operation_audit"),
+            ("event", SQLiteFixtureRole.serviceEvents, "service_event"),
+        ] {
+            try await expectSequenceAuthorityRejected(
+                name: "\(roleName)-sequence-null-name",
+                role: role,
+                mutationSQL: "UPDATE sqlite_sequence SET name = NULL WHERE name = '\(expectedName)';"
+            )
+            try await expectSequenceAuthorityRejected(
+                name: "\(roleName)-sequence-zero",
+                role: role,
+                mutationSQL: "UPDATE sqlite_sequence SET seq = 0 WHERE name = '\(expectedName)';"
+            )
+            try await expectSequenceAuthorityRejected(
+                name: "\(roleName)-sequence-missing",
+                role: role,
+                mutationSQL: "DELETE FROM sqlite_sequence WHERE name = '\(expectedName)';"
+            )
+            try await expectSequenceAuthorityRejected(
+                name: "\(roleName)-sequence-stale",
+                role: role,
+                mutationSQL: "UPDATE sqlite_sequence SET seq = 1 WHERE name = '\(expectedName)';"
+            )
+            try await expectSequenceAuthorityRejected(
+                name: "\(roleName)-sequence-extra",
+                role: role,
+                mutationSQL: "INSERT INTO sqlite_sequence(name, seq) VALUES('unexpected_sequence', 1);"
+            )
+        }
+    }
+
+    @Test("catalog v23 rejects every additive or malformed operational schema object")
+    func migrationRejectsUnexpectedCatalogSchemaInventory() async throws {
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-destructive-trigger",
+            mutationSQL: """
+            CREATE TRIGGER unexpected_catalog_delete
+            AFTER INSERT ON canonical_image
+            BEGIN
+                DELETE FROM canonical_image WHERE id = NEW.id;
+            END;
+            """
+        )
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-partial-index",
+            mutationSQL: """
+            CREATE UNIQUE INDEX unexpected_catalog_partial
+            ON canonical_image(display_name)
+            WHERE state = 'ready';
+            """
+        )
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-token-framing-unit-separator",
+            mutationSQL: """
+            PRAGMA foreign_keys = OFF;
+            ALTER TABLE image_observed_firmware
+                RENAME TO image_observed_firmware_original;
+            CREATE TABLE image_observed_firmware (
+                canonical_image_id TEXT NOT NULL,
+                firmware TEXT NOT NULL CHECK (
+                    firmware IN ('bios\u{001F},\u{001F}string:uefiX64')
+                ),
+                PRIMARY KEY(canonical_image_id, firmware),
+                FOREIGN KEY(canonical_image_id)
+                    REFERENCES canonical_image(id) ON DELETE CASCADE
+            ) WITHOUT ROWID;
+            DROP TABLE image_observed_firmware_original;
+            """
+        )
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-view",
+            mutationSQL: "CREATE VIEW unexpected_catalog_view AS SELECT id FROM canonical_image;"
+        )
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-table",
+            mutationSQL: "CREATE TABLE unexpected_catalog_table(id INTEGER PRIMARY KEY AUTOINCREMENT);"
+        )
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-missing-index",
+            mutationSQL: "DROP INDEX canonical_image_content_sha256;"
+        )
+        try await expectUnexpectedCatalogSchemaRejected(
+            name: "catalog-wrong-foreign-key",
+            mutationSQL: """
+            PRAGMA foreign_keys = OFF;
+            ALTER TABLE image_firmware RENAME TO image_firmware_original;
+            CREATE TABLE image_firmware (
+                canonical_image_id TEXT NOT NULL,
+                firmware TEXT NOT NULL CHECK (firmware IN ('bios', 'uefiX64')),
+                PRIMARY KEY(canonical_image_id, firmware),
+                FOREIGN KEY(canonical_image_id) REFERENCES canonical_image(id) ON DELETE SET NULL
+            ) WITHOUT ROWID;
+            DROP TABLE image_firmware_original;
+            """
+        )
+    }
+
+    @Test("published migration remains client-inaccessible until final descriptor exposure")
+    func migrationDefersTopLevelOwnershipExposure() async throws {
+        let source = try makeRoot("deferred-exposure-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("deferred-exposure")
+        let oracleUser = destination.context.userIdentifier == UInt32.max
+            ? destination.context.userIdentifier - 1
+            : destination.context.userIdentifier + 1
+        let oracleGroup = destination.context.primaryGroupIdentifier == UInt32.max
+            ? destination.context.primaryGroupIdentifier - 1
+            : destination.context.primaryGroupIdentifier + 1
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        let result = try await DaemonServiceRuntime(baseRoot: source).migrateDataRoot(
+            DaemonDataRootMigrationPayload(
+                targetRoot: destination.target,
+                targetUserIdentifier: destination.context.userIdentifier
+            ),
+            client: destination.client,
+            resolvedClientContext: destination.context,
+            privateMigrationRoot: destination.privateMigrationRoot,
+            beforeFinalExposureHook: { publishedURL, authority in
+                var metadata = stat()
+                #expect(lstat(publishedURL.path, &metadata) == 0)
+                #expect(metadata.st_uid == geteuid())
+                #expect(metadata.st_gid == getegid())
+                #expect(metadata.st_mode & mode_t(0o7777) == mode_t(0o700))
+                #expect(authority.helperUserIdentifier == UInt32(geteuid()))
+                #expect(authority.clientUserIdentifier == oracleUser)
+                #expect(!authority.clientCanTraverse)
+                #expect(!authority.clientCanMutate)
+            },
+            accessOracleClientIdentity: (
+                userIdentifier: oracleUser,
+                groupIdentifier: oracleGroup
+            )
+        )
+
+        #expect(result.copiedFiles == ["Library/catalog.sqlite3"])
+        var publishedMetadata = stat()
+        #expect(lstat(destination.target.path, &publishedMetadata) == 0)
+        #expect(publishedMetadata.st_uid == destination.context.userIdentifier)
+        #expect(publishedMetadata.st_gid == destination.context.primaryGroupIdentifier)
+        #expect(publishedMetadata.st_mode & mode_t(0o7777) == mode_t(0o700))
+    }
+
+    @Test("final exposure rehash rejects a staged database mutation")
+    func migrationRejectsPreExposureDatabaseMutation() async throws {
+        let source = try makeRoot("pre-exposure-mutation-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("pre-exposure-mutation")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await DaemonServiceRuntime(baseRoot: source).migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                beforeFinalExposureHook: { publishedURL, _ in
+                    let catalog = publishedURL.appendingPathComponent("Library/catalog.sqlite3")
+                    let descriptor = Darwin.open(
+                        catalog.path,
+                        O_WRONLY | O_CLOEXEC | O_NOFOLLOW
+                    )
+                    guard descriptor >= 0 else {
+                        throw MigrationFixtureError(
+                            description: "could not open the staged catalog mutation fixture"
+                        )
+                    }
+                    defer { Darwin.close(descriptor) }
+                    let byte = [UInt8](repeating: 0x41, count: 1)
+                    guard lseek(descriptor, 128, SEEK_SET) == 128,
+                          byte.withUnsafeBytes({
+                              Darwin.write(descriptor, $0.baseAddress, $0.count)
+                          }) == 1,
+                          fsync(descriptor) == 0 else {
+                        throw MigrationFixtureError(
+                            description: "could not mutate the staged catalog fixture"
+                        )
+                    }
+                }
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
+    @Test("final exposure byte comparison rejects a staged receipt mutation")
+    func migrationRejectsPreExposureReceiptMutation() async throws {
+        let source = try makeRoot("pre-exposure-receipt-mutation-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("pre-exposure-receipt-mutation")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await DaemonServiceRuntime(baseRoot: source).migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                beforeFinalExposureHook: { publishedURL, _ in
+                    let receipt = publishedURL.appendingPathComponent(
+                        "State/data-root-migration.json"
+                    )
+                    let descriptor = Darwin.open(
+                        receipt.path,
+                        O_WRONLY | O_CLOEXEC | O_NOFOLLOW
+                    )
+                    guard descriptor >= 0 else {
+                        throw MigrationFixtureError(
+                            description: "could not open the staged receipt mutation fixture"
+                        )
+                    }
+                    defer { Darwin.close(descriptor) }
+                    let byte = [UInt8](repeating: 0x5b, count: 1)
+                    guard byte.withUnsafeBytes({
+                        Darwin.pwrite(descriptor, $0.baseAddress, $0.count, 0)
+                    }) == 1,
+                    fsync(descriptor) == 0 else {
+                        throw MigrationFixtureError(
+                            description: "could not mutate the staged receipt fixture"
+                        )
+                    }
+                }
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("a published helper-owned crash tree is revalidated and exposed on retry")
+    func migrationRecoversPublishedPreExposureCrash() async throws {
+        let source = try makeRoot("published-crash-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("published-crash")
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: Error.self) {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                simulatePublishedCrashBeforeExposure: true
+            )
+        }
+        #expect(FileManager.default.fileExists(atPath: destination.target.path))
+
+        let recovered = try await runtime.migrateDataRoot(
+            DaemonDataRootMigrationPayload(
+                targetRoot: destination.target,
+                targetUserIdentifier: destination.context.userIdentifier
+            ),
+            client: destination.client,
+            resolvedClientContext: destination.context,
+            privateMigrationRoot: destination.privateMigrationRoot,
+            recoverSameIdentityPublishedRoot: true
+        )
+        #expect(recovered.copiedFiles == ["Library/catalog.sqlite3"])
+        #expect(try scalarText(
+            "PRAGMA integrity_check",
+            at: destination.target.appendingPathComponent("Library/catalog.sqlite3")
+        ) == "ok")
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("migration reaps a validated helper-private crash workspace")
+    func migrationReapsPrivateCrashWorkspace() async throws {
+        let source = try makeRoot("private-crash-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("private-crash")
+        let stale = destination.privateMigrationRoot.appendingPathComponent(
+            ".migration-\(UUID().uuidString.lowercased())",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: false)
+        #expect(chmod(stale.path, mode_t(0o700)) == 0)
+        let artifact = stale.appendingPathComponent("database-0.sqlite3-journal")
+        try Data("stale-private-journal".utf8).write(to: artifact)
+        #expect(chmod(artifact.path, mode_t(0o600)) == 0)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        let result = try await migrate(
+            runtime: DaemonServiceRuntime(baseRoot: source),
+            destination: destination
+        )
+        #expect(result.copiedFiles == ["Library/catalog.sqlite3"])
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("migration rejects an unsealed injected private workspace root")
+    func migrationRejectsUnsafePrivateWorkspaceRoot() async throws {
+        let source = try makeRoot("unsafe-private-root-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("unsafe-private-root")
+        #expect(chmod(destination.privateMigrationRoot.path, mode_t(0o755)) == 0)
+        defer {
+            _ = chmod(destination.privateMigrationRoot.path, mode_t(0o700))
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+
+        await #expect(throws: ServiceError.self) {
+            try await migrate(
+                runtime: DaemonServiceRuntime(baseRoot: source),
+                destination: destination
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try privateMigrationWorkspaceEntries(for: destination).isEmpty)
+    }
+
+    @Test("unsafe late SQLite peers do not leak earlier source descriptors across retries")
+    func migrationClosesLocallyOpenedDescriptorsOnPeerFailure() async throws {
+        let source = try makeRoot("unsafe-peer-descriptor-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let catalog = source.appendingPathComponent("catalog.sqlite3")
+        try FileManager.default.createSymbolicLink(
+            at: URL(fileURLWithPath: catalog.path + "-wal"),
+            withDestinationURL: catalog
+        )
+        let destination = try makeDestination("unsafe-peer-descriptor")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+        let descriptorCountBefore = try processFileDescriptorCount()
+
+        for _ in 0..<32 {
+            await #expect(throws: ServiceError.self) {
+                try await migrate(runtime: runtime, destination: destination)
+            }
+        }
+
+        #expect(try processFileDescriptorCount() == descriptorCountBefore)
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+    }
+
     @Test("migration rejects a live SQLite reader")
     func migrationRejectsLiveSQLiteReader() async throws {
         let source = try makeRoot("reader-source")
-        try seedLegacyCatalog(at: source, persistentWAL: false)
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
         let sourceDatabase = source.appendingPathComponent("catalog.sqlite3")
         let session = try await startLiveSQLiteSession(
             at: sourceDatabase,
-            sql: "BEGIN; SELECT count(*) FROM records;"
+            sql: "BEGIN; SELECT count(*) FROM catalog_metadata;"
         )
         defer { session.stop() }
         let destination = try makeDestination("reader")
@@ -848,11 +2260,11 @@ struct DataRootMigrationTests {
     @Test("migration rejects a live SQLite WAL writer")
     func migrationRejectsLiveSQLiteWriter() async throws {
         let source = try makeRoot("writer-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let sourceDatabase = source.appendingPathComponent("catalog.sqlite3")
         let session = try await startLiveSQLiteSession(
             at: sourceDatabase,
-            sql: "PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; INSERT INTO records(value, payload) VALUES('live', zeroblob(1));"
+            sql: "PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; UPDATE catalog_metadata SET updated_at = updated_at + 1 WHERE singleton = 1;"
         )
         defer { session.stop() }
         let destination = try makeDestination("writer")
@@ -872,10 +2284,62 @@ struct DataRootMigrationTests {
         #expect(!FileManager.default.fileExists(atPath: destination.target.path))
     }
 
+    @Test("same-process concurrent migration is single-flight and retains source lock authority")
+    func migrationIsSingleFlightWithinRuntime() async throws {
+        let source = try makeRoot("single-flight-source")
+        try await seedLegacyCatalog(
+            at: source,
+            payloadByteCount: (1 << 20) * 3,
+            persistentWAL: false
+        )
+        let sourceDatabase = source.appendingPathComponent("catalog.sqlite3")
+        let destination = try makeDestination("single-flight")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+        let gate = MigrationGate()
+        let first = Task {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                copyChunkHook: { _ in await gate.pause() }
+            )
+        }
+
+        await gate.waitUntilPaused()
+        do {
+            _ = try await migrate(runtime: runtime, destination: destination)
+            Issue.record("A reentrant same-process migration entered a second transaction")
+        } catch let error as ServiceError {
+            #expect(error == .busy(retryAfterMilliseconds: 500))
+        }
+        let lockSurvivedDuplicateAdmission =
+            (try? externalSQLiteWriterIsBlocked(at: sourceDatabase)) ?? false
+        await gate.release()
+
+        let result = try await first.value
+        #expect(lockSurvivedDuplicateAdmission)
+        #expect(result.copiedFiles == ["Library/catalog.sqlite3"])
+        #expect(FileManager.default.fileExists(
+            atPath: destination.target.appendingPathComponent(
+                "State/data-root-migration.json"
+            ).path
+        ))
+        #expect(try hiddenStagingEntries(for: destination).isEmpty)
+        #expect(try !externalSQLiteWriterIsBlocked(at: sourceDatabase))
+    }
+
     @Test("migration rejects an extended source ACL grant")
     func migrationRejectsSourceACLGrant() async throws {
         let source = try makeRoot("allow-acl-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         try addACL(
             "everyone allow read",
             to: source.appendingPathComponent("catalog.sqlite3")
@@ -897,14 +2361,14 @@ struct DataRootMigrationTests {
     @Test("mid-copy cancellation rolls back the exclusive destination")
     func migrationCancellationRollsBack() async throws {
         let source = try makeRoot("cancel-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let destination = try makeDestination("cancel")
         defer {
             try? FileManager.default.removeItem(at: source)
             try? FileManager.default.removeItem(at: destination.home)
         }
         let runtime = DaemonServiceRuntime(baseRoot: source)
-        let gate = MigrationCopyGate()
+        let gate = MigrationGate()
         let task = Task {
             try await runtime.migrateDataRoot(
                 DaemonDataRootMigrationPayload(
@@ -913,13 +2377,14 @@ struct DataRootMigrationTests {
                 ),
                 client: destination.client,
                 resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
                 copyChunkHook: { _ in
-                    await gate.pauseAfterFirstChunk()
+                    await gate.pause()
                 }
             )
         }
 
-        await gate.waitForFirstChunk()
+        await gate.waitUntilPaused()
         task.cancel()
         await gate.release()
         await #expect(throws: CancellationError.self) {
@@ -938,12 +2403,12 @@ struct DataRootMigrationTests {
         )
         let replacement = try makeRoot("source-swap-replacement")
         let destination = try makeDestination("source-swap")
-        try seedLegacyCatalog(
+        try await seedLegacyCatalog(
             at: source,
             value: "descriptor-pinned",
             payloadByteCount: (1 << 20) * 3
         )
-        try seedLegacyCatalog(
+        try await seedLegacyCatalog(
             at: replacement,
             value: "replacement",
             payloadByteCount: (1 << 20) * 3
@@ -956,7 +2421,7 @@ struct DataRootMigrationTests {
         }
 
         let runtime = DaemonServiceRuntime(baseRoot: source)
-        let gate = MigrationCopyGate()
+        let gate = MigrationGate()
         let task = Task {
             try await runtime.migrateDataRoot(
                 DaemonDataRootMigrationPayload(
@@ -965,13 +2430,14 @@ struct DataRootMigrationTests {
                 ),
                 client: destination.client,
                 resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
                 copyChunkHook: { _ in
-                    await gate.pauseAfterFirstChunk()
+                    await gate.pause()
                 }
             )
         }
 
-        await gate.waitForFirstChunk()
+        await gate.waitUntilPaused()
         try FileManager.default.moveItem(at: source, to: retainedSource)
         try FileManager.default.createSymbolicLink(
             at: source,
@@ -984,7 +2450,10 @@ struct DataRootMigrationTests {
         let copied = destination.target.appendingPathComponent(
             "Library/catalog.sqlite3"
         )
-        #expect(try scalarText("SELECT value FROM records", at: copied) == "descriptor-pinned")
+        #expect(try scalarText(
+            "SELECT revision FROM catalog_metadata WHERE singleton = 1",
+            at: copied
+        ) == String(catalogFixtureRevision(for: "descriptor-pinned")))
     }
 
     @Test("same-size source mutation aborts and rolls back the transaction")
@@ -994,14 +2463,15 @@ struct DataRootMigrationTests {
         let destination = try makeDestination("source-mutation")
         let catalog = source.appendingPathComponent("catalog.sqlite3")
         let changedCatalog = changedRoot.appendingPathComponent("catalog.sqlite3")
-        try seedLegacyCatalog(
+        try await seedLegacyCatalog(
             at: source,
             value: "original",
             payloadByteCount: (1 << 20) * 3,
             persistentWAL: false
         )
-        try seedSQLiteDatabase(
+        try await seedSQLiteDatabase(
             at: changedCatalog,
+            role: .catalog,
             value: "modified",
             payloadByteCount: (1 << 20) * 3,
             persistentWAL: false
@@ -1016,7 +2486,7 @@ struct DataRootMigrationTests {
         }
 
         let runtime = DaemonServiceRuntime(baseRoot: source)
-        let gate = MigrationCopyGate()
+        let gate = MigrationGate()
         let task = Task {
             try await runtime.migrateDataRoot(
                 DaemonDataRootMigrationPayload(
@@ -1025,13 +2495,14 @@ struct DataRootMigrationTests {
                 ),
                 client: destination.client,
                 resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
                 copyChunkHook: { _ in
-                    await gate.pauseAfterFirstChunk()
+                    await gate.pause()
                 }
             )
         }
 
-        await gate.waitForFirstChunk()
+        await gate.waitUntilPaused()
         try changedData.write(to: catalog)
         await gate.release()
         await #expect(throws: ServiceError.self) {
@@ -1041,10 +2512,108 @@ struct DataRootMigrationTests {
         #expect(try hiddenStagingEntries(for: destination).isEmpty)
     }
 
+    @Test("destination parent replacement before marker creation rolls back the pinned transaction")
+    func migrationRebindsDestinationParentBeforeMarker() async throws {
+        let source = try makeRoot("marker-parent-swap-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("marker-parent-swap")
+        let canonicalParent = destination.target.deletingLastPathComponent()
+        let retainedParent = canonicalParent.deletingLastPathComponent()
+            .appendingPathComponent(
+                "Application Support.retained-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+        let gate = MigrationGate()
+        let task = Task {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                beforeMarkerHook: { await gate.pause() }
+            )
+        }
+
+        await gate.waitUntilPaused()
+        try FileManager.default.moveItem(at: canonicalParent, to: retainedParent)
+        try FileManager.default.createDirectory(
+            at: canonicalParent,
+            withIntermediateDirectories: false
+        )
+        await gate.release()
+
+        await #expect(throws: ServiceError.self) {
+            try await task.value
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(!FileManager.default.fileExists(
+            atPath: retainedParent.appendingPathComponent("PXEase").path
+        ))
+        #expect(try hiddenStagingEntries(in: canonicalParent).isEmpty)
+        #expect(try hiddenStagingEntries(in: retainedParent).isEmpty)
+    }
+
+    @Test("destination parent replacement after publication rebind is detected and rolled back")
+    func migrationRechecksCanonicalParentAfterPublication() async throws {
+        let source = try makeRoot("publication-parent-swap-source")
+        try await seedLegacyCatalog(at: source, persistentWAL: false)
+        let destination = try makeDestination("publication-parent-swap")
+        let canonicalParent = destination.target.deletingLastPathComponent()
+        let retainedParent = canonicalParent.deletingLastPathComponent()
+            .appendingPathComponent(
+                "Application Support.retained-\(UUID().uuidString)",
+                isDirectory: true
+            )
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: destination.home)
+        }
+        let runtime = DaemonServiceRuntime(baseRoot: source)
+        let gate = MigrationGate()
+        let task = Task {
+            try await runtime.migrateDataRoot(
+                DaemonDataRootMigrationPayload(
+                    targetRoot: destination.target,
+                    targetUserIdentifier: destination.context.userIdentifier
+                ),
+                client: destination.client,
+                resolvedClientContext: destination.context,
+                privateMigrationRoot: destination.privateMigrationRoot,
+                afterPublicationParentRebindHook: { await gate.pause() }
+            )
+        }
+
+        await gate.waitUntilPaused()
+        try FileManager.default.moveItem(at: canonicalParent, to: retainedParent)
+        try FileManager.default.createDirectory(
+            at: canonicalParent,
+            withIntermediateDirectories: false
+        )
+        await gate.release()
+
+        await #expect(throws: ServiceError.self) {
+            try await task.value
+        }
+        #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+        #expect(!FileManager.default.fileExists(
+            atPath: retainedParent.appendingPathComponent("PXEase").path
+        ))
+        #expect(try hiddenStagingEntries(in: canonicalParent).isEmpty)
+        #expect(try hiddenStagingEntries(in: retainedParent).isEmpty)
+    }
+
     @Test("migration refuses populated targets before copying any file")
     func migrationRefusesPopulatedTargetWithoutPartialCopy() async throws {
         let source = try makeRoot("populated-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let destination = try makeDestination("populated")
         let state = destination.target.appendingPathComponent("State", isDirectory: true)
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
@@ -1072,7 +2641,7 @@ struct DataRootMigrationTests {
     @Test("migration rejects uid path and every pre-existing destination before writing")
     func migrationRejectsMismatchedAuthorityAndExistingDestination() async throws {
         let source = try makeRoot("authority-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let destination = try makeDestination("authority")
         defer {
             try? FileManager.default.removeItem(at: source)
@@ -1111,7 +2680,7 @@ struct DataRootMigrationTests {
     @Test("migration rejects symlinked ancestors target and child directories")
     func migrationRejectsSymlinkShapes() async throws {
         let source = try makeRoot("symlink-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let destination = try makeDestination("symlink")
         defer {
             try? FileManager.default.removeItem(at: source)
@@ -1169,7 +2738,7 @@ struct DataRootMigrationTests {
     @Test("migration adopts the data root it creates to the operator account")
     func migrationAdoptsCreatedRootToOperator() async throws {
         let source = try makeRoot("ownership-source")
-        try seedLegacyCatalog(at: source)
+        try await seedLegacyCatalog(at: source)
         let destination = try makeDestination("ownership")
         defer {
             try? FileManager.default.removeItem(at: source)
