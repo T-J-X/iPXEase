@@ -551,12 +551,6 @@ public actor MiniTFTPServer {
     private var dispatchCancellation: MiniTFTPDispatchCancellation?
     private var lifecycle: Lifecycle = .stopped
     private var lastServeErrorDescription: String?
-    /// Diagnostics seam: how many receive polls the dispatch loop completed.
-    nonisolated(unsafe) public static var debugPollCount: Int64 = 0
-    nonisolated(unsafe) public static var debugLastPollResult: Int32 = 0
-    nonisolated(unsafe) public static var debugLastPollErrno: Int32 = 0
-    nonisolated(unsafe) public static var debugLastPollAt: Date = .distantPast
-    nonisolated(unsafe) public static var debugLoopPort: UInt16 = 0
 
     public init(configuration: Configuration) {
         self.configuration = configuration
@@ -812,19 +806,6 @@ public actor MiniTFTPServer {
                     },
                     &peerLength
                 )
-            }
-            debugPollCount &+= 1
-            debugLastPollResult = Int32(received)
-            debugLastPollErrno = errno
-            debugLastPollAt = Date()
-            if debugPollCount == 1 {
-                var bound = sockaddr_in()
-                var boundLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-                if withUnsafeMutablePointer(to: &bound, {
-                    Darwin.getsockname(socket, UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self), &boundLength)
-                }) == 0 {
-                    debugLoopPort = UInt16(bigEndian: bound.sin_port)
-                }
             }
             if isCancelled() { break }
             if received == 0 { break }
@@ -1104,26 +1085,39 @@ public actor MiniTFTPServer {
                                 &sourceLength
                             )
                         }
-                        if received < 0,
-                           errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR {
-                            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                        let receiveError = received < 0 ? errno : 0
+                        guard DispatchTime.now().uptimeNanoseconds < deadline else {
+                            continuation.resume(returning: false)
+                            return
+                        }
+                        if received < 0 {
+                            guard receiveError == EAGAIN
+                                    || receiveError == EWOULDBLOCK
+                                    || receiveError == EINTR else {
                                 continuation.resume(returning: false)
                                 return
                             }
                             continue
                         }
-                        guard received >= 4,
-                              source.sin_addr.s_addr == peer.sin_addr.s_addr else {
-                            continuation.resume(returning: false)
-                            return
+                        guard source.sin_family == sa_family_t(AF_INET),
+                              peer.sin_family == sa_family_t(AF_INET),
+                              source.sin_addr.s_addr == peer.sin_addr.s_addr,
+                              source.sin_port == peer.sin_port,
+                              received >= 4 else {
+                            // A packet from another TID has no authority over
+                            // this transfer. Ignore it without resetting the
+                            // original ACK deadline or consuming a retry.
+                            continue
                         }
                         let data = Data(buffer.prefix(received))
                         guard data[0] == 0, data[1] == 4 else {
-                            continuation.resume(returning: false)
-                            return
+                            continue
                         }
                         let acknowledgedBlock = (UInt16(data[2]) << 8) | UInt16(data[3])
-                        continuation.resume(returning: acknowledgedBlock == block)
+                        guard acknowledgedBlock == block else {
+                            continue
+                        }
+                        continuation.resume(returning: true)
                         return
                     }
                 }

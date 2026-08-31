@@ -172,7 +172,7 @@ struct MiniTFTPTests {
     private final class TestClient: @unchecked Sendable {
         let socket: Int32
         let port: UInt16
-        var transferSocket: Int32?
+        var serverTransferEndpoint: sockaddr_in?
 
         init() throws {
             let socketFD = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
@@ -199,7 +199,6 @@ struct MiniTFTPTests {
 
         deinit {
             Darwin.close(socket)
-            if let transferSocket { Darwin.close(transferSocket) }
         }
 
         var peerAddress: sockaddr_in {
@@ -280,22 +279,14 @@ struct MiniTFTPTests {
                 )
             }
             guard received > 0 else { throw MiniTFTPServerError.transferTimedOut }
-            if transferSocket == nil, socketOverride == nil {
-                let newSocket = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
-                #expect(newSocket >= 0)
-                var address = sockaddr_in()
-                address.sin_family = sa_family_t(AF_INET)
-                address.sin_port = UInt16(0).bigEndian
-                address.sin_addr.s_addr = Self.loopback
-                withUnsafeMutablePointer(to: &address) {
-                    _ = Darwin.bind(newSocket, UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self), socklen_t(MemoryLayout<sockaddr_in>.size))
+            if socketOverride == nil {
+                if let serverTransferEndpoint {
+                    #expect(source.sin_family == serverTransferEndpoint.sin_family)
+                    #expect(source.sin_addr.s_addr == serverTransferEndpoint.sin_addr.s_addr)
+                    #expect(source.sin_port == serverTransferEndpoint.sin_port)
+                } else {
+                    serverTransferEndpoint = source
                 }
-                var peer = source
-                peer.sin_port = source.sin_port
-                _ = withUnsafeMutablePointer(to: &peer) {
-                    Darwin.connect(newSocket, UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self), socklen_t(MemoryLayout<sockaddr_in>.size))
-                }
-                transferSocket = newSocket
             }
             return Data(buffer.prefix(received))
         }
@@ -308,9 +299,21 @@ struct MiniTFTPTests {
             var data = Data([0, 4])
             data.append(UInt8(truncatingIfNeeded: block >> 8))
             data.append(UInt8(truncatingIfNeeded: block))
-            let target = socketOverride ?? transferSocket ?? socket
+            guard var destination = serverTransferEndpoint else {
+                throw MiniTFTPServerError.transferTimedOut
+            }
+            let sourceSocket = socketOverride ?? socket
             let sent = data.withUnsafeBytes { raw in
-                return Darwin.send(target, raw.baseAddress, raw.count, 0)
+                Darwin.sendto(
+                    sourceSocket,
+                    raw.baseAddress,
+                    raw.count,
+                    0,
+                    withUnsafeMutablePointer(to: &destination) {
+                        UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self)
+                    },
+                    socklen_t(MemoryLayout<sockaddr_in>.size)
+                )
             }
             #expect(sent == 4)
         }
@@ -901,6 +904,80 @@ struct MiniTFTPTests {
         }
     }
 
+    @Test("an ACK from the same IP but a different TID cannot advance a transfer")
+    func wrongSourcePortAcknowledgmentIsIgnored() async throws {
+        let fixture = try PayloadFixture()
+        defer { removePayloadTree(at: fixture.root) }
+        try sealPayloadTree(at: fixture.root)
+        let server = MiniTFTPServer(configuration: .init(
+            port: 0,
+            payloadRoot: fixture.root,
+            manifest: fixture.manifest,
+            ownerUserIdentifier: UInt32(geteuid()),
+            retransmitCount: 2,
+            retransmitIntervalNanoseconds: 300_000_000
+        ))
+        let authorizedClient = try TestClient()
+        let wrongTIDClient = try TestClient()
+        try #require(authorizedClient.port != wrongTIDClient.port)
+        let expectedBytes = try #require(fixture.payloadBytes["undionly.kpxe"])
+        let request = try #require(MiniTFTPRequestPacket.parse(
+            Data([0, 1]) + Data("undionly.kpxe".utf8) + Data([0])
+        ))
+
+        try await server.start()
+        let transferTask = Task {
+            try await server.serveRequest(
+                rrq: request,
+                from: MiniTFTPPeerAddress(authorizedClient.peerAddress)
+            )
+        }
+        do {
+            let first = try authorizedClient.receive()
+            try #require(first.count >= 4)
+            #expect(first.prefix(4) == Data([0, 3, 0, 1]))
+            #expect(Data(first.dropFirst(4)) == Data(expectedBytes.prefix(512)))
+
+            try authorizedClient.sendAcknowledgment(
+                block: 1,
+                from: wrongTIDClient.socket
+            )
+            let earlyPacket = authorizedClient.receiveIfAvailable(
+                timeoutMicroseconds: 100_000
+            )
+            #expect(earlyPacket == nil)
+
+            let retransmission: Data
+            if let earlyPacket {
+                retransmission = earlyPacket
+            } else {
+                retransmission = try authorizedClient.receive(
+                    timeoutMicroseconds: 500_000
+                )
+            }
+            #expect(retransmission == first)
+
+            try authorizedClient.sendAcknowledgment(block: 1)
+            let second = try authorizedClient.receive()
+            try #require(second.count >= 4)
+            #expect(second.prefix(4) == Data([0, 3, 0, 2]))
+            try authorizedClient.sendAcknowledgment(block: 2)
+
+            let final = try authorizedClient.receive()
+            try #require(final.count >= 4)
+            #expect(final.prefix(4) == Data([0, 3, 0, 3]))
+            try authorizedClient.sendAcknowledgment(block: 3)
+
+            #expect(try await transferTask.value == 1_500)
+            try await server.stop()
+        } catch {
+            try? await server.stop()
+            transferTask.cancel()
+            _ = try? await transferTask.value
+            throw error
+        }
+    }
+
     @Test("Stop cancels and drains an in-flight transfer before returning")
     func stopDrainsInFlightTransfer() async throws {
         let fixture = try PayloadFixture()
@@ -1058,54 +1135,45 @@ struct MiniTFTPTests {
         try await second.stop()
     }
 
-    @Test("the dispatch loop receives datagrams from loopback")
+    @Test("the dispatch loop serves the exact sealed bytes from loopback")
     func dispatchLoopReceives() async throws {
         let fixture = try PayloadFixture()
         defer { removePayloadTree(at: fixture.root) }
-        let server = try makeServer(fixture)
+        try sealPayloadTree(at: fixture.root)
+        let server = MiniTFTPServer(configuration: .init(
+            port: 0,
+            payloadRoot: fixture.root,
+            manifest: fixture.manifest,
+            ownerUserIdentifier: UInt32(geteuid()),
+            retransmitCount: 2,
+            retransmitIntervalNanoseconds: 300_000_000
+        ))
         try await server.start()
-        let port = try #require(await server.boundPort)
-        // Real TFTP clients retransmit; the test mirrors that beat.
-        var delivered = false
-        for _ in 0..<5 {
-            usleep(300_000)
-            let client = Darwin.socket(AF_INET, SOCK_DGRAM, 0)
-            defer { Darwin.close(client) }
-            var target = sockaddr_in()
-            target.sin_family = sa_family_t(AF_INET)
-            target.sin_port = port.bigEndian
-            var loopback = in_addr()
-            inet_pton(AF_INET, "127.0.0.1", &loopback)
-            target.sin_addr.s_addr = loopback.s_addr
-            let payload = Data([1, 2, 3, 4, 5])
-            let sent = DispatchQueue.global().sync {
-                payload.withUnsafeBytes { raw in
-                    Darwin.sendto(
-                        client,
-                        raw.baseAddress,
-                        raw.count,
-                        0,
-                        withUnsafeMutablePointer(to: &target) {
-                            UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self)
-                        },
-                        socklen_t(MemoryLayout<sockaddr_in>.size)
-                    )
+        do {
+            let port = try #require(await server.boundPort)
+            let transfer = try await receiveFirstPacket(
+                path: "undionly.kpxe",
+                from: port
+            )
+            var packet = transfer.packet
+            var received = Data()
+            for _ in 0..<8 {
+                try #require(packet.count >= 4)
+                try #require(packet[0] == 0 && packet[1] == 3)
+                received.append(packet.dropFirst(4))
+                let block = (UInt16(packet[2]) << 8) | UInt16(packet[3])
+                try transfer.client.sendAcknowledgment(block: block)
+                if packet.count < 516 {
+                    break
                 }
+                packet = try transfer.client.receive()
             }
-            #expect(sent == 5)
-            usleep(300_000)
-            if MiniTFTPServer.debugLastPollResult > 0 {
-                delivered = true
-                break
-            }
+            #expect(received == fixture.payloadBytes["undionly.kpxe"])
+            try await server.stop()
+        } catch {
+            try? await server.stop()
+            throw error
         }
-        withKnownIssue(
-            "the macOS 27 beta loopback kernel can drop datagrams sent to freshly started server sockets inside the swift-testing runner",
-            isIntermittent: true
-        ) {
-            #expect(delivered)
-        }
-        try await server.stop()
     }
 
     @Test("starting against a tampered payload fails closed")
