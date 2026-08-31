@@ -426,23 +426,69 @@ struct DataRootMigrationTests {
     private final class LiveSQLiteSession: @unchecked Sendable {
         let process: Process
         let input: Pipe
+        private let termination: DispatchSemaphore
+        private let stateLock = NSLock()
+        private var stopResult: Bool?
 
-        init(process: Process, input: Pipe) {
+        init(
+            process: Process,
+            input: Pipe,
+            termination: DispatchSemaphore
+        ) {
             self.process = process
             self.input = input
+            self.termination = termination
         }
 
-        func stop() {
+        func stop() -> Bool {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            if let stopResult { return stopResult }
+
             if process.isRunning {
                 try? input.fileHandleForWriting.write(
                     contentsOf: Data("ROLLBACK;\n.quit\n".utf8)
                 )
-                try? input.fileHandleForWriting.close()
-                process.waitUntilExit()
             }
+            try? input.fileHandleForWriting.close()
+
+            if waitForTermination(milliseconds: 500) {
+                stopResult = true
+                return true
+            }
+
+            let processIdentifier = process.processIdentifier
+            guard processIdentifier > 1 else {
+                stopResult = false
+                return false
+            }
+
+            if Darwin.kill(processIdentifier, SIGTERM) != 0, errno != ESRCH {
+                stopResult = false
+                return false
+            }
+            if waitForTermination(milliseconds: 500) {
+                stopResult = true
+                return true
+            }
+
+            if Darwin.kill(processIdentifier, SIGKILL) != 0, errno != ESRCH {
+                stopResult = false
+                return false
+            }
+            let didTerminate = waitForTermination(milliseconds: 2_000)
+            stopResult = didTerminate
+            return didTerminate
         }
 
-        deinit { stop() }
+        private func waitForTermination(milliseconds: Int) -> Bool {
+            if !process.isRunning { return true }
+            return termination.wait(
+                timeout: .now() + .milliseconds(milliseconds)
+            ) == .success || !process.isRunning
+        }
+
+        deinit { _ = stop() }
     }
 
     private func executeSQLite(
@@ -1098,16 +1144,26 @@ struct DataRootMigrationTests {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
         process.arguments = [databaseURL.path]
         process.standardInput = input
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        let termination = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in termination.signal() }
         try process.run()
+        let session = LiveSQLiteSession(
+            process: process,
+            input: input,
+            termination: termination
+        )
         try input.fileHandleForWriting.write(contentsOf: Data((sql + "\n").utf8))
-        let session = LiveSQLiteSession(process: process, input: input)
         for _ in 0..<100 {
             if migrationWriteLockConflicts(at: databaseURL) { return session }
             try await Task.sleep(for: .milliseconds(20))
         }
-        session.stop()
+        guard session.stop() else {
+            throw MigrationFixtureError(
+                description: "SQLite fixture cleanup did not terminate its child"
+            )
+        }
         throw MigrationFixtureError(description: "SQLite fixture did not retain its live lock")
     }
 
@@ -2239,7 +2295,11 @@ struct DataRootMigrationTests {
             at: sourceDatabase,
             sql: "BEGIN; SELECT count(*) FROM catalog_metadata;"
         )
-        defer { session.stop() }
+        defer {
+            if !session.stop() {
+                Issue.record("Live SQLite reader fixture did not terminate")
+            }
+        }
         let destination = try makeDestination("reader")
         defer {
             try? FileManager.default.removeItem(at: source)
@@ -2266,7 +2326,11 @@ struct DataRootMigrationTests {
             at: sourceDatabase,
             sql: "PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; UPDATE catalog_metadata SET updated_at = updated_at + 1 WHERE singleton = 1;"
         )
-        defer { session.stop() }
+        defer {
+            if !session.stop() {
+                Issue.record("Live SQLite writer fixture did not terminate")
+            }
+        }
         let destination = try makeDestination("writer")
         defer {
             try? FileManager.default.removeItem(at: source)
@@ -2282,6 +2346,34 @@ struct DataRootMigrationTests {
             #expect(error == .busy(retryAfterMilliseconds: 500))
         }
         #expect(!FileManager.default.fileExists(atPath: destination.target.path))
+    }
+
+    @Test("live SQLite fixture teardown is bounded for an unresponsive child")
+    func liveSQLiteFixtureTeardownIsBounded() throws {
+        let process = Process()
+        let input = Pipe()
+        let termination = DispatchSemaphore(value: 0)
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c",
+            "trap '' TERM; while :; do if ! read ignored; then kill -STOP $$; fi; done",
+        ]
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { _ in termination.signal() }
+        try process.run()
+
+        let session = LiveSQLiteSession(
+            process: process,
+            input: input,
+            termination: termination
+        )
+        let clock = ContinuousClock()
+        let started = clock.now
+        #expect(session.stop())
+        #expect(started.duration(to: clock.now) < .seconds(4))
+        #expect(!process.isRunning)
     }
 
     @Test("same-process concurrent migration is single-flight and retains source lock authority")
