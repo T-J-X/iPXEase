@@ -444,7 +444,9 @@ struct StudioBootProfilesView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(presentation.title).font(StudioTypography.groupTitle)
+                        Text(presentation.title)
+                            .font(StudioTypography.groupTitle)
+                            .accessibilityIdentifier("profiles.activeClientMenu.title")
                         Text("Immutable daemon publication")
                             .font(StudioTypography.caption)
                             .foregroundStyle(.secondary)

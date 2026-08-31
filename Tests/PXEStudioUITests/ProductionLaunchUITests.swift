@@ -18,6 +18,13 @@ final class ProductionLaunchUITests: XCTestCase {
         let wholeDiskDeviceEntry: String
     }
 
+    private struct XcodeScrollEdgeContrastContract {
+        let identifier: String
+        let value: String
+        let surface: String
+        let attachmentName: String
+    }
+
     private static let uiTestWindowCommandTokenArgument = "-PXEaseUITestWindowCommandToken"
     private static let uiTestDisplayIDArgument = "-PXEaseUITestDisplayID"
     private static let uiTestWindowCommandNotificationPrefix =
@@ -25,6 +32,26 @@ final class ProductionLaunchUITests: XCTestCase {
     private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
     private static let uiTestAccessibilityArgument = "-PXEaseUITestAccessibility"
     private static let uiTestInspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
+    private static let xcodeScrollEdgeContrastContracts = [
+        XcodeScrollEdgeContrastContract(
+            identifier: "overview.testBoot",
+            value: "Local test client",
+            surface: "Overview",
+            attachmentName: "accessibility-audit-xcode27-overview-scroll-edge-contrast-open"
+        ),
+        XcodeScrollEdgeContrastContract(
+            identifier: "downloads.recipeHint.org.pxestudio.debian.stable",
+            value: "Recipe hint: org.pxestudio.debian.stable",
+            surface: "Downloads",
+            attachmentName: "accessibility-audit-xcode27-downloads-scroll-edge-contrast-open"
+        ),
+        XcodeScrollEdgeContrastContract(
+            identifier: "profiles.activeClientMenu.title",
+            value: "Active client menu",
+            surface: "Boot Profiles",
+            attachmentName: "accessibility-audit-xcode27-profiles-scroll-edge-contrast-open"
+        ),
+    ]
     private let uiTestWindowCommandToken = UUID().uuidString
     private var uiTestDisplayID: CGDirectDisplayID = 0
 
@@ -2112,50 +2139,12 @@ final class ProductionLaunchUITests: XCTestCase {
                 self.add(attachment)
                 return true
             }
-            if issue.auditType == .contrast,
-               issue.compactDescription == "Contrast failed",
-               issue.detailedDescription == "Contrast failed for Local test client",
-               let visibleFrame,
-               let element = issue.element,
-               element.elementType == .staticText,
-               element.identifier == "overview.testBoot",
-               element.label.isEmpty,
-               element.value as? String == "Local test client",
-               element.isHittable {
-                let elementFrame = element.frame
-                let visibleIntersection = visibleFrame.intersection(elementFrame)
-                let visibleHeight = visibleIntersection.isNull ? 0 : visibleIntersection.height
-                let visibleHeightRatio = elementFrame.height > 0
-                    ? visibleHeight / elementFrame.height
-                    : 0
-                let isHorizontallyContained = elementFrame.minX >= visibleFrame.minX
-                    && elementFrame.maxX <= visibleFrame.maxX
-                let isClippedOnlyAcrossBottomEdge = elementFrame.minY >= visibleFrame.minY
-                    && elementFrame.minY < visibleFrame.maxY
-                    && elementFrame.maxY > visibleFrame.maxY
-                guard isHorizontallyContained,
-                      isClippedOnlyAcrossBottomEdge,
-                      visibleHeight > 0,
-                      visibleHeightRatio <= 0.5 else { return false }
-                let attachment = XCTAttachment(
-                    string: """
-                    Audit type: \(issue.auditType.rawValue)
-                    Summary: \(issue.compactDescription)
-                    Detail: \(issue.detailedDescription)
-                    Disposition: OPEN — Xcode 27 contrast sampled an incomplete scroll-edge raster. This exclusion is bound to the exact Overview identifier, label, issue signature, bottom-edge geometry and no-more-than-half-visible text line; any changed fact fails closed.
-                    Window/viewport frame: \(visibleFrame)
-                    Element frame: \(elementFrame)
-                    Visible intersection frame: \(visibleIntersection)
-                    Visible intersection height: \(visibleHeight)
-                    Visible height ratio: \(visibleHeightRatio)
-                    AX label: \(element.label)
-                    AX value: \(String(describing: element.value))
-                    Element: \(elementDescription)
-                    """
-                )
-                attachment.name = "accessibility-audit-xcode27-overview-scroll-edge-contrast-open"
-                attachment.lifetime = .keepAlways
-                self.add(attachment)
+            if let visibleFrame,
+               self.handleKnownXcodeScrollEdgeContrastIssue(
+                   issue,
+                   visibleFrame: visibleFrame,
+                   elementDescription: elementDescription
+               ) {
                 return true
             }
             if let visibleFrame,
@@ -2190,6 +2179,64 @@ final class ProductionLaunchUITests: XCTestCase {
             self.add(attachment)
             return false
         }
+    }
+
+    @MainActor
+    private func handleKnownXcodeScrollEdgeContrastIssue(
+        _ issue: XCUIAccessibilityAuditIssue,
+        visibleFrame: CGRect,
+        elementDescription: String
+    ) -> Bool {
+        guard issue.auditType == .contrast,
+              issue.compactDescription == "Contrast failed",
+              let element = issue.element,
+              let contract = Self.xcodeScrollEdgeContrastContracts.first(where: {
+                  $0.identifier == element.identifier
+              }),
+              issue.detailedDescription == "Contrast failed for \(contract.value)",
+              element.elementType == .staticText,
+              element.label.isEmpty,
+              element.value as? String == contract.value,
+              element.isHittable else { return false }
+
+        let elementFrame = element.frame
+        guard elementFrame.width > 0, elementFrame.height > 0 else { return false }
+        let visibleIntersection = visibleFrame.intersection(elementFrame)
+        guard !visibleIntersection.isNull else { return false }
+        let visibleHeight = visibleIntersection.height
+        let visibleHeightRatio = visibleHeight / elementFrame.height
+        let isHorizontallyContained = elementFrame.minX >= visibleFrame.minX
+            && elementFrame.maxX <= visibleFrame.maxX
+        let hasFullWidthIntersection = visibleIntersection.width == elementFrame.width
+        let isClippedOnlyAcrossBottomEdge = elementFrame.minY >= visibleFrame.minY
+            && elementFrame.minY < visibleFrame.maxY
+            && elementFrame.maxY > visibleFrame.maxY
+        guard isHorizontallyContained,
+              hasFullWidthIntersection,
+              isClippedOnlyAcrossBottomEdge,
+              visibleHeight > 0,
+              visibleHeightRatio <= 0.5 else { return false }
+
+        let attachment = XCTAttachment(
+            string: """
+            Audit type: \(issue.auditType.rawValue)
+            Summary: \(issue.compactDescription)
+            Detail: \(issue.detailedDescription)
+            Disposition: OPEN — Xcode 27 contrast sampled an incomplete scroll-edge raster. This exclusion is bound to the exact \(contract.surface) identifier, empty AX label, exact AX value, issue signature, bottom-edge-only geometry, full-width intersection and no-more-than-half-visible text line; any changed fact fails closed.
+            Window/viewport frame: \(visibleFrame)
+            Element frame: \(elementFrame)
+            Visible intersection frame: \(visibleIntersection)
+            Visible intersection height: \(visibleHeight)
+            Visible height ratio: \(visibleHeightRatio)
+            AX label: \(element.label)
+            AX value: \(String(describing: element.value))
+            Element: \(elementDescription)
+            """
+        )
+        attachment.name = contract.attachmentName
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return true
     }
 
     @MainActor

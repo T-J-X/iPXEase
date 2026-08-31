@@ -926,6 +926,12 @@ private struct StudioServerInspector: View {
         }
     }
 
+    private var inspectorStatusColor: Color {
+        model.shellStatus == .offline
+            ? .primary
+            : StudioPalette.shellStatusColor(model.shellStatus)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
@@ -946,18 +952,20 @@ private struct StudioServerInspector: View {
         HStack(spacing: StudioSpacing.medium) {
             Image(systemName: model.shellStatus.symbol)
                 .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(StudioPalette.shellStatusColor(model.shellStatus))
+                .foregroundStyle(inspectorStatusColor)
                 .frame(width: 38, height: 38)
-                .background(StudioPalette.shellStatusColor(model.shellStatus).opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
+                .background(inspectorStatusColor.opacity(0.11), in: RoundedRectangle(cornerRadius: StudioRadius.group))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Server").font(StudioTypography.sectionTitle)
                 Text(model.shellStatus.title).font(StudioTypography.status)
-                Text(model.serviceModeDescription).font(.caption2).foregroundStyle(.secondary)
+                Text(model.serviceModeDescription)
+                    .font(.caption2)
+                    .foregroundStyle(.primary)
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
         }
-        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder

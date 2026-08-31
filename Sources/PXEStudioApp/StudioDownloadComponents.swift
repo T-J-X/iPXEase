@@ -414,6 +414,7 @@ struct StudioDownloadArtifactRow: View {
                 Label("Recipe hint: \(recipeID)", systemImage: "shippingbox")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("downloads.recipeHint.\(recipeID)")
                     .help("This provider hint is not itself boot-readiness evidence; the imported image is validated separately.")
             }
 
