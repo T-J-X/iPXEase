@@ -32,9 +32,28 @@ public enum DataRootMigrationResultError: Error, Equatable, LocalizedError {
 }
 
 /// Result of the one-shot data-root migration (in-app architecture, Phase B).
-/// `sourceSHA256` binds the migration to the exact legacy catalog bytes so a
-/// later archive/requalification can prove which data entered the user root.
+/// `sourceSHA256` is the logical SHA-256 of the normalized catalog (or the first
+/// fixed managed database when no catalog exists). The on-disk migration
+/// receipt retains each exact legacy base/WAL/SHM digest and source identity.
 public struct DataRootMigrationResult: Codable, Hashable, Sendable {
+    private static let fixedManagedDatabaseFiles: Set<String> = [
+        "Library/catalog.sqlite3",
+        "State/management.sqlite3",
+        "State/service-events.sqlite3",
+    ]
+
+    private static let fixedManagedFiles: Set<String> = [
+        "Library/catalog.sqlite3",
+        "Library/catalog.sqlite3-wal",
+        "Library/catalog.sqlite3-shm",
+        "State/management.sqlite3",
+        "State/management.sqlite3-wal",
+        "State/management.sqlite3-shm",
+        "State/service-events.sqlite3",
+        "State/service-events.sqlite3-wal",
+        "State/service-events.sqlite3-shm",
+    ]
+
     public var disposition: DataRootMigrationDisposition
     public var copiedFiles: [String]
     public var sourceSHA256: String
@@ -67,27 +86,22 @@ public struct DataRootMigrationResult: Codable, Hashable, Sendable {
         }
         switch disposition {
         case .migrated:
-            let allowedFiles: Set<String> = [
-                "Library/catalog.sqlite3",
-                "Library/catalog.sqlite3-wal",
-                "Library/catalog.sqlite3-shm",
-                "State/management.sqlite3",
-                "State/management.sqlite3-wal",
-                "State/management.sqlite3-shm",
-                "State/service-events.sqlite3",
-                "State/service-events.sqlite3-wal",
-                "State/service-events.sqlite3-shm",
-            ]
             guard !copiedFiles.isEmpty,
                   copiedFiles.count == Set(copiedFiles).count,
-                  copiedFiles.allSatisfy(allowedFiles.contains) else {
+                  copiedFiles.allSatisfy(Self.fixedManagedFiles.contains),
+                  copiedFiles.contains(where: Self.fixedManagedDatabaseFiles.contains),
+                  copiedFiles.allSatisfy({ file in
+                      guard file.hasSuffix("-wal") || file.hasSuffix("-shm") else {
+                          return true
+                      }
+                      return copiedFiles.contains(String(file.dropLast(4)))
+                  }) else {
                 throw DataRootMigrationResultError.invalidMigratedFiles
             }
             let digestBytes = Array(sourceSHA256.utf8)
             guard digestBytes.count == 64,
                   digestBytes.allSatisfy({
-                      ($0 >= Character("0").asciiValue! && $0 <= Character("9").asciiValue!)
-                          || ($0 >= Character("a").asciiValue! && $0 <= Character("f").asciiValue!)
+                      (48...57).contains($0) || (97...102).contains($0)
                   }) else {
                 throw DataRootMigrationResultError.invalidMigratedDigest
             }
@@ -124,22 +138,7 @@ public struct DataRootMigrationResult: Codable, Hashable, Sendable {
                 throw DataRootMigrationResultError.invalidAbsentEvidence
             }
             disposition = .migrated
-            let allowedFiles: Set<String> = [
-                "Library/catalog.sqlite3",
-                "Library/catalog.sqlite3-wal",
-                "Library/catalog.sqlite3-shm",
-                "State/management.sqlite3",
-                "State/management.sqlite3-wal",
-                "State/management.sqlite3-shm",
-                "State/service-events.sqlite3",
-                "State/service-events.sqlite3-wal",
-                "State/service-events.sqlite3-shm",
-            ]
-            guard copiedFiles.count == Set(copiedFiles).count,
-                  copiedFiles.allSatisfy(allowedFiles.contains),
-                  migratedAt.timeIntervalSinceReferenceDate.isFinite else {
-                throw DataRootMigrationResultError.invalidMigratedFiles
-            }
+            try validate()
         }
     }
 

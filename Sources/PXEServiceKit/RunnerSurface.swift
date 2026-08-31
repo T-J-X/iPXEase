@@ -30,29 +30,56 @@ enum RunnerSecureFilesystem {
         at directory: URL,
         userIdentifier: UInt32
     ) throws -> Int32 {
-        try openTrustedDirectory(
+        guard let descriptor = try openTrustedDirectory(
             at: directory,
             userIdentifier: userIdentifier,
-            permitsRootIdentity: false
-        )
+            permitsRootIdentity: false,
+            permitsMissingFinalComponent: false
+        ) else {
+            throw ServiceError.invalidConfiguration(
+                "The runner directory disappeared during secure traversal."
+            )
+        }
+        return descriptor
     }
 
     /// Opens a fixed migration source as the current helper identity. The
     /// installed helper runs as root; unit tests exercise the same traversal
     /// beneath their non-root temporary owner.
     static func openProcessOwnedDirectory(at directory: URL) throws -> Int32 {
+        guard let descriptor = try openTrustedDirectory(
+            at: directory,
+            userIdentifier: UInt32(geteuid()),
+            permitsRootIdentity: true,
+            permitsMissingFinalComponent: false
+        ) else {
+            throw ServiceError.invalidConfiguration(
+                "The fixed migration source disappeared during secure traversal."
+            )
+        }
+        return descriptor
+    }
+
+    /// Returns nil only when the final fixed source leaf is absent. Missing or
+    /// unsafe ancestors, links, foreign ownership, writable components, ACL
+    /// grants, and inspection failures remain errors.
+    static func openProcessOwnedDirectoryIfPresent(
+        at directory: URL
+    ) throws -> Int32? {
         try openTrustedDirectory(
             at: directory,
             userIdentifier: UInt32(geteuid()),
-            permitsRootIdentity: true
+            permitsRootIdentity: true,
+            permitsMissingFinalComponent: true
         )
     }
 
     private static func openTrustedDirectory(
         at directory: URL,
         userIdentifier: UInt32,
-        permitsRootIdentity: Bool
-    ) throws -> Int32 {
+        permitsRootIdentity: Bool,
+        permitsMissingFinalComponent: Bool
+    ) throws -> Int32? {
         let standardized = directory.standardizedFileURL
         guard standardized.isFileURL,
               standardized.path.hasPrefix("/"),
@@ -71,36 +98,40 @@ enum RunnerSecureFilesystem {
         }
         var enteredClientTree = false
         do {
-            for component in components {
+            try validateTrustedDirectoryComponent(
+                descriptor,
+                userIdentifier: userIdentifier,
+                enteredClientTree: &enteredClientTree
+            )
+            for (index, component) in components.enumerated() {
                 let next = Darwin.openat(
                     descriptor,
                     component,
                     O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
                 )
                 guard next >= 0 else {
-                    throw posixFailure(
-                        "open runner path component \(component) beneath \(standardized.path)"
-                    )
-                }
-                var metadata = stat()
-                guard fstat(next, &metadata) == 0 else {
                     let code = errno
-                    Darwin.close(next)
-                    throw posixFailure("inspect a runner path component", code: code)
-                }
-                let owner = UInt32(metadata.st_uid)
-                let permissions = metadata.st_mode & mode_t(0o7777)
-                let ownerIsTrusted = owner == userIdentifier
-                guard metadata.st_mode & S_IFMT == S_IFDIR,
-                      metadata.st_nlink >= 1,
-                      permissions & mode_t(0o022) == 0,
-                      ownerIsTrusted || (!enteredClientTree && owner == 0) else {
-                    Darwin.close(next)
-                    throw ServiceError.invalidConfiguration(
-                        "A runner path component is symlinked, writable by another account, or has foreign ownership."
+                    if permitsMissingFinalComponent,
+                       index == components.index(before: components.endIndex),
+                       code == ENOENT {
+                        Darwin.close(descriptor)
+                        return nil
+                    }
+                    throw posixFailure(
+                        "open runner path component \(component) beneath \(standardized.path)",
+                        code: code
                     )
                 }
-                enteredClientTree = enteredClientTree || ownerIsTrusted
+                do {
+                    try validateTrustedDirectoryComponent(
+                        next,
+                        userIdentifier: userIdentifier,
+                        enteredClientTree: &enteredClientTree
+                    )
+                } catch {
+                    Darwin.close(next)
+                    throw error
+                }
                 Darwin.close(descriptor)
                 descriptor = next
             }
@@ -113,6 +144,116 @@ enum RunnerSecureFilesystem {
         } catch {
             Darwin.close(descriptor)
             throw error
+        }
+    }
+
+    private static func validateTrustedDirectoryComponent(
+        _ descriptor: Int32,
+        userIdentifier: UInt32,
+        enteredClientTree: inout Bool
+    ) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            throw posixFailure("inspect a runner path component")
+        }
+        let owner = UInt32(metadata.st_uid)
+        let permissions = metadata.st_mode & mode_t(0o7777)
+        let ownerIsTrusted = owner == userIdentifier
+        guard metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_nlink >= 1,
+              permissions & mode_t(0o022) == 0,
+              ownerIsTrusted || (!enteredClientTree && owner == 0) else {
+            throw ServiceError.invalidConfiguration(
+                "A runner path component is symlinked, writable by another account, or has foreign ownership."
+            )
+        }
+        try validateRestrictiveExtendedACL(
+            descriptor,
+            role: "runner path component"
+        )
+        enteredClientTree = enteredClientTree || ownerIsTrusted
+    }
+
+    /// Existing user and migration-source paths may carry macOS's restrictive
+    /// `everyone deny delete` entries. Any grant (or unknown ACL shape) expands
+    /// authority and is rejected.
+    static func validateRestrictiveExtendedACL(
+        _ descriptor: Int32,
+        role: String
+    ) throws {
+        errno = 0
+        guard let accessControlList = acl_get_fd_np(
+            descriptor,
+            ACL_TYPE_EXTENDED
+        ) else {
+            guard errno == ENOENT || errno == ENOTSUP else {
+                throw posixFailure("inspect the \(role) access-control list")
+            }
+            return
+        }
+        defer { _ = acl_free(UnsafeMutableRawPointer(accessControlList)) }
+
+        var entry: acl_entry_t?
+        errno = 0
+        var status = acl_get_entry(
+            accessControlList,
+            ACL_FIRST_ENTRY.rawValue,
+            &entry
+        )
+        while status == 0, let current = entry {
+            var tag = ACL_UNDEFINED_TAG
+            guard acl_get_tag_type(current, &tag) == 0,
+                  tag == ACL_EXTENDED_DENY else {
+                throw ServiceError.invalidConfiguration(
+                    "The \(role) contains an access-control grant."
+                )
+            }
+            errno = 0
+            status = acl_get_entry(
+                accessControlList,
+                ACL_NEXT_ENTRY.rawValue,
+                &entry
+            )
+        }
+        guard status == -1, errno == EINVAL else {
+            throw posixFailure("enumerate the \(role) access-control list")
+        }
+    }
+
+    static func stripExtendedACL(_ descriptor: Int32, role: String) throws {
+        guard let emptyACL = acl_init(0) else {
+            throw posixFailure("allocate an empty \(role) access-control list")
+        }
+        defer { _ = acl_free(UnsafeMutableRawPointer(emptyACL)) }
+        guard acl_set_fd_np(descriptor, emptyACL, ACL_TYPE_EXTENDED) == 0 else {
+            throw posixFailure("strip the \(role) access-control list")
+        }
+        try validateNoExtendedACL(descriptor, role: role)
+    }
+
+    static func validateNoExtendedACL(_ descriptor: Int32, role: String) throws {
+        errno = 0
+        guard let accessControlList = acl_get_fd_np(
+            descriptor,
+            ACL_TYPE_EXTENDED
+        ) else {
+            guard errno == ENOENT || errno == ENOTSUP else {
+                throw posixFailure("inspect the \(role) access-control list")
+            }
+            return
+        }
+        defer { _ = acl_free(UnsafeMutableRawPointer(accessControlList)) }
+        var entry: acl_entry_t?
+        errno = 0
+        let status = acl_get_entry(
+            accessControlList,
+            ACL_FIRST_ENTRY.rawValue,
+            &entry
+        )
+        guard status == -1, errno == EINVAL else {
+            throw ServiceError.invalidConfiguration(
+                "The \(role) must not retain an extended access-control list."
+            )
         }
     }
 
@@ -132,6 +273,7 @@ enum RunnerSecureFilesystem {
                 "A runner-created directory failed its ownership or permission contract."
             )
         }
+        try validateNoExtendedACL(descriptor, role: "runner-created directory")
     }
 
     private static func posixFailure(
@@ -168,6 +310,11 @@ public enum RunnerPrivilegedFilesystem {
             throw posixFailure("open the filesystem root")
         }
         defer { Darwin.close(descriptor) }
+        try validateRootOwnedDirectory(
+            descriptor,
+            exactPermissions: nil,
+            permitsRestrictiveACL: true
+        )
 
         for component in ["Library", "Application Support", "PXE Studio"] {
             let next = Darwin.openat(
@@ -179,7 +326,11 @@ public enum RunnerPrivilegedFilesystem {
                 throw posixFailure("open the fixed runner ancestor \(component)")
             }
             do {
-                try validateRootOwnedDirectory(next, exactPermissions: nil)
+                try validateRootOwnedDirectory(
+                    next,
+                    exactPermissions: nil,
+                    permitsRestrictiveACL: true
+                )
             } catch {
                 Darwin.close(next)
                 throw error
@@ -219,6 +370,10 @@ public enum RunnerPrivilegedFilesystem {
                         code: errno
                     )
                 }
+                try RunnerSecureFilesystem.stripExtendedACL(
+                    stateDescriptor,
+                    role: "fixed runner state root"
+                )
                 guard fsync(stateDescriptor) == 0,
                       fsync(descriptor) == 0 else {
                     throw posixFailure(
@@ -229,7 +384,8 @@ public enum RunnerPrivilegedFilesystem {
             }
             try validateRootOwnedDirectory(
                 stateDescriptor,
-                exactPermissions: mode_t(0o700)
+                exactPermissions: mode_t(0o700),
+                permitsRestrictiveACL: false
             )
         } catch {
             Darwin.close(stateDescriptor)
@@ -245,7 +401,8 @@ public enum RunnerPrivilegedFilesystem {
 
     private static func validateRootOwnedDirectory(
         _ descriptor: Int32,
-        exactPermissions: mode_t?
+        exactPermissions: mode_t?,
+        permitsRestrictiveACL: Bool
     ) throws {
         var metadata = stat()
         let validPermissions: Bool
@@ -264,6 +421,17 @@ public enum RunnerPrivilegedFilesystem {
               validPermissions else {
             throw ServiceError.invalidConfiguration(
                 "A fixed runner state component has unsafe ownership or permissions."
+            )
+        }
+        if permitsRestrictiveACL {
+            try RunnerSecureFilesystem.validateRestrictiveExtendedACL(
+                descriptor,
+                role: "fixed runner state ancestor"
+            )
+        } else {
+            try RunnerSecureFilesystem.validateNoExtendedACL(
+                descriptor,
+                role: "fixed runner state leaf"
             )
         }
     }
