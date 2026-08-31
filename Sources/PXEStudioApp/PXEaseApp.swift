@@ -238,6 +238,17 @@ struct StudioUITestPresentationConfiguration: Equatable, Sendable {
     let appearance: StudioAppearancePreference?
     let accessibilityProfile: StudioUITestAccessibilityProfile?
     let inspectorPresented: Bool?
+
+    func isolatedPreferences(basedOn persistentPreferences: StudioPreferences) -> StudioPreferences {
+        var isolatedPreferences = persistentPreferences
+        if let appearance {
+            isolatedPreferences.appearance = appearance
+        }
+        if let inspectorPresented {
+            isolatedPreferences.inspectorVisible = inspectorPresented
+        }
+        return isolatedPreferences
+    }
 }
 
 enum StudioUITestPresentationPolicy {
@@ -308,14 +319,14 @@ struct PXEaseApp: App {
         if StudioUITestWindowCommandPolicy.token(
             in: ProcessInfo.processInfo.arguments
         ) != nil {
-            var testPreferences = persistentPreferences.load()
-            if let inspectorPresented = presentationConfiguration.inspectorPresented {
-                testPreferences.inspectorVisible = inspectorPresented
-            }
             // UI automation must begin from explicit launch authority without
             // rewriting the user's durable Settings choices while it toggles
             // presentation state during a test.
-            preferencesStore = VolatileStudioPreferencesStore(testPreferences)
+            preferencesStore = VolatileStudioPreferencesStore(
+                presentationConfiguration.isolatedPreferences(
+                    basedOn: persistentPreferences.load()
+                )
+            )
         } else {
             preferencesStore = persistentPreferences
         }

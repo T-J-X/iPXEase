@@ -168,6 +168,49 @@ struct InspectorPresentationTests {
         ]) == nil)
     }
 
+    @Test("UI-test System appearance overrides saved appearance only in isolated preferences")
+    func uiTestSystemAppearanceUsesIsolatedPreferences() {
+        let token = "123E4567-E89B-12D3-A456-426614174000"
+        let configuration = StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.appearanceArgument,
+            "system",
+            StudioUITestPresentationPolicy.inspectorPresentedArgument,
+            "true",
+        ])
+
+        for savedAppearance in [StudioAppearancePreference.light, .dark] {
+            let persistent = StudioPreferences(
+                inspectorVisible: false,
+                appearance: savedAppearance
+            )
+            let isolated = configuration.isolatedPreferences(basedOn: persistent)
+
+            #expect(isolated.appearance == .system)
+            #expect(isolated.inspectorVisible)
+            #expect(persistent.appearance == savedAppearance)
+            #expect(!persistent.inspectorVisible)
+        }
+    }
+
+    @Test("UI-test presentation without appearance preserves every saved appearance")
+    func uiTestPresentationWithoutAppearancePreservesSavedAppearance() {
+        let token = "123E4567-E89B-12D3-A456-426614174000"
+        let configuration = StudioUITestPresentationPolicy.configuration(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+        ])
+
+        for savedAppearance in StudioAppearancePreference.allCases {
+            let persistent = StudioPreferences(appearance: savedAppearance)
+            let isolated = configuration.isolatedPreferences(basedOn: persistent)
+
+            #expect(isolated.appearance == savedAppearance)
+            #expect(persistent.appearance == savedAppearance)
+        }
+    }
+
     @Test("detail-width UI-test commands accept only reviewed boundary values")
     func uiTestDetailWidthPolicy() {
         let valid = Notification(
