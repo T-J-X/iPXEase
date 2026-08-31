@@ -86,12 +86,13 @@ struct PXEStudioDaemonMain {
                         // This recovery is independent of protected SMB. The
                         // orchestrator always attempts both before validating
                         // bundle resources or opening XPC admission.
-                    let preparedRoot = try RunnerPrivilegedFilesystem.prepareStateRoot()
+                        let preparedRoot = try RunnerPrivilegedFilesystem
+                            .prepareStateRoot()
                         try RunnerBootstrapExecutableInstallation
                             .validatePrivilegedStateRoot(preparedRoot)
-                    let dnsmasqLedger = preparedRoot.appendingPathComponent(
-                        "dnsmasq-process.json"
-                    )
+                        let dnsmasqLedger = preparedRoot.appendingPathComponent(
+                            "dnsmasq-process.json"
+                        )
                         let expectedRecoveryExecutable = try
                             RunnerBootstrapExecutableInstallation
                                 .expectedExecutableForOrphanRecovery(
@@ -103,7 +104,7 @@ struct PXEStudioDaemonMain {
                         try await OwnedProcessLedger.cleanOrphan(
                             at: dnsmasqLedger,
                             expectedRole: "dnsmasq",
-                                expectedExecutable: expectedRecoveryExecutable
+                            expectedExecutable: expectedRecoveryExecutable
                         )
                         return RunnerStartupRecoveryState(
                             stateRoot: preparedRoot,
@@ -125,8 +126,8 @@ struct PXEStudioDaemonMain {
                                 logSink: try PrivateBoundedLogSink(
                                     fileURL: recovery.stateRoot
                                         .appendingPathComponent("dnsmasq.log")
-                                    )
                                 )
+                            )
                         )
                         // This actor is retained only for the one direct
                         // legacy-root migration method. No lifecycle request

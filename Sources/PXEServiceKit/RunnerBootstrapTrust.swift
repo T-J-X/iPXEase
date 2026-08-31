@@ -180,7 +180,7 @@ struct RunnerDNSMasqManifestProjection: Sendable, Equatable {
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: DynamicCodingKey.self)
-            let unknownKeys = Set(container.allKeys.map(\ .stringValue))
+            let unknownKeys = Set(container.allKeys.map(\.stringValue))
                 .subtracting(Self.allowedKeys)
             guard unknownKeys.isEmpty else {
                 throw DecodingError.dataCorrupted(
@@ -981,10 +981,10 @@ enum RunnerBootstrapInstaller {
             group = metadata.st_gid
             linkCount = metadata.st_nlink
             size = metadata.st_size
-            modifiedSeconds = metadata.st_mtimespec.tv_sec
-            modifiedNanoseconds = metadata.st_mtimespec.tv_nsec
-            changedSeconds = metadata.st_ctimespec.tv_sec
-            changedNanoseconds = metadata.st_ctimespec.tv_nsec
+            modifiedSeconds = Int64(metadata.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int64(metadata.st_mtimespec.tv_nsec)
+            changedSeconds = Int64(metadata.st_ctimespec.tv_sec)
+            changedNanoseconds = Int64(metadata.st_ctimespec.tv_nsec)
         }
     }
 }

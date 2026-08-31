@@ -823,9 +823,22 @@ func dnsmasqOnlyRunnerBootstrap() async throws {
         to: destination
     )
 
-    let locator = try BundledComponentLocator(thirdPartyRoot: fixture)
-    let resolved = try await locator.locateAndValidateDNSMasq()
-    #expect(resolved == destination.standardizedFileURL)
+    let stateRoot = fixture.appendingPathComponent("Runner", isDirectory: true)
+    try FileManager.default.createDirectory(at: stateRoot, withIntermediateDirectories: false)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o700],
+        ofItemAtPath: stateRoot.path
+    )
+    let locator = BundledComponentLocator(
+        thirdPartyRoot: fixture,
+        runnerBootstrapTrust: .testOnly(
+            resourceSealVerifier: .testOnly { _ in },
+            stateRoot: stateRoot
+        )
+    )
+    let resolved = try await locator.installValidatedDNSMasq(in: stateRoot)
+    #expect(resolved != destination.standardizedFileURL)
+    #expect(try Data(contentsOf: resolved) == Data(contentsOf: destination))
     await #expect(throws: (any Error).self) {
         _ = try await locator.locateAndValidate()
     }
