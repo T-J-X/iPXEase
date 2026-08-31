@@ -3,7 +3,6 @@ import Link from "next/link";
 import {
   createRouteMetadata,
   EvidenceLedger,
-  SectionIndex,
   SupportContactForm,
   TrustPageShell,
   TrustSection,
@@ -18,13 +17,6 @@ import styles from "@/components/marketing/trust-support-legal/trust-support-leg
 // cspell:ignore lede
 
 export const metadata = createRouteMetadata("support-contact");
-
-const CONTENTS = [
-  { id: "scope", label: "Scope" },
-  { id: "privacy", label: "Privacy gate" },
-  { id: "contact-form", label: "Contact form" },
-  { id: "service-boundary", label: "Service boundary" },
-] as const;
 
 function supportTopic(value: string | string[] | undefined): SupportTopic | undefined {
   if (typeof value !== "string") return undefined;
@@ -59,8 +51,6 @@ export default async function SupportContactPage({
       title={supportContactContent.headline}
     >
       <div className={styles.routeBody}>
-        <SectionIndex items={CONTENTS} />
-
         <TrustSection
           id="scope"
           kicker="Bounded request"

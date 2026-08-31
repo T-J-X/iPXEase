@@ -3,7 +3,6 @@ import Link from "next/link";
 import {
   createRouteMetadata,
   EvidenceFolio,
-  SectionIndex,
   SupportRouteList,
   TrustPageShell,
   TrustSection,
@@ -19,14 +18,6 @@ import styles from "@/components/marketing/trust-support-legal/trust-support-leg
 // cspell:ignore lede
 
 export const metadata = createRouteMetadata("support");
-
-const CONTENTS = [
-  { id: "choose-a-path", label: "Choose a path" },
-  { id: "self-service", label: "Self-service boundaries" },
-  { id: "current-state", label: "Current product state" },
-  { id: "questions", label: "Common questions" },
-  { id: "contact", label: "Contact" },
-] as const;
 
 const SUPPORT_DESTINATIONS = supportIndexContent.routes.map((destination) => ({
   route: getRoute(destination.routeId),
@@ -58,8 +49,6 @@ export default function SupportPage() {
       title={supportIndexContent.headline}
     >
       <div className={styles.routeBody}>
-        <SectionIndex items={CONTENTS} />
-
         <TrustSection
           id="choose-a-path"
           kicker="Route by responsibility"

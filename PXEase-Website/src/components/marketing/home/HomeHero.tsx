@@ -62,7 +62,12 @@ export function HomeHero({ hero, preview, release }: HomeHeroProps) {
           </ul>
         </div>
 
-        <figure className={styles.heroPreview} data-home-product-preview="" id="live-route">
+        <figure
+          className={styles.heroPreview}
+          data-home-product-preview=""
+          data-home-screenshot-slot=""
+          id="live-route"
+        >
           <HomeProductPreviewPanel
             headingLevel="h2"
             media={preview}

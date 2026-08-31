@@ -3,6 +3,7 @@
 
 :root {
   --boot-signal-pin-offset: 0rem;
+  --ipx-route-navigation-reserve: 5.75rem;
   --ipx-site-header-reserve: 5.5rem;
 
   font-family:
@@ -39,6 +40,14 @@ body {
   overflow-wrap: anywhere;
 }
 
+body:has(> main[data-marketing-route="home"]) {
+  background: #06142b;
+}
+
+body [data-route-navigation] ~ main :where([id]) {
+  scroll-margin-block-start: var(--ipx-route-navigation-reserve);
+}
+
 button,
 input,
 select,
@@ -57,23 +66,6 @@ video {
 :focus-visible {
   outline: 0.1875rem solid var(--ipx-color-focus);
   outline-offset: 0.1875rem;
-}
-
-.skip-link {
-  top: max(var(--ipx-space-3), env(safe-area-inset-top));
-  left: max(var(--ipx-gutter), env(safe-area-inset-left));
-  z-index: 1000;
-  padding: 0.75rem 1rem;
-  border: var(--ipx-border-hairline) solid var(--ipx-color-rule-boundary);
-  border-radius: var(--ipx-radius-control);
-  color: var(--ipx-color-text);
-  background: var(--ipx-color-surface-raised);
-  position: fixed;
-  transform: translateY(-200%);
-}
-
-.skip-link:focus {
-  transform: translateY(0);
 }
 
 .foundation-smoke {

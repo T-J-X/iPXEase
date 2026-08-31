@@ -28,6 +28,15 @@
   gap: var(--ipx-space-6);
 }
 
+.hero .title {
+  color: var(--ipx-color-on-scene-near-black);
+}
+
+.hero .eyebrow,
+.hero .intro {
+  color: var(--ipx-color-on-scene-near-black-muted);
+}
+
 .eyebrow,
 .kicker,
 .metadata,
@@ -219,6 +228,16 @@
   overflow: clip;
   border-end-start-radius: var(--trust-layer-radius);
   border-end-end-radius: var(--trust-layer-radius);
+}
+
+.section[data-surface="near-black"] .sectionHeading,
+.section[data-surface="near-black"] .subheading {
+  color: var(--ipx-color-on-scene-near-black);
+}
+
+.section[data-surface="near-black"] .kicker,
+.section[data-surface="near-black"] .lede {
+  color: var(--ipx-color-on-scene-near-black-muted);
 }
 
 .section[data-surface="near-black"] + .section,
@@ -998,7 +1017,6 @@
     background: var(--ipx-color-scene-white);
   }
 
-  :global(body):has(> .page) > :global(.skip-link),
   :global(body):has(> .page) > :global(header),
   :global(body):has(> .page) > :global(footer) {
     display: none !important;

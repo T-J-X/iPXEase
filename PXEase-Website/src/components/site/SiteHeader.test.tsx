@@ -22,7 +22,12 @@ describe("SiteHeader", () => {
   it("renders the canonical brand and route-owned navigation destinations", () => {
     render(<SiteHeader />);
 
-    expect(screen.getByRole("link", { name: "IPXEase home" })).toHaveAttribute("href", "/");
+    const brandLink = screen.getByRole("link", { name: "IPXEase home" });
+    expect(brandLink).toHaveAttribute("href", "/");
+    expect(brandLink.querySelector("img")).toHaveAttribute(
+      "src",
+      expect.stringContaining("ipxease-navbar-logo.png"),
+    );
 
     const desktopNavigation = screen.getByRole("navigation", { name: "Primary" });
     const expectedItems = [...headerNavigation, ...utilityNavigation];
@@ -108,15 +113,37 @@ describe("SiteHeader", () => {
       "utf8",
     );
 
+    expect(source).toMatch(/\.inner\s*\{[^}]*border-radius:\s*var\(--ipx-radius-panel\);/s);
+    expect(source).toMatch(/\.inner::before\s*\{[^}]*background:\s*#071a35;/s);
+    expect(source).toMatch(/\.inner::after\s*\{[^}]*box-shadow:\s*var\(--ipx-shadow-raised\);/s);
     expect(source).toMatch(
-      /\.inner\s*\{[^}]*border-radius:\s*var\(--ipx-radius-panel\);[^}]*box-shadow:\s*var\(--ipx-shadow-raised\);/s,
+      /\.header\[data-condensed="true"\] \.inner\s*\{[^}]*border-radius:\s*var\(--ipx-radius-pill\);/s,
     );
     expect(source).toMatch(
       /\.primary a,\s*\.utility a\s*\{[^}]*border-radius:\s*var\(--ipx-radius-control\);/s,
     );
     expect(source).toMatch(/\.mobilePanel\s*\{[^}]*overscroll-behavior:\s*contain;/s);
     expect(source).toMatch(
-      /@media \(forced-colors: active\)[\s\S]*?\.inner,[\s\S]*?border-color:\s*CanvasText;[\s\S]*?box-shadow:\s*none;/,
+      /@media \(forced-colors: active\)[\s\S]*?\.inner::before,[\s\S]*?border-color:\s*CanvasText;[\s\S]*?box-shadow:\s*none;/,
+    );
+  });
+
+  it("uses the deep navy opening navigation on light routes", () => {
+    const { container } = render(<SiteHeader />);
+
+    expect(container.querySelector("[data-site-header]")).toHaveAttribute(
+      "data-site-header-state",
+      "navy",
+    );
+  });
+
+  it("starts as the opaque navy navigation on Home before the scroll morph", () => {
+    mocks.pathname.mockReturnValue("/");
+    const { container } = render(<SiteHeader />);
+
+    expect(container.querySelector("[data-site-header]")).toHaveAttribute(
+      "data-site-header-state",
+      "navy",
     );
   });
 });

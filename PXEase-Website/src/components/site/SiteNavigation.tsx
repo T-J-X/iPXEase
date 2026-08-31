@@ -130,9 +130,13 @@ export function SiteNavigation({ primaryItems, utilityItems }: SiteNavigationPro
       </nav>
 
       <details className={styles.mobileNavigation} ref={mobileDetailsRef}>
-        <summary ref={mobileSummaryRef}>
-          <span>Menu</span>
-          <span aria-hidden="true" className={styles.disclosureCue} />
+        <summary aria-label="Site menu" ref={mobileSummaryRef}>
+          <span className={styles.menuLabel}>Menu</span>
+          <span aria-hidden="true" className={styles.menuIcon}>
+            <span />
+            <span />
+            <span />
+          </span>
         </summary>
         <nav aria-label="Site menu" className={styles.mobilePanel}>
           <NavigationGroups

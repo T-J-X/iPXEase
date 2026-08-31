@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-// cspell:ignore LTSC
+// cspell:ignore Bazzite Cachy LTSC
 
 import Loading from "@/app/(marketing)/(home)/loading";
 import { HomeRoute, metadata } from "@/app/(marketing)/(home)/page";
@@ -30,7 +30,7 @@ describe("Home route integration", () => {
 
     expect(main).toHaveAttribute("data-marketing-route", "home");
     expect(main).toHaveAttribute("data-home-v3", "");
-    expect(main?.querySelectorAll(":scope > section")).toHaveLength(9);
+    expect(main?.querySelectorAll(":scope > section")).toHaveLength(11);
     expect(screen.getByRole("heading", { level: 1, name: model.hero.heading })).toBeVisible();
     expect(screen.getByText(homeBuyerJourneyContent.hero.definition)).toBeVisible();
     expect(screen.getByText(homeBuyerJourneyContent.hero.summary)).toBeVisible();
@@ -56,6 +56,25 @@ describe("Home route integration", () => {
       }),
     ).toBeVisible();
     expect(screen.getByText(model.preview.longDescription)).toBeVisible();
+    expect(container.querySelector("[data-home-screenshot-slot]")).not.toBeNull();
+
+    const operatingSystems = screen.getByRole("list", { name: "Operating system families" });
+    expect(within(operatingSystems).getByText("Windows")).toBeVisible();
+    expect(within(operatingSystems).getByText("Ubuntu")).toBeVisible();
+    expect(within(operatingSystems).getByText("Fedora")).toBeVisible();
+    expect(within(operatingSystems).getByText("Arch Linux")).toBeVisible();
+    expect(within(operatingSystems).getByText("Bazzite")).toBeVisible();
+    expect(within(operatingSystems).getByText("CachyOS")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Pause Operating system families" }),
+    ).not.toBeInTheDocument();
+
+    const featureRail = screen.getByRole("list", { name: "IPXEase product features" });
+    expect(within(featureRail).getByText("Inspect source media")).toBeVisible();
+    expect(within(featureRail).getByText("Stop and reconcile explicitly")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Pause IPXEase product features" }),
+    ).not.toBeInTheDocument();
     const productPreview = requireHTMLElement(
       container.querySelector('[data-media-kind="product-preview"]'),
       "The Home route must render its approved conceptual media.",

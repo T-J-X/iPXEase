@@ -769,8 +769,7 @@ a.secondaryAction:active {
 
 .workflowHero .shell {
   display: grid;
-  grid-template-columns: minmax(22rem, 7fr) minmax(18rem, 5fr);
-  gap: clamp(var(--ipx-space-6), 5vw, var(--ipx-space-9));
+  grid-template-columns: minmax(0, 48rem);
   align-items: end;
 }
 
@@ -784,43 +783,6 @@ a.secondaryAction:active {
 
 .workflowHero .releaseTruth {
   color: var(--ipx-color-on-scene-near-black-muted);
-}
-
-.workflowRail ol {
-  padding: 0;
-  margin: 0;
-  border-block-start: var(--ipx-border-hairline) solid var(--ipx-color-rule-boundary);
-  list-style: none;
-}
-
-.workflowRail a {
-  display: grid;
-  grid-template-columns: 3rem minmax(0, 1fr);
-  gap: var(--ipx-space-4);
-  min-height: var(--ipx-control-min);
-  align-items: center;
-  padding: var(--ipx-space-4);
-  border-block-end: var(--ipx-border-hairline) solid var(--ipx-color-rule-boundary);
-  color: inherit;
-  text-decoration: none;
-  transition-duration: var(--ipx-duration-base);
-  transition-property: color, background-color, border-color;
-  transition-timing-function: var(--ipx-ease-standard);
-}
-
-.workflowRail a:hover {
-  color: var(--ipx-color-active-text);
-  background: var(--ipx-color-active-surface);
-}
-
-.workflowRail a span {
-  color: var(--ipx-color-media-active-path);
-  font-family: var(--ipx-font-mono);
-  font-size: var(--ipx-type-data-size);
-}
-
-.workflowRail a strong {
-  font-size: clamp(1.1rem, 1rem + 0.5vw, 1.4rem);
 }
 
 .stageList {

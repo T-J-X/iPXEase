@@ -1,5 +1,3 @@
-import Link from "next/link";
-
 import type { WorkflowExperienceModel } from "./content-seams";
 import { EvidenceReferences } from "./evidence-references";
 import { ActionLinkView, ReleaseAction } from "./experience-elements";
@@ -94,19 +92,6 @@ export function WorkflowExperience({ content }: WorkflowExperienceProps) {
             <ActionLinkView action={content.hero.primaryAction} />
             <EvidenceReferences references={content.hero.evidence} />
           </header>
-
-          <nav className={styles.workflowRail} aria-label={content.ledger.heading.title}>
-            <ol>
-              {content.ledger.stages.map((stage) => (
-                <li key={stage.id}>
-                  <Link href={`#${stage.id}`}>
-                    <span>{stage.index}</span>
-                    <strong>{stage.name}</strong>
-                  </Link>
-                </li>
-              ))}
-            </ol>
-          </nav>
         </div>
       </section>
 

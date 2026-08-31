@@ -1,7 +1,6 @@
 import {
   createRouteMetadata,
   EvidenceLedger,
-  SectionIndex,
   SupportRouteList,
   TrustPageShell,
   TrustSection,
@@ -24,15 +23,6 @@ import styles from "@/components/marketing/trust-support-legal/trust-support-leg
 
 export const metadata = createRouteMetadata("support-licensing");
 
-const CONTENTS = [
-  { id: "start", label: "Where to start" },
-  { id: "current-rights", label: "Current recommendation" },
-  { id: "key-safety", label: "Key safety" },
-  { id: "activation-device", label: "Activation and devices" },
-  { id: "release-access", label: "Release access" },
-  { id: "planned", label: "Planned boundaries" },
-] as const;
-
 const LICENSING_DESTINATIONS = [
   { route: getRoute(licensingSupportContent.accountRouteId) },
   { route: getRoute("account-devices") },
@@ -54,8 +44,6 @@ export default function LicensingSupportPage() {
       title={licensingSupportContent.headline}
     >
       <div className={styles.routeBody}>
-        <SectionIndex items={CONTENTS} />
-
         <TrustSection
           id="start"
           kicker="Step 1 of 6 · First checks"

@@ -372,21 +372,16 @@ describe("account shell and universal skip target", () => {
     }
   });
 
-  it("composes the root skip link and an organisation page with exactly one resolvable main", async () => {
+  it("composes the root header and an organisation page with exactly one main", async () => {
     mocks.pathname.mockReturnValue("/account/organisation/billing");
     const account = await AccountLayout({
       children: <OrganisationAccountLoading />,
     });
     const html = markup(<RootLayout>{account}</RootLayout>);
     const documentResult = new DOMParser().parseFromString("<!doctype html>" + html, "text/html");
-    const skipLink = documentResult.querySelector<HTMLAnchorElement>('a[href^="#"]');
-
-    expect(skipLink?.textContent).toContain("Skip to content");
-    expect(skipLink?.hash).toBe("#main-content");
+    expect(documentResult.querySelector('a[href="#main-content"]')).toBeNull();
     expect(documentResult.querySelectorAll("main")).toHaveLength(1);
-    expect(documentResult.querySelector(skipLink?.hash ?? "#missing")).toBe(
-      documentResult.querySelector("main"),
-    );
+    expect(documentResult.querySelector("main")?.id).toBe("main-content");
     expect(documentResult.querySelector('[data-account-command-strip="true"]')?.tagName).toBe(
       "DIV",
     );

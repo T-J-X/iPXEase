@@ -1,8 +1,6 @@
-// cspell:words lockup
-
+import Image from "next/image";
 import Link from "next/link";
 
-import { IPXEaseLockup } from "@/components/brand/IPXEaseWordmark";
 import {
   headerNavigation,
   resolveRoutePath,
@@ -11,6 +9,7 @@ import {
 } from "@/content/routes";
 
 import styles from "./site-header.module.css";
+import { SiteHeaderFrame } from "./SiteHeaderFrame";
 import { SiteNavigation } from "./SiteNavigation";
 
 interface NavigationItem {
@@ -34,14 +33,24 @@ const homeHref = resolveRoutePath("home");
 
 export function SiteHeader() {
   return (
-    <header className={styles.header} data-site-header>
+    <SiteHeaderFrame>
       <div className={styles.inner}>
         <Link aria-label="IPXEase home" className={styles.brand} href={homeHref} prefetch={false}>
-          <IPXEaseLockup />
+          <Image
+            alt=""
+            aria-hidden="true"
+            className={styles.brandImage}
+            draggable={false}
+            height={1199}
+            loading="eager"
+            sizes="3rem"
+            src="/ipxease-navbar-logo.png"
+            width={1312}
+          />
         </Link>
 
         <SiteNavigation primaryItems={primaryItems} utilityItems={utilityItems} />
       </div>
-    </header>
+    </SiteHeaderFrame>
   );
 }

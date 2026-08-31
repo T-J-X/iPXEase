@@ -3,7 +3,6 @@ import Link from "next/link";
 import {
   createRouteMetadata,
   EvidenceFolio,
-  SectionIndex,
   SecurityBoundaryFigure,
   SupportRouteList,
   TrustPageShell,
@@ -21,14 +20,6 @@ import styles from "@/components/marketing/trust-support-legal/trust-support-leg
 // cspell:ignore lede
 
 export const metadata = createRouteMetadata("security");
-
-const CONTENTS = [
-  { id: "trust-boundary", label: "Trust boundary" },
-  { id: "current-controls", label: "Current controls" },
-  { id: "evidence", label: "Evidence" },
-  { id: "limitations", label: "Limitations" },
-  { id: "report", label: "Report a concern" },
-] as const;
 
 const CONTROL_ROUTES = [
   getRoute("account-security"),
@@ -65,8 +56,6 @@ export default function SecurityPage() {
       title={securityPageContent.headline}
     >
       <div className={styles.routeBody}>
-        <SectionIndex items={CONTENTS} />
-
         <TrustSection
           id="trust-boundary"
           kicker="Authority"

@@ -1,0 +1,79 @@
+/* cspell:words colors */
+
+.rail {
+  --rail-duration: 38s;
+  --rail-edge-fade: 3rem;
+  --rail-gap: clamp(1.5rem, 3.5vw, 3.25rem);
+
+  min-inline-size: 0;
+}
+
+.rail[data-speed="leisurely"] {
+  --rail-duration: 72s;
+}
+
+.viewport {
+  min-inline-size: 0;
+  overflow: hidden;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--rail-edge-fade),
+    black calc(100% - var(--rail-edge-fade)),
+    transparent
+  );
+}
+
+.track {
+  display: flex;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  animation: rail-travel var(--rail-duration) linear infinite;
+  will-change: transform;
+}
+
+.set {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--rail-gap);
+  min-inline-size: 100%;
+  margin: 0;
+  padding: 0 var(--rail-gap) 0 0;
+  list-style: none;
+}
+
+@keyframes rail-travel {
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (max-width: 34rem) {
+  .rail {
+    --rail-edge-fade: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewport {
+    overflow-x: auto;
+    mask-image: none;
+    overscroll-behavior-inline: contain;
+  }
+
+  .track {
+    animation: none;
+    will-change: auto;
+  }
+
+  .duplicate {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .viewport {
+    mask-image: none;
+  }
+}
