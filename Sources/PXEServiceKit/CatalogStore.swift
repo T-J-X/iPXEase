@@ -207,12 +207,14 @@ public actor CatalogStore {
     private let decoder: JSONDecoder
     private let failMigrationToVersion: Int32?
     private let failCatalogReadAfterRows: Int?
+    private let failSourceObservationReceiptInsertion: Bool
     let metadataRecordLimit: Int64
 
     public init(catalogURL: URL) {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = nil
         self.failCatalogReadAfterRows = nil
+        self.failSourceObservationReceiptInsertion = false
         self.metadataRecordLimit = 10_000
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -227,6 +229,7 @@ public actor CatalogStore {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = failMigrationToVersion
         self.failCatalogReadAfterRows = nil
+        self.failSourceObservationReceiptInsertion = false
         self.metadataRecordLimit = 10_000
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -241,6 +244,7 @@ public actor CatalogStore {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = nil
         self.failCatalogReadAfterRows = failCatalogReadAfterRows
+        self.failSourceObservationReceiptInsertion = false
         self.metadataRecordLimit = 10_000
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -255,7 +259,23 @@ public actor CatalogStore {
         self.catalogURL = catalogURL
         self.failMigrationToVersion = nil
         self.failCatalogReadAfterRows = nil
+        self.failSourceObservationReceiptInsertion = false
         self.metadataRecordLimit = max(1, metadataRecordLimit)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .iso8601
+        self.encoder = encoder
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self.decoder = decoder
+    }
+
+    init(catalogURL: URL, failSourceObservationReceiptInsertion: Bool) {
+        self.catalogURL = catalogURL
+        self.failMigrationToVersion = nil
+        self.failCatalogReadAfterRows = nil
+        self.failSourceObservationReceiptInsertion = failSourceObservationReceiptInsertion
+        self.metadataRecordLimit = 10_000
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
@@ -3834,6 +3854,11 @@ public actor CatalogStore {
         commitDecidedAt: Date,
         in database: OpaquePointer
     ) throws {
+        if failSourceObservationReceiptInsertion {
+            throw ServiceError.catalogCorrupt(
+                "Injected source-observation reconciliation receipt failure."
+            )
+        }
         let resultData: Data
         do {
             let receiptEncoder = JSONEncoder()

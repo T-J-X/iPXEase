@@ -506,7 +506,10 @@ struct LibrarySourceTests {
         let root = try makeSourceTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let databaseURL = root.appendingPathComponent("catalog.sqlite3")
-        let store = CatalogStore(catalogURL: databaseURL)
+        let store = CatalogStore(
+            catalogURL: databaseURL,
+            failSourceObservationReceiptInsertion: true
+        )
         let source = sourceFixture(name: "Receipt rollback")
         let observation = discoveredFixture(
             sourceID: source.id,
@@ -538,15 +541,6 @@ struct LibrarySourceTests {
             Issue.record("A new command unexpectedly returned a replay receipt")
             return
         }
-        try executeLibrarySourceSQL(
-            at: databaseURL,
-            sql: """
-                CREATE TRIGGER reject_source_observation_receipt
-                BEFORE INSERT ON source_observation_reconciliation_receipt
-                BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END
-                """
-        )
-
         await #expect(throws: ServiceError.self) {
             _ = try await store.commitLibrarySourceObservationReconciliation(
                 request,
@@ -560,10 +554,6 @@ struct LibrarySourceTests {
         #expect(try await store.listLibrarySources().first?.revision == 2)
         #expect((try await store.listDiscoveredLibraryImages(sourceID: source.id)).first?.identity == nil)
         #expect((try await store.load()).revision == 0)
-        try executeLibrarySourceSQL(
-            at: databaseURL,
-            sql: "DROP TRIGGER reject_source_observation_receipt"
-        )
         let after = try await store.librarySourceObservationReconciliationPreflight(
             request,
             commandID: commandID
