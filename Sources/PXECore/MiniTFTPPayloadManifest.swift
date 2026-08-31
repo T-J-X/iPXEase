@@ -9,22 +9,24 @@ import Foundation
 public struct MiniTFTPPayloadManifest: Codable, Hashable, Sendable {
     /// Matches the app-side staging guard: bundled bootstraps (undionly.kpxe,
     /// ipxe-unsigned.efi, …) exceed 1 MiB, so the per-entry cap must be large
-    /// enough for the largest staged bootstrap. The daemon additionally caps
-    /// the total sealed payload at 64 MiB.
+    /// enough for the largest staged bootstrap.
     public static let maximumEntryByteCount: Int64 = 16 * 1_048_576
+    /// The complete sealed payload is bounded independently of entry count.
+    public static let maximumTotalPayloadByteCount: Int64 = 64 * 1_048_576
 
     public struct Entry: Codable, Hashable, Sendable {
         public var relativePath: String
         public var sha256: String
         public var byteCount: Int64
 
+        private enum CodingKeys: String, CodingKey {
+            case relativePath
+            case sha256
+            case byteCount
+        }
+
         public init(relativePath: String, sha256: String, byteCount: Int64) throws {
-            guard !relativePath.isEmpty,
-                  relativePath.utf8.count <= 255,
-                  !relativePath.hasPrefix("/"),
-                  !relativePath.contains("\\"),
-                  !relativePath.contains("\0"),
-                  relativePath.split(separator: "/").allSatisfy({ $0 != "." && $0 != ".." }) else {
+            guard Self.isSafeRelativePath(relativePath) else {
                 throw MiniTFTPPayloadError.unsafeManifestPath(relativePath)
             }
             guard sha256.count == 64,
@@ -38,28 +40,106 @@ public struct MiniTFTPPayloadManifest: Codable, Hashable, Sendable {
             self.sha256 = sha256
             self.byteCount = byteCount
         }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(
+                relativePath: container.decode(String.self, forKey: .relativePath),
+                sha256: container.decode(String.self, forKey: .sha256),
+                byteCount: container.decode(Int64.self, forKey: .byteCount)
+            )
+        }
+
+        public func validate() throws {
+            _ = try Self(
+                relativePath: relativePath,
+                sha256: sha256,
+                byteCount: byteCount
+            )
+        }
+
+        fileprivate static func isSafeRelativePath(_ path: String) -> Bool {
+            guard !path.isEmpty,
+                  path.utf8.count <= 255,
+                  !path.hasPrefix("/"),
+                  !path.contains("\\"),
+                  !path.contains("\0") else {
+                return false
+            }
+            return path.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+        }
     }
 
     public var schemaVersion: Int
     public var entries: [Entry]
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion
+        case entries
+    }
 
     public init(schemaVersion: Int = 1, entries: [Entry]) {
         self.schemaVersion = schemaVersion
         self.entries = entries
     }
 
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            schemaVersion: try container.decode(Int.self, forKey: .schemaVersion),
+            entries: try container.decode([Entry].self, forKey: .entries)
+        )
+        try validate()
+    }
+
+    public func validate() throws {
+        _ = try validatedTotalPayloadBytes()
+    }
+
+    public func validatedTotalPayloadBytes() throws -> Int64 {
+        guard schemaVersion == 1 else {
+            throw MiniTFTPPayloadError.manifestFileUnreadable(
+                "Unsupported payload manifest schema."
+            )
+        }
+        var seen = Set<String>()
+        var total: Int64 = 0
+        for entry in entries {
+            try entry.validate()
+            let lookupKey = Self.lookupKey(for: entry.relativePath)
+            guard seen.insert(lookupKey).inserted else {
+                throw MiniTFTPPayloadError.duplicateManifestPath(entry.relativePath)
+            }
+            let (next, overflow) = total.addingReportingOverflow(entry.byteCount)
+            guard !overflow, next <= Self.maximumTotalPayloadByteCount else {
+                throw MiniTFTPPayloadError.manifestPayloadTooLarge
+            }
+            total = next
+        }
+        return total
+    }
+
     public func entry(forPath path: String) -> Entry? {
         var clean = path
-        while clean.hasPrefix("/") || clean.hasPrefix("\\") {
+        while clean.hasPrefix("/") {
             clean.removeFirst()
         }
+        guard Entry.isSafeRelativePath(clean) else { return nil }
+        let lookupKey = Self.lookupKey(for: clean)
         return entries.first {
-            $0.relativePath == path || $0.relativePath == clean || $0.relativePath.caseInsensitiveCompare(clean) == .orderedSame
+            Self.lookupKey(for: $0.relativePath) == lookupKey
         }
     }
 
+    /// Invalid manifests report the maximum integer so non-throwing legacy
+    /// safety-limit checks continue to fail closed without arithmetic traps.
     public var totalPayloadBytes: Int64 {
-        entries.reduce(0) { $0 + $1.byteCount }
+        (try? validatedTotalPayloadBytes()) ?? Int64.max
+    }
+
+    private static func lookupKey(for path: String) -> String {
+        path.lowercased()
     }
 }
 
@@ -68,7 +148,11 @@ public enum MiniTFTPPayloadError: Error, Equatable, Sendable {
     case invalidManifestDigest(String)
     case invalidManifestByteCount(String)
     case duplicateManifestPath(String)
+    case manifestPayloadTooLarge
     case manifestFileUnreadable(String)
+    case payloadRootInvalid
+    case payloadDirectoryInvalid(String)
+    case payloadFileInvalid(String)
     case payloadFileMissing(String)
     case payloadHashMismatch(String)
     case payloadByteCountMismatch(String)
@@ -96,14 +180,8 @@ public enum MiniTFTPPayloadVerifier {
         payloadRoot: URL,
         manifest: MiniTFTPPayloadManifest
     ) throws {
-        guard manifest.schemaVersion == 1 else {
-            throw MiniTFTPPayloadError.manifestFileUnreadable("Unsupported payload manifest schema.")
-        }
-        var seen = Set<String>()
+        try manifest.validate()
         for entry in manifest.entries {
-            guard seen.insert(entry.relativePath).inserted else {
-                throw MiniTFTPPayloadError.duplicateManifestPath(entry.relativePath)
-            }
             let fileURL = payloadRoot.appendingPathComponent(entry.relativePath)
             guard FileManager.default.fileExists(atPath: fileURL.path) else {
                 throw MiniTFTPPayloadError.payloadFileMissing(entry.relativePath)

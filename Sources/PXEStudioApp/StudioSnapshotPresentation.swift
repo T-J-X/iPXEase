@@ -1,10 +1,10 @@
 import Foundation
 import PXECore
 
-/// Pure core-to-studio presentation mappings shared by the XPC service lane and
-/// the in-process control plane (in-app architecture, Phase A). These are the
-/// stateless translations; retained state (throughput history, activity
-/// projection) lives in each service's own adapter.
+/// Pure core-to-studio presentation mappings shared by the in-process control
+/// plane and its restricted runner snapshot adapter. These are the stateless
+/// translations; retained state (throughput history, activity projection)
+/// lives in each service's own adapter.
 enum StudioSnapshotPresentation {
     static func adaptPhase(_ state: PXECore.ServiceState) -> StudioServerPhase {
         switch state {

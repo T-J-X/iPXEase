@@ -338,8 +338,11 @@ struct SourceObservationXPCTests {
 
     private func exportedService() -> DaemonXPCExportedService {
         DaemonXPCExportedService(
-            identity: .init(processIdentifier: 42, effectiveUserIdentifier: 501),
-            connectionID: UUID(),
+            identity: .init(
+                processIdentifier: 42,
+                effectiveUserIdentifier: 501,
+                connectionGeneration: UUID(uuidString: "B2000000-0000-0000-0000-000000000010")!
+            ),
             admissionController: XPCWorkAdmissionController(),
             handler: { request, _ in
                 .failure(

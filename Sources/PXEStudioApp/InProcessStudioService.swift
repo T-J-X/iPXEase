@@ -1,14 +1,115 @@
+import Darwin
 import Foundation
 import CryptoKit
 import PXECore
 import PXEServiceKit
 
-/// Phase A in-process control plane (in-app architecture). Hosts the daemon's
-/// control-plane runtime directly in the app process over the transport-agnostic
-/// `executeInProcess` entry. The user-level data plane (start/stop/heartbeat)
-/// runs in-process too (Phase B/C); only the privileged runner surface
-/// (QEMU test client, the sealed mini-TFTP payload on UDP 69) still delegates
-/// to the XPC runner.
+struct InProcessCompositeLifecycleError: LocalizedError {
+    let operation: String
+    let primaryFailure: String?
+    let cleanupFailures: [String]
+
+    var errorDescription: String? {
+        let cleanup = cleanupFailures.joined(separator: "; ")
+        if let primaryFailure {
+            return "\(operation) failed: \(primaryFailure) Cleanup could not be confirmed: \(cleanup)"
+        }
+        return "\(operation) could not be confirmed: \(cleanup)"
+    }
+}
+
+enum InProcessDataRootInitializationError: LocalizedError {
+    case targetConflict
+    case targetInspectionFailed(Int32)
+    case migratedTargetUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .targetConflict:
+            "The user data root already exists without recognized durable PXEase state. PXEase will not merge or initialize over it."
+        case .targetInspectionFailed(let code):
+            "The user data root could not be inspected safely (errno \(code))."
+        case .migratedTargetUnavailable:
+            "The privileged runner reported a completed migration, but the migrated user data root is unavailable."
+        }
+    }
+}
+
+/// Coordinates the local control-plane runtime and privileged runner without
+/// short-circuiting the second cleanup lane when the first one fails.
+@MainActor
+enum InProcessCompositeLifecycle {
+    static func start(
+        operation: () async throws -> StudioSnapshot,
+        localRollback: () async throws -> PXECore.ServiceSnapshot,
+        runnerRollback: () async throws -> StudioSnapshot
+    ) async throws -> StudioSnapshot {
+        do {
+            return try await operation()
+        } catch {
+            let primaryFailure = error
+            let cleanup = await attemptStops(
+                localStop: localRollback,
+                runnerStop: runnerRollback
+            )
+            guard !cleanup.failures.isEmpty else { throw primaryFailure }
+            throw InProcessCompositeLifecycleError(
+                operation: "Start",
+                primaryFailure: primaryFailure.localizedDescription,
+                cleanupFailures: cleanup.failures
+            )
+        }
+    }
+
+    static func stop(
+        operation: String,
+        localStop: () async throws -> PXECore.ServiceSnapshot,
+        runnerStop: () async throws -> StudioSnapshot
+    ) async throws -> (local: PXECore.ServiceSnapshot, runner: StudioSnapshot) {
+        let result = await attemptStops(localStop: localStop, runnerStop: runnerStop)
+        guard result.failures.isEmpty,
+              let local = result.local,
+              let runner = result.runner else {
+            throw InProcessCompositeLifecycleError(
+                operation: operation,
+                primaryFailure: nil,
+                cleanupFailures: result.failures
+            )
+        }
+        return (local, runner)
+    }
+
+    private static func attemptStops(
+        localStop: () async throws -> PXECore.ServiceSnapshot,
+        runnerStop: () async throws -> StudioSnapshot
+    ) async -> (
+        local: PXECore.ServiceSnapshot?,
+        runner: StudioSnapshot?,
+        failures: [String]
+    ) {
+        var local: PXECore.ServiceSnapshot?
+        var runner: StudioSnapshot?
+        var failures: [String] = []
+        do {
+            local = try await localStop()
+        } catch {
+            failures.append("local runtime Stop: \(error.localizedDescription)")
+        }
+        do {
+            runner = try await runnerStop()
+        } catch {
+            failures.append("privileged runner Stop: \(error.localizedDescription)")
+        }
+        return (local, runner, failures)
+    }
+}
+
+/// The application-owned in-process control plane. It hosts the runtime
+/// directly in the app process over the transport-agnostic `executeInProcess`
+/// entry. The user-level data plane also runs in-process; only the enumerated
+/// privileged runner surface (including QEMU test clients, sealed mini-TFTP on
+/// UDP 69, SMB session admission, and one-shot legacy migration) delegates to
+/// the authenticated XPC runner.
 ///
 /// The data root defaults to the user-owned `~/Library/Application Support/PXEase`
 /// (override with `PXEASE_IN_PROCESS_ROOT` for testing). The app seeds itself as
@@ -26,16 +127,38 @@ final class InProcessStudioService: StudioServiceFacade {
         var receipt: MiniTFTPPayloadInstallResult
     }
 
+    private enum PrivilegedRunnerObservation {
+        case available(StudioSnapshot)
+        case unavailable(String)
+    }
+
+    private enum DataRootPreparationRequirement: Equatable {
+        case existingState
+        case migrationRequired
+        case targetConflict
+    }
+
+    private struct InitializationOperation {
+        let id: UUID
+        let task: Task<Void, any Error>
+    }
+
+    private enum InitializationState {
+        case idle
+        case preparing(InitializationOperation)
+        case ready
+    }
+
     private let baseRoot: URL
     private let runtime: DaemonServiceRuntime
-    private let runner: ProductionStudioService
+    private let runner: any PrivilegedRunnerServicing
     private var snapshot = StudioSnapshot.empty
     private var throughputHistory: [StudioThroughputPoint] = []
-    private var ownerSeeded = false
+    private var initializationState: InitializationState = .idle
 
     init(
         baseRoot: URL? = nil,
-        runner: ProductionStudioService = ProductionStudioService(
+        runner: any PrivilegedRunnerServicing = ProductionStudioService(
             snapshotEnrichmentMode: .runnerSurface
         )
     ) {
@@ -75,30 +198,33 @@ final class InProcessStudioService: StudioServiceFacade {
             .appendingPathComponent("Library/Application Support/PXEase", isDirectory: true)
     }
 
-    var modeDescription: String { "In-process control plane (Phase A)" }
+    var modeDescription: String { "In-process control plane · privileged data-plane runner" }
     var initialSnapshot: StudioSnapshot { snapshot }
     var requiresEnabledHelper: Bool { false }
+    var requiresEnabledRunner: Bool { true }
     var supportsProfileEditing: Bool { true }
 
     // MARK: - In-process transport
 
-    private var migrationAttempted = false
-
-    /// One-shot Phase B migration: when the user-owned root has no durable
-    /// state, ask the runner to copy the legacy root-owned data root in. Once
-    /// the app has initialized fresh durable state, that root is authoritative
-    /// and a later migration must never merge into or overwrite it.
-    private func ensureDataRootMigrated() async {
-        guard !migrationAttempted else { return }
-        migrationAttempted = true
-        guard Self.shouldAttemptDataRootMigration(at: baseRoot) else { return }
-        _ = try? await runner.migrateDataRoot(to: baseRoot)
+    static func shouldAttemptDataRootMigration(
+        at baseRoot: URL
+    ) -> Bool {
+        (try? dataRootPreparationRequirement(at: baseRoot)) == .migrationRequired
     }
 
-    static func shouldAttemptDataRootMigration(
+    private static func dataRootPreparationRequirement(
         at baseRoot: URL,
         fileManager: FileManager = .default
-    ) -> Bool {
+    ) throws -> DataRootPreparationRequirement {
+        var metadata = stat()
+        guard lstat(baseRoot.path, &metadata) == 0 else {
+            let code = errno
+            if code == ENOENT { return .migrationRequired }
+            throw InProcessDataRootInitializationError.targetInspectionFailed(code)
+        }
+        guard metadata.st_mode & S_IFMT == S_IFDIR else {
+            return .targetConflict
+        }
         let durableState = [
             baseRoot.appendingPathComponent("Library/catalog.sqlite3"),
             baseRoot.appendingPathComponent("State/management.sqlite3"),
@@ -109,15 +235,68 @@ final class InProcessStudioService: StudioServiceFacade {
             // must not be merged into automatically.
             baseRoot.appendingPathComponent("catalog.sqlite3"),
         ]
-        return !durableState.contains {
+        return durableState.contains {
             fileManager.fileExists(atPath: $0.path)
+        } ? .existingState : .targetConflict
+    }
+
+    private func ensureInitialized() async throws {
+        switch initializationState {
+        case .ready:
+            return
+        case .preparing(let operation):
+            try await awaitInitialization(operation)
+        case .idle:
+            let operation = InitializationOperation(
+                id: UUID(),
+                task: Task { @MainActor [self] in
+                    try await prepareDataRootAndSeedOwner()
+                }
+            )
+            initializationState = .preparing(operation)
+            try await awaitInitialization(operation)
         }
     }
 
-    private func ensureOwnerSeeded() async throws {
-        guard !ownerSeeded else { return }
-        ownerSeeded = true
-        await ensureDataRootMigrated()
+    private func awaitInitialization(_ operation: InitializationOperation) async throws {
+        do {
+            try await operation.task.value
+            if case .preparing(let current) = initializationState,
+               current.id == operation.id {
+                initializationState = .ready
+            }
+        } catch {
+            if case .preparing(let current) = initializationState,
+               current.id == operation.id {
+                initializationState = .idle
+            }
+            throw error
+        }
+    }
+
+    /// Migration and owner seeding are one retryable operation. An absent root
+    /// may advance only after the runner returns a typed migrated/absent
+    /// outcome; generic transport, validation, and cancellation failures leave
+    /// initialization idle so a later command can retry.
+    private func prepareDataRootAndSeedOwner() async throws {
+        switch try Self.dataRootPreparationRequirement(at: baseRoot) {
+        case .existingState:
+            break
+        case .targetConflict:
+            throw InProcessDataRootInitializationError.targetConflict
+        case .migrationRequired:
+            switch try await runner.prepareDataRoot(at: baseRoot) {
+            case .migrated:
+                guard try Self.dataRootPreparationRequirement(at: baseRoot) == .existingState else {
+                    throw InProcessDataRootInitializationError.migratedTargetUnavailable
+                }
+            case .legacyRootAbsent:
+                guard try Self.dataRootPreparationRequirement(at: baseRoot) == .migrationRequired else {
+                    throw InProcessDataRootInitializationError.targetConflict
+                }
+            }
+        }
+
         let store = ManagementPolicyStore(
             databaseURL: baseRoot.appendingPathComponent("State/management.sqlite3")
         )
@@ -136,7 +315,7 @@ final class InProcessStudioService: StudioServiceFacade {
     private func execute(
         _ payload: DaemonXPCRequestPayload
     ) async throws -> DaemonXPCResponsePayload {
-        try await ensureOwnerSeeded()
+        try await ensureInitialized()
         let request = DaemonXPCRequest(
             commandID: UUID(),
             correlationID: UUID(),
@@ -167,7 +346,7 @@ final class InProcessStudioService: StudioServiceFacade {
 
     private func adapt(
         _ backend: PXECore.ServiceSnapshot,
-        runnerServices: [StudioServiceKind: StudioServiceState] = [:],
+        runnerObservation: PrivilegedRunnerObservation? = nil,
         now: Date = Date()
     ) -> StudioSnapshot {
         let images = backend.images.map(StudioSnapshotPresentation.adaptImage)
@@ -214,8 +393,25 @@ final class InProcessStudioService: StudioServiceFacade {
             presentation = ("Not configured", "—", "—")
         }
         let services = StudioServiceKind.allCases.map { kind in
-            if (kind == .proxyDHCP || kind == .tftp), let runnerService = runnerServices[kind] {
-                return runnerService
+            if kind == .proxyDHCP || kind == .tftp,
+               let runnerObservation {
+                switch runnerObservation {
+                case .available(let runnerSnapshot):
+                    if let runnerService = runnerSnapshot.services.first(where: { $0.kind == kind }) {
+                        return runnerService
+                    }
+                    return Self.unavailableRunnerService(
+                        kind: kind,
+                        observedAt: now,
+                        reason: "The privileged runner did not report this service."
+                    )
+                case .unavailable(let reason):
+                    return Self.unavailableRunnerService(
+                        kind: kind,
+                        observedAt: now,
+                        reason: reason
+                    )
+                }
             }
             guard let component = componentByKind[StudioSnapshotPresentation.coreKind(kind)] else {
                 return StudioSnapshotPresentation.unavailableService(
@@ -261,9 +457,35 @@ final class InProcessStudioService: StudioServiceFacade {
         if now.timeIntervalSince(backend.updatedAt) > backend.staleAfter {
             adapted.markConnectionStale(at: now)
         }
+        if case .unavailable(let reason) = runnerObservation {
+            adapted.statusMessage = reason
+        }
         throughputHistory = throughput
         snapshot = adapted
         return adapted
+    }
+
+    private static func unavailableRunnerService(
+        kind: StudioServiceKind,
+        observedAt: Date,
+        reason: String
+    ) -> StudioServiceState {
+        StudioServiceState(
+            kind: kind,
+            lifecycle: .unavailable,
+            processIdentifier: nil,
+            bindEndpoints: [],
+            observedAt: observedAt,
+            lastTransitionAt: nil,
+            lastError: reason,
+            activeGeneration: nil,
+            healthEvidence: [PXECore.ServiceHealthEvidence(
+                kind: .notObserved,
+                summary: reason,
+                observedAt: observedAt
+            )],
+            observationAvailability: .unavailable
+        )
     }
 
     nonisolated static func combinedPhase(
@@ -271,7 +493,17 @@ final class InProcessStudioService: StudioServiceFacade {
         services: [StudioServiceState]
     ) -> StudioServerPhase {
         switch backendState {
-        case .stopped: return .offline
+        case .stopped:
+            let runnerKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
+            let runnerServices = services.filter { runnerKinds.contains($0.kind) }
+            guard runnerServices.count == runnerKinds.count,
+                  runnerServices.allSatisfy({
+                      $0.observationAvailability == .available
+                          && $0.lifecycle == .stopped
+                  }) else {
+                return .degraded
+            }
+            return .offline
         case .starting: return .starting
         case .stopping: return .stopping
         case .degraded, .failed: return .degraded
@@ -293,12 +525,26 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     private func refresh() async throws -> StudioSnapshot {
-        let runnerSnapshot = try? await runner.refreshSnapshot()
-        let runnerServices = runnerSnapshot.map { snapshot in
-            Dictionary(uniqueKeysWithValues: snapshot.services.map { ($0.kind, $0) })
-        } ?? [:]
+        let runnerObservation = await observeRunner {
+            try await runner.refreshSnapshot()
+        }
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        return adapt(try snapshotPayload(payload), runnerServices: runnerServices)
+        return adapt(
+            try snapshotPayload(payload),
+            runnerObservation: runnerObservation
+        )
+    }
+
+    private func observeRunner(
+        _ operation: () async throws -> StudioSnapshot
+    ) async -> PrivilegedRunnerObservation {
+        do {
+            return .available(try await operation())
+        } catch {
+            return .unavailable(
+                "Privileged runner observation is unavailable: \(error.localizedDescription)"
+            )
+        }
     }
 
     // MARK: - StudioServiceFacade
@@ -311,43 +557,27 @@ final class InProcessStudioService: StudioServiceFacade {
         // B/C): PXEHTTPServer binds in-process as the current user. dnsmasq
         // needs a BPF socket the sandbox denies, so proxyDHCP is hosted by
         // the privileged runner and drops to the operator's account.
-        _ = try await runtime.executeInProcess(DaemonXPCRequest(
-            payload: .start(DaemonStartPayload(
+        let runnerAccount = try hostsProxyDHCPForUserAccount
+            ?? Self.currentUserAccount()
+        return try await startComposite(
+            payload: DaemonStartPayload(
                 interfaceName: configuration.interfaceName,
                 address: configuration.address,
                 httpPort: configuration.httpPort,
                 proxyModeOnly: configuration.proxyModeOnly,
                 proxyDHCPHostedByRunner: true
-            ))
-        ))
-        do {
-            _ = try await runner.start(
-                configuration: configuration,
-                hostsProxyDHCPForUserAccount: hostsProxyDHCPForUserAccount
-                    ?? Self.currentUserAccount()
-            )
-            try await installMiniTFTPPayload()
-        } catch {
-            _ = try? await runtime.executeInProcess(DaemonXPCRequest(
-                payload: .stop(DaemonStopPayload(reason: "runnerStartFailed", gracePeriod: 0))
-            ))
-            // The runner may already hold the data plane (dnsmasq, sealed
-            // TFTP) when a later step fails; roll it back so a failed Start
-            // never leaves services running behind a stopped snapshot.
-            _ = try? await runner.stop()
-            _ = try? await runner.clearMiniTFTPPayload()
-            throw error
-        }
-        snapshot = try await refresh()
-        return snapshot
+            ),
+            configuration: configuration,
+            runnerAccount: runnerAccount
+        )
     }
 
-    private static func currentUserAccount() -> DaemonUserAccount {
-        let userID = geteuid()
-        let userName = getpwuid(userID).map { String(cString: $0.pointee.pw_name) } ?? "\(userID)"
-        let groupID = getegid()
-        let groupName = getgrgid(groupID).map { String(cString: $0.pointee.gr_name) } ?? "\(groupID)"
-        return DaemonUserAccount(userName: userName, groupName: groupName)
+    private static func currentUserAccount() throws -> DaemonUserAccount {
+        let identity = try ServiceIdentity.currentUser()
+        return DaemonUserAccount(
+            userName: identity.userName,
+            groupName: identity.groupName
+        )
     }
 
     func startQualificationCapture(
@@ -367,8 +597,8 @@ final class InProcessStudioService: StudioServiceFacade {
         // user-owned in-process catalog (the same lane that imported it),
         // then hosts HTTP in-process. The privileged runner hosts only
         // proxyDHCP (user-drop) and the sealed mini-TFTP payload.
-        _ = try await runtime.executeInProcess(DaemonXPCRequest(
-            payload: .start(DaemonStartPayload(
+        return try await startComposite(
+            payload: DaemonStartPayload(
                 interfaceName: configuration.interfaceName,
                 address: configuration.address,
                 httpPort: configuration.httpPort,
@@ -382,24 +612,48 @@ final class InProcessStudioService: StudioServiceFacade {
                     clientBinding: clientBinding
                 ),
                 proxyDHCPHostedByRunner: true
-            ))
-        ))
+            ),
+            configuration: configuration,
+            runnerAccount: try Self.currentUserAccount()
+        )
+    }
+
+    private func startComposite(
+        payload: DaemonStartPayload,
+        configuration: StudioServerConfiguration,
+        runnerAccount: DaemonUserAccount
+    ) async throws -> StudioSnapshot {
         do {
-            _ = try await runner.start(
-                configuration: configuration,
-                hostsProxyDHCPForUserAccount: Self.currentUserAccount()
-            )
-            try await installMiniTFTPPayload()
+            return try await InProcessCompositeLifecycle.start {
+                let localPayload = try await self.execute(.start(payload))
+                let localSnapshot = try self.snapshotPayload(localPayload)
+                _ = try await self.runner.start(
+                    configuration: configuration,
+                    hostsProxyDHCPForUserAccount: runnerAccount
+                )
+                try await self.installMiniTFTPPayload()
+                let runnerSnapshot = try await self.runner.refreshSnapshot()
+                return self.adapt(
+                    localSnapshot,
+                    runnerObservation: .available(runnerSnapshot)
+                )
+            } localRollback: {
+                try await self.stopRuntime(
+                    reason: "runnerStartFailed",
+                    gracePeriod: 0,
+                    holdForMaintenance: false
+                )
+            } runnerRollback: {
+                try await self.stopRunnerAndConfirm()
+            }
         } catch {
-            _ = try? await runtime.executeInProcess(DaemonXPCRequest(
-                payload: .stop(DaemonStopPayload(reason: "runnerStartFailed", gracePeriod: 0))
-            ))
-            _ = try? await runner.stop()
-            _ = try? await runner.clearMiniTFTPPayload()
+            if error is InProcessCompositeLifecycleError {
+                markCleanupUnconfirmed(error.localizedDescription)
+            } else {
+                _ = try? await refresh()
+            }
             throw error
         }
-        snapshot = try await refresh()
-        return snapshot
     }
 
     /// This mutation is limited to the explicit, owner-authorized Pass 05
@@ -472,13 +726,93 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func stop() async throws -> StudioSnapshot {
-        _ = try await runtime.executeInProcess(DaemonXPCRequest(
-            payload: .stop(DaemonStopPayload(reason: "applicationRequest", gracePeriod: 10))
-        ))
-        _ = try? await runner.stop()
-        _ = try? await runner.clearMiniTFTPPayload()
-        snapshot = try await refresh()
-        return snapshot
+        try await stopComposite(
+            operation: "Stop",
+            reason: "applicationRequest",
+            holdForMaintenance: false
+        )
+    }
+
+    private func stopComposite(
+        operation: String,
+        reason: String,
+        holdForMaintenance: Bool
+    ) async throws -> StudioSnapshot {
+        do {
+            let stopped = try await InProcessCompositeLifecycle.stop(
+                operation: operation
+            ) {
+                try await self.stopRuntime(
+                    reason: reason,
+                    gracePeriod: 10,
+                    holdForMaintenance: holdForMaintenance
+                )
+            } runnerStop: {
+                try await self.stopRunnerAndConfirm()
+            }
+            return adapt(
+                stopped.local,
+                runnerObservation: .available(stopped.runner)
+            )
+        } catch {
+            markCleanupUnconfirmed(error.localizedDescription)
+            throw error
+        }
+    }
+
+    private func stopRuntime(
+        reason: String,
+        gracePeriod: TimeInterval,
+        holdForMaintenance: Bool
+    ) async throws -> PXECore.ServiceSnapshot {
+        let payload = try await execute(.stop(DaemonStopPayload(
+            reason: reason,
+            gracePeriod: gracePeriod,
+            holdForMaintenance: holdForMaintenance
+        )))
+        return try snapshotPayload(payload)
+    }
+
+    private func stopRunnerAndConfirm() async throws -> StudioSnapshot {
+        let stopped = try await runner.stop()
+        let runnerKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
+        let runnerServices = stopped.services.filter { runnerKinds.contains($0.kind) }
+        guard stopped.connectionState == .available,
+              stopped.phase == .offline,
+              stopped.authoritativeActiveWorkCount == 0,
+              stopped.activeSessionCount == 0,
+              runnerServices.count == runnerKinds.count,
+              runnerServices.allSatisfy({
+                  $0.observationAvailability == .available
+                      && $0.lifecycle == .stopped
+              }) else {
+            throw ServiceError.invalidConfiguration(
+                "The privileged runner did not return exact Offline, zero-work Stop evidence."
+            )
+        }
+        return stopped
+    }
+
+    private func markCleanupUnconfirmed(_ detail: String) {
+        let now = Date()
+        let reason = "Cleanup is unconfirmed. \(detail)"
+        snapshot.phase = .degraded
+        snapshot.statusMessage = reason
+        for kind in [StudioServiceKind.proxyDHCP, .tftp] {
+            if let index = snapshot.services.firstIndex(where: { $0.kind == kind }) {
+                snapshot.services[index] = Self.unavailableRunnerService(
+                    kind: kind,
+                    observedAt: now,
+                    reason: reason
+                )
+            } else {
+                snapshot.services.append(Self.unavailableRunnerService(
+                    kind: kind,
+                    observedAt: now,
+                    reason: reason
+                ))
+            }
+        }
     }
 
     /// Stages the bootstraps the runtime already placed in the TFTP root
@@ -486,7 +820,7 @@ final class InProcessStudioService: StudioServiceFacade {
     private func installMiniTFTPPayload() async throws {
         let tftpRoot = baseRoot.appendingPathComponent("TFTP", isDirectory: true)
         var entries: [MiniTFTPPayloadManifest.Entry] = []
-        for name in BundledComponentLocator.stagedBootstrapNames {
+        for name in BundledComponentLocator.stagedBootstrapNames.sorted() {
             let fileURL = tftpRoot.appendingPathComponent(name)
             guard FileManager.default.fileExists(atPath: fileURL.path) else { continue }
             let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
@@ -499,7 +833,6 @@ final class InProcessStudioService: StudioServiceFacade {
                 byteCount: byteCount
             ))
         }
-        guard !entries.isEmpty else { return }
         let manifest = MiniTFTPPayloadManifest(entries: entries)
         let receipt = try await runner.installMiniTFTPPayload(
             manifest: manifest,
@@ -549,7 +882,11 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func prepareForHelperMaintenance() async throws -> StudioSnapshot {
-        try await runner.prepareForHelperMaintenance()
+        try await stopComposite(
+            operation: "Maintenance Stop",
+            reason: "helperMaintenance",
+            holdForMaintenance: true
+        )
     }
 
     func refreshSnapshot() async throws -> StudioSnapshot {
@@ -1326,12 +1663,14 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func heartbeat() async throws -> StudioSnapshot {
-        let runnerSnapshot = try? await runner.heartbeat()
-        let runnerServices = runnerSnapshot.map { snapshot in
-            Dictionary(uniqueKeysWithValues: snapshot.services.map { ($0.kind, $0) })
-        } ?? [:]
+        let runnerObservation = await observeRunner {
+            try await runner.heartbeat()
+        }
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        return adapt(try snapshotPayload(payload), runnerServices: runnerServices)
+        return adapt(
+            try snapshotPayload(payload),
+            runnerObservation: runnerObservation
+        )
     }
 
     func prepareForApplicationTermination() {
@@ -1341,10 +1680,7 @@ final class InProcessStudioService: StudioServiceFacade {
     // MARK: - Helpers
 
     private var inProcessIdentity: DaemonXPCClientIdentity {
-        DaemonXPCClientIdentity(
-            processIdentifier: ProcessInfo.processInfo.processIdentifier,
-            effectiveUserIdentifier: geteuid()
-        )
+        runtime.inProcessClientIdentity
     }
 
     private func mutateCatalogMetadata(

@@ -50,7 +50,8 @@ struct WindowsSMBNativePreparationTests {
 
         try await controller.acquire(
             sessionID: sessionID,
-            serverAddress: try IPv4Address("192.168.68.107")
+            serverAddress: try IPv4Address("192.168.68.107"),
+            persistInitialSnapshot: { _ in }
         )
         #expect(await controller.activeLeaseCount() == 1)
         #expect(await runner.isLoaded)
@@ -85,8 +86,16 @@ struct WindowsSMBNativePreparationTests {
         let second = UUID()
         let address = try IPv4Address("192.168.68.107")
 
-        try await controller.acquire(sessionID: first, serverAddress: address)
-        try await controller.acquire(sessionID: second, serverAddress: address)
+        try await controller.acquire(
+            sessionID: first,
+            serverAddress: address,
+            persistInitialSnapshot: { _ in }
+        )
+        try await controller.acquire(
+            sessionID: second,
+            serverAddress: address,
+            persistInitialSnapshot: { _ in }
+        )
         try await controller.release(sessionID: first)
         #expect(await runner.isLoaded)
         #expect(await controller.activeLeaseCount() == 1)
@@ -113,7 +122,8 @@ struct WindowsSMBNativePreparationTests {
         do {
             try await controller.acquire(
                 sessionID: UUID(),
-                serverAddress: try IPv4Address("192.168.68.107")
+                serverAddress: try IPv4Address("192.168.68.107"),
+                persistInitialSnapshot: { _ in }
             )
             Issue.record("Expected native SMB readiness to fail")
         } catch let failure as WindowsSMBPreparationFailure {
@@ -122,6 +132,120 @@ struct WindowsSMBNativePreparationTests {
         #expect(!(await runner.isLoaded))
         #expect(await runner.isDisabled)
         #expect(await controller.activeLeaseCount() == 0)
+    }
+
+    @Test("native smbd initial state is journaled before the first mutation")
+    func nativeServiceSnapshotPrecedesMutation() async throws {
+        let ordering = SMBServiceOrderingRecorder()
+        let runner = SMBServiceCommandRunner(
+            loaded: false,
+            disabled: true,
+            ordering: ordering
+        )
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: true),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+        let sessionID = UUID()
+
+        try await controller.acquire(
+            sessionID: sessionID,
+            serverAddress: try IPv4Address("192.168.68.107"),
+            persistInitialSnapshot: { snapshot in
+                #expect(snapshot == .init(wasLoaded: false, disabledState: .disabled))
+                ordering.append("journal")
+            }
+        )
+
+        #expect(ordering.values.first == "journal")
+        #expect(ordering.values.dropFirst().allSatisfy { $0.hasPrefix("mutation:") })
+        try await controller.release(sessionID: sessionID)
+    }
+
+    @Test("a journal failure prevents every native smbd mutation")
+    func nativeServiceJournalFailurePreventsMutation() async throws {
+        let ordering = SMBServiceOrderingRecorder()
+        let runner = SMBServiceCommandRunner(
+            loaded: false,
+            disabled: true,
+            ordering: ordering
+        )
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: true),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await controller.acquire(
+                sessionID: UUID(),
+                serverAddress: try IPv4Address("192.168.68.107"),
+                persistInitialSnapshot: { _ in
+                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+                }
+            )
+        }
+
+        #expect(ordering.values.isEmpty)
+        #expect(!(await runner.isLoaded))
+        #expect(await runner.isDisabled)
+    }
+
+    @Test("orphan reconciliation restores an exact PXEase-started smbd snapshot")
+    func orphanedNativeServiceStateIsRestored() async throws {
+        let runner = SMBServiceCommandRunner(loaded: true, disabled: false)
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: true),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+
+        try await controller.reconcileOrphanedState(.init(
+            wasLoaded: false,
+            disabledState: .disabled
+        ))
+
+        #expect(!(await runner.isLoaded))
+        #expect(await runner.isDisabled)
+        #expect(await runner.commandCount(named: "bootout") == 1)
+        #expect(await runner.commandCount(named: "disable") == 1)
+
+        try await controller.reconcileOrphanedState(.init(
+            wasLoaded: false,
+            disabledState: .disabled
+        ))
+        #expect(await runner.commandCount(named: "bootout") == 1)
+        #expect(await runner.commandCount(named: "disable") == 1)
+    }
+
+    @Test("orphan reconciliation never takes ownership of a pre-existing smbd")
+    func preexistingNativeServiceMismatchFailsClosed() async throws {
+        let runner = SMBServiceCommandRunner(loaded: false, disabled: false)
+        let controller = MacOSSMBServiceController(
+            runner: runner,
+            portProbe: SMBServicePortProbe(isReady: true),
+            effectiveUserID: 0,
+            readinessAttempts: 1,
+            readinessDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await controller.reconcileOrphanedState(.init(
+                wasLoaded: true,
+                disabledState: .enabled
+            ))
+        }
+
+        #expect(!(await runner.isLoaded))
+        #expect(await runner.commandCount(named: "bootstrap") == 0)
+        #expect(await runner.commandCount(named: "enable") == 0)
     }
 
     @Test("an existing native smbd service is observed without taking ownership")
@@ -138,7 +262,8 @@ struct WindowsSMBNativePreparationTests {
 
         try await controller.acquire(
             sessionID: sessionID,
-            serverAddress: try IPv4Address("192.168.68.107")
+            serverAddress: try IPv4Address("192.168.68.107"),
+            persistInitialSnapshot: { _ in }
         )
         try await controller.release(sessionID: sessionID)
 
@@ -579,10 +704,16 @@ private actor SMBServiceCommandRunner: CommandRunning {
     private(set) var isLoaded: Bool
     private(set) var isDisabled: Bool
     private(set) var launchctlArguments: [[String]] = []
+    private let ordering: SMBServiceOrderingRecorder?
 
-    init(loaded: Bool, disabled: Bool) {
+    init(
+        loaded: Bool,
+        disabled: Bool,
+        ordering: SMBServiceOrderingRecorder? = nil
+    ) {
         isLoaded = loaded
         isDisabled = disabled
+        self.ordering = ordering
     }
 
     func run(executable: URL, arguments: [String], timeout _: Duration) async throws -> CommandResult {
@@ -597,14 +728,19 @@ private actor SMBServiceCommandRunner: CommandRunning {
             let state = isDisabled ? "disabled" : "enabled"
             return result(output: "\"com.apple.smbd\" => \(state)\n")
         case "enable":
+            ordering?.append("mutation:enable")
             isDisabled = false
         case "disable":
+            ordering?.append("mutation:disable")
             isDisabled = true
         case "bootstrap":
+            ordering?.append("mutation:bootstrap")
             isLoaded = true
         case "bootout":
+            ordering?.append("mutation:bootout")
             isLoaded = false
         case "kickstart":
+            ordering?.append("mutation:kickstart")
             break
         default:
             return result(status: 64)
@@ -622,6 +758,19 @@ private actor SMBServiceCommandRunner: CommandRunning {
             standardOutput: Data(output.utf8),
             standardError: Data()
         )
+    }
+}
+
+private final class SMBServiceOrderingRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+
+    var values: [String] {
+        lock.withLock { storage }
+    }
+
+    func append(_ value: String) {
+        lock.withLock { storage.append(value) }
     }
 }
 

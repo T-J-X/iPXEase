@@ -854,7 +854,7 @@ struct StudioSettingsView: View {
 
     private var securitySettings: some View {
         Form {
-            Section("Privileged helper") {
+            Section("Privileged data-plane runner") {
                 LabeledContent("Status", value: model.helperStatusTitle)
                 LabeledContent("Lifecycle", value: model.helperLifecycleDescription)
                 LabeledContent("Service mode", value: model.serviceModeDescription)
@@ -867,7 +867,7 @@ struct StudioSettingsView: View {
                         Button("Repair Registration") { model.repairHelper() }
                             .studioControlAvailability(helperRepairAvailability)
                             .accessibilityIdentifier(StudioControlID.Settings.helperRepair)
-                        Button("Remove Privileged Helper", role: .destructive) {
+                        Button("Remove Privileged Runner", role: .destructive) {
                             isConfirmingHelperRemoval = true
                         }
                         .studioControlAvailability(helperRemovalAvailability)
@@ -875,7 +875,7 @@ struct StudioSettingsView: View {
                     }
                 }
                 if model.helperStatus == .enabled && model.helperRegistrationIsInstallerManaged {
-                    Text("This local helper is owned by the administrator-approved package. Reinstall the package to repair it; stop the helper before using the package uninstall command.")
+                    Text("This local runner is owned by the administrator-approved package. Reinstall the package to repair it; stop the runner before using the package uninstall command.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -911,11 +911,11 @@ struct StudioSettingsView: View {
         }
         .studioSettingsFormSurface()
         .confirmationDialog(
-            "Remove the privileged helper?",
+            "Remove the privileged runner?",
             isPresented: $isConfirmingHelperRemoval,
             titleVisibility: .visible
         ) {
-            Button("Remove Helper", role: .destructive) { model.unregisterHelper() }
+            Button("Remove Runner", role: .destructive) { model.unregisterHelper() }
                 .studioControlAvailability(helperRemovalAvailability)
                 .accessibilityIdentifier(StudioControlID.Settings.helperRemovalConfirm)
             Button("Cancel", role: .cancel) {
@@ -923,7 +923,7 @@ struct StudioSettingsView: View {
             }
             .accessibilityIdentifier(StudioControlID.Settings.helperRemovalCancel)
         } message: {
-            Text("PXEase will unregister the stopped helper. Your managed library and imported images are retained.")
+            Text("PXEase will unregister the stopped runner. The in-process catalog, managed library, profiles, and imported images are retained.")
         }
     }
 

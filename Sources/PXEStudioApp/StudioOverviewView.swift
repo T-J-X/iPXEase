@@ -145,8 +145,8 @@ struct StudioOverviewView: View {
         } content: {
             VStack(spacing: 0) {
                 readinessRow(
-                    title: "Privileged service",
-                    value: model.usesPrivilegedService ? model.helperStatusTitle : "In-process local service",
+                    title: "Privileged data-plane runner",
+                    value: model.usesPrivilegedRunner ? model.helperStatusTitle : "Not required",
                     state: helperReadiness
                 )
                 Divider()
@@ -614,7 +614,7 @@ struct StudioOverviewView: View {
     }
 
     private var helperReadiness: OverviewReadinessState {
-        if !model.usesPrivilegedService { return .ready }
+        if !model.usesPrivilegedRunner { return .ready }
         return switch model.helperStatus {
         case .enabled: .ready
         case .requiresApproval, .notRegistered: .attention

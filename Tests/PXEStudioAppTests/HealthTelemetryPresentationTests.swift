@@ -168,7 +168,7 @@ struct HealthTelemetryPresentationTests {
 
         model.refreshHelperStatus()
 
-        #expect(model.helperStatusTitle == "Unavailable — notarized build required")
+        #expect(model.helperStatusTitle == "Unavailable")
         #expect(model.snapshot.diagnostics.first?.detail.contains("code-signed, notarized") == true)
         #expect(model.snapshot.diagnostics.first?.remediation?.contains("private ad-hoc build") == true)
         #expect(model.snapshot.connectionState == .unavailable)

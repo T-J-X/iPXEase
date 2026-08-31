@@ -3,7 +3,7 @@ import PXECore
 import Security
 import os
 
-public enum DaemonXPCRequestKind: String, Codable, Sendable {
+public enum DaemonXPCRequestKind: String, Codable, Sendable, CaseIterable {
     case snapshot
     case listServiceEvents
     case listLibrarySources
@@ -587,6 +587,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .preflightImageRemoval(let request): try request.validate()
         case .removeImage(let request): try request.validate()
         case .diagnostics(let payload): try payload.validate()
+        case .migrateDataRoot(let payload): try payload.validate()
         case .installMiniTFTPPayload(let payload): try payload.validateForPersistence()
         case .clearMiniTFTPPayload:
             break
@@ -851,6 +852,20 @@ private extension DaemonDiagnosticPayload {
             try DaemonXPCValidationConstraints.validateIPv4Address(address, field: "diagnostic address")
         }
         try DaemonXPCValidationConstraints.validatePort(httpPort, field: "diagnostic HTTP port")
+    }
+}
+
+private extension DaemonDataRootMigrationPayload {
+    func validate() throws {
+        guard targetUserIdentifier > 0,
+              targetRoot.isFileURL,
+              targetRoot.path.hasPrefix("/"),
+              targetRoot.standardizedFileURL == targetRoot,
+              targetRoot.lastPathComponent == "PXEase" else {
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration target must be an absolute standardized PXEase root for a non-root user."
+            )
+        }
     }
 }
 
@@ -1151,13 +1166,20 @@ public struct XPCClientCodeSigningValidator: Sendable {
     }
 }
 
-public struct DaemonXPCClientIdentity: Sendable, Equatable {
+public struct DaemonXPCClientIdentity: Sendable, Hashable {
     public let processIdentifier: Int32
     public let effectiveUserIdentifier: UInt32
+    /// A daemon-assigned nonce identifying one accepted XPC connection.
+    public let connectionGeneration: UUID
 
-    public init(processIdentifier: Int32, effectiveUserIdentifier: UInt32) {
+    public init(
+        processIdentifier: Int32,
+        effectiveUserIdentifier: UInt32,
+        connectionGeneration: UUID = UUID()
+    ) {
         self.processIdentifier = processIdentifier
         self.effectiveUserIdentifier = effectiveUserIdentifier
+        self.connectionGeneration = connectionGeneration
     }
 }
 
@@ -1178,11 +1200,12 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
     private let importHandler: DaemonXPCImportHandler
     private let admissionController: XPCWorkAdmissionController
     private let onConnectionInvalidated: (@Sendable (DaemonXPCClientIdentity) -> Void)?
+    private let connectionGenerationProvider: @Sendable () -> UUID
     private let lifecycleLock = NSLock()
     private var activeConnections: [UUID: ActiveConnection] = [:]
     private var isInvalidated = false
 
-    public init(
+    public convenience init(
         machServiceName: String = defaultMachServiceName,
         clientRequirement: String,
         admissionController: XPCWorkAdmissionController = XPCWorkAdmissionController(),
@@ -1190,12 +1213,35 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         handler: @escaping DaemonXPCRequestHandler,
         importHandler: @escaping DaemonXPCImportHandler
     ) {
-        self.listener = NSXPCListener(machServiceName: machServiceName)
+        self.init(
+            listener: NSXPCListener(machServiceName: machServiceName),
+            clientRequirement: clientRequirement,
+            admissionController: admissionController,
+            onConnectionInvalidated: onConnectionInvalidated,
+            connectionGenerationProvider: { UUID() },
+            handler: handler,
+            importHandler: importHandler
+        )
+    }
+
+    /// Test seam for anonymous listeners. Production callers use the public
+    /// initializer so the Mach-service listener and UUID source stay fixed.
+    init(
+        listener: NSXPCListener,
+        clientRequirement: String,
+        admissionController: XPCWorkAdmissionController = XPCWorkAdmissionController(),
+        onConnectionInvalidated: (@Sendable (DaemonXPCClientIdentity) -> Void)? = nil,
+        connectionGenerationProvider: @escaping @Sendable () -> UUID,
+        handler: @escaping DaemonXPCRequestHandler,
+        importHandler: @escaping DaemonXPCImportHandler
+    ) {
+        self.listener = listener
         self.validator = XPCClientCodeSigningValidator(requirement: clientRequirement)
         self.handler = handler
         self.importHandler = importHandler
         self.admissionController = admissionController
         self.onConnectionInvalidated = onConnectionInvalidated
+        self.connectionGenerationProvider = connectionGenerationProvider
         super.init()
         listener.setConnectionCodeSigningRequirement(clientRequirement)
         listener.delegate = self
@@ -1246,37 +1292,38 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
             print("[pxedaemon] xpc reject connection pid=\(connection.processIdentifier)")
             return false
         }
-        print("[pxedaemon] xpc accept connection pid=\(connection.processIdentifier) uid=\(connection.effectiveUserIdentifier)")
         connection.exportedInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
+        let connectionGeneration = connectionGenerationProvider()
+        guard connectionGeneration != PXECoreContractIdentifiers.zeroUUID else {
+            return false
+        }
         let identity = DaemonXPCClientIdentity(
             processIdentifier: connection.processIdentifier,
-            effectiveUserIdentifier: connection.effectiveUserIdentifier
+            effectiveUserIdentifier: connection.effectiveUserIdentifier,
+            connectionGeneration: connectionGeneration
         )
-        let connectionID = UUID()
         let exportedService = DaemonXPCExportedService(
             identity: identity,
-            connectionID: connectionID,
             admissionController: admissionController,
             handler: handler,
             importHandler: importHandler
         )
         connection.exportedObject = exportedService
         connection.interruptionHandler = { [weak exportedService] in exportedService?.invalidate() }
-        connection.invalidationHandler = { [weak self, weak exportedService] in
+        connection.invalidationHandler = { [weak self, weak connection, weak exportedService] in
             exportedService?.invalidate()
-            if let identity = self?.takeIdentity(for: connectionID) {
-                self?.removeConnection(connectionID)
-                let hasOtherConnections = self?.hasActiveConnection(for: identity.processIdentifier) ?? false
-                if !hasOtherConnections {
-                    self?.onConnectionInvalidated?(identity)
-                }
-            } else {
-                self?.removeConnection(connectionID)
+            if let connection,
+               let invalidated = self?.removeConnection(
+                   for: connectionGeneration,
+                   matching: connection
+               ) {
+                self?.onConnectionInvalidated?(invalidated.identity)
             }
         }
         let registered = lifecycleLock.withLock { () -> Bool in
-            guard !isInvalidated else { return false }
-            activeConnections[connectionID] = ActiveConnection(
+            guard !isInvalidated,
+                  activeConnections[connectionGeneration] == nil else { return false }
+            activeConnections[connectionGeneration] = ActiveConnection(
                 connection: connection,
                 service: exportedService,
                 identity: identity
@@ -1288,6 +1335,7 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
             connection.invalidate()
             return false
         }
+        print("[pxedaemon] xpc accept connection pid=\(identity.processIdentifier) uid=\(identity.effectiveUserIdentifier) generation=\(identity.connectionGeneration.uuidString)")
         connection.resume()
         return true
     }
@@ -1304,17 +1352,15 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         }
     }
 
-    private func removeConnection(_ id: UUID) {
-        _ = lifecycleLock.withLock { activeConnections.removeValue(forKey: id) }
-    }
-
-    private func takeIdentity(for connectionID: UUID) -> DaemonXPCClientIdentity? {
-        lifecycleLock.withLock { activeConnections[connectionID]?.identity }
-    }
-
-    private func hasActiveConnection(for processIdentifier: Int32) -> Bool {
+    private func removeConnection(
+        for generation: UUID,
+        matching connection: NSXPCConnection
+    ) -> ActiveConnection? {
         lifecycleLock.withLock {
-            activeConnections.values.contains { $0.identity.processIdentifier == processIdentifier }
+            guard activeConnections[generation]?.connection === connection else {
+                return nil
+            }
+            return activeConnections.removeValue(forKey: generation)
         }
     }
 }
@@ -1324,7 +1370,6 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
     private let handler: DaemonXPCRequestHandler
     private let importHandler: DaemonXPCImportHandler
     private let identity: DaemonXPCClientIdentity
-    private let connectionID: UUID
     private let admissionController: XPCWorkAdmissionController
     private let taskRegistry = XPCConnectionTaskRegistry()
     private let invalidationLock = NSLock()
@@ -1332,13 +1377,11 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
 
     init(
         identity: DaemonXPCClientIdentity,
-        connectionID: UUID,
         admissionController: XPCWorkAdmissionController,
         handler: @escaping DaemonXPCRequestHandler,
         importHandler: @escaping DaemonXPCImportHandler
     ) {
         self.identity = identity
-        self.connectionID = connectionID
         self.admissionController = admissionController
         self.handler = handler
         self.importHandler = importHandler
@@ -1360,7 +1403,7 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
         do {
             let request = try Self.decodeRequest(requestData)
             guard let permit = admissionController.acquire(
-                connectionID: connectionID,
+                connectionID: identity.connectionGeneration,
                 workClass: request.kind.workClass
             ) else {
                 Self.encode(
@@ -1483,7 +1526,7 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
             return
         }
         guard let permit = admissionController.acquire(
-            connectionID: connectionID,
+            connectionID: identity.connectionGeneration,
             workClass: .importDescriptor
         ) else {
             Self.encode(

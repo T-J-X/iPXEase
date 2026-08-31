@@ -200,9 +200,38 @@ public actor TemporarySMBShareManager {
         // ledger. The root helper performs the actual external removal.
         let data = try Data(contentsOf: ledgerURL)
         let ledger = try JSONDecoder().decode([TemporarySMBShare].self, from: data)
+        shares = try validatedRecoveredShares(ledger)
+        try await removeAllShares()
+    }
+
+    /// Reconciles records already read through a stronger descriptor authority.
+    /// The durable record is deliberately left untouched: its owner removes it
+    /// only after share, native-service, credential, ACL, and snapshot cleanup
+    /// all complete, making a later retry idempotent after any partial failure.
+    func reconcileOrphans(_ ledger: [TemporarySMBShare]) async throws {
+        let recoveredShares = try validatedRecoveredShares(ledger)
+        var failures: [String] = []
+        for share in recoveredShares.values.sorted(by: { $0.name < $1.name }) {
+            do {
+                try await removeExternalShare(
+                    named: share.name,
+                    expectedDirectory: share.directory
+                )
+            } catch {
+                failures.append(share.name)
+            }
+        }
+        guard failures.isEmpty else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+
+    private func validatedRecoveredShares(
+        _ ledger: [TemporarySMBShare]
+    ) throws -> [String: TemporarySMBShare] {
         var recoveredShares: [String: TemporarySMBShare] = [:]
         for share in ledger {
-            guard isOwnedName(share.name) else {
+            guard isOwnedName(share.name), recoveredShares[share.name] == nil else {
                 throw ServiceError.invalidConfiguration("The SMB ownership ledger contains an invalid share name.")
             }
             let canonical = share.directory.standardizedFileURL.resolvingSymlinksInPath()
@@ -214,8 +243,7 @@ public actor TemporarySMBShareManager {
                 isActive: share.isActive
             )
         }
-        shares = recoveredShares
-        try await removeAllShares()
+        return recoveredShares
     }
 
     private func removeKnownShare(named name: String) async throws {

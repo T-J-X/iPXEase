@@ -15,6 +15,11 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
     public var secureBootEnabled: Bool
     public var serviceUserName: String
     public var serviceGroupName: String
+    /// Exact runtime-file owner. Privileged proxy-only composition binds this
+    /// to the authenticated XPC client's numeric identity without granting
+    /// dnsmasq TFTP authority; legacy full-TFTP composition uses it for file
+    /// validation and otherwise retains the process-owner default.
+    public var runtimeFileOwnerUserIdentifier: UInt32?
     /// The user-level data-plane lane: no privilege drop and no TFTP bind.
     public var runsWithoutPrivileges: Bool
     /// The privileged-spawn user lane: dnsmasq drops to this account.
@@ -38,6 +43,7 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         secureBootEnabled: Bool = false,
         serviceUserName: String = ServiceIdentity.accountName,
         serviceGroupName: String = ServiceIdentity.accountName,
+        runtimeFileOwnerUserIdentifier: UInt32? = nil,
         runsWithoutPrivileges: Bool = false,
         dropsToUserAccount: (userName: String, groupName: String)? = nil
     ) {
@@ -52,6 +58,7 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
         self.secureBootEnabled = secureBootEnabled
         self.serviceUserName = serviceUserName
         self.serviceGroupName = serviceGroupName
+        self.runtimeFileOwnerUserIdentifier = runtimeFileOwnerUserIdentifier
         self.runsWithoutPrivileges = runsWithoutPrivileges
         self.dropUserName = dropsToUserAccount?.userName
         self.dropGroupName = dropsToUserAccount?.groupName
@@ -60,11 +67,33 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case interfaceName, subnetNetwork, subnetMask, serverAddress, httpPort, tftpRoot
         case biosBootstrap, uefiBootstrap, secureBootEnabled, serviceUserName, serviceGroupName
-        case runsWithoutPrivileges
+        case runtimeFileOwnerUserIdentifier
+        case runsWithoutPrivileges, dropUserName, dropGroupName
     }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let dropUserName = try values.decodeIfPresent(
+            String.self,
+            forKey: .dropUserName
+        )
+        let dropGroupName = try values.decodeIfPresent(
+            String.self,
+            forKey: .dropGroupName
+        )
+        guard (dropUserName == nil) == (dropGroupName == nil) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: dropUserName == nil ? .dropGroupName : .dropUserName,
+                in: values,
+                debugDescription: "A dnsmasq privilege drop requires both the exact user and group."
+            )
+        }
+        let dropAccount: (userName: String, groupName: String)?
+        if let dropUserName, let dropGroupName {
+            dropAccount = (dropUserName, dropGroupName)
+        } else {
+            dropAccount = nil
+        }
         self.init(
             interfaceName: try values.decode(String.self, forKey: .interfaceName),
             subnetNetwork: try values.decode(String.self, forKey: .subnetNetwork),
@@ -77,7 +106,12 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
             secureBootEnabled: try values.decodeIfPresent(Bool.self, forKey: .secureBootEnabled) ?? false,
             serviceUserName: try values.decodeIfPresent(String.self, forKey: .serviceUserName) ?? ServiceIdentity.accountName,
             serviceGroupName: try values.decodeIfPresent(String.self, forKey: .serviceGroupName) ?? ServiceIdentity.accountName,
-            runsWithoutPrivileges: try values.decodeIfPresent(Bool.self, forKey: .runsWithoutPrivileges) ?? false
+            runtimeFileOwnerUserIdentifier: try values.decodeIfPresent(
+                UInt32.self,
+                forKey: .runtimeFileOwnerUserIdentifier
+            ),
+            runsWithoutPrivileges: try values.decodeIfPresent(Bool.self, forKey: .runsWithoutPrivileges) ?? false,
+            dropsToUserAccount: dropAccount
         )
     }
 
@@ -271,7 +305,26 @@ public actor DNSMasqSupervisor {
     /// Performs syntax and version checks only. It never opens DHCP/TFTP sockets.
     public func preflight(_ configuration: ProxyDHCPConfiguration) async throws -> DNSMasqPreflightResult {
         let rendered = try configuration.renderedDNSMasqConfiguration()
-        try validateRuntimeFiles(configuration)
+        if configuration.runsWithoutPrivileges
+            || configuration.dropsToUserAccount != nil
+        {
+            guard !rendered.contains("enable-tftp\n"),
+                  !rendered.contains("tftp-root=") else {
+                throw ServiceError.invalidConfiguration(
+                    "The proxy-only dnsmasq lane must not receive TFTP file authority."
+                )
+            }
+            if configuration.dropsToUserAccount != nil {
+                guard let owner = configuration.runtimeFileOwnerUserIdentifier,
+                      owner > 0 else {
+                    throw ServiceError.invalidConfiguration(
+                        "The privileged proxy-only lane is missing its authenticated numeric owner."
+                    )
+                }
+            }
+        } else {
+            try validateRuntimeFiles(configuration)
+        }
         let version = try await runner.run(executable: executableURL, arguments: ["--version"], timeout: .seconds(5))
         guard version.status == 0 else {
             throw ServiceError.commandFailed(executable: executableURL.path, status: version.status, message: version.errorString)
@@ -539,13 +592,15 @@ public actor DNSMasqSupervisor {
     }
 
     private func validateRuntimeFiles(_ configuration: ProxyDHCPConfiguration) throws {
+        let expectedOwner = configuration.runtimeFileOwnerUserIdentifier
+            .map { uid_t($0) } ?? geteuid()
         var rootMetadata = stat()
         guard lstat(configuration.tftpRoot.path, &rootMetadata) == 0,
               rootMetadata.st_mode & S_IFMT == S_IFDIR,
-              rootMetadata.st_uid == geteuid(),
+              rootMetadata.st_uid == expectedOwner,
               rootMetadata.st_mode & mode_t(0o7777) == 0o550 else {
             throw ServiceError.invalidConfiguration(
-                "The TFTP root must be a root-owned, read-only group capability."
+                "The TFTP root must be an exact-owner, read-only group capability."
             )
         }
         try rejectExtendedAccessControlList(at: configuration.tftpRoot)
@@ -554,7 +609,7 @@ public actor DNSMasqSupervisor {
             var metadata = stat()
             guard lstat(url.path, &metadata) == 0,
                   metadata.st_mode & S_IFMT == S_IFREG,
-                  metadata.st_uid == geteuid(),
+                  metadata.st_uid == expectedOwner,
                   metadata.st_gid == rootMetadata.st_gid,
                   metadata.st_nlink == 1,
                   metadata.st_mode & mode_t(0o7777) == 0o440 else {

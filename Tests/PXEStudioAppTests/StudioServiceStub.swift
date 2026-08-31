@@ -12,6 +12,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var modeDescription = "Test service"
     var initialSnapshot = StudioSnapshot.empty
     var requiresEnabledHelper = true
+    var requiresEnabledRunner = false
     var supportsProfileEditing = false
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceUpsertResults: [Result<StudioLibrarySourceListing, any Error>] = []

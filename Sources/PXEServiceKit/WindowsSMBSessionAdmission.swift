@@ -150,6 +150,1028 @@ public enum WindowsSMBSessionAdmissionFailure: Error, Equatable, Sendable, Local
     }
 }
 
+enum PrivilegedWindowsSMBDirectoryFailure: Error, Equatable, Sendable {
+    case unsafeComponent
+    case conflict
+    case pathReplaced
+    case operationFailed(Int32)
+}
+
+/// An opened directory in the privileged SMB tree. Every child is opened or
+/// created relative to its parent's descriptor with `O_NOFOLLOW`; the retained
+/// descriptor chain also gives cleanup an authority that cannot be redirected
+/// by replacing an absolute pathname.
+final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
+    struct Entry: Sendable, Equatable {
+        let name: String
+        let ownerID: uid_t
+        let groupID: gid_t
+        let permissions: mode_t
+        let linkCount: nlink_t
+        let fileType: mode_t
+
+        var isDirectory: Bool { fileType == S_IFDIR }
+        var isRegularFile: Bool { fileType == S_IFREG }
+    }
+
+    enum WritablePolicy: Sendable {
+        case forbidden
+        case rootOwnedStickyExchange
+    }
+
+    let url: URL
+
+    private let descriptor: Int32
+    private let expectedOwnerID: uid_t
+    private let expectedGroupID: gid_t?
+    private let expectedPermissions: mode_t?
+    private let writablePolicy: WritablePolicy
+    private let device: dev_t
+    private let inode: ino_t
+    private let parent: PrivilegedWindowsSMBDirectoryHandle?
+    private let nameInParent: String?
+    private var removed = false
+
+    private init(
+        url: URL,
+        descriptor: Int32,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t?,
+        expectedPermissions: mode_t?,
+        writablePolicy: WritablePolicy,
+        parent: PrivilegedWindowsSMBDirectoryHandle?,
+        nameInParent: String?
+    ) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        try Self.validate(
+            metadata,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            expectedPermissions: expectedPermissions,
+            writablePolicy: writablePolicy
+        )
+        self.url = url
+        self.descriptor = descriptor
+        self.expectedOwnerID = expectedOwnerID
+        self.expectedGroupID = expectedGroupID
+        self.expectedPermissions = expectedPermissions
+        self.writablePolicy = writablePolicy
+        self.device = metadata.st_dev
+        self.inode = metadata.st_ino
+        self.parent = parent
+        self.nameInParent = nameInParent
+    }
+
+    deinit {
+        Darwin.close(descriptor)
+    }
+
+    static func openTrustedAnchor(
+        at anchor: URL,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t? = nil,
+        writablePolicy: WritablePolicy = .forbidden
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        let standardized = anchor.standardizedFileURL
+        guard standardized.isFileURL, standardized.path.hasPrefix("/") else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        let descriptor = Darwin.open(
+            standardized.path,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard descriptor >= 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        do {
+            return try PrivilegedWindowsSMBDirectoryHandle(
+                url: standardized,
+                descriptor: descriptor,
+                expectedOwnerID: expectedOwnerID,
+                expectedGroupID: expectedGroupID,
+                expectedPermissions: nil,
+                writablePolicy: writablePolicy,
+                parent: nil,
+                nameInParent: nil
+            )
+        } catch {
+            Darwin.close(descriptor)
+            throw error
+        }
+    }
+
+    func openExistingDirectory(
+        named name: String,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t? = nil,
+        expectedPermissions: mode_t? = nil,
+        writablePolicy: WritablePolicy = .forbidden
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        try validatePathIdentity()
+        try Self.validateComponent(name)
+        let child = Darwin.openat(
+            descriptor,
+            name,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard child >= 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        do {
+            return try PrivilegedWindowsSMBDirectoryHandle(
+                url: url.appendingPathComponent(name, isDirectory: true),
+                descriptor: child,
+                expectedOwnerID: expectedOwnerID,
+                expectedGroupID: expectedGroupID,
+                expectedPermissions: expectedPermissions,
+                writablePolicy: writablePolicy,
+                parent: self,
+                nameInParent: name
+            )
+        } catch {
+            Darwin.close(child)
+            throw error
+        }
+    }
+
+    func openOrCreateSecureDirectory(
+        named name: String,
+        ownerID: uid_t,
+        groupID: gid_t,
+        permissions: mode_t
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        try validatePathIdentity()
+        try Self.validateComponent(name)
+        let created = Darwin.mkdirat(descriptor, name, permissions) == 0
+        if !created, errno != EEXIST {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        let child = Darwin.openat(
+            descriptor,
+            name,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard child >= 0 else {
+            let code = errno
+            if created { _ = Darwin.unlinkat(descriptor, name, AT_REMOVEDIR) }
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(code)
+        }
+        do {
+            var metadata = stat()
+            guard fstat(child, &metadata) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            if !created {
+                try Self.validate(
+                    metadata,
+                    expectedOwnerID: ownerID,
+                    expectedGroupID: groupID,
+                    expectedPermissions: permissions,
+                    writablePolicy: .forbidden
+                )
+            }
+            guard fchown(child, ownerID, groupID) == 0,
+                  fchmod(child, permissions) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            return try PrivilegedWindowsSMBDirectoryHandle(
+                url: url.appendingPathComponent(name, isDirectory: true),
+                descriptor: child,
+                expectedOwnerID: ownerID,
+                expectedGroupID: groupID,
+                expectedPermissions: permissions,
+                writablePolicy: .forbidden,
+                parent: self,
+                nameInParent: name
+            )
+        } catch {
+            Darwin.close(child)
+            if created { _ = Darwin.unlinkat(descriptor, name, AT_REMOVEDIR) }
+            throw error
+        }
+    }
+
+    func createExclusiveSecureDirectory(
+        named name: String,
+        ownerID: uid_t,
+        groupID: gid_t,
+        permissions: mode_t
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        try validatePathIdentity()
+        try Self.validateComponent(name)
+        guard Darwin.mkdirat(descriptor, name, permissions) == 0 else {
+            if errno == EEXIST {
+                throw PrivilegedWindowsSMBDirectoryFailure.conflict
+            }
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        let child = Darwin.openat(
+            descriptor,
+            name,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard child >= 0 else {
+            let code = errno
+            _ = Darwin.unlinkat(descriptor, name, AT_REMOVEDIR)
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(code)
+        }
+        do {
+            guard fchown(child, ownerID, groupID) == 0,
+                  fchmod(child, permissions) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            return try PrivilegedWindowsSMBDirectoryHandle(
+                url: url.appendingPathComponent(name, isDirectory: true),
+                descriptor: child,
+                expectedOwnerID: ownerID,
+                expectedGroupID: groupID,
+                expectedPermissions: permissions,
+                writablePolicy: .forbidden,
+                parent: self,
+                nameInParent: name
+            )
+        } catch {
+            Darwin.close(child)
+            _ = Darwin.unlinkat(descriptor, name, AT_REMOVEDIR)
+            throw error
+        }
+    }
+
+    func validatePathIdentity() throws {
+        guard !removed else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        var descriptorMetadata = stat()
+        guard fstat(descriptor, &descriptorMetadata) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        try Self.validate(
+            descriptorMetadata,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            expectedPermissions: expectedPermissions,
+            writablePolicy: writablePolicy
+        )
+        guard descriptorMetadata.st_dev == device,
+              descriptorMetadata.st_ino == inode else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        guard let parent, let nameInParent else { return }
+        try parent.validatePathIdentity()
+        var pathMetadata = stat()
+        guard Darwin.fstatat(
+            parent.descriptor,
+            nameInParent,
+            &pathMetadata,
+            AT_SYMLINK_NOFOLLOW
+        ) == 0,
+        pathMetadata.st_dev == device,
+        pathMetadata.st_ino == inode,
+        pathMetadata.st_mode & S_IFMT == S_IFDIR else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+    }
+
+    func removeRecursively(
+        maximumEntryCount: Int = 65_536,
+        maximumDepth: Int = 64
+    ) throws {
+        guard !removed else { return }
+        guard (1...65_536).contains(maximumEntryCount),
+              (1...64).contains(maximumDepth) else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        try validatePathIdentity()
+        var validationCount = 0
+        try Self.validateDirectoryContents(
+            descriptor,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            depth: 0,
+            maximumDepth: maximumDepth,
+            entryCount: &validationCount,
+            maximumEntryCount: maximumEntryCount
+        )
+        var removalCount = 0
+        try Self.removeDirectoryContents(
+            descriptor,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            depth: 0,
+            maximumDepth: maximumDepth,
+            entryCount: &removalCount,
+            maximumEntryCount: maximumEntryCount
+        )
+        try removeFromParent()
+    }
+
+    func removeEmptyDirectory() throws {
+        guard !removed else { return }
+        try removeFromParent()
+    }
+
+    func entries(maximumCount: Int) throws -> [Entry] {
+        guard (0...1_024).contains(maximumCount) else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        try validatePathIdentity()
+        let scanDescriptor = Darwin.openat(
+            descriptor,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard scanDescriptor >= 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        guard let stream = fdopendir(scanDescriptor) else {
+            let code = errno
+            Darwin.close(scanDescriptor)
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(code)
+        }
+        defer { closedir(stream) }
+
+        var result: [Entry] = []
+        while true {
+            errno = 0
+            guard let directoryEntry = readdir(stream) else {
+                guard errno == 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+                break
+            }
+            let name = try Self.name(of: directoryEntry)
+            if name == "." || name == ".." { continue }
+            guard result.count < maximumCount else {
+                throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+            }
+            try Self.validateComponent(name)
+            var metadata = stat()
+            guard Darwin.fstatat(
+                descriptor,
+                name,
+                &metadata,
+                AT_SYMLINK_NOFOLLOW
+            ) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            result.append(Entry(
+                name: name,
+                ownerID: metadata.st_uid,
+                groupID: metadata.st_gid,
+                permissions: metadata.st_mode & mode_t(0o7777),
+                linkCount: metadata.st_nlink,
+                fileType: metadata.st_mode & S_IFMT
+            ))
+        }
+        return result.sorted {
+            $0.name.utf8.lexicographicallyPrecedes($1.name.utf8)
+        }
+    }
+
+    func readRegularFileIfPresent(
+        named name: String,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t,
+        expectedPermissions: mode_t,
+        maximumByteCount: Int
+    ) throws -> Data? {
+        guard maximumByteCount > 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        try validatePathIdentity()
+        try Self.validateComponent(name)
+        let file = Darwin.openat(descriptor, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        if file < 0 {
+            guard errno == ENOENT else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            return nil
+        }
+        defer { Darwin.close(file) }
+
+        var metadata = stat()
+        guard fstat(file, &metadata) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        try Self.validateRegularFile(
+            metadata,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            expectedPermissions: expectedPermissions,
+            maximumByteCount: maximumByteCount
+        )
+
+        var result = Data()
+        result.reserveCapacity(Int(metadata.st_size))
+        var buffer = [UInt8](repeating: 0, count: min(16_384, maximumByteCount))
+        while true {
+            let count = Darwin.read(file, &buffer, buffer.count)
+            if count == 0 { break }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            guard result.count + count <= maximumByteCount else {
+                throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+            }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        var finalMetadata = stat()
+        guard fstat(file, &finalMetadata) == 0,
+              finalMetadata.st_dev == metadata.st_dev,
+              finalMetadata.st_ino == metadata.st_ino,
+              finalMetadata.st_size == off_t(result.count) else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        try Self.validateRegularFile(
+            finalMetadata,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            expectedPermissions: expectedPermissions,
+            maximumByteCount: maximumByteCount
+        )
+        var pathMetadata = stat()
+        guard Darwin.fstatat(
+            descriptor,
+            name,
+            &pathMetadata,
+            AT_SYMLINK_NOFOLLOW
+        ) == 0,
+              pathMetadata.st_dev == finalMetadata.st_dev,
+              pathMetadata.st_ino == finalMetadata.st_ino else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        try Self.validateRegularFile(
+            pathMetadata,
+            expectedOwnerID: expectedOwnerID,
+            expectedGroupID: expectedGroupID,
+            expectedPermissions: expectedPermissions,
+            maximumByteCount: maximumByteCount
+        )
+        return result
+    }
+
+    func createExclusiveRegularFile(
+        named name: String,
+        data: Data,
+        ownerID: uid_t,
+        groupID: gid_t,
+        permissions: mode_t,
+        maximumByteCount: Int
+    ) throws {
+        guard !data.isEmpty, data.count <= maximumByteCount else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        try validatePathIdentity()
+        try Self.validateComponent(name)
+        let file = Darwin.openat(
+            descriptor,
+            name,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            permissions
+        )
+        guard file >= 0 else {
+            if errno == EEXIST { throw PrivilegedWindowsSMBDirectoryFailure.conflict }
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        var keepFile = false
+        defer {
+            Darwin.close(file)
+            if !keepFile { _ = Darwin.unlinkat(descriptor, name, 0) }
+        }
+        guard fchown(file, ownerID, groupID) == 0,
+              fchmod(file, permissions) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        try data.withUnsafeBytes { bytes in
+            guard let baseAddress = bytes.baseAddress else {
+                throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+            }
+            var written = 0
+            while written < bytes.count {
+                let count = Darwin.write(
+                    file,
+                    baseAddress.advanced(by: written),
+                    bytes.count - written
+                )
+                if count < 0 {
+                    if errno == EINTR { continue }
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+                guard count > 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(EIO)
+                }
+                written += count
+            }
+        }
+        guard fsync(file) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        var metadata = stat()
+        guard fstat(file, &metadata) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        try Self.validateRegularFile(
+            metadata,
+            expectedOwnerID: ownerID,
+            expectedGroupID: groupID,
+            expectedPermissions: permissions,
+            maximumByteCount: maximumByteCount
+        )
+        guard metadata.st_size == off_t(data.count), fsync(descriptor) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        keepFile = true
+    }
+
+    func removeRegularFileIfPresent(
+        named name: String,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t? = nil,
+        expectedPermissions: mode_t? = nil
+    ) throws {
+        try validatePathIdentity()
+        try Self.validateComponent(name)
+        let file = Darwin.openat(descriptor, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        if file < 0 {
+            guard errno == ENOENT else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            return
+        }
+        var metadata = stat()
+        let inspected = fstat(file, &metadata) == 0
+        let inspectionErrno = inspected ? 0 : errno
+        Darwin.close(file)
+        guard inspected else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(inspectionErrno)
+        }
+        guard metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == expectedOwnerID,
+              expectedGroupID == nil || metadata.st_gid == expectedGroupID,
+              expectedPermissions == nil
+                || metadata.st_mode & mode_t(0o7777) == expectedPermissions,
+              metadata.st_nlink == 1,
+              metadata.st_mode & (S_IWGRP | S_IWOTH) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        var pathMetadata = stat()
+        guard Darwin.fstatat(
+            descriptor,
+            name,
+            &pathMetadata,
+            AT_SYMLINK_NOFOLLOW
+        ) == 0,
+              pathMetadata.st_dev == metadata.st_dev,
+              pathMetadata.st_ino == metadata.st_ino else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        guard Darwin.unlinkat(descriptor, name, 0) == 0 || errno == ENOENT else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        guard fsync(descriptor) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+    }
+
+    private func removeFromParent() throws {
+        guard let parent, let nameInParent else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        var pathMetadata = stat()
+        guard Darwin.fstatat(
+            parent.descriptor,
+            nameInParent,
+            &pathMetadata,
+            AT_SYMLINK_NOFOLLOW
+        ) == 0,
+        pathMetadata.st_dev == device,
+        pathMetadata.st_ino == inode,
+        pathMetadata.st_mode & S_IFMT == S_IFDIR else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        guard Darwin.unlinkat(parent.descriptor, nameInParent, AT_REMOVEDIR) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        removed = true
+        guard fsync(parent.descriptor) == 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+    }
+
+    private static func validateDirectoryContents(
+        _ directory: Int32,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t?,
+        depth: Int,
+        maximumDepth: Int,
+        entryCount: inout Int,
+        maximumEntryCount: Int
+    ) throws {
+        let scanDescriptor = Darwin.openat(
+            directory,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard scanDescriptor >= 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        guard let stream = fdopendir(scanDescriptor) else {
+            let code = errno
+            Darwin.close(scanDescriptor)
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(code)
+        }
+        defer { closedir(stream) }
+
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                guard errno == 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+                break
+            }
+            let name = try Self.name(of: entry)
+            if name == "." || name == ".." { continue }
+            try validateComponent(name)
+            entryCount += 1
+            guard entryCount <= maximumEntryCount else {
+                throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+            }
+
+            var metadata = stat()
+            guard Darwin.fstatat(
+                directory,
+                name,
+                &metadata,
+                AT_SYMLINK_NOFOLLOW
+            ) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            try validateRecoverableSnapshotEntry(
+                metadata,
+                expectedOwnerID: expectedOwnerID,
+                expectedGroupID: expectedGroupID
+            )
+            if metadata.st_mode & S_IFMT == S_IFDIR {
+                guard depth < maximumDepth else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+                }
+                let child = Darwin.openat(
+                    directory,
+                    name,
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+                )
+                guard child >= 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+                do {
+                    var childMetadata = stat()
+                    guard fstat(child, &childMetadata) == 0,
+                          childMetadata.st_dev == metadata.st_dev,
+                          childMetadata.st_ino == metadata.st_ino else {
+                        throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+                    }
+                    try validateDirectoryContents(
+                        child,
+                        expectedOwnerID: expectedOwnerID,
+                        expectedGroupID: expectedGroupID,
+                        depth: depth + 1,
+                        maximumDepth: maximumDepth,
+                        entryCount: &entryCount,
+                        maximumEntryCount: maximumEntryCount
+                    )
+                    Darwin.close(child)
+                } catch {
+                    Darwin.close(child)
+                    throw error
+                }
+            }
+        }
+    }
+
+    private static func removeDirectoryContents(
+        _ directory: Int32,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t?,
+        depth: Int,
+        maximumDepth: Int,
+        entryCount: inout Int,
+        maximumEntryCount: Int
+    ) throws {
+        let scanDescriptor = Darwin.openat(
+            directory,
+            ".",
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard scanDescriptor >= 0 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+        }
+        guard let stream = fdopendir(scanDescriptor) else {
+            let code = errno
+            Darwin.close(scanDescriptor)
+            throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(code)
+        }
+        defer { closedir(stream) }
+
+        while true {
+            errno = 0
+            guard let entry = readdir(stream) else {
+                guard errno == 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+                break
+            }
+            let name = try Self.name(of: entry)
+            if name == "." || name == ".." { continue }
+            try validateComponent(name)
+            entryCount += 1
+            guard entryCount <= maximumEntryCount else {
+                throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+            }
+
+            var metadata = stat()
+            guard Darwin.fstatat(
+                directory,
+                name,
+                &metadata,
+                AT_SYMLINK_NOFOLLOW
+            ) == 0 else {
+                throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+            }
+            try validateRecoverableSnapshotEntry(
+                metadata,
+                expectedOwnerID: expectedOwnerID,
+                expectedGroupID: expectedGroupID
+            )
+            if metadata.st_mode & S_IFMT == S_IFDIR {
+                guard depth < maximumDepth else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+                }
+                let child = Darwin.openat(
+                    directory,
+                    name,
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+                )
+                guard child >= 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+                do {
+                    var childMetadata = stat()
+                    guard fstat(child, &childMetadata) == 0,
+                          childMetadata.st_dev == metadata.st_dev,
+                          childMetadata.st_ino == metadata.st_ino else {
+                        throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+                    }
+                    try removeDirectoryContents(
+                        child,
+                        expectedOwnerID: expectedOwnerID,
+                        expectedGroupID: expectedGroupID,
+                        depth: depth + 1,
+                        maximumDepth: maximumDepth,
+                        entryCount: &entryCount,
+                        maximumEntryCount: maximumEntryCount
+                    )
+                    Darwin.close(child)
+                } catch {
+                    Darwin.close(child)
+                    throw error
+                }
+                guard Darwin.unlinkat(directory, name, AT_REMOVEDIR) == 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+            } else {
+                guard Darwin.unlinkat(directory, name, 0) == 0 else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
+                }
+            }
+        }
+    }
+
+    private static func validateRecoverableSnapshotEntry(
+        _ metadata: stat,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t?
+    ) throws {
+        let type = metadata.st_mode & S_IFMT
+        let isDirectory = type == S_IFDIR
+        let isRegularFile = type == S_IFREG
+        guard (isDirectory || isRegularFile),
+              metadata.st_uid == expectedOwnerID,
+              expectedGroupID == nil || metadata.st_gid == expectedGroupID,
+              metadata.st_mode & mode_t(S_IWGRP | S_IWOTH) == 0,
+              isDirectory ? metadata.st_nlink >= 1 : metadata.st_nlink == 1 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+    }
+
+    private static func validateComponent(_ name: String) throws {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              !name.contains("/"),
+              !name.contains("\0"),
+              name.utf8.count <= 255 else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+    }
+
+    private static func name(of entry: UnsafeMutablePointer<dirent>) throws -> String {
+        var nameBuffer = entry.pointee.d_name
+        let capacity = MemoryLayout.size(ofValue: nameBuffer)
+        let name = withUnsafePointer(to: &nameBuffer) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) {
+                String(cString: $0)
+            }
+        }
+        guard !name.isEmpty else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        return name
+    }
+
+    private static func validateRegularFile(
+        _ metadata: stat,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t,
+        expectedPermissions: mode_t,
+        maximumByteCount: Int
+    ) throws {
+        guard metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == expectedOwnerID,
+              metadata.st_gid == expectedGroupID,
+              metadata.st_mode & mode_t(0o7777) == expectedPermissions,
+              metadata.st_nlink == 1,
+              metadata.st_size >= 0,
+              metadata.st_size <= off_t(maximumByteCount) else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+    }
+
+    private static func validate(
+        _ metadata: stat,
+        expectedOwnerID: uid_t,
+        expectedGroupID: gid_t?,
+        expectedPermissions: mode_t?,
+        writablePolicy: WritablePolicy
+    ) throws {
+        let permissions = metadata.st_mode & mode_t(0o7777)
+        let hasForeignWrite = permissions & mode_t(S_IWGRP | S_IWOTH) != 0
+        let writableIsSafe: Bool
+        switch writablePolicy {
+        case .forbidden:
+            writableIsSafe = !hasForeignWrite
+        case .rootOwnedStickyExchange:
+            writableIsSafe = !hasForeignWrite
+                || (expectedOwnerID == 0 && permissions & mode_t(0o1000) != 0)
+        }
+        guard metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_nlink >= 1,
+              metadata.st_uid == expectedOwnerID,
+              expectedGroupID == nil || metadata.st_gid == expectedGroupID,
+              expectedPermissions == nil || permissions == expectedPermissions,
+              writableIsSafe else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+    }
+}
+
+final class PrivilegedWindowsSMBRuntimeDirectories: @unchecked Sendable {
+    let ownerDirectory: PrivilegedWindowsSMBDirectoryHandle
+    let sessionDirectory: PrivilegedWindowsSMBDirectoryHandle
+    let stateDirectory: PrivilegedWindowsSMBDirectoryHandle
+    let ledgerName: String
+    let privilegedOwnerID: uid_t
+    let privilegedGroupID: gid_t
+
+    var sessionRoot: URL { sessionDirectory.url }
+    var ledgerURL: URL { stateDirectory.url.appendingPathComponent(ledgerName) }
+
+    init(
+        ownerDirectory: PrivilegedWindowsSMBDirectoryHandle,
+        sessionDirectory: PrivilegedWindowsSMBDirectoryHandle,
+        stateDirectory: PrivilegedWindowsSMBDirectoryHandle,
+        ledgerName: String,
+        privilegedOwnerID: uid_t,
+        privilegedGroupID: gid_t
+    ) {
+        self.ownerDirectory = ownerDirectory
+        self.sessionDirectory = sessionDirectory
+        self.stateDirectory = stateDirectory
+        self.ledgerName = ledgerName
+        self.privilegedOwnerID = privilegedOwnerID
+        self.privilegedGroupID = privilegedGroupID
+    }
+
+    func validatePathAuthority() throws {
+        try ownerDirectory.validatePathIdentity()
+        try sessionDirectory.validatePathIdentity()
+        try stateDirectory.validatePathIdentity()
+    }
+
+    func clean() throws {
+        try sessionDirectory.removeRecursively()
+        try stateDirectory.removeRegularFileIfPresent(
+            named: ledgerName,
+            expectedOwnerID: privilegedOwnerID,
+            expectedGroupID: privilegedGroupID,
+            expectedPermissions: mode_t(0o600)
+        )
+        try ownerDirectory.removeEmptyDirectory()
+    }
+}
+
+enum PrivilegedWindowsSMBDirectoryAuthority {
+    static func openSystemPXEaseRoot() throws -> PrivilegedWindowsSMBDirectoryHandle {
+        let filesystemRoot = try PrivilegedWindowsSMBDirectoryHandle.openTrustedAnchor(
+            at: URL(fileURLWithPath: "/", isDirectory: true),
+            expectedOwnerID: 0,
+            expectedGroupID: 0
+        )
+        let users = try filesystemRoot.openExistingDirectory(
+            named: "Users",
+            expectedOwnerID: 0
+        )
+        let shared = try users.openExistingDirectory(
+            named: "Shared",
+            expectedOwnerID: 0,
+            writablePolicy: .rootOwnedStickyExchange
+        )
+        return try shared.openOrCreateSecureDirectory(
+            named: "PXEase",
+            ownerID: 0,
+            groupID: 0,
+            permissions: mode_t(0o711)
+        )
+    }
+
+    static func prepareRuntimeDirectories(
+        sessionID: UUID,
+        ownerUserID: UInt32
+    ) throws -> PrivilegedWindowsSMBRuntimeDirectories {
+        try prepareRuntimeDirectories(
+            in: openSystemPXEaseRoot(),
+            sessionID: sessionID,
+            ownerUserID: ownerUserID,
+            privilegedOwnerID: 0,
+            privilegedGroupID: 0
+        )
+    }
+
+    static func prepareRuntimeDirectories(
+        in pxeRoot: PrivilegedWindowsSMBDirectoryHandle,
+        sessionID: UUID,
+        ownerUserID: UInt32,
+        privilegedOwnerID: uid_t,
+        privilegedGroupID: gid_t
+    ) throws -> PrivilegedWindowsSMBRuntimeDirectories {
+        let runtime = try pxeRoot.openOrCreateSecureDirectory(
+            named: "WindowsSMB",
+            ownerID: privilegedOwnerID,
+            groupID: privilegedGroupID,
+            permissions: mode_t(0o711)
+        )
+        let ownerRoot = try runtime.openOrCreateSecureDirectory(
+            named: String(ownerUserID),
+            ownerID: privilegedOwnerID,
+            groupID: privilegedGroupID,
+            permissions: mode_t(0o711)
+        )
+        let stateRoot = try runtime.openOrCreateSecureDirectory(
+            named: ".state",
+            ownerID: privilegedOwnerID,
+            groupID: privilegedGroupID,
+            permissions: mode_t(0o700)
+        )
+        let sessionRoot = try ownerRoot.createExclusiveSecureDirectory(
+            named: sessionID.uuidString,
+            ownerID: privilegedOwnerID,
+            groupID: privilegedGroupID,
+            permissions: mode_t(0o700)
+        )
+        return PrivilegedWindowsSMBRuntimeDirectories(
+            ownerDirectory: ownerRoot,
+            sessionDirectory: sessionRoot,
+            stateDirectory: stateRoot,
+            ledgerName: "\(sessionID.uuidString).json",
+            privilegedOwnerID: privilegedOwnerID,
+            privilegedGroupID: privilegedGroupID
+        )
+    }
+
+    static func openVerificationRoot() throws -> PrivilegedWindowsSMBDirectoryHandle {
+        try openSystemPXEaseRoot().openOrCreateSecureDirectory(
+            named: "WindowsSMB-Verify",
+            ownerID: 0,
+            groupID: 0,
+            permissions: mode_t(0o711)
+        )
+    }
+}
+
 /// Non-secret proof that a Windows installer source was admitted for one
 /// bounded client session. The credential itself is deliberately owned by the
 /// provider and is never represented in this value, a boot asset, or a log.
@@ -372,6 +1394,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         let challenge: DaemonWindowsSMBVerificationChallenge
         let expectedDigests: [UUID: Data]
         let ownerUserID: UInt32
+        let mountDirectory: PrivilegedWindowsSMBDirectoryHandle
     }
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
@@ -466,6 +1489,52 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
 
     public func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
         try await cleanProviderState(admission)
+    }
+
+    /// Reconciles the durable infrastructure left when the helper process dies
+    /// before it can retain an in-memory admission. The share ledger is written
+    /// before account activation, so a startup recovery transaction can remove
+    /// every exact ACL and rotate the one fixed worker credential without ever
+    /// persisting or reconstructing the transaction password.
+    func reconcileOrphanedCredentialAndACL(
+        publicationRoots: [URL],
+        requiresRoleIdentity: Bool
+    ) async throws {
+        guard geteuid() == 0,
+              publicationRoots.count <= 128,
+              Set(publicationRoots.map(\.standardizedFileURL)).count
+                == publicationRoots.count else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        var outcome = WindowsSMBCleanupOutcome()
+        var identity: MacOSWindowsSMBRoleAccountIdentity?
+        outcome.attempt {
+            identity = try roleAccounts.identity(
+                for: MacOSWindowsSMBRoleAccountStore.stablePrincipal
+            )
+        }
+        if requiresRoleIdentity, identity == nil {
+            outcome.recordFailure()
+        }
+        if let identity {
+            for root in publicationRoots.sorted(by: { $0.path < $1.path }) {
+                outcome.attempt {
+                    let grants = try MacOSWindowsSMBSessionACL.publicationGrants(at: root)
+                    try sessionACL.remove(identity: identity, grants: grants)
+                }
+            }
+            do {
+                let retirementPassword = try Self.randomPassword()
+                let retired = try await roleAccounts.retire(
+                    principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+                    password: retirementPassword
+                )
+                if retired != identity { outcome.recordFailure() }
+            } catch {
+                outcome.recordFailure()
+            }
+        }
+        try outcome.requireComplete()
     }
 
     private func cleanProviderState(_ admission: WindowsSMBSessionAdmission) async throws {
@@ -590,13 +1659,19 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             throw WindowsSMBPreparationFailure(stage: .bcdRead)
         }
 
-        var mounted = false
+        var mountDirectory: PrivilegedWindowsSMBDirectoryHandle?
         do {
-            try Self.prepareVerificationRoot(WindowsSMBAppVerificationContract.verificationRoot)
-            try Self.prepareUserVerificationMountPoint(
-                mountPoint,
+            let verificationRoot = try Self.prepareVerificationRoot()
+            let preparedMountDirectory = try Self.prepareUserVerificationMountPoint(
+                in: verificationRoot,
+                sessionID: admission.sessionID,
                 ownerUserID: ownerUserID
             )
+            mountDirectory = preparedMountDirectory
+            guard preparedMountDirectory.url == mountPoint.standardizedFileURL else {
+                throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+            }
+            try preparedMountDirectory.validatePathIdentity()
             try Self.validateMounterExecutable(mounterExecutable)
             guard let inputRunner = runner as? any CommandRunningWithStandardInput else {
                 throw WindowsSMBSessionAdmissionFailure.providerUnavailable
@@ -634,8 +1709,6 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
             }
             try mountResult.validate(for: mountRequest)
-            mounted = true
-
             do {
                 try verifyNegotiatedSessionSecurity(
                     mountResult.securityEvidence
@@ -651,7 +1724,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             pendingAppVerifications[admission.sessionID] = PendingAppVerification(
                 challenge: challenge,
                 expectedDigests: expectedDigests,
-                ownerUserID: ownerUserID
+                ownerUserID: ownerUserID,
+                mountDirectory: preparedMountDirectory
             )
             Self.logger.notice(
                 "authenticated SMB app verification challenge issued probes=\(challenge.readProbes.count, privacy: .public)"
@@ -659,7 +1733,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             return challenge
         } catch {
             var cleanupComplete = true
-            if mounted || FileManager.default.fileExists(atPath: mountPoint.path) {
+            if mountDirectory != nil {
                 do {
                     try await detachVerificationMount(
                         at: mountPoint,
@@ -668,9 +1742,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 }
                 catch { cleanupComplete = false }
             }
-            if cleanupComplete,
-               FileManager.default.fileExists(atPath: mountPoint.path) {
-                do { try FileManager.default.removeItem(at: mountPoint) }
+            if cleanupComplete, let mountDirectory {
+                do { try mountDirectory.removeEmptyDirectory() }
                 catch { cleanupComplete = false }
             }
             guard cleanupComplete else {
@@ -717,7 +1790,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 at: pending.challenge.mountPoint,
                 ownerUserID: pending.ownerUserID
             )
-            try FileManager.default.removeItem(at: pending.challenge.mountPoint)
+            try pending.mountDirectory.removeEmptyDirectory()
             pendingAppVerifications.removeValue(forKey: admission.sessionID)
         } catch {
             Self.logger.error("app-attributed SMB verification mount cleanup failed")
@@ -748,9 +1821,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             at: pending.challenge.mountPoint,
             ownerUserID: pending.ownerUserID
         )
-        if FileManager.default.fileExists(atPath: pending.challenge.mountPoint.path) {
-            try FileManager.default.removeItem(at: pending.challenge.mountPoint)
-        }
+        try pending.mountDirectory.removeEmptyDirectory()
         pendingAppVerifications.removeValue(forKey: admission.sessionID)
     }
 
@@ -761,24 +1832,16 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
 
-        let verificationRoot = URL(
-            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify",
-            isDirectory: true
+        let verificationRoot = try Self.prepareVerificationRoot()
+        let mountDirectory = try Self.prepareRootVerificationMountPoint(
+            in: verificationRoot,
+            sessionID: admission.sessionID
         )
-        try Self.prepareVerificationRoot(verificationRoot)
-        let mountPoint = verificationRoot
-            .appendingPathComponent(admission.sessionID.uuidString, isDirectory: true)
-        guard !FileManager.default.fileExists(atPath: mountPoint.path) else {
-            throw WindowsSMBSessionAdmissionFailure.clientConflict
-        }
-        try FileManager.default.createDirectory(
-            at: mountPoint,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
+        let mountPoint = mountDirectory.url
         var mounted = false
         var failure: Error?
         do {
+            try mountDirectory.validatePathIdentity()
             guard let endpoint = URL(string: "smb://\(record.serverAddress)/\(record.shareName)") else {
                 throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
             }
@@ -847,7 +1910,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 )
             }
         }
-        if detached { try? FileManager.default.removeItem(at: mountPoint) }
+        if detached { try? mountDirectory.removeEmptyDirectory() }
         if let failure {
             if let preparation = failure as? WindowsSMBPreparationFailure { throw preparation }
             Self.logger.error("authenticated SMB verification failed with an unmapped error")
@@ -1087,49 +2150,55 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         )
     }
 
-    private static func prepareVerificationRoot(_ root: URL) throws {
-        var metadata = stat()
-        if lstat(root.path, &metadata) == 0 {
-            guard metadata.st_mode & S_IFMT == S_IFDIR, metadata.st_uid == 0 else {
-                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+    private static func prepareVerificationRoot() throws -> PrivilegedWindowsSMBDirectoryHandle {
+        do {
+            let root = try PrivilegedWindowsSMBDirectoryAuthority.openVerificationRoot()
+            guard root.url == WindowsSMBAppVerificationContract.verificationRoot.standardizedFileURL else {
+                throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
             }
-        } else {
-            guard errno == ENOENT else {
-                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
-            }
-            try FileManager.default.createDirectory(
-                at: root,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o711]
-            )
+            return root
+        } catch {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
-        try FileManager.default.setAttributes([.posixPermissions: 0o711], ofItemAtPath: root.path)
     }
 
     private static func prepareUserVerificationMountPoint(
-        _ mountPoint: URL,
+        in verificationRoot: PrivilegedWindowsSMBDirectoryHandle,
+        sessionID: UUID,
         ownerUserID: UInt32
-    ) throws {
-        guard !FileManager.default.fileExists(atPath: mountPoint.path),
-              let account = getpwuid(uid_t(ownerUserID)) else {
-            throw WindowsSMBSessionAdmissionFailure.clientConflict
-        }
-        let ownerGroupID = account.pointee.pw_gid
-        try FileManager.default.createDirectory(
-            at: mountPoint,
-            withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        guard chown(mountPoint.path, uid_t(ownerUserID), ownerGroupID) == 0,
-              chmod(mountPoint.path, mode_t(0o700)) == 0 else {
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        guard let account = getpwuid(uid_t(ownerUserID)) else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
-        var metadata = stat()
-        guard lstat(mountPoint.path, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFDIR,
-              metadata.st_uid == uid_t(ownerUserID),
-              metadata.st_gid == ownerGroupID,
-              metadata.st_mode & (S_IRWXG | S_IRWXO) == 0 else {
+        let ownerGroupID = account.pointee.pw_gid
+        do {
+            return try verificationRoot.createExclusiveSecureDirectory(
+                named: sessionID.uuidString,
+                ownerID: uid_t(ownerUserID),
+                groupID: ownerGroupID,
+                permissions: mode_t(0o700)
+            )
+        } catch PrivilegedWindowsSMBDirectoryFailure.conflict {
+            throw WindowsSMBSessionAdmissionFailure.clientConflict
+        } catch {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+
+    private static func prepareRootVerificationMountPoint(
+        in verificationRoot: PrivilegedWindowsSMBDirectoryHandle,
+        sessionID: UUID
+    ) throws -> PrivilegedWindowsSMBDirectoryHandle {
+        do {
+            return try verificationRoot.createExclusiveSecureDirectory(
+                named: sessionID.uuidString,
+                ownerID: 0,
+                groupID: 0,
+                permissions: mode_t(0o700)
+            )
+        } catch PrivilegedWindowsSMBDirectoryFailure.conflict {
+            throw WindowsSMBSessionAdmissionFailure.clientConflict
+        } catch {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
     }

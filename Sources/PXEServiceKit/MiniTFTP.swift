@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import PXECore
@@ -11,6 +12,488 @@ public struct MiniTFTPPeerAddress: @unchecked Sendable {
     }
 }
 
+private enum MiniTFTPPayloadFileAuthority {
+    private static let sealedDirectoryPermissions = mode_t(0o550)
+    private static let sealedFilePermissions = mode_t(0o440)
+    private static let readChunkByteCount = 1_048_576
+
+    static func verify(
+        payloadRoot: URL,
+        manifest: MiniTFTPPayloadManifest,
+        ownerUserIdentifier: UInt32
+    ) throws {
+        try manifest.validate()
+        let rootDescriptor = try openValidatedRoot(
+            at: payloadRoot,
+            ownerUserIdentifier: ownerUserIdentifier
+        )
+        Darwin.close(rootDescriptor)
+        for entry in manifest.entries {
+            _ = try read(
+                entry: entry,
+                payloadRoot: payloadRoot,
+                ownerUserIdentifier: ownerUserIdentifier
+            )
+        }
+    }
+
+    static func read(
+        entry: MiniTFTPPayloadManifest.Entry,
+        payloadRoot: URL,
+        ownerUserIdentifier: UInt32
+    ) throws -> Data {
+        var directoryDescriptor = try openValidatedRoot(
+            at: payloadRoot,
+            ownerUserIdentifier: ownerUserIdentifier
+        )
+        defer { Darwin.close(directoryDescriptor) }
+
+        let components = entry.relativePath.split(
+            separator: "/",
+            omittingEmptySubsequences: false
+        ).map(String.init)
+        guard let filename = components.last else {
+            throw MiniTFTPPayloadError.unsafeManifestPath(entry.relativePath)
+        }
+        var walkedComponents: [String] = []
+        for component in components.dropLast() {
+            walkedComponents.append(component)
+            let next = Darwin.openat(
+                directoryDescriptor,
+                component,
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+            )
+            guard next >= 0 else {
+                throw MiniTFTPPayloadError.payloadDirectoryInvalid(
+                    walkedComponents.joined(separator: "/")
+                )
+            }
+            do {
+                try validateDirectory(
+                    descriptor: next,
+                    ownerUserIdentifier: ownerUserIdentifier,
+                    relativePath: walkedComponents.joined(separator: "/")
+                )
+            } catch {
+                Darwin.close(next)
+                throw error
+            }
+            Darwin.close(directoryDescriptor)
+            directoryDescriptor = next
+        }
+
+        let fileDescriptor = Darwin.openat(
+            directoryDescriptor,
+            filename,
+            O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
+        )
+        guard fileDescriptor >= 0 else {
+            if errno == ENOENT {
+                throw MiniTFTPPayloadError.payloadFileMissing(entry.relativePath)
+            }
+            throw MiniTFTPPayloadError.payloadFileInvalid(entry.relativePath)
+        }
+        defer { Darwin.close(fileDescriptor) }
+
+        let before = try validatedFileMetadata(
+            descriptor: fileDescriptor,
+            entry: entry,
+            ownerUserIdentifier: ownerUserIdentifier
+        )
+        var result = Data()
+        result.reserveCapacity(Int(entry.byteCount))
+        var hasher = SHA256()
+        var buffer = [UInt8](repeating: 0, count: readChunkByteCount)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { rawBuffer in
+                Darwin.read(fileDescriptor, rawBuffer.baseAddress, rawBuffer.count)
+            }
+            if count < 0, errno == EINTR {
+                continue
+            }
+            guard count >= 0 else {
+                throw MiniTFTPPayloadError.manifestFileUnreadable(entry.relativePath)
+            }
+            guard count > 0 else { break }
+            guard result.count <= Int(entry.byteCount) - count else {
+                throw MiniTFTPPayloadError.payloadByteCountMismatch(entry.relativePath)
+            }
+            let chunk = Data(buffer.prefix(count))
+            hasher.update(data: chunk)
+            result.append(chunk)
+        }
+        guard result.count == Int(entry.byteCount) else {
+            throw MiniTFTPPayloadError.payloadByteCountMismatch(entry.relativePath)
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        guard digest == entry.sha256 else {
+            throw MiniTFTPPayloadError.payloadHashMismatch(entry.relativePath)
+        }
+        let after = try validatedFileMetadata(
+            descriptor: fileDescriptor,
+            entry: entry,
+            ownerUserIdentifier: ownerUserIdentifier
+        )
+        guard before.st_dev == after.st_dev,
+              before.st_ino == after.st_ino,
+              before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
+              before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
+              before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
+              before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else {
+            throw MiniTFTPPayloadError.payloadFileInvalid(entry.relativePath)
+        }
+        return result
+    }
+
+    private static func openValidatedRoot(
+        at payloadRoot: URL,
+        ownerUserIdentifier: UInt32
+    ) throws -> Int32 {
+        guard ownerUserIdentifier > 0 else {
+            throw MiniTFTPServerError.invalidOwnerUserIdentifier
+        }
+        let descriptor: Int32
+        do {
+            descriptor = try RunnerSecureFilesystem.openTrustedDirectory(
+                at: payloadRoot,
+                userIdentifier: ownerUserIdentifier
+            )
+        } catch {
+            throw MiniTFTPPayloadError.payloadRootInvalid
+        }
+        do {
+            try validateDirectory(
+                descriptor: descriptor,
+                ownerUserIdentifier: ownerUserIdentifier,
+                relativePath: ""
+            )
+            return descriptor
+        } catch {
+            Darwin.close(descriptor)
+            throw error
+        }
+    }
+
+    private static func validateDirectory(
+        descriptor: Int32,
+        ownerUserIdentifier: UInt32,
+        relativePath: String
+    ) throws {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == uid_t(ownerUserIdentifier),
+              metadata.st_nlink >= 1,
+              metadata.st_mode & mode_t(0o7777) == sealedDirectoryPermissions else {
+            if relativePath.isEmpty {
+                throw MiniTFTPPayloadError.payloadRootInvalid
+            }
+            throw MiniTFTPPayloadError.payloadDirectoryInvalid(relativePath)
+        }
+    }
+
+    private static func validatedFileMetadata(
+        descriptor: Int32,
+        entry: MiniTFTPPayloadManifest.Entry,
+        ownerUserIdentifier: UInt32
+    ) throws -> stat {
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == uid_t(ownerUserIdentifier),
+              metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(0o7777) == sealedFilePermissions else {
+            throw MiniTFTPPayloadError.payloadFileInvalid(entry.relativePath)
+        }
+        guard metadata.st_size == entry.byteCount else {
+            throw MiniTFTPPayloadError.payloadByteCountMismatch(entry.relativePath)
+        }
+        return metadata
+    }
+}
+
+final class MiniTFTPTransferSocket: @unchecked Sendable {
+    private let lock = NSLock()
+    private var descriptor: Int32?
+
+    init(descriptor: Int32) {
+        self.descriptor = descriptor
+    }
+
+    func fileDescriptor() throws -> Int32 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let descriptor else {
+            throw CancellationError()
+        }
+        return descriptor
+    }
+
+    func shutdown() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let descriptor else { return }
+        _ = Darwin.shutdown(descriptor, SHUT_RDWR)
+    }
+
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let descriptor else { return }
+        self.descriptor = nil
+        _ = Darwin.close(descriptor)
+    }
+
+    deinit {
+        close()
+    }
+}
+
+private final class MiniTFTPDispatchCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
+struct MiniTFTPTransferSupervisorSnapshot: Equatable, Sendable {
+    let generation: UInt64
+    let isAccepting: Bool
+    let activeCount: Int
+    let peakActiveCount: Int
+    let rejectedCount: Int
+}
+
+final class MiniTFTPTransferSupervisor: @unchecked Sendable {
+    final class Permit: @unchecked Sendable {
+        fileprivate let identifier: UUID
+        fileprivate let generation: UInt64
+        private let supervisor: MiniTFTPTransferSupervisor
+        private let finishLock = NSLock()
+        private var didFinish = false
+
+        fileprivate init(
+            identifier: UUID,
+            generation: UInt64,
+            supervisor: MiniTFTPTransferSupervisor
+        ) {
+            self.identifier = identifier
+            self.generation = generation
+            self.supervisor = supervisor
+        }
+
+        func register(task: Task<Void, Never>) {
+            supervisor.register(task: task, for: self)
+        }
+
+        @discardableResult
+        func attach(socket: MiniTFTPTransferSocket) -> Bool {
+            supervisor.attach(socket: socket, to: self)
+        }
+
+        func checkCurrent() throws {
+            try Task.checkCancellation()
+            guard supervisor.isCurrent(self) else {
+                throw CancellationError()
+            }
+        }
+
+        func finish() {
+            finishLock.lock()
+            guard !didFinish else {
+                finishLock.unlock()
+                return
+            }
+            didFinish = true
+            finishLock.unlock()
+            supervisor.finish(self)
+        }
+
+        deinit {
+            finish()
+        }
+    }
+
+    private struct Record {
+        var task: Task<Void, Never>?
+        var socket: MiniTFTPTransferSocket?
+    }
+
+    private let lock = NSLock()
+    private let limit: Int
+    private var generation: UInt64 = 0
+    private var isAccepting = false
+    private var records: [UUID: Record] = [:]
+    private var peakActiveCount = 0
+    private var rejectedCount = 0
+
+    init(limit: Int) {
+        precondition(limit > 0)
+        self.limit = limit
+    }
+
+    func beginGeneration() throws -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isAccepting, records.isEmpty else {
+            throw MiniTFTPServerError.invalidLifecycle
+        }
+        generation &+= 1
+        if generation == 0 {
+            generation = 1
+        }
+        isAccepting = true
+        peakActiveCount = 0
+        rejectedCount = 0
+        return generation
+    }
+
+    func tryAdmit(generation requestedGeneration: UInt64) -> Permit? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isAccepting,
+              requestedGeneration == generation,
+              records.count < limit else {
+            rejectedCount &+= 1
+            return nil
+        }
+        let identifier = UUID()
+        records[identifier] = Record()
+        peakActiveCount = max(peakActiveCount, records.count)
+        return Permit(
+            identifier: identifier,
+            generation: requestedGeneration,
+            supervisor: self
+        )
+    }
+
+    func invalidate(generation invalidatedGeneration: UInt64) {
+        let tasksAndSockets: ([Task<Void, Never>], [MiniTFTPTransferSocket])
+        lock.lock()
+        guard invalidatedGeneration == generation else {
+            lock.unlock()
+            return
+        }
+        isAccepting = false
+        tasksAndSockets = (
+            records.values.compactMap(\.task),
+            records.values.compactMap(\.socket)
+        )
+        lock.unlock()
+
+        for task in tasksAndSockets.0 {
+            task.cancel()
+        }
+        for socket in tasksAndSockets.1 {
+            socket.shutdown()
+        }
+    }
+
+    func waitUntilDrained(timeoutNanoseconds: UInt64) async -> Bool {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let addition = now.addingReportingOverflow(timeoutNanoseconds)
+        let deadline = addition.overflow ? UInt64.max : addition.partialValue
+        while true {
+            if hasNoActiveTransfers() {
+                return true
+            }
+            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                return false
+            }
+            await Self.waitForNextDrainPoll()
+        }
+    }
+
+    private func hasNoActiveTransfers() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return records.isEmpty
+    }
+
+    func snapshot() -> MiniTFTPTransferSupervisorSnapshot {
+        lock.lock()
+        defer { lock.unlock() }
+        return MiniTFTPTransferSupervisorSnapshot(
+            generation: generation,
+            isAccepting: isAccepting,
+            activeCount: records.count,
+            peakActiveCount: peakActiveCount,
+            rejectedCount: rejectedCount
+        )
+    }
+
+    private func register(task: Task<Void, Never>, for permit: Permit) {
+        let shouldCancel: Bool
+        lock.lock()
+        if var record = records[permit.identifier],
+           permit.generation == generation {
+            record.task = task
+            records[permit.identifier] = record
+            shouldCancel = !isAccepting
+        } else {
+            // Completion may win the race with task registration. Cancelling an
+            // already-completed task is harmless and keeps late registration
+            // fail-closed.
+            shouldCancel = true
+        }
+        lock.unlock()
+        if shouldCancel {
+            task.cancel()
+        }
+    }
+
+    private func attach(socket: MiniTFTPTransferSocket, to permit: Permit) -> Bool {
+        lock.lock()
+        guard isAccepting,
+              permit.generation == generation,
+              var record = records[permit.identifier] else {
+            lock.unlock()
+            socket.shutdown()
+            return false
+        }
+        record.socket = socket
+        records[permit.identifier] = record
+        lock.unlock()
+        return true
+    }
+
+    private func isCurrent(_ permit: Permit) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isAccepting
+            && permit.generation == generation
+            && records[permit.identifier] != nil
+    }
+
+    private func finish(_ permit: Permit) {
+        lock.lock()
+        if permit.generation == generation {
+            records.removeValue(forKey: permit.identifier)
+        }
+        lock.unlock()
+    }
+
+    private static func waitForNextDrainPoll() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + .milliseconds(10)
+            ) {
+                continuation.resume()
+            }
+        }
+    }
+}
+
 /// First-party read-only TFTP server (design Phase C): serves ONLY the sealed
 /// payload manifest on the primary UDP port; each request continues on its
 /// own ephemeral transfer port (RFC 1350 TID handshake). Write requests and
@@ -20,6 +503,7 @@ public actor MiniTFTPServer {
         public var port: UInt16
         public var payloadRoot: URL
         public var manifest: MiniTFTPPayloadManifest
+        public var ownerUserIdentifier: UInt32
         public var retransmitCount: Int
         public var retransmitIntervalNanoseconds: UInt64
         public var maximumBlockSize: Int
@@ -28,6 +512,7 @@ public actor MiniTFTPServer {
             port: UInt16 = 69,
             payloadRoot: URL,
             manifest: MiniTFTPPayloadManifest,
+            ownerUserIdentifier: UInt32,
             retransmitCount: Int = 3,
             retransmitIntervalNanoseconds: UInt64 = 1_000_000_000,
             maximumBlockSize: Int = 8_192
@@ -35,21 +520,36 @@ public actor MiniTFTPServer {
             self.port = port
             self.payloadRoot = payloadRoot
             self.manifest = manifest
+            self.ownerUserIdentifier = ownerUserIdentifier
             self.retransmitCount = retransmitCount
             self.retransmitIntervalNanoseconds = retransmitIntervalNanoseconds
             self.maximumBlockSize = maximumBlockSize
         }
+
     }
 
     private enum Constants {
         static let maximumDatagramBytes = 65_507
         static let maximumRequestPathBytes = 2_048
         static let maximumTransferPacketBytes = 9_000
+        static let maximumConcurrentTransfers = 8
+        static let stopDrainTimeoutNanoseconds: UInt64 = 5_000_000_000
+    }
+
+    private enum Lifecycle: Equatable {
+        case stopped
+        case running(UInt64)
+        case stopping(UInt64)
     }
 
     private let configuration: Configuration
+    private let transferSupervisor = MiniTFTPTransferSupervisor(
+        limit: Constants.maximumConcurrentTransfers
+    )
     private var listenSocket: Int32?
     private var dispatchWorkItem: DispatchWorkItem?
+    private var dispatchCancellation: MiniTFTPDispatchCancellation?
+    private var lifecycle: Lifecycle = .stopped
     private var lastServeErrorDescription: String?
     /// Diagnostics seam: how many receive polls the dispatch loop completed.
     nonisolated(unsafe) public static var debugPollCount: Int64 = 0
@@ -87,40 +587,80 @@ public actor MiniTFTPServer {
     /// verified against the manifest first; nothing is served unless the
     /// whole payload verifies.
     public func start() throws {
-        try MiniTFTPPayloadVerifier.verify(
+        guard lifecycle == .stopped else {
+            throw MiniTFTPServerError.invalidLifecycle
+        }
+        try MiniTFTPPayloadFileAuthority.verify(
             payloadRoot: configuration.payloadRoot,
-            manifest: configuration.manifest
+            manifest: configuration.manifest,
+            ownerUserIdentifier: configuration.ownerUserIdentifier
         )
         let socket = try Self.makeBoundSocket(port: configuration.port)
+        let generation: UInt64
+        do {
+            generation = try transferSupervisor.beginGeneration()
+        } catch {
+            Darwin.close(socket)
+            throw error
+        }
         // The dispatch loop polls with a receive timeout so a stop() is
         // always observed. It runs on a plain GCD queue thread: a blocking
         // recvfrom on the actor (or on a Swift-concurrency detached task)
         // can wedge the executor or drop the first loopback datagrams.
         Self.applyReceiveTimeout(socket, nanoseconds: 100_000_000)
         listenSocket = socket
+        lifecycle = .running(generation)
         let socketCopy = socket
-        var workItem: DispatchWorkItem?
+        let transferSupervisor = transferSupervisor
+        let dispatchCancellation = MiniTFTPDispatchCancellation()
         let work = DispatchWorkItem { [weak self] in
             Self.blockingDispatchLoop(
                 socket: socketCopy,
-                isCancelled: { workItem?.isCancelled ?? false }
+                isCancelled: { dispatchCancellation.isCancelled }
             ) { packet, peer in
-                Task { [weak self] in
+                guard let permit = transferSupervisor.tryAdmit(
+                    generation: generation
+                ) else {
+                    return
+                }
+                let task = Task { [weak self] in
+                    defer { permit.finish() }
                     guard let self else { return }
                     do {
-                        _ = try await self.serveRequest(rrq: packet, from: peer)
+                        _ = try await self.serveAdmittedRequest(
+                            rrq: packet,
+                            from: peer,
+                            permit: permit
+                        )
+                    } catch is CancellationError {
+                        return
                     } catch {
                         await self.recordServeError(error.localizedDescription)
                     }
                 }
+                permit.register(task: task)
             }
         }
-        workItem = work
         dispatchWorkItem = work
+        self.dispatchCancellation = dispatchCancellation
         DispatchQueue.global(qos: .utility).async(execute: work)
     }
 
-    public func stop() async {
+    public func stop() async throws {
+        let generation: UInt64
+        switch lifecycle {
+        case .stopped:
+            return
+        case .running(let runningGeneration):
+            generation = runningGeneration
+            lifecycle = .stopping(runningGeneration)
+        case .stopping(let stoppingGeneration):
+            generation = stoppingGeneration
+        }
+        // Invalidate admission before the first suspension. A receive callback
+        // that won admission immediately before this point is part of the same
+        // generation and will be cancelled and drained below.
+        transferSupervisor.invalidate(generation: generation)
         // shutdown() wakes a blocked recvfrom (which close() alone does not
         // reliably do); the dispatch loop observes EOF + cancellation and
         // owns the descriptor close so no fd-reuse race is possible. The
@@ -130,14 +670,30 @@ public actor MiniTFTPServer {
         if let listenSocket {
             Darwin.shutdown(listenSocket, SHUT_RDWR)
         }
+        dispatchCancellation?.cancel()
         if let work = dispatchWorkItem {
-            dispatchWorkItem = nil
             work.cancel()
             await withCheckedContinuation { continuation in
                 work.notify(queue: .global(qos: .utility)) { continuation.resume() }
             }
         }
-        listenSocket = nil
+        if lifecycle == .stopping(generation) {
+            listenSocket = nil
+            dispatchWorkItem = nil
+            dispatchCancellation = nil
+        }
+
+        let drained = await transferSupervisor.waitUntilDrained(
+            timeoutNanoseconds: Constants.stopDrainTimeoutNanoseconds
+        )
+        guard lifecycle == .stopping(generation) else {
+            return
+        }
+        guard drained else {
+            recordServeError("The mini-TFTP transfer generation did not drain before Stop timed out.")
+            throw MiniTFTPServerError.transferDrainFailed
+        }
+        lifecycle = .stopped
     }
 
     /// Serves a single request directly (test seam and unit entry point):
@@ -147,51 +703,85 @@ public actor MiniTFTPServer {
         rrq: MiniTFTPRequestPacket,
         from peer: MiniTFTPPeerAddress
     ) async throws -> Int64 {
+        guard case .running(let generation) = lifecycle else {
+            throw MiniTFTPServerError.serverNotRunning
+        }
+        guard let permit = transferSupervisor.tryAdmit(generation: generation) else {
+            throw MiniTFTPServerError.serverBusy
+        }
+        defer { permit.finish() }
+        return try await serveAdmittedRequest(
+            rrq: rrq,
+            from: peer,
+            permit: permit
+        )
+    }
+
+    func transferSupervisorSnapshot() -> MiniTFTPTransferSupervisorSnapshot {
+        transferSupervisor.snapshot()
+    }
+
+    private func serveAdmittedRequest(
+        rrq: MiniTFTPRequestPacket,
+        from peer: MiniTFTPPeerAddress,
+        permit: MiniTFTPTransferSupervisor.Permit
+    ) async throws -> Int64 {
+        try permit.checkCurrent()
         let peerAddress = peer.sockaddr
         guard case .read(let path, let options) = rrq.opcode else {
-            let socket = try Self.makeBoundSocket(port: 0)
-            defer { Darwin.close(socket) }
+            let socket = try Self.makeTransferSocket(for: permit)
+            defer { socket.close() }
             try Self.sendError(
                 .illegalOperation,
                 message: "This server is read-only.",
                 to: peerAddress,
-                from: socket
+                from: socket,
+                permit: permit
             )
             return 0
         }
         guard let entry = configuration.manifest.entry(forPath: path) else {
-            let socket = try Self.makeBoundSocket(port: 0)
-            defer { Darwin.close(socket) }
+            let socket = try Self.makeTransferSocket(for: permit)
+            defer { socket.close() }
             try Self.sendError(
                 .fileNotFound,
                 message: "The requested path is not part of the sealed payload.",
                 to: peerAddress,
-                from: socket
-            )
-            return 0
-        }
-        let fileURL = configuration.payloadRoot.appendingPathComponent(entry.relativePath)
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            let socket = try Self.makeBoundSocket(port: 0)
-            defer { Darwin.close(socket) }
-            try Self.sendError(
-                .fileNotFound,
-                message: "The sealed payload file is unavailable.",
-                to: peerAddress,
-                from: socket
+                from: socket,
+                permit: permit
             )
             return 0
         }
         let blockSize = negotiatedBlockSize(options)
-        let transferSocket = try Self.makeBoundSocket(port: 0)
-        defer { Darwin.close(transferSocket) }
+        let transferSocket = try Self.makeTransferSocket(for: permit)
+        defer { transferSocket.close() }
+        let data: Data
+        do {
+            try configuration.manifest.validate()
+            data = try MiniTFTPPayloadFileAuthority.read(
+                entry: entry,
+                payloadRoot: configuration.payloadRoot,
+                ownerUserIdentifier: configuration.ownerUserIdentifier
+            )
+        } catch {
+            recordServeError(error.localizedDescription)
+            try Self.sendError(
+                .accessViolation,
+                message: "The sealed payload file failed immutable validation.",
+                to: peerAddress,
+                from: transferSocket,
+                permit: permit
+            )
+            return 0
+        }
         return try await transfer(
-            fileURL: fileURL,
+            data: data,
             entry: entry,
             blockSize: blockSize,
             options: options,
             peer: peerAddress,
-            socket: transferSocket
+            socket: transferSocket,
+            permit: permit
         )
     }
 
@@ -248,16 +838,9 @@ public actor MiniTFTPServer {
             guard let packet = MiniTFTPRequestPacket.parse(
                 Data(buffer.prefix(received))
             ) else {
-                let errorSocket = Self.makeBoundSocketOrNil(port: 0)
-                if let errorSocket {
-                    try? Self.sendError(
-                        .illegalOperation,
-                        message: "Malformed request.",
-                        to: peer,
-                        from: errorSocket
-                    )
-                    Darwin.close(errorSocket)
-                }
+                // Malformed datagrams are rejected before transfer admission.
+                // Silently dropping them avoids an untracked response path and
+                // leaves retransmission policy with the requesting client.
                 continue
             }
             onRequest(packet, MiniTFTPPeerAddress(peer))
@@ -267,24 +850,16 @@ public actor MiniTFTPServer {
     // MARK: - Transfer
 
     private func transfer(
-        fileURL: URL,
+        data: Data,
         entry: MiniTFTPPayloadManifest.Entry,
         blockSize: Int,
         options: MiniTFTPRequestOptions,
         peer: sockaddr_in,
-        socket: Int32
+        socket: MiniTFTPTransferSocket,
+        permit: MiniTFTPTransferSupervisor.Permit
     ) async throws -> Int64 {
-        let data: Data
-        do {
-            data = try Data(contentsOf: fileURL, options: .mappedIfSafe)
-        } catch {
-            try Self.sendError(.notDefined, message: "The sealed payload file could not be read.", to: peer, from: socket)
-            return 0
-        }
-        guard data.count == entry.byteCount else {
-            try Self.sendError(.notDefined, message: "The sealed payload file changed on disk.", to: peer, from: socket)
-            return 0
-        }
+        try permit.checkCurrent()
+        precondition(data.count == Int(entry.byteCount))
         var negotiatedBlockSize = blockSize
         if !options.isEmpty {
             // RFC 2347 / 2348 / 2349 option acknowledgment before the first DATA block.
@@ -310,11 +885,17 @@ public actor MiniTFTPServer {
                 let oack = Data([0, 6]) + Data(optionList.utf8)
                 var acknowledged = false
                 for _ in 0...configuration.retransmitCount {
-                    try Self.send(oack, to: peer, from: socket)
+                    try Self.send(
+                        oack,
+                        to: peer,
+                        from: socket,
+                        permit: permit
+                    )
                     if try await Self.expectAcknowledgment(
                         forBlock: 0,
                         peer: peer,
                         socket: socket,
+                        permit: permit,
                         timeoutNanoseconds: configuration.retransmitIntervalNanoseconds
                     ) {
                         acknowledged = true
@@ -338,11 +919,17 @@ public actor MiniTFTPServer {
             packet.append(chunk)
             var acknowledged = false
             for _ in 0...configuration.retransmitCount {
-                try Self.send(packet, to: peer, from: socket)
+                try Self.send(
+                    packet,
+                    to: peer,
+                    from: socket,
+                    permit: permit
+                )
                 if try await Self.expectAcknowledgment(
                     forBlock: block,
                     peer: peer,
                     socket: socket,
+                    permit: permit,
                     timeoutNanoseconds: configuration.retransmitIntervalNanoseconds
                 ) {
                     acknowledged = true
@@ -405,15 +992,34 @@ public actor MiniTFTPServer {
         )
     }
 
-    private static func makeBoundSocketOrNil(port: UInt16) -> Int32? {
-        try? makeBoundSocket(port: port)
+    private static func makeTransferSocket(
+        for permit: MiniTFTPTransferSupervisor.Permit
+    ) throws -> MiniTFTPTransferSocket {
+        try permit.checkCurrent()
+        let socket = MiniTFTPTransferSocket(
+            descriptor: try makeBoundSocket(port: 0)
+        )
+        guard permit.attach(socket: socket) else {
+            socket.close()
+            throw CancellationError()
+        }
+        try permit.checkCurrent()
+        return socket
     }
 
-    private static func send(_ data: Data, to peer: sockaddr_in, from socket: Int32) throws {
+    private static func send(
+        _ data: Data,
+        to peer: sockaddr_in,
+        from socket: MiniTFTPTransferSocket,
+        permit: MiniTFTPTransferSupervisor.Permit
+    ) throws {
+        try permit.checkCurrent()
+        let descriptor = try socket.fileDescriptor()
+        try permit.checkCurrent()
         let sent = data.withUnsafeBytes { raw in
             var mutablePeer = peer
             return Darwin.sendto(
-                socket,
+                descriptor,
                 raw.baseAddress,
                 raw.count,
                 0,
@@ -434,15 +1040,22 @@ public actor MiniTFTPServer {
     private static func expectAcknowledgment(
         forBlock block: UInt16,
         peer: sockaddr_in,
-        socket: Int32,
+        socket: MiniTFTPTransferSocket,
+        permit: MiniTFTPTransferSupervisor.Permit,
         timeoutNanoseconds: UInt64
     ) async throws -> Bool {
+        try permit.checkCurrent()
+        let descriptor = try socket.fileDescriptor()
+        let receivePollNanoseconds = max(
+            UInt64(1_000_000),
+            min(timeoutNanoseconds, UInt64(100_000_000))
+        )
         var timeout = timeval(
-            tv_sec: Int(timeoutNanoseconds / 1_000_000_000),
-            tv_usec: Int32((timeoutNanoseconds % 1_000_000_000) / 1_000)
+            tv_sec: Int(receivePollNanoseconds / 1_000_000_000),
+            tv_usec: Int32((receivePollNanoseconds % 1_000_000_000) / 1_000)
         )
         Darwin.setsockopt(
-            socket,
+            descriptor,
             SOL_SOCKET,
             SO_RCVTIMEO,
             &timeout,
@@ -451,66 +1064,103 @@ public actor MiniTFTPServer {
         defer {
             var zero = timeval(tv_sec: 0, tv_usec: 0)
             Darwin.setsockopt(
-                socket,
+                descriptor,
                 SOL_SOCKET,
                 SO_RCVTIMEO,
                 &zero,
                 socklen_t(MemoryLayout<timeval>.size)
             )
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            Task.detached(priority: .utility) {
-                var buffer = [UInt8](repeating: 0, count: Constants.maximumTransferPacketBytes)
-                var source = sockaddr_in()
-                var sourceLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-                let received = buffer.withUnsafeMutableBytes { raw in
-                    Darwin.recvfrom(
-                        socket,
-                        raw.baseAddress,
-                        raw.count,
-                        0,
-                        withUnsafeMutablePointer(to: &source) {
-                            UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self)
-                        },
-                        &sourceLength
+        let acknowledged = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Task.detached(priority: .utility) {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    let addition = now.addingReportingOverflow(timeoutNanoseconds)
+                    let deadline = addition.overflow
+                        ? UInt64.max
+                        : addition.partialValue
+                    var buffer = [UInt8](
+                        repeating: 0,
+                        count: Constants.maximumTransferPacketBytes
                     )
+                    while true {
+                        do {
+                            try permit.checkCurrent()
+                        } catch {
+                            continuation.resume(returning: false)
+                            return
+                        }
+                        var source = sockaddr_in()
+                        var sourceLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+                        let received = buffer.withUnsafeMutableBytes { raw in
+                            Darwin.recvfrom(
+                                descriptor,
+                                raw.baseAddress,
+                                raw.count,
+                                0,
+                                withUnsafeMutablePointer(to: &source) {
+                                    UnsafeMutableRawPointer($0).assumingMemoryBound(to: sockaddr.self)
+                                },
+                                &sourceLength
+                            )
+                        }
+                        if received < 0,
+                           errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR {
+                            if DispatchTime.now().uptimeNanoseconds >= deadline {
+                                continuation.resume(returning: false)
+                                return
+                            }
+                            continue
+                        }
+                        guard received >= 4,
+                              source.sin_addr.s_addr == peer.sin_addr.s_addr else {
+                            continuation.resume(returning: false)
+                            return
+                        }
+                        let data = Data(buffer.prefix(received))
+                        guard data[0] == 0, data[1] == 4 else {
+                            continuation.resume(returning: false)
+                            return
+                        }
+                        let acknowledgedBlock = (UInt16(data[2]) << 8) | UInt16(data[3])
+                        continuation.resume(returning: acknowledgedBlock == block)
+                        return
+                    }
                 }
-                guard received >= 4,
-                      source.sin_addr.s_addr == peer.sin_addr.s_addr else {
-                    continuation.resume(returning: false)
-                    return
-                }
-                let data = Data(buffer.prefix(received))
-                guard data[0] == 0, data[1] == 4 else {
-                    continuation.resume(returning: false)
-                    return
-                }
-                let acknowledgedBlock = (UInt16(data[2]) << 8) | UInt16(data[3])
-                continuation.resume(returning: acknowledgedBlock == block)
             }
+        } onCancel: {
+            socket.shutdown()
         }
+        try permit.checkCurrent()
+        return acknowledged
     }
 
     private static func sendError(
         _ code: MiniTFTPErrorCode,
         message: String,
         to peer: sockaddr_in,
-        from socket: Int32
+        from socket: MiniTFTPTransferSocket,
+        permit: MiniTFTPTransferSupervisor.Permit
     ) throws {
         var packet = Data([0, 5])
         packet.append(UInt8(truncatingIfNeeded: code.rawValue >> 8))
         packet.append(UInt8(truncatingIfNeeded: code.rawValue))
         packet.append(Data(message.utf8.prefix(512)))
         packet.append(0)
-        try send(packet, to: peer, from: socket)
+        try send(packet, to: peer, from: socket, permit: permit)
     }
 }
 
 public enum MiniTFTPServerError: Error, Equatable, Sendable {
+    case invalidOwnerUserIdentifier
+    case invalidLifecycle
+    case serverNotRunning
+    case serverBusy
     case socketFailed
     case bindFailed(UInt16)
     case sendFailed
     case transferTimedOut
+    case transferDrainFailed
 }
 
 public enum MiniTFTPErrorCode: UInt16, Sendable {

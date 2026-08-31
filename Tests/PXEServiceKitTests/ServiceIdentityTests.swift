@@ -253,6 +253,40 @@ struct ServiceIdentityTests {
         #expect(rendered.contains("dhcp-boot=tag:ipxe,http://192.168.50.2:9090/boot/menu.ipxe"))
         #expect(rendered.contains("pxe-service=tag:ipxe,x86PC"))
     }
+
+    @Test("proxy-only privilege-drop authority round-trips without partial identities")
+    func runnerSpawnAuthorityCodableContract() throws {
+        let configuration = ProxyDHCPConfiguration(
+            interfaceName: "en7",
+            subnetNetwork: "192.168.50.0",
+            subnetMask: "255.255.255.0",
+            serverAddress: "192.168.50.2",
+            tftpRoot: URL(fileURLWithPath: "/Users/operator/Library/Application Support/PXEase/TFTP"),
+            runtimeFileOwnerUserIdentifier: 501,
+            dropsToUserAccount: (userName: "operator", groupName: "staff")
+        )
+        let encoded = try JSONEncoder().encode(configuration)
+        let decoded = try JSONDecoder().decode(
+            ProxyDHCPConfiguration.self,
+            from: encoded
+        )
+        #expect(decoded == configuration)
+        #expect(decoded.dropsToUserAccount?.userName == "operator")
+        #expect(decoded.dropsToUserAccount?.groupName == "staff")
+        #expect(decoded.runtimeFileOwnerUserIdentifier == 501)
+
+        var partial = try #require(
+            JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        )
+        partial.removeValue(forKey: "dropGroupName")
+        let partialData = try JSONSerialization.data(withJSONObject: partial)
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(
+                ProxyDHCPConfiguration.self,
+                from: partialData
+            )
+        }
+    }
 }
 
 // These tests launch freshly generated executables. macOS 27 serializes their
@@ -261,6 +295,36 @@ struct ServiceIdentityTests {
 // process lifecycles.
 @Suite("Private bounded service log", .serialized)
 struct PrivateBoundedLogSinkTests {
+    @Test("proxy-only user-drop preflight has no TFTP file authority")
+    func proxyOnlyPreflightSkipsTFTPFiles() async throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try ServiceIdentity.currentUser()
+        let missingTFTPRoot = root.appendingPathComponent(
+            "intentionally-absent-tftp",
+            isDirectory: true
+        )
+        let configuration = ProxyDHCPConfiguration(
+            interfaceName: "en7",
+            subnetNetwork: "192.168.50.0",
+            subnetMask: "255.255.255.0",
+            serverAddress: "192.168.50.2",
+            tftpRoot: missingTFTPRoot,
+            runtimeFileOwnerUserIdentifier: UInt32(identity.userID),
+            dropsToUserAccount: (identity.userName, identity.groupName)
+        )
+        let supervisor = DNSMasqSupervisor(
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            configurationURL: root.appendingPathComponent("dnsmasq.conf"),
+            runner: SuccessfulIdentityCommandRunner()
+        )
+
+        let result = try await supervisor.preflight(configuration)
+        #expect(!result.renderedConfiguration.contains("enable-tftp"))
+        #expect(!result.renderedConfiguration.contains("tftp-root="))
+        #expect(!FileManager.default.fileExists(atPath: missingTFTPRoot.path))
+    }
+
     @Test("dnsmasq stream framing prevents identifiers split at every byte boundary")
     func splitIdentifierRedaction() {
         let line = Data(

@@ -4,20 +4,25 @@ import OSLog
 import PXECore
 
 protocol WindowsSMBServiceControlling: Sendable {
-    func acquire(sessionID: UUID, serverAddress: IPv4Address) async throws
+    func acquire(
+        sessionID: UUID,
+        serverAddress: IPv4Address,
+        persistInitialSnapshot: @Sendable (MacOSSMBServiceSnapshot) throws -> Void
+    ) async throws
     func release(sessionID: UUID) async throws
+    func reconcileOrphanedState(_ snapshot: MacOSSMBServiceSnapshot) async throws
 }
 
 protocol WindowsSMBTCPPortProbing: Sendable {
     func canConnect(address: String, port: UInt16) async -> Bool
 }
 
-enum MacOSSMBServiceDisabledState: Equatable, Sendable {
+enum MacOSSMBServiceDisabledState: String, Codable, Equatable, Sendable {
     case disabled
     case enabled
 }
 
-struct MacOSSMBServiceSnapshot: Equatable, Sendable {
+struct MacOSSMBServiceSnapshot: Codable, Equatable, Sendable {
     let wasLoaded: Bool
     let disabledState: MacOSSMBServiceDisabledState
 }
@@ -69,7 +74,11 @@ actor MacOSSMBServiceController: WindowsSMBServiceControlling {
         self.readinessDelay = readinessDelay
     }
 
-    func acquire(sessionID: UUID, serverAddress: IPv4Address) async throws {
+    func acquire(
+        sessionID: UUID,
+        serverAddress: IPv4Address,
+        persistInitialSnapshot: @Sendable (MacOSSMBServiceSnapshot) throws -> Void
+    ) async throws {
         guard effectiveUserID == 0,
               sessionID != PXECoreContractIdentifiers.zeroUUID else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
@@ -86,6 +95,7 @@ actor MacOSSMBServiceController: WindowsSMBServiceControlling {
         }
 
         let snapshot = try await currentSnapshot()
+        try persistInitialSnapshot(snapshot)
         initialSnapshot = snapshot
         do {
             if !snapshot.wasLoaded {
@@ -126,6 +136,19 @@ actor MacOSSMBServiceController: WindowsSMBServiceControlling {
     }
 
     func activeLeaseCount() -> Int { sessionIDs.count }
+
+    /// Restores only a journaled PXEase lease. A pre-existing loaded service was
+    /// never owned by PXEase, so recovery verifies that state rather than
+    /// starting or stopping it on the user's behalf.
+    func reconcileOrphanedState(_ snapshot: MacOSSMBServiceSnapshot) async throws {
+        guard effectiveUserID == 0,
+              sessionIDs.isEmpty,
+              initialSnapshot == nil || initialSnapshot == snapshot else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        try await restore(snapshot)
+        initialSnapshot = nil
+    }
 
     private func currentSnapshot() async throws -> MacOSSMBServiceSnapshot {
         MacOSSMBServiceSnapshot(
@@ -185,7 +208,13 @@ actor MacOSSMBServiceController: WindowsSMBServiceControlling {
     }
 
     private func restore(_ snapshot: MacOSSMBServiceSnapshot) async throws {
-        guard !snapshot.wasLoaded else { return }
+        if snapshot.wasLoaded {
+            guard try await isLoaded(),
+                  try await disabledState() == snapshot.disabledState else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            return
+        }
 
         if try await isLoaded() {
             let bootout = try await run(["bootout", Self.serviceLabel])
@@ -193,8 +222,10 @@ actor MacOSSMBServiceController: WindowsSMBServiceControlling {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
         }
-        let restoreVerb = snapshot.disabledState == .disabled ? "disable" : "enable"
-        try await requireCommand([restoreVerb, Self.serviceLabel])
+        if try await disabledState() != snapshot.disabledState {
+            let restoreVerb = snapshot.disabledState == .disabled ? "disable" : "enable"
+            try await requireCommand([restoreVerb, Self.serviceLabel])
+        }
         guard try await disabledState() == snapshot.disabledState,
               !(try await isLoaded()) else {
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete

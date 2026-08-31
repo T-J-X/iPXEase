@@ -194,8 +194,8 @@ struct StudioOnboardingView: View {
         VStack(spacing: StudioSpacing.xLarge) {
             onboardingSymbol("lock.shield.fill", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
-                Text("Verify the privileged helper").font(.title.bold())
-                Text("The signed helper owns listeners, the system library, and privileged cleanup. Registration never starts PXE services.")
+                Text("Enable the privileged data-plane runner").font(.title.bold())
+                Text("PXEase keeps its catalog and profiles in-process. The signed runner owns only privileged network work and cleanup; enabling it never starts PXE services.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -208,7 +208,7 @@ struct StudioOnboardingView: View {
                     Divider()
                     evidenceRow(
                         title: "Registration evidence",
-                        detail: model.usesPrivilegedService ? model.helperStatusTitle : "Not required by this composition",
+                        detail: model.usesPrivilegedRunner ? model.helperStatusTitle : "Not required by this composition",
                         passed: helperRegistrationPassed
                     )
                     Divider()
@@ -229,7 +229,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
                 Text("Protected managed storage").font(.title.bold())
-                Text("The privileged helper keeps original ISOs, extracted bootstrap assets, checksums, and its catalog inside one controlled system library.")
+                Text("PXEase keeps its catalog and managed boot assets in the user-owned application library. Referenced original ISOs remain read-only and in place.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             }
 
@@ -360,7 +360,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("opticaldisc.fill", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
                 Text("Add and verify the first image").font(.title.bold())
-                Text("A media file counts only after the helper imports it, verifies its integrity, and resolves an exact supported boot recipe.")
+                Text("A media file counts only after the in-process control plane records it, verifies the applicable identity evidence, and resolves an exact supported boot recipe.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -400,7 +400,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("list.bullet.rectangle.portrait.fill", tint: StudioPalette.cyan)
             VStack(spacing: 8) {
                 Text("Create the first boot profile").font(.title.bold())
-                Text("The helper publishes only enabled profiles whose selected image remains Ready.")
+                Text("The in-process control plane publishes only enabled profiles whose selected image remains Ready.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -433,7 +433,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("stethoscope", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
                 Text("Run the complete preflight").font(.title.bold())
-                Text("Preflight checks the current host, network, listener ports, storage, helper, and router safety evidence.")
+                Text("Preflight checks the current host, network, listener ports, storage, privileged runner, and router safety evidence.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -544,7 +544,7 @@ struct StudioOnboardingView: View {
     }
 
     private var helperRegistrationPassed: Bool {
-        !model.usesPrivilegedService || model.helperStatus == .enabled
+        !model.usesPrivilegedRunner || model.helperStatus == .enabled
     }
 
     private var helperEvidencePassed: Bool {
@@ -605,7 +605,7 @@ struct StudioOnboardingView: View {
             return .enabled(step == steps.count - 1 ? "Enter PXEase with live serving evidence." : "Continue to the next setup step.")
         }
         let reason = switch step {
-        case 1: "Enable or approve the privileged helper before continuing."
+        case 1: "Enable or approve the privileged data-plane runner before continuing."
         case 2: "Select an active wired IPv4 interface before continuing."
         case 3: "Run router DHCP safety diagnostics for the selected configuration before continuing."
         case 4: "Pass the managed-library preflight before continuing."
@@ -673,9 +673,7 @@ struct StudioOnboardingView: View {
 
     private var routerCheckTitle: String {
         guard let routerCheck else {
-            return model.usesPrivilegedService && model.helperStatus != .enabled
-                ? "Approve the helper to check router DHCP"
-                : "Router DHCP has not been checked"
+            return "Router DHCP has not been checked"
         }
         return routerCheck.detail
     }
@@ -722,7 +720,7 @@ struct StudioHelperApprovalControl: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Label("Privileged helper", systemImage: helperSymbol)
+            Label("Privileged runner", systemImage: helperSymbol)
                 .foregroundStyle(model.helperStatus == .enabled ? StudioPalette.mint : Color.primary)
             Spacer()
             switch model.helperStatus {
@@ -733,7 +731,7 @@ struct StudioHelperApprovalControl: View {
                     .studioControlAvailability(
                         model.isMaintainingHelper
                             ? .disabled("Wait for privileged-helper maintenance to finish.")
-                            : .enabled("Open Login Items in System Settings to approve the registered helper.")
+                            : .enabled("Open Login Items in System Settings to approve the registered runner.")
                     )
                     .accessibilityIdentifier(StudioControlID.Helper.openApprovalSettings)
             case .notRegistered:
@@ -741,12 +739,12 @@ struct StudioHelperApprovalControl: View {
                     Text("Managed by installer")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .help("Reinstall the administrator-approved local package to register or repair this helper.")
+                        .help("Reinstall the administrator-approved local package to register or repair this runner.")
                 } else {
-                    Button("Register Helper") { model.requestHelperRegistration() }
+                    Button("Register Runner") { model.requestHelperRegistration() }
                         .studioControlAvailability(
                             model.canRegisterHelper
-                                ? .enabled("Register the app-managed helper without starting PXE services.")
+                                ? .enabled("Register the app-managed runner without starting PXE services.")
                                 : .disabled("Finish software-update or helper maintenance before registering the helper.")
                         )
                         .accessibilityIdentifier(StudioControlID.Helper.register)

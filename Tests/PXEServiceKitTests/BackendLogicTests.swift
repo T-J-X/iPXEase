@@ -315,13 +315,20 @@ func xpcShutdownAdmissionLane() throws {
 
 @Test("last owner connection invalidation stops service even while its process is exiting")
 func ownerDisconnectStopPolicyIsConnectionBound() {
+    let ownerGeneration = UUID()
     let liveOwner = DaemonXPCClientIdentity(
         processIdentifier: getpid(),
-        effectiveUserIdentifier: geteuid()
+        effectiveUserIdentifier: geteuid(),
+        connectionGeneration: ownerGeneration
     )
     let otherProcess = DaemonXPCClientIdentity(
         processIdentifier: getpid() + 1,
         effectiveUserIdentifier: geteuid()
+    )
+    let replacementConnection = DaemonXPCClientIdentity(
+        processIdentifier: liveOwner.processIdentifier,
+        effectiveUserIdentifier: liveOwner.effectiveUserIdentifier,
+        connectionGeneration: UUID()
     )
 
     #expect(kill(getpid(), 0) == 0)
@@ -337,9 +344,55 @@ func ownerDisconnectStopPolicyIsConnectionBound() {
     ))
     #expect(!DaemonServiceRuntime.requiresStopAfterLastOwnerConnectionInvalidates(
         owner: liveOwner,
+        disconnectedClient: replacementConnection,
+        serviceIsActive: true
+    ))
+    #expect(!DaemonServiceRuntime.requiresStopAfterLastOwnerConnectionInvalidates(
+        owner: liveOwner,
         disconnectedClient: liveOwner,
         serviceIsActive: false
     ))
+}
+
+@Test("command idempotency is isolated by exact XPC connection generation")
+func commandIdempotencyIsConnectionGenerationBound() async throws {
+    let commandID = UUID()
+    let generationOne = UUID()
+    let generationTwo = UUID()
+    let firstClient = DaemonXPCClientIdentity(
+        processIdentifier: 4_242,
+        effectiveUserIdentifier: 501,
+        connectionGeneration: generationOne
+    )
+    let replacementClient = DaemonXPCClientIdentity(
+        processIdentifier: firstClient.processIdentifier,
+        effectiveUserIdentifier: firstClient.effectiveUserIdentifier,
+        connectionGeneration: generationTwo
+    )
+    let runtime = DaemonServiceRuntime()
+    let stopRequest = DaemonXPCRequest(
+        commandID: commandID,
+        payload: .stopTestClient(.init())
+    )
+    let statusRequest = DaemonXPCRequest(
+        commandID: commandID,
+        payload: .testClientStatus(.init())
+    )
+
+    let first = await runtime.handle(stopRequest, client: firstClient)
+    #expect(first.failure == nil)
+    let replacement = await runtime.handle(
+        statusRequest,
+        client: replacementClient
+    )
+    #expect(replacement.failure == nil)
+    #expect(replacement.kind == .testClientStatus)
+    guard case .success(.testClientStatus(let status)) = replacement.result else {
+        Issue.record("The replacement connection did not execute its own status command.")
+        return
+    }
+    #expect(!status.running)
+    #expect(status.evidenceRoot == nil)
 }
 
 @Test("XPC admission isolates noisy connections")
@@ -744,6 +797,38 @@ func secureBootStagingNames() async throws {
     #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe.efi")) == Data(contentsOf: components.secureBootSNP))
     #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe-unsigned.efi")) == Data(contentsOf: components.uefiFull))
     #expect(try Data(contentsOf: tftp.appendingPathComponent("ipxe.efi")) != Data(contentsOf: components.uefiFull))
+}
+
+@Test("runner bootstrap validates dnsmasq without requiring unrelated payloads")
+func dnsmasqOnlyRunnerBootstrap() async throws {
+    let source = bundledThirdPartyTestFixture()
+    let fixture = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: fixture) }
+    let manifest = try JSONDecoder().decode(
+        ThirdPartyManifest.self,
+        from: Data(contentsOf: source.appendingPathComponent("manifest.json"))
+    )
+    try FileManager.default.copyItem(
+        at: source.appendingPathComponent("manifest.json"),
+        to: fixture.appendingPathComponent("manifest.json")
+    )
+    let relativeDNSMasq = manifest.components.dnsmasq.binaryPath
+    let destination = fixture.appendingPathComponent(relativeDNSMasq)
+    try FileManager.default.createDirectory(
+        at: destination.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try FileManager.default.copyItem(
+        at: source.appendingPathComponent(relativeDNSMasq),
+        to: destination
+    )
+
+    let locator = try BundledComponentLocator(thirdPartyRoot: fixture)
+    let resolved = try await locator.locateAndValidateDNSMasq()
+    #expect(resolved == destination.standardizedFileURL)
+    await #expect(throws: (any Error).self) {
+        _ = try await locator.locateAndValidate()
+    }
 }
 
 @Test("Secure Boot provenance cannot be promoted by editing the bundled manifest")

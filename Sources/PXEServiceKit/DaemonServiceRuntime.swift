@@ -147,6 +147,23 @@ public struct DaemonMiniTFTPPayloadInstall: Codable, Sendable, Equatable {
                 "The mini-TFTP payload manifest exceeds the sealed-payload safety limit."
             )
         }
+        try manifest.validate()
+        let paths = Set(manifest.entries.map { $0.relativePath.lowercased() })
+        let allowedPaths = Set(
+            BundledComponentLocator.stagedBootstrapNames.map { $0.lowercased() }
+        )
+        let requiredPaths: Set<String> = [
+            "undionly.kpxe",
+            "snponly-unsigned.efi",
+        ]
+        guard !paths.isEmpty,
+              requiredPaths.isSubset(of: paths),
+              paths.isSubset(of: allowedPaths),
+              manifest.entries.allSatisfy({ $0.byteCount > 0 }) else {
+            throw ServiceError.invalidConfiguration(
+                "The mini-TFTP payload must contain only the non-empty bundled bootstrap set, including BIOS and unsigned UEFI entry points."
+            )
+        }
     }
 }
 
@@ -227,6 +244,7 @@ public actor DaemonServiceRuntime {
     private struct CommandKey: Hashable {
         let processIdentifier: Int32
         let effectiveUserIdentifier: UInt32
+        let connectionGeneration: UUID
         let commandID: UUID
     }
     private struct CommandFingerprint: Equatable {
@@ -335,10 +353,6 @@ public actor DaemonServiceRuntime {
     /// Invalidates an in-flight start without making stop wait behind the
     /// ordinary mutation queue.
     private var stopGeneration: UInt64 = 0
-    /// The sealed mini-TFTP payload server (design Phase C). Owned by the
-    /// privileged runner; the app installs the hash-bound payload.
-    private var miniTFTP: MiniTFTPServer?
-    private let miniTFTPPort: UInt16
     /// The on-device failure-insight source (design 13c troubleshooting
     /// tier). The daemon's session lifecycle calls
     /// `interpretSessionFailure` when a client session fails (transfer
@@ -358,7 +372,6 @@ public actor DaemonServiceRuntime {
         downloadTransport: any DownloadTransport = URLSessionDownloadTransport(),
         managementPolicy: ManagementOwnerPolicy? = nil,
         qualificationPublicationContext: QualificationPublicationContext? = nil,
-        miniTFTPPort: UInt16 = 69,
         failureInsightSource: (any GemmaEvidenceClassifying)? = nil,
         windowsSMBAdmissionProvider: (any WindowsSMBSessionAdmissionProviding)? = nil
     ) {
@@ -371,7 +384,6 @@ public actor DaemonServiceRuntime {
         self.downloadTransport = downloadTransport
         self.qualificationPublicationContext = qualificationPublicationContext
         self.managementPolicy = managementPolicy
-        self.miniTFTPPort = miniTFTPPort
         self.failureInsightSource = failureInsightSource
         self.windowsSMBAdmissionProviderOverride = windowsSMBAdmissionProvider
         self.initializedAt = Date()
@@ -511,14 +523,10 @@ public actor DaemonServiceRuntime {
             case .heartbeat(let payload):
                 try await heartbeat(claimedPID: payload.processIdentifier, client: client)
                 response = .success(for: request, payload: .heartbeatAccepted(try await snapshot()))
-            case .installMiniTFTPPayload(let payload):
-                response = .success(
-                    for: request,
-                    payload: .miniTFTPPayloadInstalled(try await installMiniTFTPPayload(payload))
+            case .installMiniTFTPPayload, .clearMiniTFTPPayload:
+                throw ServiceError.invalidConfiguration(
+                    "Sealed mini-TFTP is available only through the authenticated privileged-runner lifecycle."
                 )
-            case .clearMiniTFTPPayload:
-                await clearMiniTFTPPayload()
-                response = .success(for: request, payload: .miniTFTPPayloadCleared)
             case .preflightImageRemoval(let payload):
                 let result = try await preflightImageRemoval(
                     payload,
@@ -756,18 +764,18 @@ public actor DaemonServiceRuntime {
                 let result = try await migrateDataRoot(payload, client: client)
                 response = .success(for: request, payload: .dataRootMigrated(result))
             case .importImage:
-                throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle XPC method.")
+                throw ServiceError.invalidConfiguration("ISO import requires the dedicated read-only file-handle path in the in-process control plane.")
             case .prepareReferencedImage:
                 throw ServiceError.invalidConfiguration(
-                    "Referenced-image preparation requires the dedicated read-only file-handle XPC method."
+                    "Referenced-image preparation requires the dedicated read-only file-handle path in the in-process control plane."
                 )
             case .attachImageLocation:
                 throw ServiceError.invalidConfiguration(
-                    "Referenced image-location attachment requires the dedicated read-only file-handle XPC method."
+                    "Referenced image-location attachment requires the dedicated read-only file-handle path in the in-process control plane."
                 )
             case .reconcileLibrarySourceObservation:
                 throw ServiceError.invalidConfiguration(
-                    "Source-observation reconciliation requires the dedicated read-only file-handle XPC method."
+                    "Source-observation reconciliation requires the dedicated read-only file-handle path in the in-process control plane."
                 )
             case .prepareWindowsSMBSession, .completeWindowsSMBSession,
                  .revokeWindowsSMBSession:
@@ -785,11 +793,19 @@ public actor DaemonServiceRuntime {
         return response
     }
 
-    /// Transport-agnostic in-process entry point for the app-hosted control
-    /// plane (in-app architecture, Phase A). Routes through the same request
+    /// Transport-agnostic entry point for the app-hosted control plane. Routes
+    /// through the same request
     /// handling as the XPC listener, with a synthetic identity for the hosting
     /// app process; business failures are thrown as the decoded DTO instead of
     /// a transport error.
+    public nonisolated var inProcessClientIdentity: DaemonXPCClientIdentity {
+        DaemonXPCClientIdentity(
+            processIdentifier: ProcessInfo.processInfo.processIdentifier,
+            effectiveUserIdentifier: geteuid(),
+            connectionGeneration: instanceID
+        )
+    }
+
     public func executeInProcess(
         _ request: DaemonXPCRequest
     ) async throws -> DaemonXPCResponse {
@@ -797,10 +813,7 @@ public actor DaemonServiceRuntime {
         // transport DTO, so the caller observes a consistent error type.
         let response = await handle(
             request,
-            client: DaemonXPCClientIdentity(
-                processIdentifier: ProcessInfo.processInfo.processIdentifier,
-                effectiveUserIdentifier: geteuid()
-            )
+            client: inProcessClientIdentity
         )
         _ = try response.successPayload(for: request)
         return response
@@ -818,99 +831,226 @@ public actor DaemonServiceRuntime {
         _ payload: DaemonDataRootMigrationPayload,
         client: DaemonXPCClientIdentity
     ) async throws -> PXECore.DataRootMigrationResult {
-        guard payload.targetUserIdentifier > 0 else {
-            throw ServiceError.invalidConfiguration("The data-root migration target user is invalid.")
+        guard let context = RunnerSurface.resolveClientContext(
+            userIdentifier: client.effectiveUserIdentifier
+        ) else {
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration client account could not be resolved canonically."
+            )
         }
-        let fileManager = FileManager.default
-        let markerURL = payload.targetRoot
-            .appendingPathComponent("State/data-root-migration.json")
-        guard !fileManager.fileExists(atPath: markerURL.path) else {
-            throw ServiceError.invalidConfiguration("The data root has already been migrated.")
+        return try await migrateDataRoot(
+            payload,
+            client: client,
+            resolvedClientContext: context
+        )
+    }
+
+    /// Internal deterministic seam: production always supplies the context
+    /// resolved by the root helper from the authenticated XPC client's UID.
+    /// Tests may bind an isolated synthetic home while exercising the same
+    /// descriptor-safe transaction.
+    func migrateDataRoot(
+        _ payload: DaemonDataRootMigrationPayload,
+        client: DaemonXPCClientIdentity,
+        resolvedClientContext context: RunnerClientContext,
+        copyChunkHook: (@Sendable (Int64) async throws -> Void)? = nil
+    ) async throws -> PXECore.DataRootMigrationResult {
+        let targetRoot = context.dataRoot
+        guard client.effectiveUserIdentifier > 0,
+              context.userIdentifier == client.effectiveUserIdentifier,
+              payload.targetUserIdentifier == client.effectiveUserIdentifier,
+              payload.targetRoot.standardizedFileURL == targetRoot else {
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration is not bound to the authenticated client's canonical root."
+            )
         }
 
-        let sourceFiles: [(source: URL, destination: String)] = [
-            (baseRoot.appendingPathComponent("catalog.sqlite3"), "Library/catalog.sqlite3"),
-            (baseRoot.appendingPathComponent("State/management.sqlite3"), "State/management.sqlite3"),
-            (baseRoot.appendingPathComponent("State/service-events.sqlite3"), "State/service-events.sqlite3"),
+        let sourceRootDescriptor = try RunnerSecureFilesystem.openProcessOwnedDirectory(
+            at: baseRoot
+        )
+        defer { Darwin.close(sourceRootDescriptor) }
+        let sourceOwnerIdentifier = UInt32(geteuid())
+        let sourceFiles: [(sourceRelative: String, destination: String)] = [
+            ("catalog.sqlite3", "Library/catalog.sqlite3"),
+            ("State/management.sqlite3", "State/management.sqlite3"),
+            ("State/service-events.sqlite3", "State/service-events.sqlite3"),
         ]
-        var plannedCopies: [(source: URL, destination: URL, relative: String)] = []
-        var sourceSHA256 = ""
+        var plannedCopies: [(
+            sourceDescriptor: Int32,
+            directory: String,
+            filename: String,
+            relative: String
+        )] = []
+        defer {
+            for item in plannedCopies {
+                Darwin.close(item.sourceDescriptor)
+            }
+        }
         for item in sourceFiles {
-            guard fileManager.fileExists(atPath: item.source.path) else { continue }
+            guard let baseDescriptor = try Self.openMigrationSourceFileIfPresent(
+                item.sourceRelative,
+                in: sourceRootDescriptor,
+                expectedOwnerIdentifier: sourceOwnerIdentifier
+            ) else {
+                continue
+            }
             // SQLite peer files use hyphen separators (catalog.sqlite3-wal).
             for suffix in ["", "-wal", "-shm"] {
-                let source = URL(fileURLWithPath: item.source.path + suffix)
-                guard fileManager.fileExists(atPath: source.path) else { continue }
+                let sourceDescriptor: Int32
+                if suffix.isEmpty {
+                    sourceDescriptor = baseDescriptor
+                } else {
+                    guard let peerDescriptor = try Self.openMigrationSourceFileIfPresent(
+                        item.sourceRelative + suffix,
+                        in: sourceRootDescriptor,
+                        expectedOwnerIdentifier: sourceOwnerIdentifier
+                    ) else {
+                        continue
+                    }
+                    sourceDescriptor = peerDescriptor
+                }
                 let relative = item.destination + suffix
+                let components = relative.split(separator: "/", omittingEmptySubsequences: false)
+                guard components.count == 2,
+                      ["Library", "State"].contains(String(components[0])),
+                      !components[1].isEmpty else {
+                    throw ServiceError.invalidConfiguration(
+                        "A data-root migration destination is not a fixed managed path."
+                    )
+                }
                 plannedCopies.append((
-                    source: source,
-                    destination: payload.targetRoot.appendingPathComponent(relative),
+                    sourceDescriptor: sourceDescriptor,
+                    directory: String(components[0]),
+                    filename: String(components[1]),
                     relative: relative
                 ))
-            }
-            if item.source.lastPathComponent == "catalog.sqlite3" {
-                sourceSHA256 = Self.sha256Digest(of: item.source) ?? ""
             }
         }
         guard !plannedCopies.isEmpty else {
             throw ServiceError.invalidConfiguration("The legacy data root contains no migratable data.")
         }
-        guard plannedCopies.allSatisfy({
-            !fileManager.fileExists(atPath: $0.destination.path)
-        }) else {
-            throw ServiceError.invalidConfiguration(
-                "The user data root already contains durable state and cannot be migrated automatically."
-            )
-        }
-
-        let targetWasAbsent = !fileManager.fileExists(atPath: payload.targetRoot.path)
-        let stateURL = payload.targetRoot.appendingPathComponent("State", isDirectory: true)
-        let libraryURL = payload.targetRoot.appendingPathComponent("Library", isDirectory: true)
-        for directory in [stateURL, libraryURL] {
-            try fileManager.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true
-            )
-        }
-        // Phase-C ownership: the daemon created the data root on the
-        // operator's behalf, so the created root and durable directories
-        // belong to the operator account — a root-created root breaks the
-        // user-privilege write lane (EACCES on the operator's next save).
-        if targetWasAbsent {
-            try Self.adoptOwnership(of: payload.targetRoot, uid: payload.targetUserIdentifier)
-        }
-        for directory in [stateURL, libraryURL] {
-            try Self.adoptOwnership(of: directory, uid: payload.targetUserIdentifier)
-        }
 
         let copied = plannedCopies.map(\.relative)
         let migratedAt = Date()
-        let marker: [String: Any] = [
-            "version": 2,
-            "sourceSHA256": sourceSHA256,
-            "migratedAt": ISO8601DateFormatter().string(from: migratedAt),
-            "copiedFiles": copied,
-        ]
-        let markerData = try JSONSerialization.data(
-            withJSONObject: marker,
-            options: [.prettyPrinted, .sortedKeys]
+        let parentURL = targetRoot.deletingLastPathComponent()
+        let targetName = targetRoot.lastPathComponent
+        guard targetName == "PXEase" else {
+            throw ServiceError.invalidConfiguration(
+                "The canonical data-root migration target has an invalid leaf."
+            )
+        }
+        let parentDescriptor = try RunnerSecureFilesystem.openTrustedDirectory(
+            at: parentURL,
+            userIdentifier: context.userIdentifier
         )
-        var copiedDestinations: [URL] = []
+        defer { Darwin.close(parentDescriptor) }
+
+        var rootDescriptor: Int32 = -1
+        var stateDescriptor: Int32 = -1
+        var libraryDescriptor: Int32 = -1
+        var createdFiles: [(directory: Int32, name: String)] = []
+        var sourceSHA256 = ""
+        var completed = false
+        defer {
+            if !completed {
+                for item in createdFiles.reversed() {
+                    _ = Darwin.unlinkat(item.directory, item.name, 0)
+                }
+                if libraryDescriptor >= 0 {
+                    _ = Darwin.unlinkat(rootDescriptor, "Library", AT_REMOVEDIR)
+                }
+                if stateDescriptor >= 0 {
+                    _ = Darwin.unlinkat(rootDescriptor, "State", AT_REMOVEDIR)
+                }
+                if rootDescriptor >= 0 {
+                    _ = Darwin.unlinkat(parentDescriptor, targetName, AT_REMOVEDIR)
+                }
+            }
+            if libraryDescriptor >= 0 { Darwin.close(libraryDescriptor) }
+            if stateDescriptor >= 0 { Darwin.close(stateDescriptor) }
+            if rootDescriptor >= 0 { Darwin.close(rootDescriptor) }
+        }
+
         do {
+            try Task.checkCancellation()
+            rootDescriptor = try Self.createMigrationDirectory(
+                named: targetName,
+                in: parentDescriptor,
+                context: context
+            )
+            stateDescriptor = try Self.createMigrationDirectory(
+                named: "State",
+                in: rootDescriptor,
+                context: context
+            )
+            libraryDescriptor = try Self.createMigrationDirectory(
+                named: "Library",
+                in: rootDescriptor,
+                context: context
+            )
+
             for item in plannedCopies {
-                try fileManager.copyItem(at: item.source, to: item.destination)
-                copiedDestinations.append(item.destination)
-                try Self.adoptOwnership(of: item.destination, uid: payload.targetUserIdentifier)
+                try Task.checkCancellation()
+                let destinationDirectory = item.directory == "Library"
+                    ? libraryDescriptor
+                    : stateDescriptor
+                let digest = try await Self.copyMigrationFile(
+                    fromDescriptor: item.sourceDescriptor,
+                    toDirectory: destinationDirectory,
+                    filename: item.filename,
+                    context: context,
+                    expectedSourceOwnerIdentifier: sourceOwnerIdentifier,
+                    copyChunkHook: copyChunkHook
+                )
+                createdFiles.append((destinationDirectory, item.filename))
+                if item.relative == "Library/catalog.sqlite3" {
+                    sourceSHA256 = digest
+                }
             }
-            try markerData.write(to: markerURL, options: [.atomic])
-            copiedDestinations.append(markerURL)
-            try Self.adoptOwnership(of: markerURL, uid: payload.targetUserIdentifier)
+
+            let marker: [String: Any] = [
+                "version": 2,
+                "sourceSHA256": sourceSHA256,
+                "migratedAt": ISO8601DateFormatter().string(from: migratedAt),
+                "copiedFiles": copied,
+            ]
+            let markerData = try JSONSerialization.data(
+                withJSONObject: marker,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+            try Task.checkCancellation()
+            try Self.writeMigrationData(
+                markerData,
+                toDirectory: stateDescriptor,
+                filename: "data-root-migration.json",
+                context: context
+            )
+            createdFiles.append((stateDescriptor, "data-root-migration.json"))
+            guard fsync(libraryDescriptor) == 0,
+                  fsync(stateDescriptor) == 0,
+                  fsync(rootDescriptor) == 0,
+                  fsync(parentDescriptor) == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The data-root migration directories could not be synchronized durably."
+                )
+            }
+            try Self.validateMigrationDirectoryBinding(
+                childDescriptor: stateDescriptor,
+                named: "State",
+                in: rootDescriptor
+            )
+            try Self.validateMigrationDirectoryBinding(
+                childDescriptor: libraryDescriptor,
+                named: "Library",
+                in: rootDescriptor
+            )
+            try Self.validateMigrationDirectoryBinding(
+                childDescriptor: rootDescriptor,
+                named: targetName,
+                in: parentDescriptor
+            )
+            completed = true
         } catch {
-            // Every destination was proven absent before this transaction. An
-            // exact rollback can therefore remove only files created here.
-            for destination in copiedDestinations.reversed() {
-                try? fileManager.removeItem(at: destination)
-            }
             throw error
         }
         return PXECore.DataRootMigrationResult(
@@ -920,78 +1060,358 @@ public actor DaemonServiceRuntime {
         )
     }
 
-    private nonisolated static func adoptOwnership(
-        of url: URL,
-        uid: UInt32
-    ) throws {
-        let gid = getgrnam("staff")?.pointee.gr_gid ?? 20
-        guard chown(url.path, uid, gid) == 0 else {
-            throw ServiceError.invalidConfiguration("The data-root migration could not adopt ownership of \(url.lastPathComponent).")
+    nonisolated static func createMigrationDirectory(
+        named name: String,
+        in parentDescriptor: Int32,
+        context: RunnerClientContext
+    ) throws -> Int32 {
+        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else {
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration directory name is invalid."
+            )
         }
-    }
-
-    /// Installs (or replaces) the sealed mini-TFTP payload on the privileged
-    /// runner (design Phase C). The staged payload directory is verified
-    /// against the manifest before the server binds; a repeated install
-    /// replaces the serving payload atomically-enough (old server stops
-    /// before the new one binds).
-    public func installMiniTFTPPayload(
-        _ payload: DaemonMiniTFTPPayloadInstall
-    ) async throws -> PXECore.MiniTFTPPayloadInstallResult {
-        try payload.validateForPersistence()
-        try MiniTFTPPayloadVerifier.verify(
-            payloadRoot: payload.payloadRoot,
-            manifest: payload.manifest
+        guard Darwin.mkdirat(parentDescriptor, name, mode_t(0o700)) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                errno == EEXIST
+                    ? "The canonical data-root migration destination already exists."
+                    : "The data-root migration could not create its destination directory."
+            )
+        }
+        let descriptor = Darwin.openat(
+            parentDescriptor,
+            name,
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
         )
-        await miniTFTP?.stop()
-        miniTFTP = nil
-        let server = MiniTFTPServer(configuration: .init(
-            port: miniTFTPPort,
-            payloadRoot: payload.payloadRoot,
-            manifest: payload.manifest
-        ))
-        try await server.start()
-        miniTFTP = server
-        let boundPort = await server.boundPort ?? miniTFTPPort
+        guard descriptor >= 0 else {
+            _ = Darwin.unlinkat(parentDescriptor, name, AT_REMOVEDIR)
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration could not open its new destination directory safely."
+            )
+        }
         do {
-            if let coordinator {
-                try await coordinator.observeExternalTFTPBound(
-                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
-                    boundPort: boundPort
+            guard fchown(
+                descriptor,
+                uid_t(context.userIdentifier),
+                gid_t(context.primaryGroupIdentifier)
+            ) == 0,
+            fchmod(descriptor, mode_t(0o700)) == 0 else {
+                throw ServiceError.invalidConfiguration(
+                    "The data-root migration could not adopt its destination directory."
                 )
-                revision &+= 1
-                await recordBackendObservations(await coordinator.snapshot())
-                await recordRevisionChange()
             }
+            try RunnerSecureFilesystem.validateOwnedDirectoryDescriptor(
+                descriptor,
+                userIdentifier: context.userIdentifier,
+                groupIdentifier: context.primaryGroupIdentifier
+            )
+            return descriptor
         } catch {
-            await server.stop()
-            miniTFTP = nil
-            if let coordinator {
-                await coordinator.observeExternalTFTPFailure(error.localizedDescription)
-                await recordBackendObservations(await coordinator.snapshot())
-            }
+            Darwin.close(descriptor)
+            _ = Darwin.unlinkat(parentDescriptor, name, AT_REMOVEDIR)
             throw error
         }
-        return PXECore.MiniTFTPPayloadInstallResult(
-            boundPort: boundPort,
-            entryCount: payload.manifest.entries.count,
-            totalPayloadBytes: payload.manifest.totalPayloadBytes
+    }
+
+    private nonisolated static func validateMigrationDirectoryBinding(
+        childDescriptor: Int32,
+        named name: String,
+        in parentDescriptor: Int32
+    ) throws {
+        var descriptorMetadata = stat()
+        var entryMetadata = stat()
+        guard fstat(childDescriptor, &descriptorMetadata) == 0,
+              fstatat(
+                  parentDescriptor,
+                  name,
+                  &entryMetadata,
+                  AT_SYMLINK_NOFOLLOW
+              ) == 0,
+              descriptorMetadata.st_mode & S_IFMT == S_IFDIR,
+              entryMetadata.st_mode & S_IFMT == S_IFDIR,
+              descriptorMetadata.st_dev == entryMetadata.st_dev,
+              descriptorMetadata.st_ino == entryMetadata.st_ino else {
+            throw ServiceError.invalidConfiguration(
+                "A data-root migration directory changed before the transaction completed."
+            )
+        }
+    }
+
+    private nonisolated static func openMigrationSourceFileIfPresent(
+        _ relativePath: String,
+        in sourceRootDescriptor: Int32,
+        expectedOwnerIdentifier: UInt32
+    ) throws -> Int32? {
+        let allowedRelativePaths: Set<String> = [
+            "catalog.sqlite3",
+            "catalog.sqlite3-wal",
+            "catalog.sqlite3-shm",
+            "State/management.sqlite3",
+            "State/management.sqlite3-wal",
+            "State/management.sqlite3-shm",
+            "State/service-events.sqlite3",
+            "State/service-events.sqlite3-wal",
+            "State/service-events.sqlite3-shm",
+        ]
+        guard allowedRelativePaths.contains(relativePath) else {
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration source is outside the fixed managed set."
+            )
+        }
+        let components = relativePath.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count == 1 || components.count == 2,
+              components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              let filename = components.last else {
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration source path is malformed."
+            )
+        }
+
+        var parentDescriptor = sourceRootDescriptor
+        var closesParentDescriptor = false
+        if components.count == 2 {
+            guard components[0] == "State" else {
+                throw ServiceError.invalidConfiguration(
+                    "A legacy migration source directory is outside the fixed managed set."
+                )
+            }
+            parentDescriptor = Darwin.openat(
+                sourceRootDescriptor,
+                String(components[0]),
+                O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+            )
+            guard parentDescriptor >= 0 else {
+                if errno == ENOENT { return nil }
+                throw ServiceError.invalidConfiguration(
+                    "The legacy migration source directory could not be opened safely."
+                )
+            }
+            closesParentDescriptor = true
+            var directoryMetadata = stat()
+            guard fstat(parentDescriptor, &directoryMetadata) == 0,
+                  directoryMetadata.st_mode & S_IFMT == S_IFDIR,
+                  directoryMetadata.st_uid == uid_t(expectedOwnerIdentifier),
+                  directoryMetadata.st_nlink >= 1,
+                  directoryMetadata.st_mode & mode_t(0o022) == 0 else {
+                Darwin.close(parentDescriptor)
+                throw ServiceError.invalidConfiguration(
+                    "The legacy migration source directory failed descriptor validation."
+                )
+            }
+        }
+        defer {
+            if closesParentDescriptor {
+                Darwin.close(parentDescriptor)
+            }
+        }
+
+        let descriptor = Darwin.openat(
+            parentDescriptor,
+            String(filename),
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW
         )
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration source could not be opened safely."
+            )
+        }
+        var metadata = stat()
+        guard fstat(descriptor, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == uid_t(expectedOwnerIdentifier),
+              metadata.st_nlink == 1,
+              metadata.st_size >= 0,
+              metadata.st_mode & mode_t(0o022) == 0 else {
+            Darwin.close(descriptor)
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration source failed descriptor validation."
+            )
+        }
+        return descriptor
     }
 
-    private func clearMiniTFTPPayload() async {
-        await miniTFTP?.stop()
-        miniTFTP = nil
-        guard let coordinator else { return }
-        await coordinator.observeExternalTFTPStopped()
-        revision &+= 1
-        await recordBackendObservations(await coordinator.snapshot())
-        await recordRevisionChange()
+    private nonisolated static func copyMigrationFile(
+        fromDescriptor sourceDescriptor: Int32,
+        toDirectory destinationDirectory: Int32,
+        filename: String,
+        context: RunnerClientContext,
+        expectedSourceOwnerIdentifier: UInt32,
+        copyChunkHook: (@Sendable (Int64) async throws -> Void)?
+    ) async throws -> String {
+        guard lseek(sourceDescriptor, 0, SEEK_SET) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration source could not be positioned for copying."
+            )
+        }
+        var sourceBefore = stat()
+        guard fstat(sourceDescriptor, &sourceBefore) == 0,
+              sourceBefore.st_mode & S_IFMT == S_IFREG,
+              sourceBefore.st_uid == uid_t(expectedSourceOwnerIdentifier),
+              sourceBefore.st_nlink == 1,
+              sourceBefore.st_size >= 0,
+              sourceBefore.st_mode & mode_t(0o022) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "A legacy migration source failed descriptor validation."
+            )
+        }
+
+        let destinationDescriptor = Darwin.openat(
+            destinationDirectory,
+            filename,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard destinationDescriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "A data-root migration destination already exists or could not be created safely."
+            )
+        }
+        var keepDestination = false
+        defer {
+            Darwin.close(destinationDescriptor)
+            if !keepDestination {
+                _ = Darwin.unlinkat(destinationDirectory, filename, 0)
+            }
+        }
+
+        var contextSHA = CC_SHA256_CTX()
+        CC_SHA256_Init(&contextSHA)
+        var copiedBytes: Int64 = 0
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        while true {
+            if Task<Never, Never>.isCancelled { throw CancellationError() }
+            let count = buffer.withUnsafeMutableBytes { rawBuffer in
+                Darwin.read(sourceDescriptor, rawBuffer.baseAddress, rawBuffer.count)
+            }
+            if count == 0 { break }
+            guard count > 0 else {
+                if errno == EINTR { continue }
+                throw ServiceError.invalidConfiguration(
+                    "A legacy migration source could not be read completely."
+                )
+            }
+            buffer.withUnsafeBytes { rawBuffer in
+                _ = CC_SHA256_Update(&contextSHA, rawBuffer.baseAddress, CC_LONG(count))
+            }
+            var written = 0
+            while written < count {
+                let result = buffer.withUnsafeBytes { rawBuffer in
+                    Darwin.write(
+                        destinationDescriptor,
+                        rawBuffer.baseAddress?.advanced(by: written),
+                        count - written
+                    )
+                }
+                guard result > 0 else {
+                    if result < 0, errno == EINTR { continue }
+                    throw ServiceError.invalidConfiguration(
+                        "A data-root migration destination could not be written completely."
+                    )
+                }
+                written += result
+            }
+            copiedBytes += Int64(count)
+            if let copyChunkHook {
+                try await copyChunkHook(copiedBytes)
+            }
+            try Task.checkCancellation()
+        }
+        var sourceAfter = stat()
+        guard fstat(sourceDescriptor, &sourceAfter) == 0,
+              sourceAfter.st_dev == sourceBefore.st_dev,
+              sourceAfter.st_ino == sourceBefore.st_ino,
+              sourceAfter.st_mode == sourceBefore.st_mode,
+              sourceAfter.st_uid == sourceBefore.st_uid,
+              sourceAfter.st_gid == sourceBefore.st_gid,
+              sourceAfter.st_nlink == sourceBefore.st_nlink,
+              sourceAfter.st_size == sourceBefore.st_size,
+              sourceAfter.st_mtimespec.tv_sec == sourceBefore.st_mtimespec.tv_sec,
+              sourceAfter.st_mtimespec.tv_nsec == sourceBefore.st_mtimespec.tv_nsec,
+              sourceAfter.st_ctimespec.tv_sec == sourceBefore.st_ctimespec.tv_sec,
+              sourceAfter.st_ctimespec.tv_nsec == sourceBefore.st_ctimespec.tv_nsec,
+              copiedBytes == Int64(sourceBefore.st_size),
+              fchown(
+                  destinationDescriptor,
+                  uid_t(context.userIdentifier),
+                  gid_t(context.primaryGroupIdentifier)
+              ) == 0,
+              fchmod(destinationDescriptor, mode_t(0o600)) == 0,
+              fsync(destinationDescriptor) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "A data-root migration copy changed or failed durable ownership validation."
+            )
+        }
+        var destinationMetadata = stat()
+        guard fstat(destinationDescriptor, &destinationMetadata) == 0,
+              destinationMetadata.st_mode & S_IFMT == S_IFREG,
+              destinationMetadata.st_uid == uid_t(context.userIdentifier),
+              destinationMetadata.st_gid == gid_t(context.primaryGroupIdentifier),
+              destinationMetadata.st_nlink == 1,
+              destinationMetadata.st_size == sourceBefore.st_size,
+              destinationMetadata.st_mode & mode_t(0o7777) == mode_t(0o600) else {
+            throw ServiceError.invalidConfiguration(
+                "A data-root migration copy failed final descriptor validation."
+            )
+        }
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        CC_SHA256_Final(&digest, &contextSHA)
+        keepDestination = true
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Diagnostics seam: the last mini-TFTP dispatch failure, if any.
-    public func consumeMiniTFTPServeError() async -> String? {
-        await miniTFTP?.consumeLastServeError()
+    private nonisolated static func writeMigrationData(
+        _ data: Data,
+        toDirectory destinationDirectory: Int32,
+        filename: String,
+        context: RunnerClientContext
+    ) throws {
+        let descriptor = Darwin.openat(
+            destinationDirectory,
+            filename,
+            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW,
+            mode_t(0o600)
+        )
+        guard descriptor >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration marker already exists or could not be created safely."
+            )
+        }
+        var keepDestination = false
+        defer {
+            Darwin.close(descriptor)
+            if !keepDestination {
+                _ = Darwin.unlinkat(destinationDirectory, filename, 0)
+            }
+        }
+        var written = 0
+        while written < data.count {
+            let result = data.withUnsafeBytes { rawBuffer in
+                Darwin.write(
+                    descriptor,
+                    rawBuffer.baseAddress?.advanced(by: written),
+                    data.count - written
+                )
+            }
+            guard result > 0 else {
+                if result < 0, errno == EINTR { continue }
+                throw ServiceError.invalidConfiguration(
+                    "The data-root migration marker could not be written completely."
+                )
+            }
+            written += result
+        }
+        guard fchown(
+            descriptor,
+            uid_t(context.userIdentifier),
+            gid_t(context.primaryGroupIdentifier)
+        ) == 0,
+        fchmod(descriptor, mode_t(0o600)) == 0,
+        fsync(descriptor) == 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The data-root migration marker failed durable ownership validation."
+            )
+        }
+        keepDestination = true
     }
 
     private nonisolated static func sha256Digest(of url: URL) -> String? {
@@ -1963,11 +2383,6 @@ public actor DaemonServiceRuntime {
                 reason: "PXE service observation stopped."
             )
             try await cleanupPublicationSessions(revoking: false)
-            // Every stop path releases the sealed TFTP payload: the owner
-            // may have disconnected without a stop request, and a leaked
-            // listener would block the next install's rebind of port 69.
-            await miniTFTP?.stop()
-            miniTFTP = nil
             self.lease = nil
             self.owner = nil
             activeDeploymentRunIdentity = nil
@@ -1998,10 +2413,6 @@ public actor DaemonServiceRuntime {
         self.owner = nil
         self.windowsInstallSessions = nil
         cleanupBlocked = false
-        // The sealed TFTP payload follows the data plane down on every stop
-        // path (owner-disconnect included), so the next install can rebind 69.
-        await miniTFTP?.stop()
-        miniTFTP = nil
         await finishDataPlaneObservationCapture(
             endingSessions: true,
             reason: "PXE service observation stopped."
@@ -2058,8 +2469,9 @@ public actor DaemonServiceRuntime {
     /// generation guard would cancel it), so it defers until the mutation
     /// drains. The listener suppresses invalidation while another connection
     /// from this PID remains; process liveness is not a substitute for the
-    /// last connection because app termination can invalidate XPC just before
-    /// the process exits.
+    /// process liveness is not a substitute for the exact daemon-issued
+    /// connection generation because a replacement connection may reuse both
+    /// PID and UID.
     public func stopServiceIfOwnerDisconnected(client: DaemonXPCClientIdentity) async {
         guard Self.requiresStopAfterLastOwnerConnectionInvalidates(
             owner: owner,
@@ -2091,7 +2503,7 @@ public actor DaemonServiceRuntime {
         serviceIsActive: Bool
     ) -> Bool {
         guard serviceIsActive, let owner else { return false }
-        return owner.processIdentifier == disconnectedClient.processIdentifier
+        return owner == disconnectedClient
     }
 
     private func preflightImageRemoval(
@@ -4104,18 +4516,6 @@ public actor DaemonServiceRuntime {
         // service-health observation. Re-observe the data plane at the response
         // boundary and timestamp the completed response there; otherwise a
         // valid snapshot can arrive already beyond its staleAfter interval.
-        if let coordinator, let miniTFTP {
-            if let boundPort = await miniTFTP.boundPort {
-                try? await coordinator.observeExternalTFTPBound(
-                    processIdentifier: ProcessInfo.processInfo.processIdentifier,
-                    boundPort: boundPort
-                )
-            } else {
-                await coordinator.observeExternalTFTPFailure(
-                    "The in-process listener no longer owns its configured UDP socket."
-                )
-            }
-        }
         let backend = await coordinator?.snapshot()
         let snapshotUpdatedAt = Date()
         return PXECore.ServiceSnapshot(
@@ -4392,6 +4792,7 @@ public actor DaemonServiceRuntime {
         let key = CommandKey(
             processIdentifier: client.processIdentifier,
             effectiveUserIdentifier: client.effectiveUserIdentifier,
+            connectionGeneration: client.connectionGeneration,
             commandID: request.commandID
         )
         let fingerprint = CommandFingerprint(
@@ -4438,7 +4839,8 @@ public actor DaemonServiceRuntime {
             request.kind == .stop || request.kind == .heartbeat
         let clientPending = pendingCommands.keys.filter {
             $0.processIdentifier == client.processIdentifier &&
-            $0.effectiveUserIdentifier == client.effectiveUserIdentifier
+            $0.effectiveUserIdentifier == client.effectiveUserIdentifier &&
+            $0.connectionGeneration == client.connectionGeneration
         }.count
         let globalLimit = isControl
             ? Self.maximumPendingCommandsWithControl

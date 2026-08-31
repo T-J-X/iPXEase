@@ -134,6 +134,7 @@ public struct ThirdPartyManifest: Codable, Sendable {
 }
 
 public actor BundledComponentLocator {
+    public nonisolated static let runnerDNSMasqRelativePath = "dnsmasq"
     public nonisolated static let stagedBootstrapNames: Set<String> = [
         "undionly.kpxe",
         "snponly-unsigned.efi",
@@ -145,6 +146,7 @@ public actor BundledComponentLocator {
     ]
 
     public let thirdPartyRoot: URL
+    private let runnerBootstrapTrust: RunnerBootstrapTrustContext
 
     public init(thirdPartyRoot: URL? = nil, bundle: Bundle = .main) throws {
         if let thirdPartyRoot {
@@ -154,12 +156,37 @@ public actor BundledComponentLocator {
         } else {
             throw ServiceError.invalidConfiguration("The application resource directory is unavailable.")
         }
+        self.runnerBootstrapTrust = .production
+    }
+
+    init(
+        thirdPartyRoot: URL,
+        runnerBootstrapTrust: RunnerBootstrapTrustContext
+    ) {
+        self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
+        self.runnerBootstrapTrust = runnerBootstrapTrust
+    }
+
+    /// Authenticates the enclosing application resource seal, opens the narrow
+    /// dnsmasq projection and executable without following links, and installs
+    /// the retained executable bytes into the fixed root-owned runner state.
+    /// The privileged runner executes only the returned installed copy.
+    public func installValidatedDNSMasq(in stateRoot: URL) async throws -> URL {
+        guard stateRoot.standardizedFileURL
+                == runnerBootstrapTrust.stateRoot.standardizedFileURL else {
+            throw ServiceError.invalidConfiguration(
+                "The runner executable installation root is not the fixed trusted state root."
+            )
+        }
+        return try await RunnerBootstrapInstaller.installDNSMasq(
+            thirdPartyRoot: thirdPartyRoot,
+            context: runnerBootstrapTrust
+        )
     }
 
     /// Resolves every component through the signed bundle manifest and verifies its digest before use.
     public func locateAndValidate() async throws -> BundledRuntimeComponents {
-        let manifestURL = thirdPartyRoot.appendingPathComponent("manifest.json")
-        let manifest = try JSONDecoder().decode(ThirdPartyManifest.self, from: Data(contentsOf: manifestURL))
+        let manifest = try decodedManifest()
         guard manifest.schemaVersion == 2,
               manifest.components.dnsmasq.version == "2.93",
               manifest.components.ipxe.version == "2.0.0",
@@ -315,6 +342,14 @@ public actor BundledComponentLocator {
             throw ServiceError.invalidConfiguration("The iPXE manifest is missing \(name).")
         }
         return try await validatedURL(relativePath: artifact.path, digest: artifact.sha256)
+    }
+
+    private func decodedManifest() throws -> ThirdPartyManifest {
+        let manifestURL = thirdPartyRoot.appendingPathComponent("manifest.json")
+        return try JSONDecoder().decode(
+            ThirdPartyManifest.self,
+            from: Data(contentsOf: manifestURL)
+        )
     }
 
     private func validatedURL(relativePath: String, digest: String) async throws -> URL {

@@ -2006,6 +2006,219 @@ struct DaemonXPCV2Tests {
         await task.value
     }
 
+    @Test("client identity distinguishes accepted connections from the same process")
+    func clientIdentityIncludesConnectionGeneration() {
+        let firstGeneration = UUID(uuidString: "C1000000-0000-0000-0000-000000000001")!
+        let secondGeneration = UUID(uuidString: "C1000000-0000-0000-0000-000000000002")!
+        let first = DaemonXPCClientIdentity(
+            processIdentifier: 4_242,
+            effectiveUserIdentifier: 501,
+            connectionGeneration: firstGeneration
+        )
+        let second = DaemonXPCClientIdentity(
+            processIdentifier: first.processIdentifier,
+            effectiveUserIdentifier: first.effectiveUserIdentifier,
+            connectionGeneration: secondGeneration
+        )
+
+        #expect(first != second)
+        #expect(first.connectionGeneration == firstGeneration)
+        #expect(second.connectionGeneration == secondGeneration)
+    }
+
+    @Test("accepted connection generation reaches request, import, and invalidation callbacks")
+    func acceptedConnectionGenerationIsPreserved() async throws {
+        let generation = UUID(uuidString: "C1000000-0000-0000-0000-000000000011")!
+        let generations = ConnectionGenerationSource([generation])
+        let requestIdentities = ClientIdentityRecorder()
+        let importIdentities = ClientIdentityRecorder()
+        let invalidatedIdentities = ClientIdentityRecorder()
+        let anonymousListener = NSXPCListener.anonymous()
+        let listener = PXEDaemonXPCListener(
+            listener: anonymousListener,
+            clientRequirement: "true",
+            onConnectionInvalidated: invalidatedIdentities.record,
+            connectionGenerationProvider: generations.next,
+            handler: { request, identity in
+                requestIdentities.record(identity)
+                return .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "identityCaptured", message: "Identity captured")
+                )
+            },
+            importHandler: { request, _, identity in
+                importIdentities.record(identity)
+                return .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "identityCaptured", message: "Identity captured")
+                )
+            }
+        )
+        listener.resume()
+        defer { listener.invalidate() }
+
+        let client = makeAnonymousXPCClient(endpoint: anonymousListener.endpoint)
+        defer { client.invalidate() }
+        try await sendRequest(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            over: client
+        )
+        try await sendImportRequest(
+            DaemonXPCRequest(payload: .importImage(.init(originalFilename: "identity.iso"))),
+            over: client
+        )
+
+        let expected = DaemonXPCClientIdentity(
+            processIdentifier: getpid(),
+            effectiveUserIdentifier: geteuid(),
+            connectionGeneration: generation
+        )
+        #expect(requestIdentities.snapshot == [expected])
+        #expect(importIdentities.snapshot == [expected])
+
+        client.invalidate()
+        let invalidations = await invalidatedIdentities.waitForCount(1)
+        #expect(invalidations == [expected])
+    }
+
+    @Test("a duplicate generated identity cannot evict the registered connection")
+    func duplicateConnectionGenerationFailsWithoutEviction() async throws {
+        let generation = UUID(uuidString: "C1000000-0000-0000-0000-000000000012")!
+        let generations = ConnectionGenerationSource([generation, generation])
+        let requestIdentities = ClientIdentityRecorder()
+        let invalidatedIdentities = ClientIdentityRecorder()
+        let anonymousListener = NSXPCListener.anonymous()
+        let listener = PXEDaemonXPCListener(
+            listener: anonymousListener,
+            clientRequirement: "true",
+            onConnectionInvalidated: invalidatedIdentities.record,
+            connectionGenerationProvider: generations.next,
+            handler: { request, identity in
+                requestIdentities.record(identity)
+                return .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "identityCaptured", message: "Identity captured")
+                )
+            },
+            importHandler: { request, _, _ in
+                .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "unexpectedImport", message: "Unexpected import")
+                )
+            }
+        )
+        listener.resume()
+        defer { listener.invalidate() }
+
+        let registered = makeAnonymousXPCClient(endpoint: anonymousListener.endpoint)
+        defer { registered.invalidate() }
+        try await sendRequest(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            over: registered
+        )
+
+        let duplicateEvents = XPCConnectionEventRecorder()
+        let duplicate = NSXPCConnection(listenerEndpoint: anonymousListener.endpoint)
+        duplicate.remoteObjectInterface = NSXPCInterface(
+            with: PXEDaemonXPCProtocol.self
+        )
+        duplicate.invalidationHandler = {
+            duplicateEvents.recordInvalidation()
+        }
+        duplicate.resume()
+        defer { duplicate.invalidate() }
+        let duplicateRequest = DaemonXPCRequest(payload: .snapshot(.init()))
+        let duplicateData = try JSONEncoder().encode(duplicateRequest)
+        let duplicateProxy = try daemonProxy(for: duplicate)
+        duplicateProxy.sendRequest(duplicateData) { _, _ in
+            duplicateEvents.recordReply()
+        }
+        let duplicateOutcome = await duplicateEvents.waitForInvalidation()
+        #expect(duplicateOutcome.invalidated)
+
+        try await sendRequest(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            over: registered
+        )
+        let expected = DaemonXPCClientIdentity(
+            processIdentifier: getpid(),
+            effectiveUserIdentifier: geteuid(),
+            connectionGeneration: generation
+        )
+        #expect(requestIdentities.snapshot == [expected, expected])
+        #expect(invalidatedIdentities.snapshot.isEmpty)
+    }
+
+    @Test("non-owner and owner generations invalidate independently for the same PID")
+    func samePIDConnectionInvalidationIsGenerationBound() async throws {
+        let ownerGeneration = UUID(uuidString: "C1000000-0000-0000-0000-000000000021")!
+        let nonOwnerGeneration = UUID(uuidString: "C1000000-0000-0000-0000-000000000022")!
+        let generations = ConnectionGenerationSource([ownerGeneration, nonOwnerGeneration])
+        let requestIdentities = ClientIdentityRecorder()
+        let invalidatedIdentities = ClientIdentityRecorder()
+        let anonymousListener = NSXPCListener.anonymous()
+        let listener = PXEDaemonXPCListener(
+            listener: anonymousListener,
+            clientRequirement: "true",
+            onConnectionInvalidated: invalidatedIdentities.record,
+            connectionGenerationProvider: generations.next,
+            handler: { request, identity in
+                requestIdentities.record(identity)
+                return .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "identityCaptured", message: "Identity captured")
+                )
+            },
+            importHandler: { request, _, _ in
+                .failure(
+                    for: request,
+                    error: ServiceErrorDTO(code: "unexpectedImport", message: "Unexpected import")
+                )
+            }
+        )
+        listener.resume()
+        defer { listener.invalidate() }
+
+        let ownerConnection = makeAnonymousXPCClient(endpoint: anonymousListener.endpoint)
+        defer { ownerConnection.invalidate() }
+        try await sendRequest(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            over: ownerConnection
+        )
+        let nonOwnerConnection = makeAnonymousXPCClient(endpoint: anonymousListener.endpoint)
+        defer { nonOwnerConnection.invalidate() }
+        try await sendRequest(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            over: nonOwnerConnection
+        )
+
+        let owner = DaemonXPCClientIdentity(
+            processIdentifier: getpid(),
+            effectiveUserIdentifier: geteuid(),
+            connectionGeneration: ownerGeneration
+        )
+        let nonOwner = DaemonXPCClientIdentity(
+            processIdentifier: owner.processIdentifier,
+            effectiveUserIdentifier: owner.effectiveUserIdentifier,
+            connectionGeneration: nonOwnerGeneration
+        )
+        #expect(requestIdentities.snapshot == [owner, nonOwner])
+
+        nonOwnerConnection.invalidate()
+        let nonOwnerInvalidation = await invalidatedIdentities.waitForCount(1)
+        #expect(nonOwnerInvalidation == [nonOwner])
+
+        try await sendRequest(
+            DaemonXPCRequest(payload: .snapshot(.init())),
+            over: ownerConnection
+        )
+        #expect(requestIdentities.snapshot == [owner, nonOwner, owner])
+
+        ownerConnection.invalidate()
+        let allInvalidations = await invalidatedIdentities.waitForCount(2)
+        #expect(allInvalidations == [nonOwner, owner])
+    }
+
     @Test("service XPC client makes repeated lifecycle calls safe")
     func serviceXPCClientLifecycleIsIdempotent() {
         let client = ServiceXPCClient(
@@ -2060,4 +2273,155 @@ private final class SuspendedTaskGate: @unchecked Sendable {
         }
         continuation?.resume()
     }
+}
+
+private final class ConnectionGenerationSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generations: [UUID]
+
+    init(_ generations: [UUID]) {
+        self.generations = generations
+    }
+
+    func next() -> UUID {
+        lock.withLock {
+            guard !generations.isEmpty else {
+                return PXECoreContractIdentifiers.zeroUUID
+            }
+            return generations.removeFirst()
+        }
+    }
+}
+
+private final class ClientIdentityRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identities: [DaemonXPCClientIdentity] = []
+
+    var snapshot: [DaemonXPCClientIdentity] {
+        lock.withLock { identities }
+    }
+
+    func record(_ identity: DaemonXPCClientIdentity) {
+        lock.withLock { identities.append(identity) }
+    }
+
+    func waitForCount(
+        _ expectedCount: Int,
+        timeout: Duration = .seconds(5)
+    ) async -> [DaemonXPCClientIdentity] {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            let current = snapshot
+            if current.count >= expectedCount {
+                return current
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return snapshot
+    }
+}
+
+private final class XPCConnectionEventRecorder: @unchecked Sendable {
+    struct Snapshot: Sendable {
+        let invalidated: Bool
+        let receivedReply: Bool
+    }
+
+    private let lock = NSLock()
+    private var invalidated = false
+    private var receivedReply = false
+
+    func recordInvalidation() {
+        lock.withLock { invalidated = true }
+    }
+
+    func recordReply() {
+        lock.withLock { receivedReply = true }
+    }
+
+    func waitForInvalidation(timeout: Duration = .seconds(5)) async -> Snapshot {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            let current = snapshot
+            if current.invalidated { return current }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return snapshot
+    }
+
+    private var snapshot: Snapshot {
+        lock.withLock {
+            Snapshot(
+                invalidated: invalidated,
+                receivedReply: receivedReply
+            )
+        }
+    }
+}
+
+private func makeAnonymousXPCClient(endpoint: NSXPCListenerEndpoint) -> NSXPCConnection {
+    let connection = NSXPCConnection(listenerEndpoint: endpoint)
+    connection.remoteObjectInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
+    connection.resume()
+    return connection
+}
+
+private func sendRequest(
+    _ request: DaemonXPCRequest,
+    over connection: NSXPCConnection
+) async throws {
+    let proxy = try daemonProxy(for: connection)
+    let requestData = try JSONEncoder().encode(request)
+    let _: Data = try await withCheckedThrowingContinuation { continuation in
+        proxy.sendRequest(requestData) { responseData, error in
+            resumeXPCReply(responseData, error: error, continuation: continuation)
+        }
+    }
+}
+
+private func sendImportRequest(
+    _ request: DaemonXPCRequest,
+    over connection: NSXPCConnection
+) async throws {
+    let proxy = try daemonProxy(for: connection)
+    let requestData = try JSONEncoder().encode(request)
+    let pipe = Pipe()
+    pipe.fileHandleForWriting.closeFile()
+    defer { pipe.fileHandleForReading.closeFile() }
+    let _: Data = try await withCheckedThrowingContinuation { continuation in
+        proxy.importImage(
+            requestData,
+            readOnlyFileHandle: pipe.fileHandleForReading
+        ) { responseData, error in
+            resumeXPCReply(responseData, error: error, continuation: continuation)
+        }
+    }
+}
+
+private func daemonProxy(for connection: NSXPCConnection) throws -> PXEDaemonXPCProtocol {
+    guard let proxy = connection.remoteObjectProxy as? PXEDaemonXPCProtocol else {
+        throw XPCIdentityTestError.proxyUnavailable
+    }
+    return proxy
+}
+
+private func resumeXPCReply(
+    _ responseData: Data?,
+    error: NSError?,
+    continuation: CheckedContinuation<Data, any Error>
+) {
+    if let error {
+        continuation.resume(throwing: error)
+    } else if let responseData {
+        continuation.resume(returning: responseData)
+    } else {
+        continuation.resume(throwing: XPCIdentityTestError.missingReply)
+    }
+}
+
+private enum XPCIdentityTestError: Error {
+    case proxyUnavailable
+    case missingReply
 }

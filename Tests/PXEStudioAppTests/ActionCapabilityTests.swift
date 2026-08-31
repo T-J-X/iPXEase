@@ -68,6 +68,80 @@ struct ActionCapabilityTests {
         #expect(model.canRunDiagnostics)
     }
 
+    @Test("in-process catalog operations remain local while Start and Test Boot require the runner")
+    func inProcessCapabilitiesSplitControlPlaneFromRunner() {
+        let now = Date(timeIntervalSince1970: 9_000)
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.supportsProfileEditing = true
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.generatedAt = now
+        initial.staleAfter = 30
+        initial.services = StudioServiceKind.allCases.map {
+            StudioServiceState(
+                kind: $0,
+                lifecycle: .stopped,
+                processIdentifier: nil,
+                bindEndpoints: [],
+                observedAt: now,
+                lastTransitionAt: now,
+                lastError: nil,
+                activeGeneration: nil,
+                healthEvidence: [],
+                observationAvailability: .available
+            )
+        }
+        service.initialSnapshot = initial
+        let model = StudioAppModel(
+            service: service,
+            clientOnlyTestBootLauncherAvailable: true,
+            currentDate: { now.addingTimeInterval(1) }
+        )
+        model.helperStatus = .notRegistered
+
+        #expect(model.canImportImage)
+        #expect(model.canManageImages)
+        #expect(model.canManageLibrarySources)
+        #expect(model.canEditProfiles)
+        #expect(!model.canToggleServer)
+        #expect(model.serverToggleHelp.contains("data-plane runner"))
+        #expect(model.testBootLaunchAvailability.help.contains("data-plane runner"))
+
+        model.helperStatus = .enabled
+
+        #expect(model.serverToggleHelp.contains("preflight"))
+        #expect(model.canImportImage)
+        #expect(model.canEditProfiles)
+    }
+
+    @Test("missing in-process runner degrades only runner evidence and keeps local control-plane access")
+    func missingRunnerPreservesLocalControlPlaneTruth() {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .offline
+        service.initialSnapshot = initial
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: ActionHelperServiceStub(status: .notRegistered)
+        )
+
+        model.refreshHelperStatus()
+
+        #expect(model.snapshot.connectionState == .available)
+        #expect(model.snapshot.phase == .degraded)
+        #expect(model.canManageImages)
+        #expect(model.snapshot.services
+            .filter { $0.kind == .proxyDHCP || $0.kind == .tftp }
+            .allSatisfy { $0.observationAvailability == .unavailable })
+        #expect(model.snapshot.diagnostics
+            .first { $0.id == "helper" }?.title == "Privileged data-plane runner")
+    }
+
     @Test("fully authorized fresh evidence enables and executes privileged positive paths")
     func fullyAuthorizedPositivePath() async {
         let observedAt = Date(timeIntervalSince1970: 10_000)
@@ -253,4 +327,16 @@ struct ActionCapabilityTests {
             await Task.yield()
         }
     }
+}
+
+@MainActor
+private final class ActionHelperServiceStub: HelperServiceManaging {
+    var status: HelperRegistrationStatus
+
+    init(status: HelperRegistrationStatus) {
+        self.status = status
+    }
+
+    func register() throws { status = .enabled }
+    func unregister() async throws { status = .notRegistered }
 }

@@ -239,6 +239,14 @@ private enum StudioHelperMaintenanceError: LocalizedError {
     }
 }
 
+private struct StudioStopConfirmationError: LocalizedError {
+    let failures: [String]
+
+    var errorDescription: String? {
+        "PXEase could not confirm complete shutdown: \(failures.joined(separator: "; "))"
+    }
+}
+
 private enum QualificationCapturePreflightError: LocalizedError {
     case unavailable
     case failedChecks([String])
@@ -592,7 +600,11 @@ final class StudioAppModel {
     }
 
     var serviceModeDescription: String { service.modeDescription }
+    /// The legacy control-plane privilege requirement. In the Phase A
+    /// composition this is false, so catalog/profile/source work stays local.
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
+    /// The still-required data-plane runner registration.
+    var usesPrivilegedRunner: Bool { service.requiresEnabledRunner }
     var canEditProfiles: Bool {
         service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
@@ -743,8 +755,18 @@ final class StudioAppModel {
         if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
-        if snapshot.connectionState == .unavailable { return "Reconnect the privileged helper before starting services" }
-        if !hasCurrentConnectionEvidence { return "Refresh the privileged service state before starting services" }
+        if usesPrivilegedRunner && helperStatus != .enabled {
+            return "Register and approve the privileged data-plane runner before starting services"
+        }
+        if snapshot.connectionState == .unavailable {
+            return usesPrivilegedService
+                ? "Reconnect the privileged helper before starting services"
+                : "Refresh the in-process control plane before starting services"
+        }
+        if !hasCurrentConnectionEvidence { return "Refresh current service state before starting services" }
+        if !hasPrivilegedRunnerAuthority {
+            return "Reconnect the privileged data-plane runner and refresh its service evidence before starting services"
+        }
         if interfaceName.isEmpty || serverAddress.isEmpty { return "Connect and select an active wired IPv4 interface" }
         if preflightState != .passed { return "Run and pass current preflight diagnostics before starting services" }
         if service.requiresEnabledHelper && helperStatus != .enabled {
@@ -768,6 +790,7 @@ final class StudioAppModel {
         if shouldOfferServerStop { return true }
         guard canBeginPrivilegedOperation else { return false }
         return hasPrivilegedServiceAuthority
+            && hasPrivilegedRunnerAuthority
             && !interfaceName.isEmpty
             && !serverAddress.isEmpty
             && preflightState == .passed
@@ -1220,6 +1243,14 @@ final class StudioAppModel {
                 && hasManagementOwner
         )
     }
+    private var hasPrivilegedRunnerAuthority: Bool {
+        guard usesPrivilegedRunner else { return true }
+        guard helperStatus == .enabled, hasCurrentConnectionEvidence else { return false }
+        let requiredKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
+        let runnerServices = snapshot.services.filter { requiredKinds.contains($0.kind) }
+        return runnerServices.count == requiredKinds.count
+            && runnerServices.allSatisfy { $0.observationAvailability == .available }
+    }
     var canImportImage: Bool {
         canBeginPrivilegedOperation
             && !isImporting
@@ -1256,6 +1287,9 @@ final class StudioAppModel {
         }
         if !canBeginPrivilegedOperation {
             return .disabled("Wait for privileged maintenance or image preparation to finish.")
+        }
+        if !hasPrivilegedRunnerAuthority {
+            return .disabled("Register or reconnect the privileged data-plane runner before launching a test client.")
         }
         if !hasPrivilegedServiceAuthority {
             return .disabled("Reconnect the privileged helper and refresh management-owner authority before launching a test client.")
@@ -1374,7 +1408,7 @@ final class StudioAppModel {
         case .enabled: "Enabled"
         case .requiresApproval: "Approval required"
         case .notRegistered: "Not registered"
-        case .notFound: "Unavailable — notarized build required"
+        case .notFound: "Unavailable"
         }
     }
 
@@ -1665,6 +1699,14 @@ final class StudioAppModel {
                 diagnosticsOutcome = .failed(error.localizedDescription)
                 qualificationCaptureLog("preflight-failed=\(error.localizedDescription)")
                 presentedError = error.localizedDescription
+                return
+            }
+
+            guard hasPrivilegedRunnerAuthority else {
+                let message = "Qualification Capture requires current evidence from an enabled privileged data-plane runner."
+                diagnosticsOutcome = .failed(message)
+                qualificationCaptureLog("runner-admission-failed")
+                presentedError = message
                 return
             }
 
@@ -3959,24 +4001,28 @@ final class StudioAppModel {
 
     func refreshHelperStatus() {
         helperStatus = helperRegistration.status
-        guard usesPrivilegedService else {
+        guard usesPrivilegedService || usesPrivilegedRunner else {
             snapshot.diagnostics.removeAll { $0.id == Self.helperDiagnosticID }
             return
         }
+        let lifecycleName = usesPrivilegedService ? "privileged helper" : "privileged data-plane runner"
+        let diagnosticTitle = usesPrivilegedService ? "Privileged helper" : "Privileged data-plane runner"
         let detail: String
         let status: StudioDiagnosticStatus
         switch helperStatus {
         case .enabled:
-            detail = "The signed privileged helper registration is enabled. Connection and management ownership are verified separately."
+            detail = usesPrivilegedService
+                ? "The signed privileged helper registration is enabled. Connection and management ownership are verified separately."
+                : "The privileged data-plane runner is enabled. The catalog and profiles remain in-process; runner service evidence is verified separately."
             status = .passed
         case .requiresApproval:
-            detail = "macOS requires approval in Login Items before the helper can run."
+            detail = "macOS requires approval in Login Items before the \(lifecycleName) can run."
             status = .warning
         case .notRegistered:
-            detail = "The helper is bundled but has not been registered."
+            detail = "The \(lifecycleName) has not been registered."
             status = .warning
         case .notFound:
-            detail = "macOS cannot register this LaunchDaemon from the current app build. Install a code-signed, notarized build before starting PXE services."
+            detail = "macOS cannot find an enabled privileged data-plane runner for this app. Install or repair the supported runner package before starting PXE services."
             status = .warning
         }
 
@@ -3984,7 +4030,7 @@ final class StudioAppModel {
         case .requiresApproval:
             "Approve PXEase in System Settings → General → Login Items."
         case .notFound:
-            "Install the notarized distribution build; a private ad-hoc build cannot register the LaunchDaemon."
+            "Install or repair the supported privileged-runner package for this app build."
         case .enabled, .notRegistered:
             nil
         }
@@ -3992,13 +4038,15 @@ final class StudioAppModel {
         if let index = snapshot.diagnostics.firstIndex(where: {
             Self.isHelperDiagnostic($0.id, $0.title)
         }) {
+            snapshot.diagnostics[index].title = diagnosticTitle
             snapshot.diagnostics[index].detail = detail
+            snapshot.diagnostics[index].remediation = remediation
             snapshot.diagnostics[index].status = status
         } else {
             snapshot.diagnostics.append(
                 StudioDiagnosticCheck(
                     id: Self.helperDiagnosticID,
-                    title: "Privileged helper",
+                    title: diagnosticTitle,
                     detail: detail,
                     remediation: remediation,
                     symbol: "lock.shield",
@@ -4006,13 +4054,51 @@ final class StudioAppModel {
                 )
             )
         }
-        if helperStatus != .enabled, snapshot.connectionState != .unavailable {
-            snapshot.markConnectionUnavailable(at: Date(), reason: "The privileged helper is not connected.")
+        if helperStatus != .enabled {
+            if usesPrivilegedService, snapshot.connectionState != .unavailable {
+                snapshot.markConnectionUnavailable(
+                    at: Date(),
+                    reason: "The privileged helper is not connected."
+                )
+            } else if usesPrivilegedRunner {
+                markPrivilegedRunnerUnavailable(
+                    reason: "The privileged data-plane runner is not enabled."
+                )
+            }
         }
     }
 
+    private func markPrivilegedRunnerUnavailable(reason: String) {
+        let now = currentDate()
+        for kind in [StudioServiceKind.proxyDHCP, .tftp] {
+            let unavailable = StudioServiceState(
+                kind: kind,
+                lifecycle: .unavailable,
+                processIdentifier: nil,
+                bindEndpoints: [],
+                observedAt: now,
+                lastTransitionAt: nil,
+                lastError: reason,
+                activeGeneration: nil,
+                healthEvidence: [PXECore.ServiceHealthEvidence(
+                    kind: .notObserved,
+                    summary: reason,
+                    observedAt: now
+                )],
+                observationAvailability: .unavailable
+            )
+            if let index = snapshot.services.firstIndex(where: { $0.kind == kind }) {
+                snapshot.services[index] = unavailable
+            } else {
+                snapshot.services.append(unavailable)
+            }
+        }
+        snapshot.phase = .degraded
+        snapshot.statusMessage = reason
+    }
+
     func reconcileServiceState() {
-        guard usesPrivilegedService, helperStatus == .enabled else { return }
+        guard !usesPrivilegedService || helperStatus == .enabled else { return }
         if isReconcilingSnapshot {
             needsFollowUpSnapshotReconciliation = true
             return
@@ -4149,7 +4235,8 @@ final class StudioAppModel {
         let authoritative = try await service.prepareForHelperMaintenance()
         applySnapshot(authoritative)
         guard authoritative.phase == .offline,
-              authoritative.authoritativeActiveWorkCount == 0 else {
+              authoritative.authoritativeActiveWorkCount == 0,
+              authoritative.activeSessionCount == 0 else {
             throw StudioHelperMaintenanceError.activeWork
         }
     }
@@ -4239,51 +4326,39 @@ final class StudioAppModel {
         operations.finish(key, id: id, outcome: outcome)
     }
 
-    private func confirmPrivilegedServiceStopped() async throws {
-        guard usesPrivilegedService else { return }
-
-        if helperStatus != .enabled {
-            guard snapshot.phase == .offline, !activeWorkMayExist else {
-                throw StudioHelperMaintenanceError.activeWork
-            }
-            return
+    private func confirmCompositeServiceStopped() async throws {
+        var failures: [String] = []
+        do {
+            applySnapshot(try await service.refreshSnapshot())
+        } catch {
+            failures.append("refresh: \(error.localizedDescription)")
         }
 
-        let authoritative = try await service.refreshSnapshot()
-        applySnapshot(authoritative)
-        let activeSessionCount = authoritative.activeSessionCount ?? 0
         let confirmed: StudioSnapshot
-        if authoritative.phase != .offline
-            || authoritative.authoritativeActiveWorkCount != 0
-            || activeSessionCount != 0 {
+        do {
             confirmed = try await service.stop()
             applySnapshot(confirmed)
-        } else {
-            confirmed = authoritative
+        } catch {
+            failures.append("Stop: \(error.localizedDescription)")
+            throw StudioStopConfirmationError(failures: failures)
         }
 
         guard confirmed.phase == .offline,
               confirmed.authoritativeActiveWorkCount == 0,
-              (confirmed.activeSessionCount ?? 0) == 0 else {
-            throw StudioHelperMaintenanceError.activeWork
+              confirmed.activeSessionCount == 0 else {
+            failures.append("Stop returned without exact Offline, zero-work evidence")
+            throw StudioStopConfirmationError(failures: failures)
         }
     }
 
     private func preparePrivilegedServiceForMaintenance() async throws {
-        guard usesPrivilegedService else { return }
-
-        if helperStatus != .enabled {
-            guard snapshot.phase == .offline, !activeWorkMayExist else {
-                throw StudioHelperMaintenanceError.activeWork
-            }
-            return
-        }
+        guard usesPrivilegedService || usesPrivilegedRunner else { return }
 
         let authoritative = try await service.prepareForHelperMaintenance()
         applySnapshot(authoritative)
         guard authoritative.phase == .offline,
               authoritative.authoritativeActiveWorkCount == 0,
-              (authoritative.activeSessionCount ?? 0) == 0 else {
+              authoritative.activeSessionCount == 0 else {
             throw StudioHelperMaintenanceError.activeWork
         }
     }
@@ -4518,7 +4593,7 @@ final class StudioAppModel {
         // offline so a remounted or changed source is never presented from
         // stale pre-sleep state.
         refreshLibrarySources()
-        if helperStatus == .enabled {
+        if !usesPrivilegedService || helperStatus == .enabled {
             reconcileServiceState()
         }
     }
@@ -4572,15 +4647,20 @@ final class StudioAppModel {
     func stopForApplicationTermination() async -> Bool {
         windowsSMBProfileTokens.dropAll()
         do {
-            try await confirmPrivilegedServiceStopped()
+            try await confirmCompositeServiceStopped()
         } catch {
             // Log the error but allow termination so the user isn't trapped
-            print("Failed to confirm privileged service stopped during termination: \(error)")
+            // forever. Retained state remains explicitly untrusted because
+            // termination permission is not evidence that cleanup succeeded.
+            let reason = "Shutdown cleanup is unconfirmed: \(error.localizedDescription)"
+            print(reason)
+            snapshot.markConnectionUnavailable(at: currentDate(), reason: reason)
+            snapshot.phase = .degraded
+            snapshot.statusMessage = reason
         }
         heartbeatTask?.cancel()
         heartbeatTask = nil
         service.prepareForApplicationTermination()
-        snapshot.phase = .offline
         return true
     }
 }
@@ -4690,9 +4770,9 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 
         terminationInProgress = true
         Task { @MainActor in
-            let stoppedCleanly = await model.stopForApplicationTermination()
+            let terminationMayProceed = await model.stopForApplicationTermination()
             terminationInProgress = false
-            sender.reply(toApplicationShouldTerminate: stoppedCleanly)
+            sender.reply(toApplicationShouldTerminate: terminationMayProceed)
         }
         return .terminateLater
     }

@@ -14,6 +14,16 @@ private struct DaemonLaunchConfiguration: Codable {
     var maximumHTTPConnections: Int
 }
 
+private struct RunnerStartupRecoveryState: Sendable {
+    let stateRoot: URL
+    let dnsmasqLedger: URL
+}
+
+private struct RunnerStartupAdmission: Sendable {
+    let listener: PXEDaemonXPCListener
+    let runner: PrivilegedRunnerLifecycle
+}
+
 @main
 struct PXEStudioDaemonMain {
     /// LaunchServices runs the daemon as a nested executable, so `Bundle.main`
@@ -46,185 +56,219 @@ struct PXEStudioDaemonMain {
                 try runWindowsSMBVerificationMount(encodedRequest: arguments[1])
                 return
             }
-            // Phase A step 3: the privileged daemon becomes a data-plane
-            // runner. Activation is gated on the --runner-only launch argument
-            // so the default XPC lane keeps the full control plane until the
-            // in-process lane flips (Phase A/B completion commit).
-            let runnerOnly = arguments.contains("--runner-only")
-            let launchArguments = arguments.filter { $0 != "--runner-only" }
-            if launchArguments.isEmpty {
-                let thirdPartyRoot = bundledThirdPartyRoot()
-                let runtime = DaemonServiceRuntime(
-                    thirdPartyRoot: thirdPartyRoot,
-                    failureInsightSource: CoreMLGemmaEvidenceClassifier(
-                        locator: GemmaModelLocator(bundle: Bundle.main)
-                    )
-                )
-                let windowsSMBCoordinator = thirdPartyRoot.map {
-                    PrivilegedWindowsSMBSessionCoordinator(
-                        thirdPartyRoot: $0,
-                        verificationMounterExecutable: URL(
-                            fileURLWithPath: CommandLine.arguments[0]
-                        )
+            // The privileged daemon is permanently a data-plane runner. The
+            // embedded SMAppService form has no arguments; the local package
+            // uses the explicit --runner-only spelling. Both expose exactly
+            // the same restricted XPC surface.
+            if RunnerSurface.acceptsXPCLaunch(arguments: arguments) {
+                guard let thirdPartyRoot = bundledThirdPartyRoot() else {
+                    throw ServiceError.invalidConfiguration(
+                        "The installed runner could not locate its sealed application resources."
                     )
                 }
-                try await runtime.cleanUpOrphanedShares()
-                let requirement = try XPCClientCodeSigningValidator.siblingApplicationRequirement()
-                let listener = PXEDaemonXPCListener(
-                    clientRequirement: requirement,
-                    onConnectionInvalidated: { identity in
-                        // Service ownership is connection-bound: when the
-                        // owning app's XPC connection dies, the daemon fails
-                        // closed and stops the data plane instead of waiting
-                        // for a lease to expire.
-                        Task {
-                            await runtime.stopServiceIfOwnerDisconnected(client: identity)
-                            await windowsSMBCoordinator?.stopAll(
-                                ownerUserID: identity.effectiveUserIdentifier
-                            )
-                        }
+                let windowsSMBCoordinator = PrivilegedWindowsSMBSessionCoordinator(
+                    thirdPartyRoot: thirdPartyRoot,
+                    verificationMounterExecutable: URL(
+                        fileURLWithPath: CommandLine.arguments[0]
+                    )
+                )
+                let legacyBundledDNSMasqExecutable = thirdPartyRoot.appendingPathComponent(
+                    BundledComponentLocator.runnerDNSMasqRelativePath
+                ).standardizedFileURL
+                let componentLocator = try BundledComponentLocator(
+                    thirdPartyRoot: thirdPartyRoot
+                )
+                let startup = try await RunnerStartupOrchestrator.start(
+                    recoverProtectedSMB: {
+                        try await windowsSMBCoordinator.reconcileOrphanedSessions()
                     },
-                    handler: { request, client in
-                        if runnerOnly, !RunnerSurface.supports(request.kind) {
-                            return RunnerSurface.runnerOnlyResponse(for: request)
-                        }
-                        switch request.payload {
-                        case .prepareWindowsSMBSession(let payload):
-                            guard let windowsSMBCoordinator,
-                                  let ownerRoot = operatorDataRoot(
-                                      userIdentifier: client.effectiveUserIdentifier
-                                  ) else {
-                                return .failure(
-                                    for: request,
-                                    error: windowsSMBError(
-                                        WindowsSMBSessionAdmissionFailure.providerUnavailable
-                                    )
+                    recoverProxyDHCP: {
+                        // This recovery is independent of protected SMB. The
+                        // orchestrator always attempts both before validating
+                        // bundle resources or opening XPC admission.
+                    let preparedRoot = try RunnerPrivilegedFilesystem.prepareStateRoot()
+                        try RunnerBootstrapExecutableInstallation
+                            .validatePrivilegedStateRoot(preparedRoot)
+                    let dnsmasqLedger = preparedRoot.appendingPathComponent(
+                        "dnsmasq-process.json"
+                    )
+                        let expectedRecoveryExecutable = try
+                            RunnerBootstrapExecutableInstallation
+                                .expectedExecutableForOrphanRecovery(
+                                    ledgerURL: dnsmasqLedger,
+                                    legacyBundledExecutable:
+                                        legacyBundledDNSMasqExecutable,
+                                    stateRoot: preparedRoot
                                 )
-                            }
-                            do {
-                                let result = try await windowsSMBCoordinator.beginPreparation(
-                                    payload,
-                                    ownerUserID: client.effectiveUserIdentifier,
-                                    ownerDataRoot: ownerRoot
-                                )
-                                return .success(
-                                    for: request,
-                                    payload: .windowsSMBSessionVerificationRequired(result)
-                                )
-                            } catch {
-                                return .failure(for: request, error: windowsSMBError(error))
-                            }
-                        case .completeWindowsSMBSession(let payload):
-                            guard let windowsSMBCoordinator else {
-                                return .failure(
-                                    for: request,
-                                    error: windowsSMBError(
-                                        WindowsSMBSessionAdmissionFailure.providerUnavailable
-                                    )
-                                )
-                            }
-                            do {
-                                let result = try await windowsSMBCoordinator.completePreparation(
-                                    payload,
-                                    ownerUserID: client.effectiveUserIdentifier
-                                )
-                                return .success(
-                                    for: request,
-                                    payload: .windowsSMBSessionPrepared(result)
-                                )
-                            } catch {
-                                return .failure(for: request, error: windowsSMBError(error))
-                            }
-                        case .revokeWindowsSMBSession(let payload):
-                            guard let windowsSMBCoordinator else {
-                                return .failure(
-                                    for: request,
-                                    error: windowsSMBError(
-                                        WindowsSMBSessionAdmissionFailure.providerUnavailable
-                                    )
-                                )
-                            }
-                            do {
-                                try await windowsSMBCoordinator.revoke(
-                                    payload,
-                                    ownerUserID: client.effectiveUserIdentifier
-                                )
-                                return .success(
-                                    for: request,
-                                    payload: .windowsSMBSessionRevoked
-                                )
-                            } catch {
-                                return .failure(for: request, error: windowsSMBError(error))
-                            }
-                        default:
-                            break
-                        }
-                        return await runtime.handle(request, client: client)
+                        try await OwnedProcessLedger.cleanOrphan(
+                            at: dnsmasqLedger,
+                            expectedRole: "dnsmasq",
+                                expectedExecutable: expectedRecoveryExecutable
+                        )
+                        return RunnerStartupRecoveryState(
+                            stateRoot: preparedRoot,
+                            dnsmasqLedger: dnsmasqLedger
+                        )
                     },
-                    importHandler: { request, handle, client in
-                        switch request.kind {
-                        case .importImage:
-                            await runtime.importImage(
-                                request,
-                                readOnlyFileHandle: handle,
-                                client: client
-                            )
-                        case .prepareReferencedImage:
-                            await runtime.prepareReferencedImage(
-                                request,
-                                readOnlyFileHandle: handle,
-                                client: client
-                            )
-                        case .attachImageLocation:
-                            await runtime.attachImageLocation(
-                                request,
-                                readOnlyFileHandle: handle,
-                                client: client
-                            )
-                        case .reconcileLibrarySourceObservation:
-                            await runtime.reconcileLibrarySourceObservation(
-                                request,
-                                readOnlyFileHandle: handle,
-                                client: client
-                            )
-                        case .claimManagementOwner, .snapshot, .start, .stop, .heartbeat,
-                             .preflightImageRemoval, .removeImage, .diagnostics,
-                             .mutateCatalogMetadata, .bulkMutateImageMetadata,
-                             .detachImageLocation, .setPrimaryImageLocation,
-                             .listImageLocations, .listCatalogMetadata,
-                             .listLibrarySources, .upsertLibrarySource, .removeLibrarySource,
-                             .commitLibrarySourceScan,
-                             .pruneLibrarySourceDerivedCache,
-                             .listRecipePacks, .installRecipePack, .activateRecipePack,
-                             .rollbackRecipePack, .removeRecipePack,
-                             .listDownloads, .installUserTrustedDownloadSource,
-                             .removeUserTrustedDownloadSource, .createDownloadJob,
-                             .controlDownloadJob, .listQualificationAuthority,
-                             .acceptQualificationEvidence, .revokeQualificationEvidence,
-                             .acceptQualificationCampaign, .revokeQualificationCampaign,
-                             .launchTestClient,
-                             .stopTestClient, .testClientStatus, .listServiceEvents,
-                             .migrateDataRoot, .installMiniTFTPPayload,
-                             .clearMiniTFTPPayload, .prepareWindowsSMBSession,
-                             .completeWindowsSMBSession,
-                             .revokeWindowsSMBSession:
-                            .failure(
-                                for: request,
-                                error: PXECore.ServiceErrorDTO(
-                                    code: "invalidRequestKind",
-                                    message: "This request kind is not valid on a read-only file-handle route."
+                    validateBundle: { recovery in
+                        try await componentLocator.installValidatedDNSMasq(
+                            in: recovery.stateRoot
+                        )
+                    },
+                    openAdmission: { recovery, dnsmasqExecutable in
+                        let runner = PrivilegedRunnerLifecycle(
+                            dnsmasqSupervisor: DNSMasqSupervisor(
+                                executableURL: dnsmasqExecutable,
+                                configurationURL: recovery.stateRoot
+                                    .appendingPathComponent("dnsmasq.conf"),
+                                ownershipLedgerURL: recovery.dnsmasqLedger,
+                                logSink: try PrivateBoundedLogSink(
+                                    fileURL: recovery.stateRoot
+                                        .appendingPathComponent("dnsmasq.log")
+                                    )
                                 )
-                            )
-                        }
+                        )
+                        // This actor is retained only for the one direct
+                        // legacy-root migration method. No lifecycle request
+                        // is routed through its generic control-plane handler.
+                        let migrationRuntime = DaemonServiceRuntime()
+                        let requirement = try XPCClientCodeSigningValidator
+                            .siblingApplicationRequirement()
+                        let listener = PXEDaemonXPCListener(
+                            clientRequirement: requirement,
+                            onConnectionInvalidated: { identity in
+                                // Service ownership is connection-bound: when
+                                // the owning app's XPC connection dies, stop
+                                // both privileged data-plane lanes.
+                                Task {
+                                    await runner.stopIfOwnerDisconnected(identity)
+                                    await windowsSMBCoordinator.stopAll(
+                                        ownerClient: identity
+                                    )
+                                }
+                            },
+                            handler: { request, client in
+                                if !RunnerSurface.admits(request, client: client) {
+                                    return RunnerSurface.runnerOnlyResponse(for: request)
+                                }
+                                if PrivilegedRunnerLifecycle.handledKinds.contains(
+                                    request.kind
+                                ) {
+                                    return await runner.handle(request, client: client)
+                                }
+                                switch request.payload {
+                                case .prepareWindowsSMBSession(let payload):
+                                    guard let ownerRoot = RunnerSurface.canonicalDataRoot(
+                                              forAuthenticatedUserIdentifier:
+                                                  client.effectiveUserIdentifier
+                                          ) else {
+                                        return .failure(
+                                            for: request,
+                                            error: windowsSMBError(
+                                                WindowsSMBSessionAdmissionFailure
+                                                    .providerUnavailable
+                                            )
+                                        )
+                                    }
+                                    do {
+                                        let result = try await windowsSMBCoordinator
+                                            .beginPreparation(
+                                                payload,
+                                                client: client,
+                                                ownerDataRoot: ownerRoot
+                                            )
+                                        return .success(
+                                            for: request,
+                                            payload: .windowsSMBSessionVerificationRequired(
+                                                result
+                                            )
+                                        )
+                                    } catch {
+                                        return .failure(
+                                            for: request,
+                                            error: windowsSMBError(error)
+                                        )
+                                    }
+                                case .completeWindowsSMBSession(let payload):
+                                    do {
+                                        let result = try await windowsSMBCoordinator
+                                            .completePreparation(
+                                                payload,
+                                                client: client
+                                            )
+                                        return .success(
+                                            for: request,
+                                            payload: .windowsSMBSessionPrepared(result)
+                                        )
+                                    } catch {
+                                        return .failure(
+                                            for: request,
+                                            error: windowsSMBError(error)
+                                        )
+                                    }
+                                case .revokeWindowsSMBSession(let payload):
+                                    do {
+                                        try await windowsSMBCoordinator.revoke(
+                                            payload,
+                                            client: client
+                                        )
+                                        return .success(
+                                            for: request,
+                                            payload: .windowsSMBSessionRevoked
+                                        )
+                                    } catch {
+                                        return .failure(
+                                            for: request,
+                                            error: windowsSMBError(error)
+                                        )
+                                    }
+                                case .migrateDataRoot(let payload):
+                                    do {
+                                        try request.validate()
+                                        let result = try await migrationRuntime
+                                            .migrateDataRoot(
+                                                payload,
+                                                client: client
+                                            )
+                                        return .success(
+                                            for: request,
+                                            payload: .dataRootMigrated(result)
+                                        )
+                                    } catch {
+                                        return .failure(
+                                            for: request,
+                                            error: runnerError(error)
+                                        )
+                                    }
+                                default:
+                                    return RunnerSurface.runnerOnlyResponse(for: request)
+                                }
+                            },
+                            importHandler: { request, _, _ in
+                                guard !RunnerSurface.supportsReadOnlyFileHandleRoute(
+                                    request.kind
+                                ) else {
+                                    // A future policy edit cannot grant a
+                                    // file-handle route without an explicit
+                                    // reviewed adapter.
+                                    return RunnerSurface.runnerOnlyResponse(for: request)
+                                }
+                                return RunnerSurface.runnerOnlyResponse(for: request)
+                            }
+                        )
+                        listener.resume()
+                        return RunnerStartupAdmission(
+                            listener: listener,
+                            runner: runner
+                        )
                     }
                 )
-                listener.resume()
                 await waitForTerminationSignal()
                 // Close admission first so cleanup cannot race a newly accepted
                 // request. The listener also cancels work owned by connections.
-                _ = await listener.invalidateAndDrain(timeout: 5)
-                await windowsSMBCoordinator?.stopAll()
-                try await runtime.shutdown()
+                _ = await startup.listener.invalidateAndDrain(timeout: 5)
+                await windowsSMBCoordinator.stopAll()
+                try await startup.runner.shutdown()
                 return
             }
             guard arguments.count == 2, arguments[0] == "--preflight" else {
@@ -247,9 +291,10 @@ struct PXEStudioDaemonMain {
 
     private static var usage: String {
         """
+        Usage: PXEStudioDaemon [--runner-only]
         Usage: PXEStudioDaemon --preflight CONFIG.json
 
-        With no explicit mode the helper hosts its authenticated XPC control service but starts no network listeners.
+        With no explicit mode, or with --runner-only, the helper hosts its authenticated privileged runner and starts no network listeners until requested.
         """
     }
 
@@ -287,17 +332,6 @@ struct PXEStudioDaemonMain {
         FileHandle.standardOutput.write(try JSONEncoder().encode(result))
     }
 
-    private static func operatorDataRoot(userIdentifier: UInt32) -> URL? {
-        guard userIdentifier > 0,
-              let account = getpwuid(uid_t(userIdentifier)) else { return nil }
-        let home = URL(fileURLWithPath: String(cString: account.pointee.pw_dir), isDirectory: true)
-        guard home.path.hasPrefix("/Users/"), home.path != "/Users" else { return nil }
-        return home.appendingPathComponent(
-            "Library/Application Support/PXEase",
-            isDirectory: true
-        )
-    }
-
     private static func windowsSMBError(_ error: Error) -> PXECore.ServiceErrorDTO {
         if let failure = error as? WindowsSMBPreparationFailure {
             return PXECore.ServiceErrorDTO(
@@ -322,6 +356,54 @@ struct PXEStudioDaemonMain {
         return PXECore.ServiceErrorDTO(
             code: "windowsSMBProviderUnavailable",
             message: WindowsSMBSessionAdmissionFailure.providerUnavailable.localizedDescription
+        )
+    }
+
+    private static func runnerError(_ error: Error) -> PXECore.ServiceErrorDTO {
+        if error is CancellationError {
+            return PXECore.ServiceErrorDTO(
+                code: "cancelled",
+                message: "The operation was cancelled."
+            )
+        }
+        if let contract = error as? DaemonXPCContractError {
+            let code = switch contract {
+            case .unsupportedVersion: "unsupportedVersion"
+            case .invalidDeadline: "invalidDeadline"
+            case .deadlineExceeded: "deadlineExceeded"
+            case .correlationMismatch: "correlationMismatch"
+            case .commandMismatch: "commandMismatch"
+            case .kindMismatch: "kindMismatch"
+            case .embeddedCommandMismatch: "embeddedCommandMismatch"
+            case .sourceLeaseRequired: "sourceLeaseRequired"
+            }
+            return PXECore.ServiceErrorDTO(
+                code: code,
+                message: contract.localizedDescription
+            )
+        }
+        if let service = error as? ServiceError {
+            let code = switch service {
+            case .busy: "busy"
+            case .leaseRejected: "leaseRejected"
+            case .serviceAlreadyRunning: "alreadyRunning"
+            case .serviceNotRunning: "notRunning"
+            case .commandTimedOut: "deadlineExceeded"
+            case .invalidConfiguration: "invalidRequest"
+            case .unsafePath: "unsafePath"
+            case .commandFailed: "commandFailed"
+            case .managementOwnerMismatch: "managementOwnerMismatch"
+            case .importFailed: "importFailed"
+            case .catalogCorrupt: "catalogCorrupt"
+            }
+            return PXECore.ServiceErrorDTO(
+                code: code,
+                message: service.localizedDescription
+            )
+        }
+        return PXECore.ServiceErrorDTO(
+            code: "internalError",
+            message: error.localizedDescription
         )
     }
 

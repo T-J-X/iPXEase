@@ -116,6 +116,8 @@ struct StudioUpdateControllerTests {
     func installationPreparationStopsWork() async throws {
         let updating = UpdateServiceStub(configuration: configuration())
         let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
         service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
         service.helperMaintenanceResults = [.success(maintenanceSnapshot(activeWorkCount: 0))]
         let model = StudioAppModel(
@@ -130,6 +132,52 @@ struct StudioUpdateControllerTests {
         #expect(service.refreshSnapshotCalls == 0)
         #expect(service.stopCalls == 0)
         #expect(model.snapshot.phase == .offline)
+    }
+
+    @Test("in-process update installation remains blocked when composite maintenance Stop fails")
+    func installationPreparationBlocksOnCompositeStopFailure() async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        service.helperMaintenanceResults = [.failure(UpdateTestError.stopUnconfirmed)]
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: UpdateHelperServiceStub(),
+            updater: updating
+        )
+
+        await #expect(throws: UpdateTestError.self) {
+            try await updating.installationPreparation?()
+        }
+
+        #expect(service.helperMaintenanceCalls == 1)
+        _ = model
+    }
+
+    @Test("update installation rejects unavailable session evidence after maintenance Stop")
+    func installationPreparationRequiresZeroSessionEvidence() async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        var unconfirmed = maintenanceSnapshot(activeWorkCount: 0)
+        unconfirmed.sessionTelemetryAvailability = .unavailable
+        service.initialSnapshot = unconfirmed
+        service.helperMaintenanceResults = [.success(unconfirmed)]
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: UpdateHelperServiceStub(),
+            updater: updating
+        )
+
+        await #expect(throws: (any Error).self) {
+            try await updating.installationPreparation?()
+        }
+
+        #expect(service.helperMaintenanceCalls == 1)
+        _ = model
     }
 
     @Test("paused installation retries only after authoritative preparation succeeds")

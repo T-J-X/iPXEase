@@ -27,10 +27,40 @@ private actor AsyncRequestGate {
 }
 
 @MainActor
+protocol PrivilegedRunnerServicing: AnyObject {
+    func start(
+        configuration: StudioServerConfiguration,
+        hostsProxyDHCPForUserAccount: DaemonUserAccount?
+    ) async throws -> StudioSnapshot
+    func stop() async throws -> StudioSnapshot
+    func installMiniTFTPPayload(
+        manifest: MiniTFTPPayloadManifest,
+        payloadRoot: URL
+    ) async throws -> MiniTFTPPayloadInstallResult
+    func refreshSnapshot() async throws -> StudioSnapshot
+    func prepareDataRoot(
+        at targetRoot: URL
+    ) async throws -> PXECore.DataRootMigrationDisposition
+    func launchTestClient(
+        interfaceName: String,
+        firmware: PXECore.FirmwareMode,
+        diskMegabytes: Int,
+        displayCocoa: Bool
+    ) async throws -> PXECore.TestClientStatus
+    func stopTestClient() async throws -> PXECore.TestClientStatus
+    func testClientStatus() async throws -> PXECore.TestClientStatus
+    func heartbeat() async throws -> StudioSnapshot
+    func prepareForApplicationTermination()
+}
+
+@MainActor
 protocol StudioServiceFacade: AnyObject {
     var modeDescription: String { get }
     var initialSnapshot: StudioSnapshot { get }
+    /// Whether catalog/control-plane mutations require the privileged service.
     var requiresEnabledHelper: Bool { get }
+    /// Whether data-plane Start and runner-owned operations require registration.
+    var requiresEnabledRunner: Bool { get }
     var supportsProfileEditing: Bool { get }
     func start(
         configuration: StudioServerConfiguration,
@@ -169,16 +199,10 @@ enum StudioServiceError: LocalizedError {
 
 @MainActor
 enum StudioServiceEnvironment {
-    /// Phase A/B flip: the control plane is in-process by default. The legacy
-    /// XPC lane remains available with `PXEASE_XPC_LANE=1` during the
-    /// transition, and `PXEASE_IN_PROCESS=1` is kept as an explicit opt-in.
-    static let inProcessEnvironmentKey = "PXEASE_IN_PROCESS"
-    static let xpcLaneEnvironmentKey = "PXEASE_XPC_LANE"
-
+    /// The application is the sole control-plane composition. Environment
+    /// values cannot reactivate the retired privileged control-plane lane.
     static func makeDefault(environment: [String: String] = ProcessInfo.processInfo.environment) -> any StudioServiceFacade {
-        if environment[xpcLaneEnvironmentKey] == "1" {
-            return ProductionStudioService()
-        }
+        _ = environment
         return InProcessStudioService()
     }
 }
@@ -212,7 +236,7 @@ extension PXECore.ImageLocationMutationResult: StudioCommandMutationResult {
 /// the helper or starts a listener. Privileged work begins only after an explicit
 /// user action and an enabled SMAppService registration.
 @MainActor
-final class ProductionStudioService: StudioServiceFacade {
+final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServicing {
     enum SnapshotEnrichmentMode: Sendable {
         case controlPlane
         case runnerSurface
@@ -271,6 +295,7 @@ final class ProductionStudioService: StudioServiceFacade {
 
     var initialSnapshot: StudioSnapshot { snapshot }
     let requiresEnabledHelper = true
+    let requiresEnabledRunner = true
     let supportsProfileEditing = true
 
     func start(
@@ -398,7 +423,9 @@ final class ProductionStudioService: StudioServiceFacade {
 
     /// One-shot Phase B migration through the runner: the daemon copies the
     /// legacy root-owned data root into the user-owned target.
-    func migrateDataRoot(to targetRoot: URL) async throws -> PXECore.DataRootMigrationResult {
+    func prepareDataRoot(
+        at targetRoot: URL
+    ) async throws -> PXECore.DataRootMigrationDisposition {
         try await connect()
         let response = try await client.send(payload: .migrateDataRoot(
             DaemonDataRootMigrationPayload(
@@ -409,7 +436,8 @@ final class ProductionStudioService: StudioServiceFacade {
         guard case .dataRootMigrated(let result) = response else {
             throw DaemonXPCContractError.kindMismatch
         }
-        return result
+        try result.validate()
+        return result.disposition
     }
 
     func launchTestClient(

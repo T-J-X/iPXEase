@@ -172,6 +172,8 @@ struct HelperLifecycleTests {
     @Test("termination waits for confirmed Stop before disconnecting")
     func cleanTermination() async {
         let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
         var online = maintenanceSnapshot(activeWorkCount: 0)
         online.phase = .online
         service.initialSnapshot = online
@@ -207,12 +209,16 @@ struct HelperLifecycleTests {
         #expect(stopped)
         #expect(service.stopCalls == 1)
         #expect(service.prepareForTerminationCalls == 1)
-        #expect(model.snapshot.phase == .offline)
+        #expect(model.snapshot.phase == .degraded)
+        #expect(model.snapshot.connectionState == .unavailable)
+        #expect(model.snapshot.statusMessage?.contains("cleanup is unconfirmed") == true)
     }
 
     @Test("termination refreshes a cached Offline snapshot before deciding whether to Stop")
     func cachedOfflineTerminationIsRevalidated() async {
         let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
         var newlyActive = maintenanceSnapshot(activeWorkCount: 1)
         newlyActive.phase = .online
         service.initialSnapshot = newlyActive
@@ -229,6 +235,26 @@ struct HelperLifecycleTests {
         #expect(service.refreshSnapshotCalls == 1)
         #expect(service.stopCalls == 1)
         #expect(service.prepareForTerminationCalls == 1)
+    }
+
+    @Test("in-process termination still issues composite Stop after an authoritative Offline refresh")
+    func authoritativeOfflineTerminationStillStopsComposite() async {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        service.stopResults = [.success(maintenanceSnapshot(activeWorkCount: 0))]
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: HelperServiceStub(status: .enabled)
+        )
+
+        let terminationMayProceed = await model.stopForApplicationTermination()
+
+        #expect(terminationMayProceed)
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(service.stopCalls == 1)
+        #expect(model.snapshot.phase == .offline)
     }
 
     private func maintenanceSnapshot(activeWorkCount: Int) -> StudioSnapshot {
