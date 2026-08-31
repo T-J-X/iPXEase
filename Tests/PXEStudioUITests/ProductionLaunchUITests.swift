@@ -718,6 +718,96 @@ final class ProductionLaunchUITests: XCTestCase {
                 "The wide Image Library search control must remain outside native window chrome"
             )
         }
+
+        let compactView = try requiredUniqueElement("images.view.compact", in: window)
+        try waitForStableHittableFrame(of: compactView)
+        try requireRunningForeground(app, context: "opening Image Library view options")
+        compactView.click()
+        try requireRunningForeground(app, context: "after opening Image Library view options")
+        let viewPopover = try requiredUniqueElement(
+            "images.view.compact.popover",
+            in: app
+        )
+        // SwiftUI exposes the popover marker and its Picker as sibling AX
+        // nodes on macOS 27. Bind both through the exact launched app and
+        // require uniqueness instead of inventing a parent/child relation.
+        let layoutControl = try requiredUniqueElement("images.layout", in: app)
+        let gridOptionQuery = layoutControl.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@", "Grid")
+        )
+        let gridOptionDeadline = Date(timeIntervalSinceNow: 2)
+        var gridOptionCount = gridOptionQuery.count
+        while gridOptionCount == 0, Date() < gridOptionDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for the Grid layout option")
+            gridOptionCount = gridOptionQuery.count
+        }
+        guard gridOptionCount == 1 else {
+            throw contractViolation(
+                "Image Library view options must expose exactly one Grid choice; found \(gridOptionCount)"
+            )
+        }
+        let gridOption = gridOptionQuery.element(boundBy: 0)
+        try waitForStableHittableFrame(of: gridOption)
+        let settledGridOptionCount = gridOptionQuery.count
+        guard settledGridOptionCount == 1 else {
+            throw contractViolation(
+                "The Grid layout choice became ambiguous before input; found \(settledGridOptionCount)"
+            )
+        }
+        gridOptionQuery.element(boundBy: 0).click()
+        try requireRunningForeground(app, context: "after choosing the Image Library grid")
+
+        // Changing between the native Table and grid rebuilds the compact
+        // header, which dismisses its anchor popover. Prove that exact
+        // transition instead of sending a second, now-invalid input.
+        guard viewPopover.waitForNonExistence(timeout: 2) else {
+            throw contractViolation(
+                "Image Library view options remained open after the Grid selection rebuilt its compact header"
+            )
+        }
+
+        let cardPrefix = "images.gridCard."
+        let cardQuery = window.descendants(matching: .button).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", cardPrefix)
+        )
+        let cardDeadline = Date(timeIntervalSinceNow: 5)
+        var cardCount = cardQuery.count
+        while cardCount != 2, Date() < cardDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for the two-card Image Library grid")
+            cardCount = cardQuery.count
+        }
+        guard cardCount == 2 else {
+            throw contractViolation(
+                "The wide Image Library grid must expose exactly two cards for the two retained images; found \(cardCount)"
+            )
+        }
+        let cards = cardQuery.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
+        let collection = try requiredUniqueElement("images.collection", in: window)
+        guard cards.allSatisfy({ collection.frame.contains($0.frame) }) else {
+            throw contractViolation("Every Image Library grid card must remain inside the exact collection")
+        }
+        XCTAssertEqual(cards[0].frame.minY, cards[1].frame.minY, accuracy: 2)
+        XCTAssertEqual(cards[0].frame.width, cards[1].frame.width, accuracy: 2)
+        XCTAssertLessThanOrEqual(
+            cards[0].frame.width,
+            422,
+            "Sparse Image Library cards must stay at a readable desktop width"
+        )
+        XCTAssertEqual(
+            cards[0].frame.minX - collection.frame.minX,
+            collection.frame.maxX - cards[1].frame.maxX,
+            accuracy: 2,
+            "A sparse Image Library row must have balanced outer gutters"
+        )
+        XCTAssertEqual(
+            cards[1].frame.minX - cards[0].frame.maxX,
+            12,
+            accuracy: 2,
+            "Image Library cards must preserve the design-system grid gap"
+        )
+        attachUIState("wide-image-library-grid-balanced-width", app: app, window: window)
     }
 
     @MainActor
@@ -933,7 +1023,7 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertTrue(settingsSidebar.waitForExistence(timeout: 5))
 
         let toggleQuery = settingsSidebarToggleQuery(in: settingsWindow)
-        let settingsToggle = settingsSidebarToggle(in: settingsWindow)
+        let settingsToggle = try settingsSidebarToggle(in: settingsWindow)
         XCTAssertTrue(settingsToggle.waitForExistence(timeout: 5))
         XCTAssertEqual(settingsToggle.label, "Hide Sidebar")
         attachUIState("settings-sidebar-toggle", app: app, window: settingsWindow)
@@ -1010,12 +1100,14 @@ final class ProductionLaunchUITests: XCTestCase {
         bringWindowToFront(reopenedSettingsWindow)
         let reopenedToggleQuery = settingsSidebarToggleQuery(in: reopenedSettingsWindow)
         XCTAssertEqual(reopenedToggleQuery.count, 1)
-        let reopenedShowSidebarIfCollapsed = settingsSidebarToggle(in: reopenedSettingsWindow)
+        let reopenedShowSidebarIfCollapsed = try settingsSidebarToggle(
+            in: reopenedSettingsWindow
+        )
         if reopenedShowSidebarIfCollapsed.label == "Show Sidebar" {
             reopenedShowSidebarIfCollapsed.click()
             waitForLabel(
                 "Hide Sidebar",
-                of: settingsSidebarToggle(in: reopenedSettingsWindow)
+                of: try settingsSidebarToggle(in: reopenedSettingsWindow)
             )
         }
         let reopenedSelectedSection = element(
@@ -1108,7 +1200,10 @@ final class ProductionLaunchUITests: XCTestCase {
             // selection can blank NavigationSplitView's detail on macOS 27
             // beta while the process remains alive; the command performs one
             // equivalent transition without retrying input.
-            _ = try requiredUniqueElement("sidebar.\(destination)", in: window)
+            let sidebarDestination = try requiredUniqueElement(
+                "sidebar.\(destination)",
+                in: window
+            )
             try performKeyCommand(
                 shortcut,
                 modifiers: .command,
@@ -1118,6 +1213,11 @@ final class ProductionLaunchUITests: XCTestCase {
             )
             if destination == "devices" {
                 attachUIState("minimum-deployments", app: app, window: window)
+                XCTAssertGreaterThanOrEqual(
+                    sidebarDestination.frame.width,
+                    210,
+                    "The minimum-width sidebar must retain enough row width to show Deployments & Clients without truncation"
+                )
             }
             let pageHeader = try requiredUniqueElement(screen, in: window)
             XCTAssertFalse(element("workspace.inspector", in: window).exists)
@@ -1371,7 +1471,48 @@ final class ProductionLaunchUITests: XCTestCase {
         let window = try exactMainWindow(in: app)
         bringWindowToFront(window)
         _ = try requiredUniqueElement("screen.overview", in: window)
-        _ = try requiredUniqueElement("workspace.inspector", in: window)
+        let inspector = try requiredUniqueElement("workspace.inspector", in: window)
+        let openDiagnostics = try requiredUniqueElement(
+            "shell.status.openDiagnostics",
+            in: window,
+            timeout: 30,
+            message: "The helper did not settle to the offline recovery-action state within 30 seconds"
+        )
+        let runPreflight = try requiredUniqueElement(
+            "shell.status.runPreflight",
+            in: window,
+            timeout: 30,
+            message: "The offline recovery state did not expose one Run Preflight control"
+        )
+        for control in [openDiagnostics, runPreflight] {
+            XCTAssertTrue(control.isEnabled)
+            XCTAssertTrue(
+                inspector.frame.contains(control.frame),
+                "Inspector recovery control must be fully visible before hover evidence"
+            )
+            XCTAssertTrue(
+                window.frame.contains(control.frame),
+                "Inspector recovery control must remain inside the exact app window"
+            )
+        }
+        openDiagnostics.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
+        ).hover()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
+        attachUIState(
+            "inspector-open-diagnostics-liquid-glass-hover",
+            app: app,
+            window: window
+        )
+        runPreflight.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
+        ).hover()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
+        attachUIState(
+            "inspector-run-preflight-liquid-glass-hover",
+            app: app,
+            window: window
+        )
         _ = try moveKeyboardFocus(
             to: "shell.status.openDiagnostics",
             in: window,
@@ -2241,12 +2382,37 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     private func settingsSidebarToggleQuery(in root: XCUIElement) -> XCUIElementQuery {
         root.descendants(matching: .button)
-            .matching(identifier: "settings.toolbar.sidebar")
+            .matching(
+                NSPredicate(
+                    format: "label == %@ OR label == %@",
+                    "Hide Sidebar",
+                    "Show Sidebar"
+                )
+            )
     }
 
     @MainActor
-    private func settingsSidebarToggle(in root: XCUIElement) -> XCUIElement {
-        settingsSidebarToggleQuery(in: root).firstMatch
+    private func settingsSidebarToggle(
+        in root: XCUIElement,
+        timeout: TimeInterval = 5
+    ) throws -> XCUIElement {
+        let query = settingsSidebarToggleQuery(in: root)
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var count = query.count
+        while count == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            count = query.count
+        }
+        guard count == 1 else {
+            throw contractViolation(
+                "Expected exactly one native Hide Sidebar/Show Sidebar button in Settings; found \(count)"
+            )
+        }
+        let toggle = query.element(boundBy: 0)
+        guard toggle.exists else {
+            throw contractViolation("The unique native Settings sidebar toggle disappeared")
+        }
+        return toggle
     }
 
     @MainActor
@@ -2340,7 +2506,7 @@ final class ProductionLaunchUITests: XCTestCase {
             1,
             "Settings must expose exactly one sidebar toggle in \(context)"
         )
-        let hideSidebar = settingsSidebarToggle(in: window)
+        let hideSidebar = try settingsSidebarToggle(in: window)
         XCTAssertTrue(hideSidebar.waitForExistence(timeout: 5))
         waitForLabel("Hide Sidebar", of: hideSidebar)
         try waitForStableHittableFrame(of: hideSidebar)
@@ -2355,7 +2521,7 @@ final class ProductionLaunchUITests: XCTestCase {
 
         hideSidebar.click()
         waitForExistence(false, of: sidebar)
-        let showSidebar = settingsSidebarToggle(in: window)
+        let showSidebar = try settingsSidebarToggle(in: window)
         XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
         waitForLabel("Show Sidebar", of: showSidebar)
         try waitForStableHittableFrame(of: showSidebar)
@@ -2377,7 +2543,7 @@ final class ProductionLaunchUITests: XCTestCase {
             sidebar.waitForExistence(timeout: 5),
             "Settings sidebar did not restore in \(context)"
         )
-        let restoredToggle = settingsSidebarToggle(in: window)
+        let restoredToggle = try settingsSidebarToggle(in: window)
         XCTAssertTrue(restoredToggle.waitForExistence(timeout: 5))
         waitForLabel("Hide Sidebar", of: restoredToggle)
         try waitForStableHittableFrame(of: restoredToggle)

@@ -415,6 +415,53 @@ struct GemmaEvidenceClassifierTests {
         }
     }
 
+    // MARK: - Core ML compatibility
+
+    @Test func statefulEngineRejectsStatelessPayloadBeforeStateConstruction() {
+        Self.expectGemmaError("generationFailed", {
+            guard case .generationFailed(let detail) = $0 else { return false }
+            return detail.contains("stateless")
+        }) {
+            try CoreMLGemmaStatePolicy.validate(stateFeatureNames: [])
+        }
+    }
+
+    @Test func statefulEngineAcceptsADeclaredStateFeature() throws {
+        try CoreMLGemmaStatePolicy.validate(
+            stateFeatureNames: ["keyCache"]
+        )
+    }
+
+    @Test func landedStatelessModelFailsClosedBeforeCoreMLStateConstruction() async throws {
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let resourceRoot = repositoryRoot
+            .appendingPathComponent("Resources", isDirectory: true)
+            .appendingPathComponent("App", isDirectory: true)
+        guard let payload = try GemmaModelLocator(resourceRoot: resourceRoot).locate() else {
+            Issue.record("The landed Gemma classifier payload is missing")
+            return
+        }
+        let engine = try CoreMLGemmaGenerationEngine(
+            modelDirectory: payload.modelDirectory,
+            vocabURL: payload.vocabURL
+        )
+        defer { engine.unload() }
+
+        do {
+            _ = try await engine.generate(prompt: "{}", maxNewTokens: 1)
+            Issue.record("The incompatible stateless model unexpectedly entered generation")
+        } catch let error as GemmaClassificationError {
+            guard case .generationFailed(let detail) = error else {
+                Issue.record("Expected generationFailed, got \(error)")
+                return
+            }
+            #expect(detail.contains("stateless"))
+        }
+    }
+
     // MARK: - Locator
 
     @Test func locatorVerifiesHashBoundPayload() throws {

@@ -76,7 +76,6 @@ enum StudioControlID {
     enum Settings {
         static let appearance = "settings.appearance.preference"
         static let alertOK = "settings.alert.ok"
-        static let sidebar = "settings.toolbar.sidebar"
         static let accountConnection = "settings.account.connection"
         static let accountService = "settings.account.service"
         static let accountEntitlement = "settings.account.entitlement"

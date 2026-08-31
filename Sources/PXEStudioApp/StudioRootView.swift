@@ -49,11 +49,15 @@ enum StudioWorkspaceLayoutPolicy {
                 != stableInspectorFit(width: proposedWidth, currentlyFits: true)
     }
 
-    /// Keep the Image Library's row topology stable while a wide workspace
-    /// opens or closes its inspector. A responsive count is still used at the
-    /// compact breakpoint, where four columns would make cards too narrow.
-    static func imageLibraryColumnCount(inspectorFits: Bool) -> Int {
-        inspectorFits ? 4 : 3
+    /// Give each sparse Image Library card one real column without inventing
+    /// empty cards. Card width is capped by the grid itself, while the maximum
+    /// count remains stable across inspector presentation so a populated
+    /// library does not churn its topology.
+    static func imageLibraryColumnCount(
+        itemCount: Int,
+        inspectorFits: Bool
+    ) -> Int {
+        max(1, min(max(0, itemCount), inspectorFits ? 4 : 3))
     }
 }
 
@@ -122,7 +126,7 @@ struct StudioRootView: View {
             HStack(spacing: 0) {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
                     StudioSidebar(selection: $model.destination)
-                        .navigationSplitViewColumnWidth(min: 210, ideal: 236, max: 260)
+                        .navigationSplitViewColumnWidth(min: 280, ideal: 280, max: 300)
                 } detail: {
                     GeometryReader { geometry in
                         StudioDestinationHost(destination: model.destination)
@@ -749,6 +753,7 @@ private struct StudioSidebar: View {
                     )
                     .frame(width: 18)
             }
+            .font(StudioTypography.body)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(
                 isSelected
@@ -972,24 +977,36 @@ private struct StudioServerInspector: View {
                         actionTitle: "Diagnostics"
                     ) { model.destination = .diagnostics }
                 } else {
-                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                        Button("Open Diagnostics", systemImage: "stethoscope") {
-                            model.destination = .diagnostics
-                        }
-                        .focused($openDiagnosticsFocused)
-                        .accessibilityIdentifier(StudioControlID.Shell.openDiagnostics)
-                        .accessibilityValue(
-                            reportsUITestFocus
-                                ? (openDiagnosticsFocused ? "keyboardFocused" : "keyboardNotFocused")
-                                : ""
-                        )
+                    GlassEffectContainer(spacing: 0) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            Button("Open Diagnostics", systemImage: "stethoscope") {
+                                model.destination = .diagnostics
+                            }
+                            .focused($openDiagnosticsFocused)
+                            .accessibilityIdentifier(StudioControlID.Shell.openDiagnostics)
+                            .accessibilityValue(
+                                reportsUITestFocus
+                                    ? (openDiagnosticsFocused ? "keyboardFocused" : "keyboardNotFocused")
+                                    : ""
+                            )
+                            .buttonStyle(
+                                StudioLiquidGlassHoverButtonStyle(
+                                    tint: StudioPalette.interactiveTiffany
+                                )
+                            )
 
-                        Button("Run Preflight") {
-                            model.destination = .diagnostics
-                            model.runDiagnostics()
+                            Button("Run Preflight") {
+                                model.destination = .diagnostics
+                                model.runDiagnostics()
+                            }
+                            .buttonStyle(
+                                StudioLiquidGlassHoverButtonStyle(
+                                    tint: StudioPalette.interactiveTiffany
+                                )
+                            )
+                            .studioControlAvailability(model.diagnosticsControlAvailability)
+                            .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
                         }
-                        .studioControlAvailability(model.diagnosticsControlAvailability)
-                        .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
                     }
                 }
             }

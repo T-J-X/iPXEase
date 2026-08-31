@@ -552,6 +552,135 @@ struct StudioPorcelainCommandButtonStyle: ButtonStyle {
     }
 }
 
+/// One native Liquid Glass capsule whose complete hit target responds to
+/// hover and press. This is used for prominent commands that live beside
+/// system glass controls but need an unmistakable full-control hover fill.
+struct StudioLiquidGlassHoverButtonStyle: ButtonStyle {
+    let tint: Color
+
+    func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration, tint: tint)
+    }
+
+    struct Body: View {
+        let configuration: ButtonStyleConfiguration
+        let tint: Color
+
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @Environment(\.colorScheme) private var colorScheme
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+        @State private var isHovered = false
+
+        private let shape = Capsule(style: .continuous)
+
+        private var effectiveReduceMotion: Bool {
+            accessibilityOverrides.reduceMotion ?? reduceMotion
+        }
+
+        private var effectiveReduceTransparency: Bool {
+            accessibilityOverrides.reduceTransparency ?? reduceTransparency
+        }
+
+        private var increasedContrast: Bool {
+            accessibilityOverrides.increasedContrast ?? (contrast == .increased)
+        }
+
+        private var isEmphasized: Bool {
+            isEnabled && (isHovered || configuration.isPressed)
+        }
+
+        private var disabledFill: Color {
+            Color.secondary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+        }
+
+        private var disabledGlassTint: Color {
+            Color.secondary.opacity(colorScheme == .dark ? 0.12 : 0.08)
+        }
+
+        private var borderColor: Color {
+            if !isEnabled {
+                return Color.secondary.opacity(increasedContrast ? 0.72 : 0.22)
+            }
+            return isEmphasized
+                ? tint.opacity(increasedContrast ? 1 : 0.72)
+                : Color.primary.opacity(increasedContrast ? 0.52 : 0.16)
+        }
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, StudioSpacing.medium)
+                .frame(minHeight: 32)
+                .foregroundStyle(isEnabled ? Color.primary : Color.secondary)
+                .background {
+                    if effectiveReduceTransparency {
+                        shape.fill(
+                            !isEnabled
+                                ? disabledFill
+                                : isEmphasized
+                                ? tint.opacity(colorScheme == .dark ? 0.36 : 0.24)
+                                : StudioPalette.groupedSurface
+                        )
+                    } else if #available(macOS 26.0, *) {
+                        shape
+                            .fill(
+                                !isEnabled
+                                    ? disabledFill
+                                    : isEmphasized ? tint.opacity(0.08) : Color.clear
+                            )
+                            .glassEffect(
+                                .regular
+                                    .tint(
+                                        !isEnabled
+                                            ? disabledGlassTint
+                                            : isEmphasized
+                                            ? tint.opacity(colorScheme == .dark ? 0.46 : 0.34)
+                                            : Color.white.opacity(colorScheme == .dark ? 0.08 : 0.18)
+                                    )
+                                    .interactive(isEnabled),
+                                in: shape
+                            )
+                    } else {
+                        shape
+                            .fill(
+                                !isEnabled
+                                    ? disabledFill
+                                    : isEmphasized
+                                    ? tint.opacity(colorScheme == .dark ? 0.30 : 0.20)
+                                    : Color.primary.opacity(0.04)
+                            )
+                            .background(.regularMaterial, in: shape)
+                    }
+                }
+                .overlay {
+                    shape.strokeBorder(
+                        borderColor,
+                        lineWidth: increasedContrast ? 2 : 1
+                    )
+                }
+                .contentShape(shape)
+                .scaleEffect(
+                    configuration.isPressed && !effectiveReduceMotion ? 0.975 : 1
+                )
+                .onHover { isHovered = $0 }
+                .animation(
+                    effectiveReduceMotion
+                        ? nil
+                        : .snappy(duration: 0.16, extraBounce: 0.02),
+                    value: isHovered
+                )
+                .animation(
+                    effectiveReduceMotion
+                        ? nil
+                        : .snappy(duration: 0.12, extraBounce: 0.01),
+                    value: configuration.isPressed
+                )
+        }
+    }
+}
+
 struct StudioSidebarChromeSurface: View {
     var tintOpacity: Double = 0.76
 
@@ -1150,9 +1279,8 @@ struct StudioServerToggle: View {
     private var styledButton: some View {
         if usesSystemToolbarStyle {
             // A ToolbarItem is composited into the window's shared Liquid
-            // Glass chrome by AppKit/SwiftUI. Applying the standalone
-            // `.glass` button style here creates a second, visually distinct
-            // glass capsule instead of matching neighbouring toolbar items.
+            // Glass chrome by AppKit/SwiftUI. Keep the standard button
+            // treatment here so the toolbar owns one coherent glass layer.
             button
         } else {
             button.buttonStyle(StudioPorcelainCommandButtonStyle())

@@ -862,6 +862,21 @@ public struct GemmaTokenizer: Sendable {
 
 // MARK: - Core ML engine
 
+/// Core ML's state-construction API raises an Objective-C exception, rather
+/// than a Swift error, when it is called for a stateless model. Inspect the
+/// public model contract before crossing that boundary so an incompatible
+/// optional payload degrades to the deterministic classifier instead of
+/// terminating PXEase.
+enum CoreMLGemmaStatePolicy {
+    static func validate(stateFeatureNames: [String]) throws {
+        guard !stateFeatureNames.isEmpty else {
+            throw GemmaClassificationError.generationFailed(
+                "The bundled Gemma classifier is stateless and cannot be used by the stateful generation engine."
+            )
+        }
+    }
+}
+
 /// Production generation engine: loads the bundled `.mlmodelc` on demand,
 /// runs the stateful token-generation loop with greedy sampling, and unmaps
 /// the model when `unload()` is called. The I/O contract (features `inputIds`
@@ -923,8 +938,16 @@ public final class CoreMLGemmaGenerationEngine: GemmaGenerationEngine, @unchecke
                 contentsOf: modelDirectory,
                 configuration: configuration
             )
+            try CoreMLGemmaStatePolicy.validate(
+                stateFeatureNames: Array(
+                    loaded.modelDescription.stateDescriptionsByName.keys
+                )
+            )
+            let loadedState = loaded.makeState()
+            state = loadedState
             model = loaded
-            state = loaded.makeState()
+        } catch let error as GemmaClassificationError {
+            throw error
         } catch {
             throw GemmaClassificationError.generationFailed(
                 "The Gemma classifier model could not be loaded: \(error.localizedDescription)"

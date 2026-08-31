@@ -256,10 +256,28 @@ struct InspectorPresentationTests {
         ))
     }
 
-    @Test("image library keeps its wide row topology stable")
+    @Test("image library gives sparse cards real columns and caps populated row topology")
     func imageLibraryColumnPolicy() {
-        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(inspectorFits: true) == 4)
-        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(inspectorFits: false) == 3)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 0,
+            inspectorFits: true
+        ) == 1)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 2,
+            inspectorFits: true
+        ) == 2)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 8,
+            inspectorFits: true
+        ) == 4)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 2,
+            inspectorFits: false
+        ) == 2)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 8,
+            inspectorFits: false
+        ) == 3)
     }
 
     @Test("temporary workspace constraints preserve the user's inspector preference")

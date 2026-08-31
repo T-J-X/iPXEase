@@ -719,14 +719,22 @@ struct StudioImageLibraryView: View {
 
     private func imageGrid(_ displayedImages: [StudioBootImage]) -> some View {
         let columnCount = StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: displayedImages.count,
             inspectorFits: model.inspectorFitsCurrentWindow
         )
         let columns = Array(
-            repeating: GridItem(.flexible(minimum: 180), spacing: StudioSpacing.medium),
+            repeating: GridItem(
+                .flexible(minimum: 180, maximum: 420),
+                spacing: StudioSpacing.medium
+            ),
             count: columnCount
         )
 
-        return LazyVGrid(columns: columns, spacing: StudioSpacing.medium) {
+        return LazyVGrid(
+            columns: columns,
+            alignment: .center,
+            spacing: StudioSpacing.medium
+        ) {
             ForEach(displayedImages) { image in
                 Button {
                     updateSelection(for: image, in: displayedImages)
@@ -735,6 +743,9 @@ struct StudioImageLibraryView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu { imageContextMenu(image) }
+                .accessibilityIdentifier(
+                    StudioControlID.Images.control("gridCard", id: image.id)
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

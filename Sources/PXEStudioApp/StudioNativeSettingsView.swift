@@ -289,7 +289,6 @@ struct StudioSettingsView: View {
             .navigationTitle(selection.title)
         }
         .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
         .groupBoxStyle(StudioControlRoomGroupBoxStyle())
         // Keep system-owned Settings chrome visible. Hiding this background on
         // macOS 27 beta makes the automatic Show Sidebar item enter the
@@ -298,9 +297,9 @@ struct StudioSettingsView: View {
         .background {
             ZStack {
                 StudioWorkspaceBackground()
-                StudioSettingsStandardSidebarToolbarItem(
-                    columnVisibility: $columnVisibility
-                )
+                StudioSettingsUnifiedToolbarBridge()
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
         }
         .alert(
@@ -1246,158 +1245,31 @@ struct StudioSettingsView: View {
     }
 }
 
-/// macOS 27 beta currently moves SwiftUI's private NavigationSplitView
-/// sidebar item into the traffic-light exclusion region when the Settings
-/// sidebar collapses. AppKit explicitly guarantees that a left titlebar
-/// accessory is placed adjacent to, and to the right of, the traffic lights,
-/// so use that documented integration gap for this one window action.
-private struct StudioSettingsStandardSidebarToolbarItem: NSViewRepresentable {
-    @Binding var columnVisibility: NavigationSplitViewVisibility
-
-    func makeNSView(context: Context) -> StudioSettingsToolbarRepairView {
-        let view = StudioSettingsToolbarRepairView(frame: .zero)
-        configure(view)
-        return view
+/// Keep the Settings window in unified native toolbar chrome so SwiftUI's
+/// single system-owned NavigationSplitView toggle remains aligned with the
+/// traffic lights on macOS 27. This bridge owns no button, action, hit target,
+/// or accessibility element.
+private struct StudioSettingsUnifiedToolbarBridge: NSViewRepresentable {
+    func makeNSView(context: Context) -> StudioSettingsUnifiedToolbarView {
+        StudioSettingsUnifiedToolbarView(frame: .zero)
     }
 
-    func updateNSView(_ nsView: StudioSettingsToolbarRepairView, context: Context) {
-        configure(nsView)
-        nsView.repairToolbarIfNeeded()
-    }
-
-    private func configure(_ view: StudioSettingsToolbarRepairView) {
-        let binding = $columnVisibility
-        view.configure(
-            sidebarIsVisible: columnVisibility != .detailOnly,
-            toggle: {
-                binding.wrappedValue = binding.wrappedValue == .detailOnly
-                    ? .all
-                    : .detailOnly
-            }
-        )
+    func updateNSView(_ nsView: StudioSettingsUnifiedToolbarView, context: Context) {
+        nsView.applyToolbarStyle()
     }
 }
 
 @MainActor
-private final class StudioSettingsToolbarRepairView: NSView {
-    private weak var installedWindow: NSWindow?
-    private var accessoryController: StudioSettingsSidebarAccessoryController?
-    private var isRepairing = false
-    private var sidebarIsVisible = true
-    private var toggle: (@MainActor () -> Void)?
-
-    func configure(
-        sidebarIsVisible: Bool,
-        toggle: @escaping @MainActor () -> Void
-    ) {
-        self.sidebarIsVisible = sidebarIsVisible
-        self.toggle = toggle
-        accessoryController?.configure(
-            sidebarIsVisible: sidebarIsVisible,
-            toggle: toggle
-        )
-    }
-
+private final class StudioSettingsUnifiedToolbarView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        repairToolbarIfNeeded()
+        setAccessibilityElement(false)
+        applyToolbarStyle()
     }
 
-    func repairToolbarIfNeeded() {
-        guard !isRepairing, let window else { return }
-        isRepairing = true
-        defer { isRepairing = false }
-
-        // On macOS 27, leading titlebar accessories in the preference style
-        // occupy a separate row above the traffic lights. Unified chrome keeps
-        // this window action in the same native titlebar row as the standard
-        // window controls.
-        if window.toolbarStyle != .unified {
-            window.toolbarStyle = .unified
-        }
-
-        let controller: StudioSettingsSidebarAccessoryController
-        if installedWindow === window, let accessoryController {
-            controller = accessoryController
-        } else if let existing = window.titlebarAccessoryViewControllers.first(where: {
-            $0 is StudioSettingsSidebarAccessoryController
-        }) as? StudioSettingsSidebarAccessoryController {
-            controller = existing
-            accessoryController = existing
-            installedWindow = window
-        } else {
-            let newController = StudioSettingsSidebarAccessoryController()
-            window.addTitlebarAccessoryViewController(newController)
-            controller = newController
-            accessoryController = newController
-            installedWindow = window
-        }
-        if let toggle {
-            controller.configure(
-                sidebarIsVisible: sidebarIsVisible,
-                toggle: toggle
-            )
-        }
-    }
-
-}
-
-@MainActor
-private final class StudioSettingsSidebarAccessoryController: NSTitlebarAccessoryViewController {
-    private let button = NSButton()
-    private var sidebarIsVisible = true
-    private var toggle: (@MainActor () -> Void)?
-
-    override func loadView() {
-        layoutAttribute = .left
-
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 44, height: 52))
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.bezelStyle = .toolbar
-        button.image = NSImage(
-            systemSymbolName: "sidebar.leading",
-            accessibilityDescription: nil
-        )
-        button.imagePosition = .imageOnly
-        button.target = self
-        button.action = #selector(toggleSidebar(_:))
-        button.toolTip = "Hide Sidebar"
-        button.identifier = NSUserInterfaceItemIdentifier(StudioControlID.Settings.sidebar)
-        button.setAccessibilityIdentifier(StudioControlID.Settings.sidebar)
-        button.setAccessibilityLabel("Hide Sidebar")
-        button.setAccessibilityValue("Expanded")
-        container.addSubview(button)
-        NSLayoutConstraint.activate([
-            button.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            button.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            button.widthAnchor.constraint(equalToConstant: 32),
-            button.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        view = container
-    }
-
-    @objc private func toggleSidebar(_ sender: NSButton) {
-        guard let toggle else { return }
-        toggle()
-        sidebarIsVisible.toggle()
-        refreshState()
-    }
-
-    func configure(
-        sidebarIsVisible: Bool,
-        toggle: @escaping @MainActor () -> Void
-    ) {
-        self.sidebarIsVisible = sidebarIsVisible
-        self.toggle = toggle
-        refreshState()
-    }
-
-    private func refreshState() {
-        guard isViewLoaded else { return }
-        let label = sidebarIsVisible ? "Hide Sidebar" : "Show Sidebar"
-        button.toolTip = label
-        button.setAccessibilityLabel(label)
-        button.setAccessibilityValue(sidebarIsVisible ? "Expanded" : "Collapsed")
+    func applyToolbarStyle() {
+        guard let window, window.toolbarStyle != .unified else { return }
+        window.toolbarStyle = .unified
     }
 }
 
