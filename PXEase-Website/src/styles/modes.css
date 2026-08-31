@@ -1,0 +1,33 @@
+/* cspell:ignore colors */
+
+@layer ipxease.base {
+  [data-motion="reduced"] *,
+  [data-motion="reduced"] *::before,
+  [data-motion="reduced"] *::after {
+    scroll-behavior: auto !important;
+    animation-duration: var(--ipx-duration-instant) !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: var(--ipx-duration-instant) !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: var(--ipx-duration-instant) !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: var(--ipx-duration-instant) !important;
+    }
+  }
+
+  @media (forced-colors: active) {
+    * {
+      box-shadow: none !important;
+    }
+
+    svg[aria-hidden="true"] {
+      forced-color-adjust: auto;
+    }
+  }
+}

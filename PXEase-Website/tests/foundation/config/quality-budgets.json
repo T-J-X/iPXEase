@@ -1,0 +1,28 @@
+{
+  "$schema": "../reports/schemas/quality-budgets.schema.json",
+  "schemaVersion": "1.0",
+  "fieldObjectives": {
+    "p75LcpMilliseconds": 2500,
+    "p75InpMilliseconds": 200,
+    "p75Cls": 0.1
+  },
+  "lab": {
+    "marketing": {
+      "lcpMilliseconds": 1800,
+      "cls": 0.05
+    },
+    "account": {
+      "lcpMilliseconds": 2200,
+      "cls": 0.05
+    },
+    "interactionInpMilliseconds": 150,
+    "totalBlockingTimeDiagnosticMilliseconds": 150
+  },
+  "resources": {
+    "publicInitialJavaScriptGzipBytes": 153600,
+    "publicInitialJavaScriptHardReviewBytes": 184320,
+    "routeCssGzipBytes": 61440,
+    "criticalFontsBytes": 112640,
+    "representativeMobileHeroBytes": 256000
+  }
+}

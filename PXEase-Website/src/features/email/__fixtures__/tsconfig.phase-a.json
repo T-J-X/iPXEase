@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "allowJs": false,
+    "exactOptionalPropertyTypes": true,
+    "forceConsistentCasingInFileNames": true,
+    "jsx": "react-jsx",
+    "lib": ["DOM", "ES2024"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "noEmit": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noUncheckedIndexedAccess": true,
+    "paths": {
+      "@/contracts/email": ["./canonical-email-contract.ts"],
+      "@/contracts/gateways/clock": ["./canonical-email-gateways.ts"],
+      "@/contracts/gateways/email": ["./canonical-email-gateways.ts"],
+      "@/*": ["../../../../src/*"]
+    },
+    "skipLibCheck": true,
+    "strict": true,
+    "target": "ES2024",
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "../**/*.ts",
+    "../**/*.tsx",
+    "../../../../emails/**/*.ts",
+    "../../../../emails/**/*.tsx"
+  ]
+}

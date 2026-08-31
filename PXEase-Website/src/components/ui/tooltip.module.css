@@ -1,0 +1,57 @@
+/* cspell:ignore colors */
+
+.anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 20;
+  inset-inline-start: 50%;
+  width: max-content;
+  max-width: min(18rem, calc(100vw - (2 * var(--ipx-gutter))));
+  padding: var(--ipx-space-2) var(--ipx-space-3);
+  border: var(--ipx-border-hairline) solid var(--ipx-color-border-strong);
+  border-radius: var(--ipx-radius-control);
+  opacity: 0;
+  color: var(--ipx-color-text);
+  background: var(--ipx-color-surface-raised);
+  box-shadow: var(--ipx-shadow-raised);
+  font: 0.8125rem / 1.4 var(--ipx-font-sans);
+  pointer-events: none;
+  transform: translate(-50%, var(--ipx-tooltip-shift));
+  transition:
+    opacity var(--ipx-duration-base) var(--ipx-ease-standard),
+    transform var(--ipx-duration-base) var(--ipx-ease-standard);
+}
+
+.anchor[data-placement="block-start"] .tooltip {
+  --ipx-tooltip-shift: 0.25rem;
+  inset-block-end: calc(100% + var(--ipx-space-2));
+}
+
+.anchor[data-placement="block-end"] .tooltip {
+  --ipx-tooltip-shift: -0.25rem;
+  inset-block-start: calc(100% + var(--ipx-space-2));
+}
+
+.anchor:hover .tooltip,
+.anchor:focus-within .tooltip {
+  --ipx-tooltip-shift: 0;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .tooltip {
+    color: CanvasText;
+    border-color: CanvasText;
+    background: Canvas;
+  }
+}

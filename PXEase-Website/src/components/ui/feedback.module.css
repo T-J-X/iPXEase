@@ -1,0 +1,221 @@
+/* cspell:ignore colors nums */
+
+.notice {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+  gap: var(--ipx-space-3);
+  padding-block: var(--ipx-space-4);
+  border-block: var(--ipx-border-hairline) solid var(--ipx-color-rule-data);
+  color: var(--ipx-color-text);
+}
+
+.notice[data-tone="info"] {
+  --ipx-notice-tone: var(--ipx-notice-info);
+}
+
+.notice[data-tone="success"] {
+  --ipx-notice-tone: var(--ipx-notice-success);
+}
+
+.notice[data-tone="warning"] {
+  --ipx-notice-tone: var(--ipx-notice-warning);
+}
+
+.notice[data-tone="danger"] {
+  --ipx-notice-tone: var(--ipx-notice-danger);
+}
+
+.notice[data-tone="warning"],
+.notice[data-tone="danger"] {
+  padding: var(--ipx-space-4);
+  border: var(--ipx-border-hairline) solid var(--ipx-notice-tone);
+  border-inline-start-width: var(--ipx-border-emphasis);
+  border-radius: var(--ipx-radius-control);
+}
+
+.noticeSymbol,
+.statusSymbol {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  font-family: var(--ipx-font-mono);
+  font-weight: 700;
+}
+
+.noticeSymbol {
+  width: 1.5rem;
+  height: 1.5rem;
+  color: var(--ipx-notice-tone);
+  font-size: 0.8125rem;
+}
+
+.noticeContent {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-2);
+}
+
+.noticeTitle {
+  margin: 0;
+  font: 680 1rem / 1.35 var(--ipx-font-sans);
+}
+
+.noticeBody {
+  margin: 0;
+  color: var(--ipx-color-text-muted);
+  font: 1rem / 1.5 var(--ipx-font-sans);
+  overflow-wrap: anywhere;
+}
+
+.noticeAction {
+  margin-block-start: var(--ipx-space-1);
+}
+
+.status {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--ipx-space-2);
+  color: var(--ipx-color-text);
+  font: 650 1rem / 1.35 var(--ipx-font-sans);
+}
+
+.status[data-state="neutral"] {
+  --ipx-status-tone: var(--ipx-color-text-muted);
+}
+
+.status[data-state="info"],
+.status[data-state="signal"] {
+  --ipx-status-tone: var(--ipx-color-status-info);
+}
+
+.status[data-state="authority"] {
+  --ipx-status-tone: var(--ipx-color-process-indigo);
+}
+
+.status[data-state="current"],
+.status[data-state="observed"] {
+  --ipx-status-tone: var(--ipx-color-current-signal);
+}
+
+.status[data-state="qualified"],
+.status[data-state="success"] {
+  --ipx-status-tone: var(--ipx-color-qualified);
+}
+
+.status[data-state="action-required"],
+.status[data-state="warning"] {
+  --ipx-status-tone: var(--ipx-color-action-required);
+}
+
+.status[data-state="failure"],
+.status[data-state="danger"] {
+  --ipx-status-tone: var(--ipx-color-failure);
+}
+
+.statusSymbol {
+  width: 1.15rem;
+  height: 1.15rem;
+  color: var(--ipx-status-tone);
+  font-size: 0.875rem;
+}
+
+.statusLabel {
+  color: var(--ipx-status-tone);
+}
+
+.statusDetail {
+  min-width: 0;
+  color: var(--ipx-color-text-muted);
+  font-weight: 480;
+  overflow-wrap: anywhere;
+}
+
+.progress {
+  display: grid;
+  min-width: 0;
+  gap: var(--ipx-space-2);
+  color: var(--ipx-color-text);
+}
+
+.progressHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ipx-space-3);
+  font: 1rem / 1.4 var(--ipx-font-sans);
+}
+
+.progressLabel {
+  font-weight: 620;
+}
+
+.progressValue {
+  color: var(--ipx-color-text-muted);
+  font-family: var(--ipx-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.progressElement {
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--ipx-radius-pill);
+  color: var(--ipx-color-action);
+  background: var(--ipx-color-surface-raised);
+  accent-color: var(--ipx-color-action);
+}
+
+.skeleton {
+  display: block;
+  width: 100%;
+  min-height: 1rem;
+  border-radius: var(--ipx-radius-control);
+  background: linear-gradient(
+    100deg,
+    var(--ipx-color-surface) 20%,
+    var(--ipx-color-surface-hover) 42%,
+    var(--ipx-color-surface) 64%
+  );
+  background-size: 220% 100%;
+  animation: ipx-skeleton-shift 1.4s var(--ipx-ease-standard) infinite;
+}
+
+.skeleton[data-shape="text"] {
+  width: min(100%, 42rem);
+  height: 0.9rem;
+  border-radius: var(--ipx-radius-pill);
+}
+
+.skeleton[data-shape="block"] {
+  min-height: 8rem;
+  border-radius: var(--ipx-radius-group);
+}
+
+.skeleton[data-shape="circle"] {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+}
+
+@keyframes ipx-skeleton-shift {
+  to {
+    background-position-x: -220%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    background: var(--ipx-color-surface-hover);
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .skeleton {
+    border: var(--ipx-border-hairline) solid CanvasText;
+    background: Canvas;
+  }
+}

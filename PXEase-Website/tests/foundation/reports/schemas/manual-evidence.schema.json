@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ipxease.test.invalid/schemas/manual-evidence.schema.json",
+  "title": "IPXEase manual quality evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "commitSha", "preview", "tester", "device", "checks"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "commitSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "preview": { "type": "string", "minLength": 1 },
+    "tester": { "type": "string", "minLength": 1 },
+    "testedAt": { "type": "string", "format": "date-time" },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hardware", "os", "browser", "viewportOrDisplay"],
+      "properties": {
+        "hardware": { "type": "string" },
+        "os": { "type": "string" },
+        "browser": { "type": "string" },
+        "assistiveTechnology": { "type": "string" },
+        "viewportOrDisplay": { "type": "string" }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "observation"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "enum": ["pass", "fail", "blocked", "not-applicable"] },
+          "observation": { "type": "string" },
+          "evidencePath": { "type": "string" }
+        }
+      }
+    }
+  }
+}
