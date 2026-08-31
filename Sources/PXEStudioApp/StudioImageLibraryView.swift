@@ -21,6 +21,7 @@ struct StudioImageLibraryView: View {
     @State private var isShowingISOFolders = false
     @State private var isShowingCompactView = false
     @State private var isShowingCompactManage = false
+    @State private var imageGridAvailableWidth: CGFloat = 0
 
     private var filteredImages: [StudioBootImage] {
         StudioImageLibraryQuery.results(
@@ -720,12 +721,15 @@ struct StudioImageLibraryView: View {
     private func imageGrid(_ displayedImages: [StudioBootImage]) -> some View {
         let columnCount = StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
             itemCount: displayedImages.count,
-            inspectorFits: model.inspectorFitsCurrentWindow
+            availableWidth: imageGridAvailableWidth
         )
         let columns = Array(
             repeating: GridItem(
-                .flexible(minimum: 180, maximum: 420),
-                spacing: StudioSpacing.medium
+                .flexible(
+                    minimum: StudioWorkspaceLayoutPolicy.imageLibraryMinimumCardWidth,
+                    maximum: 420
+                ),
+                spacing: StudioWorkspaceLayoutPolicy.imageLibraryGridSpacing
             ),
             count: columnCount
         )
@@ -733,7 +737,7 @@ struct StudioImageLibraryView: View {
         return LazyVGrid(
             columns: columns,
             alignment: .center,
-            spacing: StudioSpacing.medium
+            spacing: StudioWorkspaceLayoutPolicy.imageLibraryGridSpacing
         ) {
             ForEach(displayedImages) { image in
                 Button {
@@ -749,6 +753,13 @@ struct StudioImageLibraryView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.width
+        } action: { width in
+            guard width.isFinite,
+                  abs(imageGridAvailableWidth - width) >= 0.5 else { return }
+            imageGridAvailableWidth = max(0, width)
+        }
         // The workspace owns the single layout transition. A second
         // value-driven animation here races the native split-view resize and
         // makes cards visibly jump when the inspector/sidebar changes.

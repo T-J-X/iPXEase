@@ -6,15 +6,57 @@ final class ProductionLaunchUITests: XCTestCase {
         let message: String
     }
 
+    private struct DisposableSourceFolderFixture {
+        let root: URL
+        let appDataRoot: URL
+        let sourceFolder: URL
+        let isoURL: URL
+    }
+
+    private struct DiskImageAssociation {
+        let imagePath: String
+        let wholeDiskDeviceEntry: String
+    }
+
     private static let uiTestWindowCommandTokenArgument = "-PXEaseUITestWindowCommandToken"
-    private static let uiTestDisplayNameArgument = "-PXEaseUITestDisplayName"
+    private static let uiTestDisplayIDArgument = "-PXEaseUITestDisplayID"
+    private static let uiTestWindowCommandNotificationPrefix =
+        "dev.pxestudio.ui-test.window-command."
     private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
     private static let uiTestAccessibilityArgument = "-PXEaseUITestAccessibility"
     private static let uiTestInspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
     private let uiTestWindowCommandToken = UUID().uuidString
+    private var uiTestDisplayID: CGDirectDisplayID = 0
 
     override func setUpWithError() throws {
+        try super.setUpWithError()
         continueAfterFailure = false
+        uiTestDisplayID = try Self.uniqueActiveBuiltInDisplayID()
+    }
+
+    private static func uniqueActiveBuiltInDisplayID() throws -> CGDirectDisplayID {
+        var displayCount: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &displayCount) == .success,
+              displayCount > 0 else {
+            throw UIAutomationContractViolation(
+                message: "CoreGraphics did not expose an active display before UI launch"
+            )
+        }
+        var displayIDs = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetActiveDisplayList(displayCount, &displayIDs, &displayCount) == .success else {
+            throw UIAutomationContractViolation(
+                message: "CoreGraphics could not enumerate active displays before UI launch"
+            )
+        }
+        let builtInDisplayIDs = displayIDs.prefix(Int(displayCount)).filter {
+            CGDisplayIsBuiltin($0) != 0
+        }
+        guard builtInDisplayIDs.count == 1, let displayID = builtInDisplayIDs.first else {
+            throw UIAutomationContractViolation(
+                message: "UI automation requires exactly one active built-in display; found \(builtInDisplayIDs.count)"
+            )
+        }
+        return displayID
     }
 
     @MainActor
@@ -113,7 +155,7 @@ final class ProductionLaunchUITests: XCTestCase {
         defer { app.terminate() }
 
         let window = try exactMainWindow(in: app)
-        bringWindowToFront(window)
+        try bringWindowToFront(window, app: app, context: "focusing the main window")
         // macOS 27 currently reports an app-wide Parent/Child mismatch without
         // identifying any element, while sufficientElementDescription audits
         // the unlabeled outer NavigationSplitView column that SwiftUI does not
@@ -995,32 +1037,33 @@ final class ProductionLaunchUITests: XCTestCase {
         ]
         app.launch()
 
-        _ = try exactMainWindow(in: app)
+        let window = try exactMainWindow(in: app)
         try resize(app: app, to: CGSize(width: 1_420, height: 880))
-        let rightPanelToggle = element("toolbar.inspector", in: app)
-        XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
+        let rightPanelToggle = try requiredUniqueElement("toolbar.inspector", in: window)
         waitForEnabled(true, of: rightPanelToggle)
         let initialInspectorValue = rightPanelToggle.value as? String
         XCTAssertTrue(
             initialInspectorValue == "Collapsed" || initialInspectorValue == "Expanded",
             "The main inspector must expose a stable collapsed/expanded value"
         )
-        let mainSidebarSelection = element("sidebar.overview", in: app)
-        XCTAssertTrue(mainSidebarSelection.waitForExistence(timeout: 5))
+        let mainSidebarSelection = try requiredUniqueElement("sidebar.overview", in: window)
         let mainSidebarFrame = mainSidebarSelection.frame
         let mainSidebarValue = mainSidebarSelection.value as? String
-        let settings = element("sidebar.settings", in: app)
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let settings = try requiredUniqueElement("sidebar.settings", in: window)
+        try waitForStableHittableFrame(of: settings)
+        try requireRunningForeground(app, context: "opening Settings")
         settings.click()
-        let settingsWindow = app.windows
-            .matching(identifier: "com_apple_SwiftUI_Settings_window")
-            .firstMatch
-        XCTAssertTrue(settingsWindow.waitForExistence(timeout: 5))
-        bringWindowToFront(settingsWindow)
-        let generalSection = element("settings.section.general", in: settingsWindow)
-        XCTAssertTrue(generalSection.waitForExistence(timeout: 5))
-        let settingsSidebar = element("settings.sidebar", in: settingsWindow)
-        XCTAssertTrue(settingsSidebar.waitForExistence(timeout: 5))
+        try requireRunningForeground(app, context: "after opening Settings")
+        let settingsWindow = try requiredUniqueWindow(
+            "com_apple_SwiftUI_Settings_window",
+            in: app
+        )
+        try bringWindowToFront(settingsWindow, app: app, context: "focusing Settings")
+        let generalSection = try requiredUniqueElement(
+            "settings.section.general",
+            in: settingsWindow
+        )
+        let settingsSidebar = try requiredUniqueElement("settings.sidebar", in: settingsWindow)
 
         let toggleQuery = settingsSidebarToggleQuery(in: settingsWindow)
         let settingsToggle = try settingsSidebarToggle(in: settingsWindow)
@@ -1051,13 +1094,21 @@ final class ProductionLaunchUITests: XCTestCase {
         ]
         let sidebarRoundTripSections: Set<String> = ["general", "recipes", "about"]
         for sectionDescriptor in sections {
-            let section = element("settings.section.\(sectionDescriptor.id)", in: settingsWindow)
-            XCTAssertTrue(
-                section.waitForExistence(timeout: 5),
-                "Missing Settings section \(sectionDescriptor.title)"
+            let section = try requiredUniqueElement(
+                "settings.section.\(sectionDescriptor.id)",
+                in: settingsWindow,
+                message: "Missing Settings section \(sectionDescriptor.title)"
             )
             try waitForStableHittableFrame(of: section)
+            try requireRunningForeground(
+                app,
+                context: "opening Settings section \(sectionDescriptor.title)"
+            )
             section.click()
+            try requireRunningForeground(
+                app,
+                context: "after opening Settings section \(sectionDescriptor.title)"
+            )
             let navigationExpectation = XCTNSPredicateExpectation(
                 predicate: NSPredicate(
                     format: "title == %@",
@@ -1073,6 +1124,7 @@ final class ProductionLaunchUITests: XCTestCase {
             if sidebarRoundTripSections.contains(sectionDescriptor.id) {
                 try assertSettingsSidebarRoundTrip(
                     in: settingsWindow,
+                    app: app,
                     selectedSection: section,
                     context: sectionDescriptor.title
                 )
@@ -1085,75 +1137,116 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
 
-        let closeSettings = settingsWindow.buttons[XCUIIdentifierCloseWindow]
-        XCTAssertTrue(closeSettings.waitForExistence(timeout: 5))
+        let closeSettings = try requiredUniqueElement(
+            XCUIIdentifierCloseWindow,
+            in: settingsWindow
+        )
+        try waitForStableHittableFrame(of: closeSettings)
+        try requireRunningForeground(app, context: "closing Settings")
         closeSettings.click()
+        try requireRunningForeground(app, context: "after closing Settings")
         waitForExistence(false, of: settingsWindow)
 
-        settings.click()
-        let reopenedSettingsWindow = app.windows
-            .matching(identifier: "com_apple_SwiftUI_Settings_window")
-            .firstMatch
-        XCTAssertTrue(reopenedSettingsWindow.waitForExistence(timeout: 5))
+        let reopenedSettings = try requiredUniqueElement("sidebar.settings", in: window)
+        try waitForStableHittableFrame(of: reopenedSettings)
+        try requireRunningForeground(app, context: "reopening Settings")
+        reopenedSettings.click()
+        try requireRunningForeground(app, context: "after reopening Settings")
+        let reopenedSettingsWindow = try requiredUniqueWindow(
+            "com_apple_SwiftUI_Settings_window",
+            in: app
+        )
         let reopenedSectionTitle = reopenedSettingsWindow.title
         XCTAssertFalse(reopenedSectionTitle.isEmpty)
-        bringWindowToFront(reopenedSettingsWindow)
+        try bringWindowToFront(
+            reopenedSettingsWindow,
+            app: app,
+            context: "focusing reopened Settings"
+        )
         let reopenedToggleQuery = settingsSidebarToggleQuery(in: reopenedSettingsWindow)
         XCTAssertEqual(reopenedToggleQuery.count, 1)
         let reopenedShowSidebarIfCollapsed = try settingsSidebarToggle(
             in: reopenedSettingsWindow
         )
         if reopenedShowSidebarIfCollapsed.label == "Show Sidebar" {
+            try waitForStableHittableFrame(of: reopenedShowSidebarIfCollapsed)
+            try requireRunningForeground(app, context: "restoring the reopened Settings sidebar")
             reopenedShowSidebarIfCollapsed.click()
+            try requireRunningForeground(app, context: "after restoring the reopened Settings sidebar")
             waitForLabel(
                 "Hide Sidebar",
                 of: try settingsSidebarToggle(in: reopenedSettingsWindow)
             )
         }
-        let reopenedSelectedSection = element(
+        let reopenedSelectedSection = try requiredUniqueElement(
             settingsSectionIdentifier(for: reopenedSectionTitle),
             in: reopenedSettingsWindow
         )
-        XCTAssertTrue(reopenedSelectedSection.waitForExistence(timeout: 5))
         try assertSettingsSidebarRoundTrip(
             in: reopenedSettingsWindow,
+            app: app,
             selectedSection: reopenedSelectedSection,
             context: "window reopen"
         )
         XCTAssertEqual(reopenedToggleQuery.count, 1)
-        XCTAssertEqual(rightPanelToggle.value as? String, initialInspectorValue)
+        let inspectorToggleAfterReopen = try requiredUniqueElement(
+            "toolbar.inspector",
+            in: window
+        )
+        XCTAssertEqual(inspectorToggleAfterReopen.value as? String, initialInspectorValue)
         assertMainSidebarUnchanged(
             mainSidebarSelection,
             expectedFrame: mainSidebarFrame,
             expectedValue: mainSidebarValue
         )
 
-        let closeReopenedSettings = reopenedSettingsWindow.buttons[XCUIIdentifierCloseWindow]
-        XCTAssertTrue(closeReopenedSettings.waitForExistence(timeout: 5))
+        let closeReopenedSettings = try requiredUniqueElement(
+            XCUIIdentifierCloseWindow,
+            in: reopenedSettingsWindow
+        )
+        try waitForStableHittableFrame(of: closeReopenedSettings)
+        try requireRunningForeground(app, context: "closing reopened Settings")
         closeReopenedSettings.click()
+        try requireRunningForeground(app, context: "after closing reopened Settings")
         waitForExistence(false, of: reopenedSettingsWindow)
-        XCTAssertTrue(rightPanelToggle.waitForExistence(timeout: 5))
-        rightPanelToggle.click()
-        let workspaceInspector = element("workspace.inspector", in: app)
+        let firstInspectorToggle = try requiredUniqueElement("toolbar.inspector", in: window)
+        try waitForStableHittableFrame(of: firstInspectorToggle)
+        try requireRunningForeground(app, context: "toggling the inspector after Settings")
+        firstInspectorToggle.click()
+        try requireRunningForeground(app, context: "after toggling the inspector after Settings")
+        let workspaceInspector = element("workspace.inspector", in: window)
         if initialInspectorValue == "Collapsed" {
-            XCTAssertTrue(workspaceInspector.waitForExistence(timeout: 5))
-            waitForValue("Expanded", of: rightPanelToggle)
+            _ = try requiredUniqueElement("workspace.inspector", in: window)
+            waitForValue(
+                "Expanded",
+                of: try requiredUniqueElement("toolbar.inspector", in: window)
+            )
         } else {
             waitForExistence(false, of: workspaceInspector)
-            waitForValue("Collapsed", of: rightPanelToggle)
+            waitForValue(
+                "Collapsed",
+                of: try requiredUniqueElement("toolbar.inspector", in: window)
+            )
         }
         assertMainSidebarUnchanged(
             mainSidebarSelection,
             expectedFrame: mainSidebarFrame,
             expectedValue: mainSidebarValue
         )
-        rightPanelToggle.click()
+        let secondInspectorToggle = try requiredUniqueElement("toolbar.inspector", in: window)
+        try waitForStableHittableFrame(of: secondInspectorToggle)
+        try requireRunningForeground(app, context: "restoring the inspector after Settings")
+        secondInspectorToggle.click()
+        try requireRunningForeground(app, context: "after restoring the inspector after Settings")
         if initialInspectorValue == "Collapsed" {
             waitForExistence(false, of: workspaceInspector)
         } else {
-            XCTAssertTrue(workspaceInspector.waitForExistence(timeout: 5))
+            _ = try requiredUniqueElement("workspace.inspector", in: window)
         }
-        waitForValue(initialInspectorValue ?? "Collapsed", of: rightPanelToggle)
+        waitForValue(
+            initialInspectorValue ?? "Collapsed",
+            of: try requiredUniqueElement("toolbar.inspector", in: window)
+        )
         assertMainSidebarUnchanged(
             mainSidebarSelection,
             expectedFrame: mainSidebarFrame,
@@ -1387,25 +1480,196 @@ final class ProductionLaunchUITests: XCTestCase {
         let app = productionApplication()
         app.launch()
 
-        _ = try exactMainWindow(in: app)
+        let window = try exactMainWindow(in: app)
         try resize(app: app, to: CGSize(width: 900, height: 620))
 
-        element("sidebar.images", in: app).click()
-        XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
-        let manageSources = element("images.manageSources", in: app)
-        XCTAssertTrue(manageSources.waitForExistence(timeout: 5))
-        XCTAssertTrue(manageSources.isHittable)
+        try clickSidebarDestination(
+            "sidebar.images",
+            app: app,
+            window: window,
+            context: "opening Image Library for ISO Folders"
+        )
+        _ = try requiredUniqueElement("screen.images", in: window)
+        let manageSources = try requiredUniqueElement("images.manageSources", in: window)
+        try waitForStableHittableFrame(of: manageSources)
+        try requireRunningForeground(app, context: "opening ISO Folders")
         manageSources.click()
+        try requireRunningForeground(app, context: "after opening ISO Folders")
 
-        let scroller = element("images.isoFolders.scroller", in: app)
-        XCTAssertTrue(scroller.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.scrollViews.matching(identifier: "images.isoFolders.scroller").count, 1)
-        XCTAssertTrue(element("images.isoFolders.addFolder", in: app).exists)
-        let close = element("images.isoFolders.close", in: app)
-        XCTAssertTrue(close.isHittable)
+        let scroller = try requiredUniqueElement("images.isoFolders.scroller", in: window)
+        _ = try requiredUniqueElement("images.isoFolders.addFolder", in: window)
+        let close = try requiredUniqueElement("images.isoFolders.close", in: window)
+        try waitForStableHittableFrame(of: close)
         try performAudit(on: app)
+        try requireRunningForeground(app, context: "closing ISO Folders")
         close.click()
+        try requireRunningForeground(app, context: "after closing ISO Folders")
         XCTAssertFalse(scroller.waitForExistence(timeout: 2))
+    }
+
+    @MainActor
+    func testSourceFolderAddAndVerifyUsesDisposableReadOnlyStateWithoutCrashing() throws {
+        let fixture = try Self.makeDisposableSourceFolderFixture()
+        let app = productionApplication()
+        app.launchEnvironment["PXEASE_IN_PROCESS_ROOT"] = fixture.appDataRoot.path
+        defer {
+            if app.state != .notRunning {
+                app.terminate()
+            }
+            do {
+                try Self.cleanupDisposableSourceFolderFixture(fixture)
+            } catch {
+                let attachment = XCTAttachment(
+                    string: """
+                    Disposable Source Folder cleanup failed closed.
+                    Fixture preserved at: \(fixture.root.path)
+                    Error: \(error)
+                    """
+                )
+                attachment.name = "source-folder-fixture-cleanup-failure"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                XCTFail(
+                    "Disposable Source Folder cleanup failed; fixture and mount ledger were preserved"
+                )
+            }
+        }
+
+        app.launch()
+        let window = try exactMainWindow(in: app)
+        try clickSidebarDestination(
+            "sidebar.images",
+            app: app,
+            window: window,
+            context: "opening Image Library for disposable Source Folder verification"
+        )
+        _ = try requiredUniqueElement("screen.images", in: window)
+        let manageSources = try requiredUniqueElement("images.manageSources", in: window)
+        try waitForStableHittableFrame(of: manageSources)
+        try requireRunningForeground(app, context: "opening disposable ISO Folders")
+        manageSources.click()
+        try requireRunningForeground(app, context: "after opening disposable ISO Folders")
+
+        _ = try requiredUniqueElement("images.isoFolders.scroller", in: window)
+        let addFolder = try requiredUniqueElement("images.isoFolders.addFolder", in: window)
+        try waitForStableHittableFrame(of: addFolder)
+        try requireRunningForeground(app, context: "opening the Source Folder picker")
+        addFolder.click()
+        try requireRunningForeground(app, context: "after opening the Source Folder picker")
+
+        let openPanel = try requiredUniqueOpenPanel(in: app)
+        try performKeyCommand(
+            "g",
+            modifiers: [.command, .shift],
+            app: app,
+            window: openPanel,
+            context: "opening Go to Folder in the exact Source Folder picker"
+        )
+        let pathField = try requiredUniqueTextField(
+            in: openPanel,
+            context: "binding the Source Folder path field"
+        )
+        try requireRunningForeground(app, context: "entering the disposable Source Folder path")
+        pathField.typeText(fixture.sourceFolder.path)
+        pathField.typeKey(.return, modifierFlags: [])
+        try requireRunningForeground(app, context: "after entering the disposable Source Folder path")
+
+        let chooseFolder = try requiredUniqueOpenPanelAction(in: openPanel)
+        try waitForStableHittableFrame(of: chooseFolder)
+        try requireRunningForeground(app, context: "choosing the disposable Source Folder")
+        chooseFolder.click()
+        try requireRunningForeground(app, context: "after choosing the disposable Source Folder")
+        guard openPanel.waitForNonExistence(timeout: 5) else {
+            throw contractViolation("The exact Source Folder picker did not close after selection")
+        }
+
+        let verifyQuery = window.descendants(matching: .button).matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@",
+                "images.discovered.",
+                ".verifyIdentity"
+            )
+        )
+        let discoveryDeadline = Date(timeIntervalSinceNow: 20)
+        var verifyCount = verifyQuery.count
+        while verifyCount == 0, Date() < discoveryDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for disposable ISO discovery")
+            verifyCount = verifyQuery.count
+        }
+        guard verifyCount == 1 else {
+            throw contractViolation(
+                "Disposable Source Folder must expose one exact Verify Identity action; found \(verifyCount)"
+            )
+        }
+        let verify = verifyQuery.element(boundBy: 0)
+        let rowIdentifier = String(
+            verify.identifier.dropLast(".verifyIdentity".count)
+        )
+        _ = try requiredUniqueElement(rowIdentifier, in: window)
+        try waitForStableHittableFrame(of: verify)
+        try requireRunningForeground(app, context: "verifying the disposable read-only ISO")
+        verify.click()
+        try requireRunningForeground(app, context: "after starting disposable ISO verification")
+
+        let terminalIdentityLabels = [
+            "Verified · no existing match",
+            "Linked to canonical image",
+        ]
+        let terminalPredicate = NSPredicate(
+            format: "label IN %@",
+            terminalIdentityLabels
+        )
+        let verificationDeadline = Date(timeIntervalSinceNow: 120)
+        var terminalCount = 0
+        while terminalCount == 0, Date() < verificationDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            try requireRunningForeground(app, context: "waiting for disposable ISO verification")
+            let row = try requiredUniqueElement(rowIdentifier, in: window, timeout: 0.1)
+            terminalCount = row.staticTexts.matching(terminalPredicate).count
+        }
+        guard terminalCount == 1 else {
+            attachUIState("source-folder-verify-timeout", app: app, window: window)
+            throw contractViolation(
+                "Disposable ISO verification did not reach one authoritative terminal identity state"
+            )
+        }
+        guard verifyQuery.count == 1,
+              verifyQuery.element(boundBy: 0).label == "Verify Again" else {
+            throw contractViolation(
+                "Terminal Source Folder verification must expose one Verify Again action"
+            )
+        }
+
+        let cleanupDeadline = Date(timeIntervalSinceNow: 10)
+        var mountAssociations = try Self.diskImageAssociations(for: fixture.isoURL)
+        guard mountAssociations.count <= 1 else {
+            throw contractViolation(
+                "Disposable ISO resolved to \(mountAssociations.count) mount associations"
+            )
+        }
+        while mountAssociations.count == 1, Date() < cleanupDeadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            try requireRunningForeground(app, context: "waiting for verification mount cleanup")
+            mountAssociations = try Self.diskImageAssociations(for: fixture.isoURL)
+            guard mountAssociations.count <= 1 else {
+                throw contractViolation(
+                    "Disposable ISO became ambiguously mounted during verification cleanup"
+                )
+            }
+        }
+        guard mountAssociations.isEmpty else {
+            throw contractViolation("Disposable ISO remained mounted after Verify Identity completed")
+        }
+        attachUIState("source-folder-verify-complete", app: app, window: window)
+
+        let close = try requiredUniqueElement("images.isoFolders.close", in: window)
+        try waitForStableHittableFrame(of: close)
+        try requireRunningForeground(app, context: "closing verified disposable ISO Folders")
+        close.click()
+        try requireRunningForeground(app, context: "after closing verified disposable ISO Folders")
+        app.terminate()
+        XCTAssertEqual(app.state, .notRunning)
     }
 
     @MainActor
@@ -1469,7 +1733,7 @@ final class ProductionLaunchUITests: XCTestCase {
         defer { app.terminate() }
 
         let window = try exactMainWindow(in: app)
-        bringWindowToFront(window)
+        try bringWindowToFront(window, app: app, context: "focusing the hover-evidence window")
         _ = try requiredUniqueElement("screen.overview", in: window)
         let inspector = try requiredUniqueElement("workspace.inspector", in: window)
         let openDiagnostics = try requiredUniqueElement(
@@ -1670,7 +1934,7 @@ final class ProductionLaunchUITests: XCTestCase {
         defer { app.terminate() }
 
         let window = try exactMainWindow(in: app)
-        bringWindowToFront(window)
+        try bringWindowToFront(window, app: app, context: "focusing the VoiceOver window")
         _ = try requiredUniqueElement("screen.overview", in: window)
 
         var utterances = [try voiceOver.currentSpeech().utterance]
@@ -1720,7 +1984,7 @@ final class ProductionLaunchUITests: XCTestCase {
         defer { app.terminate() }
 
         let window = try exactMainWindow(in: app)
-        bringWindowToFront(window)
+        try bringWindowToFront(window, app: app, context: "focusing the presentation window")
         let requestedComponents = windowSize.split(separator: "x")
         if requestedComponents.count == 2,
            let requestedWidth = Double(requestedComponents[0]),
@@ -1729,12 +1993,14 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(window.frame.height - requestedHeight), 24)
         }
 
+        let preFullScreenFrame = window.frame
         if entersFullScreen {
             try setFullScreen(
                 true,
                 app: app,
                 window: window,
-                context: "entering full screen for \(caseName)"
+                context: "entering full screen for \(caseName)",
+                expectedRestoredFrame: nil
             )
         }
 
@@ -1785,7 +2051,8 @@ final class ProductionLaunchUITests: XCTestCase {
                 false,
                 app: app,
                 window: window,
-                context: "leaving full screen for \(caseName)"
+                context: "leaving full screen for \(caseName)",
+                expectedRestoredFrame: preFullScreenFrame
             )
         }
     }
@@ -2034,6 +2301,305 @@ final class ProductionLaunchUITests: XCTestCase {
         )
     }
 
+    private static func makeDisposableSourceFolderFixture() throws
+        -> DisposableSourceFolderFixture {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent(
+            "PXEase-SourceFolder-\(UUID().uuidString.lowercased())",
+            isDirectory: true
+        )
+        let appDataRoot = root.appendingPathComponent("AppData", isDirectory: true)
+        let sourceFolder = root.appendingPathComponent("ReadOnlySource", isDirectory: true)
+        let payloadRoot = root.appendingPathComponent("Payload", isDirectory: true)
+        let isoURL = sourceFolder.appendingPathComponent("pxease-verify-fixture.iso")
+
+        do {
+            try fileManager.createDirectory(
+                at: appDataRoot,
+                withIntermediateDirectories: true
+            )
+            let stateRoot = appDataRoot.appendingPathComponent("State", isDirectory: true)
+            try fileManager.createDirectory(
+                at: stateRoot,
+                withIntermediateDirectories: true
+            )
+            let migrationSentinel = try JSONSerialization.data(
+                withJSONObject: [
+                    "version": 2,
+                    "sourceSHA256": "",
+                    "migratedAt": ISO8601DateFormatter().string(from: Date()),
+                    "copiedFiles": [String](),
+                ],
+                options: [.prettyPrinted, .sortedKeys]
+            )
+            try migrationSentinel.write(
+                to: stateRoot.appendingPathComponent("data-root-migration.json"),
+                options: .atomic
+            )
+            try fileManager.createDirectory(
+                at: sourceFolder,
+                withIntermediateDirectories: true
+            )
+            try fileManager.createDirectory(
+                at: payloadRoot,
+                withIntermediateDirectories: true
+            )
+            try Data("PXEase disposable read-only verification fixture\n".utf8).write(
+                to: payloadRoot.appendingPathComponent("README.txt"),
+                options: .atomic
+            )
+
+            let result = try runProcess(
+                executableURL: URL(fileURLWithPath: "/usr/bin/hdiutil"),
+                arguments: [
+                    "makehybrid",
+                    "-iso",
+                    "-joliet",
+                    "-default-volume-name",
+                    "PXEASE_VERIFY",
+                    "-o",
+                    isoURL.path,
+                    payloadRoot.path,
+                ]
+            )
+            guard result.status == 0,
+                  fileManager.fileExists(atPath: isoURL.path) else {
+                let detail = String(data: result.standardError, encoding: .utf8)
+                    ?? "No hdiutil error output"
+                throw UIAutomationContractViolation(
+                    message: "Could not create the disposable ISO fixture: \(detail)"
+                )
+            }
+
+            try fileManager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o444)],
+                ofItemAtPath: isoURL.path
+            )
+            try fileManager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o555)],
+                ofItemAtPath: sourceFolder.path
+            )
+            return DisposableSourceFolderFixture(
+                root: root,
+                appDataRoot: appDataRoot,
+                sourceFolder: sourceFolder,
+                isoURL: isoURL
+            )
+        } catch {
+            try? fileManager.setAttributes(
+                [.posixPermissions: NSNumber(value: 0o700)],
+                ofItemAtPath: sourceFolder.path
+            )
+            try? fileManager.removeItem(at: root)
+            throw error
+        }
+    }
+
+    private static func cleanupDisposableSourceFolderFixture(
+        _ fixture: DisposableSourceFolderFixture
+    ) throws {
+        var associations = try diskImageAssociations(for: fixture.isoURL)
+        guard associations.count <= 1 else {
+            throw UIAutomationContractViolation(
+                message: "Fixture cleanup found \(associations.count) exact disk-image associations"
+            )
+        }
+        if let association = associations.first {
+            let detach = try runProcess(
+                executableURL: URL(fileURLWithPath: "/usr/bin/hdiutil"),
+                arguments: ["detach", association.wholeDiskDeviceEntry]
+            )
+            guard detach.status == 0 else {
+                let detail = String(data: detach.standardError, encoding: .utf8)
+                    ?? "No hdiutil error output"
+                throw UIAutomationContractViolation(
+                    message: "Exact non-force detach failed for \(association.imagePath): \(detail)"
+                )
+            }
+
+            let deadline = Date(timeIntervalSinceNow: 10)
+            associations = try diskImageAssociations(for: fixture.isoURL)
+            while associations.count == 1, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.1)
+                associations = try diskImageAssociations(for: fixture.isoURL)
+            }
+            guard associations.isEmpty else {
+                throw UIAutomationContractViolation(
+                    message: "Exact disk-image association remained after non-force detach"
+                )
+            }
+        }
+
+        let fileManager = FileManager.default
+        try fileManager.setAttributes(
+            [.posixPermissions: NSNumber(value: 0o700)],
+            ofItemAtPath: fixture.sourceFolder.path
+        )
+        try fileManager.setAttributes(
+            [.posixPermissions: NSNumber(value: 0o600)],
+            ofItemAtPath: fixture.isoURL.path
+        )
+        try fileManager.removeItem(at: fixture.root)
+    }
+
+    private static func diskImageAssociations(
+        for isoURL: URL
+    ) throws -> [DiskImageAssociation] {
+        let result = try runProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/hdiutil"),
+            arguments: ["info", "-plist"]
+        )
+        guard result.status == 0 else {
+            let detail = String(data: result.standardError, encoding: .utf8)
+                ?? "No hdiutil error output"
+            throw UIAutomationContractViolation(
+                message: "Could not inspect disk-image mount state: \(detail)"
+            )
+        }
+        let propertyList = try PropertyListSerialization.propertyList(
+            from: result.standardOutput,
+            options: [],
+            format: nil
+        )
+        guard let dictionary = propertyList as? [String: Any],
+              let images = dictionary["images"] as? [[String: Any]] else {
+            throw UIAutomationContractViolation(
+                message: "hdiutil mount state did not contain one parseable images collection"
+            )
+        }
+        let expectedPath = isoURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return try images.compactMap { image in
+            guard let imagePath = image["image-path"] as? String,
+                  URL(fileURLWithPath: imagePath)
+                    .resolvingSymlinksInPath()
+                    .standardizedFileURL.path == expectedPath else {
+                return nil
+            }
+            guard let entities = image["system-entities"] as? [[String: Any]] else {
+                throw UIAutomationContractViolation(
+                    message: "Exact disk-image association omitted its system entities"
+                )
+            }
+            let wholeDiskEntries = entities.compactMap { entity -> String? in
+                guard let entry = entity["dev-entry"] as? String,
+                      entry.hasPrefix("/dev/disk") else { return nil }
+                let suffix = entry.dropFirst("/dev/disk".count)
+                return !suffix.isEmpty && suffix.allSatisfy(\.isNumber) ? entry : nil
+            }
+            guard wholeDiskEntries.count == 1 else {
+                throw UIAutomationContractViolation(
+                    message: "Exact disk-image association exposed \(wholeDiskEntries.count) whole-disk detach targets"
+                )
+            }
+            return DiskImageAssociation(
+                imagePath: imagePath,
+                wholeDiskDeviceEntry: wholeDiskEntries[0]
+            )
+        }
+    }
+
+    private static func runProcess(
+        executableURL: URL,
+        arguments: [String]
+    ) throws -> (status: Int32, standardOutput: Data, standardError: Data) {
+        let process = Process()
+        let standardOutput = Pipe()
+        let standardError = Pipe()
+        process.executableURL = executableURL
+        process.arguments = arguments
+        process.standardOutput = standardOutput
+        process.standardError = standardError
+        try process.run()
+        process.waitUntilExit()
+        return (
+            process.terminationStatus,
+            standardOutput.fileHandleForReading.readDataToEndOfFile(),
+            standardError.fileHandleForReading.readDataToEndOfFile()
+        )
+    }
+
+    @MainActor
+    private func requiredUniqueOpenPanel(in app: XCUIApplication) throws -> XCUIElement {
+        try requireRunningForeground(app, context: "binding the Source Folder picker")
+        let deadline = Date(timeIntervalSinceNow: 5)
+        var candidates = openPanelCandidates(in: app.windows)
+        while candidates.isEmpty, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            try requireRunningForeground(app, context: "waiting for the Source Folder picker")
+            candidates = openPanelCandidates(in: app.windows)
+        }
+        if candidates.isEmpty {
+            candidates = openPanelCandidates(in: app.dialogs)
+        }
+        guard candidates.count == 1 else {
+            throw contractViolation(
+                "Expected one exact Source Folder picker; found \(candidates.count)"
+            )
+        }
+        return candidates[0]
+    }
+
+    @MainActor
+    private func openPanelCandidates(in query: XCUIElementQuery) -> [XCUIElement] {
+        let actionPredicate = NSPredicate(format: "label IN %@", ["Open", "Choose"])
+        let cancelPredicate = NSPredicate(format: "label == %@", "Cancel")
+        return query.allElementsBoundByIndex.filter { candidate in
+            candidate.buttons.matching(actionPredicate).count == 1
+                && candidate.buttons.matching(cancelPredicate).count == 1
+        }
+    }
+
+    @MainActor
+    private func requiredUniqueTextField(
+        in openPanel: XCUIElement,
+        context: String
+    ) throws -> XCUIElement {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        var sheetCount = openPanel.sheets.count
+        while sheetCount == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            sheetCount = openPanel.sheets.count
+        }
+
+        let root: XCUIElement
+        if sheetCount == 1 {
+            root = openPanel.sheets.element(boundBy: 0)
+        } else if sheetCount == 0 {
+            root = openPanel
+        } else {
+            throw contractViolation("\(context) found \(sheetCount) nested sheets")
+        }
+        let candidates = root.descendants(matching: .textField)
+            .allElementsBoundByIndex
+            .filter(\.isHittable)
+        guard candidates.count == 1 else {
+            throw contractViolation(
+                "\(context) requires one hittable path field; found \(candidates.count)"
+            )
+        }
+        return candidates[0]
+    }
+
+    @MainActor
+    private func requiredUniqueOpenPanelAction(
+        in openPanel: XCUIElement
+    ) throws -> XCUIElement {
+        let actionPredicate = NSPredicate(format: "label IN %@", ["Open", "Choose"])
+        let query = openPanel.buttons.matching(actionPredicate)
+        let deadline = Date(timeIntervalSinceNow: 5)
+        var count = query.count
+        while count == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            count = query.count
+        }
+        guard count == 1 else {
+            throw contractViolation(
+                "The Source Folder picker must expose one Open/Choose action; found \(count)"
+            )
+        }
+        return query.element(boundBy: 0)
+    }
+
     @MainActor
     private func productionApplication(
         hasCompletedOnboarding: Bool = true,
@@ -2058,15 +2624,10 @@ final class ProductionLaunchUITests: XCTestCase {
             Self.uiTestWindowCommandTokenArgument,
             uiTestWindowCommandToken,
         ]
-        if let targetDisplay = NSScreen.screens.max(by: {
-            $0.visibleFrame.width * $0.visibleFrame.height
-                < $1.visibleFrame.width * $1.visibleFrame.height
-        }) {
-            app.launchArguments += [
-                Self.uiTestDisplayNameArgument,
-                targetDisplay.localizedName,
-            ]
-        }
+        app.launchArguments += [
+            Self.uiTestDisplayIDArgument,
+            String(uiTestDisplayID),
+        ]
         if let onboardingStep {
             app.launchArguments += [
                 "-PXEase.onboardingStep",
@@ -2122,21 +2683,26 @@ final class ProductionLaunchUITests: XCTestCase {
         }
 
         let displayArgumentIndices = app.launchArguments.indices.filter {
-            app.launchArguments[$0] == Self.uiTestDisplayNameArgument
+            app.launchArguments[$0] == Self.uiTestDisplayIDArgument
         }
         guard displayArgumentIndices.count == 1,
               let displayArgumentIndex = displayArgumentIndices.first,
               displayArgumentIndex + 1 < app.launchArguments.count else {
-            throw contractViolation("The exact launched app must name one target display")
+            throw contractViolation("The exact launched app must identify one target display")
         }
-        let expectedDisplayName = app.launchArguments[displayArgumentIndex + 1]
+        let displayIDValue = app.launchArguments[displayArgumentIndex + 1]
+        guard let expectedDisplayID = CGDirectDisplayID(displayIDValue),
+              String(expectedDisplayID) == displayIDValue,
+              expectedDisplayID == uiTestDisplayID else {
+            throw contractViolation("The exact launched app has an invalid built-in display identity")
+        }
         let placementDeadline = Date(timeIntervalSinceNow: 5)
         var containingScreens = NSScreen.screens.filter {
             $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
         }
         while Date() < placementDeadline,
               containingScreens.count != 1
-                || containingScreens.first?.localizedName != expectedDisplayName
+                || containingScreens.first.flatMap(displayID(for:)) != expectedDisplayID
                 || !containingScreens[0].visibleFrame
                     .insetBy(dx: -1, dy: -1)
                     .contains(window.frame) {
@@ -2151,9 +2717,9 @@ final class ProductionLaunchUITests: XCTestCase {
                 "The exact PXEase window must resolve to one unambiguous display; found \(containingScreens.count)"
             )
         }
-        guard screen.localizedName == expectedDisplayName else {
+        guard displayID(for: screen) == expectedDisplayID else {
             throw contractViolation(
-                "The exact PXEase window opened on \(screen.localizedName), not the requested \(expectedDisplayName)"
+                "The exact PXEase window opened on display \(String(describing: displayID(for: screen))), not the requested built-in display \(expectedDisplayID)"
             )
         }
         guard window.frame.minX >= screen.visibleFrame.minX - 1,
@@ -2163,6 +2729,11 @@ final class ProductionLaunchUITests: XCTestCase {
             throw contractViolation("The exact PXEase window is outside its containing display's visible frame")
         }
         return window
+    }
+
+    private func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+            .uint32Value
     }
 
     @MainActor
@@ -2495,11 +3066,12 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     private func assertSettingsSidebarRoundTrip(
         in window: XCUIElement,
+        app: XCUIApplication,
         selectedSection: XCUIElement,
         context: String
     ) throws {
         let toggleQuery = settingsSidebarToggleQuery(in: window)
-        let sidebar = element("settings.sidebar", in: window)
+        let sidebar = try requiredUniqueElement("settings.sidebar", in: window)
 
         XCTAssertEqual(
             toggleQuery.count,
@@ -2519,7 +3091,9 @@ final class ProductionLaunchUITests: XCTestCase {
             above: selectedSection
         )
 
+        try requireRunningForeground(app, context: "hiding the Settings sidebar in \(context)")
         hideSidebar.click()
+        try requireRunningForeground(app, context: "after hiding the Settings sidebar in \(context)")
         waitForExistence(false, of: sidebar)
         let showSidebar = try settingsSidebarToggle(in: window)
         XCTAssertTrue(showSidebar.waitForExistence(timeout: 5))
@@ -2538,7 +3112,9 @@ final class ProductionLaunchUITests: XCTestCase {
             "Hiding the Settings sidebar in \(context) must not duplicate its toggle"
         )
 
+        try requireRunningForeground(app, context: "showing the Settings sidebar in \(context)")
         showSidebar.click()
+        try requireRunningForeground(app, context: "after showing the Settings sidebar in \(context)")
         XCTAssertTrue(
             sidebar.waitForExistence(timeout: 5),
             "Settings sidebar did not restore in \(context)"
@@ -2620,11 +3196,19 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    private func bringWindowToFront(_ window: XCUIElement) {
-        XCTAssertTrue(window.waitForExistence(timeout: 5))
+    private func bringWindowToFront(
+        _ window: XCUIElement,
+        app: XCUIApplication,
+        context: String
+    ) throws {
+        try requireRunningForeground(app, context: context)
+        guard window.waitForExistence(timeout: 5) else {
+            throw contractViolation("The exact target window disappeared before \(context)")
+        }
         // Focus the exact window through a neutral point in its titlebar.
         // This avoids Window-menu title coupling after serial app launches.
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).click()
+        try requireRunningForeground(app, context: "after \(context)")
     }
 
     @MainActor
@@ -2678,20 +3262,20 @@ final class ProductionLaunchUITests: XCTestCase {
         guard abs(initial.width - size.width) > 8
             || abs(initial.height - size.height) > 8 else { return }
 
-        _ = try validatedUITestWindowCommandToken(in: app)
-
-        let key: String
+        let dimensions: (width: Int, height: Int)
         switch (size.width, size.height) {
         case (900, 620):
-            key = "9"
+            dimensions = (900, 620)
         case (1_420, 880):
-            key = "0"
+            dimensions = (1_420, 880)
         default:
             throw contractViolation("Unsupported exact UI-test window size \(size)")
         }
-        try performKeyCommand(
-            key,
-            modifiers: [.command, .option, .control],
+        try postUITestWindowCommand(
+            userInfo: [
+                "width": NSNumber(value: dimensions.width),
+                "height": NSNumber(value: dimensions.height),
+            ],
             app: app,
             window: window,
             context: "resizing the exact launched window"
@@ -2713,27 +3297,41 @@ final class ProductionLaunchUITests: XCTestCase {
         _ target: Bool,
         app: XCUIApplication,
         window: XCUIElement,
-        context: String
+        context: String,
+        expectedRestoredFrame: CGRect?
     ) throws {
-        _ = try validatedUITestWindowCommandToken(in: app)
-        let initialFrame = window.frame
-        try performKeyCommand(
-            "f",
-            modifiers: target
-                ? [.command, .option, .control]
-                : [.command, .option, .control, .shift],
+        let matchingScreens = NSScreen.screens.filter {
+            displayID(for: $0) == uiTestDisplayID
+        }
+        guard matchingScreens.count == 1, let builtInScreen = matchingScreens.first else {
+            throw contractViolation(
+                "Full-screen proof requires one exact active built-in NSScreen; found \(matchingScreens.count)"
+            )
+        }
+        if !target, expectedRestoredFrame == nil {
+            throw contractViolation("Full-screen exit requires the exact pre-entry frame")
+        }
+        try postUITestWindowCommand(
+            userInfo: ["fullScreen": target],
             app: app,
             window: window,
             context: context
         )
         try waitForWindowFrame(window, app: app, context: context) { frame in
-            if target {
-                return frame.width > initialFrame.width + 100
-                    && frame.height > initialFrame.height + 100
-            }
-            return frame.width < initialFrame.width - 100
-                && frame.height < initialFrame.height - 100
+            let expectedFrame = target ? builtInScreen.frame : expectedRestoredFrame!
+            return abs(frame.width - expectedFrame.width) <= 2
+                && abs(frame.height - expectedFrame.height) <= 2
+                && abs(frame.midX - expectedFrame.midX) <= 2
+                && abs(frame.midY - expectedFrame.midY) <= 2
         }
+        let containingScreens = NSScreen.screens.filter {
+            $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
+        }
+        guard containingScreens.count == 1,
+              containingScreens.first.flatMap(displayID(for:)) == uiTestDisplayID else {
+            throw contractViolation("Full-screen transition left the exact built-in display")
+        }
+        try requireRunningForeground(app, context: "completing \(context)")
     }
 
     @MainActor
@@ -2756,22 +3354,40 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    private func postUITestWindowCommand(
+        userInfo: [String: Any],
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws {
+        let token = try validatedUITestWindowCommandToken(in: app)
+        try requireRunningForeground(app, context: context)
+        guard app.windows.count == 1, window.exists else {
+            throw contractViolation(
+                "The exact launched app/window became ambiguous before \(context)"
+            )
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            Notification.Name(Self.uiTestWindowCommandNotificationPrefix + token),
+            object: nil,
+            userInfo: userInfo,
+            deliverImmediately: true
+        )
+        try requireRunningForeground(app, context: "after requesting \(context)")
+    }
+
+    @MainActor
     private func setDetailWidth(
         _ width: Int,
         app: XCUIApplication,
         window: XCUIElement,
         context: String
     ) throws {
-        let key = switch width {
-        case 995: "5"
-        case 996: "6"
-        case 1_019: "7"
-        case 1_020: "8"
-        default: throw contractViolation("Unsupported detail-width target \(width)")
+        guard [995, 996, 1_019, 1_020].contains(width) else {
+            throw contractViolation("Unsupported detail-width target \(width)")
         }
-        try performKeyCommand(
-            key,
-            modifiers: [.command, .option, .control],
+        try postUITestWindowCommand(
+            userInfo: ["detailWidth": NSNumber(value: width)],
             app: app,
             window: window,
             context: "setting detail width \(width) with \(context)"
@@ -2820,11 +3436,8 @@ final class ProductionLaunchUITests: XCTestCase {
         window: XCUIElement,
         context: String
     ) throws {
-        try performKeyCommand(
-            "s",
-            modifiers: isVisible
-                ? [.command, .option, .control, .shift]
-                : [.command, .option, .control],
+        try postUITestWindowCommand(
+            userInfo: ["sidebarVisible": isVisible],
             app: app,
             window: window,
             context: context
@@ -2954,34 +3567,4 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
     }
 
-    @MainActor
-    func testImportUbuntu() {
-        let app = productionApplication(hasCompletedOnboarding: true)
-        app.launch()
-        
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        
-        let imagesTab = app.buttons["sidebar.images"]
-        if imagesTab.exists { imagesTab.click() }
-        
-        let importButton = app.buttons["Import ISO"]
-        XCTAssertTrue(importButton.waitForExistence(timeout: 5))
-        importButton.click()
-        
-        let openPanel = app.dialogs.firstMatch
-        XCTAssertTrue(openPanel.waitForExistence(timeout: 5))
-        
-        openPanel.typeKey("g", modifierFlags: [.command, .shift])
-        let pathField = openPanel.textFields.firstMatch
-        XCTAssertTrue(pathField.waitForExistence(timeout: 5))
-        
-        pathField.typeText("/Users/terry/Documents/ISOS/ubuntu-24.04.4-desktop-amd64.iso\r")
-        
-        let openButton = openPanel.buttons["Open"]
-        XCTAssertTrue(openButton.waitForExistence(timeout: 5))
-        openButton.click()
-        
-        XCTAssertTrue(app.staticTexts["Ubuntu 24.04.4 LTS Desktop"].waitForExistence(timeout: 120))
-        print("IMPORT_TEST_SUCCESS")
-    }
 }

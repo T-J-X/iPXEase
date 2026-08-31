@@ -28,32 +28,67 @@ struct InspectorPresentationTests {
         #expect(StudioUITestWindowCommandPolicy.token(in: []) == nil)
     }
 
-    @Test("UI-test display placement requires one token-gated nonempty display name")
+    @Test("UI-test display placement requires one token-gated canonical display ID")
     func uiTestDisplayPlacementPolicy() {
         let token = "123E4567-E89B-12D3-A456-426614174000"
-        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+        #expect(StudioUITestWindowCommandPolicy.displayID(in: [
             StudioUITestWindowCommandPolicy.tokenArgument,
             token,
-            StudioUITestWindowCommandPolicy.displayNameArgument,
-            "LG TV SSCR2",
-        ]) == "LG TV SSCR2")
-        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
-            StudioUITestWindowCommandPolicy.displayNameArgument,
-            "LG TV SSCR2",
+            StudioUITestWindowCommandPolicy.displayIDArgument,
+            "1234",
+        ]) == 1_234)
+        #expect(StudioUITestWindowCommandPolicy.displayID(in: [
+            StudioUITestWindowCommandPolicy.displayIDArgument,
+            "1234",
         ]) == nil)
-        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+        #expect(StudioUITestWindowCommandPolicy.displayID(in: [
             StudioUITestWindowCommandPolicy.tokenArgument,
             token,
-            StudioUITestWindowCommandPolicy.displayNameArgument,
-            "LG TV SSCR2",
-            StudioUITestWindowCommandPolicy.displayNameArgument,
-            "Color LCD",
+            StudioUITestWindowCommandPolicy.displayIDArgument,
+            "1234",
+            StudioUITestWindowCommandPolicy.displayIDArgument,
+            "5678",
         ]) == nil)
-        #expect(StudioUITestWindowCommandPolicy.displayName(in: [
+        #expect(StudioUITestWindowCommandPolicy.displayID(in: [
             StudioUITestWindowCommandPolicy.tokenArgument,
             token,
-            StudioUITestWindowCommandPolicy.displayNameArgument,
-            "   ",
+            StudioUITestWindowCommandPolicy.displayIDArgument,
+            "001234",
+        ]) == nil)
+    }
+
+    @Test("launch window size requires one token-gated reviewed size")
+    func uiTestLaunchWindowSizePolicy() {
+        let token = "123E4567-E89B-12D3-A456-426614174000"
+        #expect(StudioUITestWindowCommandPolicy.windowSize(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.windowSizeArgument,
+            "900x620",
+        ]) == CGSize(width: 900, height: 620))
+        #expect(StudioUITestWindowCommandPolicy.windowSize(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.windowSizeArgument,
+            "1728x1117",
+        ]) == CGSize(width: 1_728, height: 1_117))
+        #expect(StudioUITestWindowCommandPolicy.windowSize(in: [
+            StudioUITestWindowCommandPolicy.windowSizeArgument,
+            "900x620",
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.windowSize(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.windowSizeArgument,
+            "1000x700",
+        ]) == nil)
+        #expect(StudioUITestWindowCommandPolicy.windowSize(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestWindowCommandPolicy.windowSizeArgument,
+            "900x620",
+            StudioUITestWindowCommandPolicy.windowSizeArgument,
+            "1420x880",
         ]) == nil)
     }
 
@@ -143,9 +178,46 @@ struct InspectorPresentationTests {
             name: Notification.Name("test"),
             userInfo: ["detailWidth": NSNumber(value: 1_018)]
         )
+        let contaminated = Notification(
+            name: Notification.Name("test"),
+            userInfo: [
+                "detailWidth": NSNumber(value: 1_020),
+                "sidebarVisible": true,
+            ]
+        )
         #expect(StudioUITestWindowCommandPolicy.detailWidthTarget(from: valid) == 1_020)
         #expect(StudioUITestWindowCommandPolicy.detailWidthTarget(from: invalid) == nil)
+        #expect(StudioUITestWindowCommandPolicy.detailWidthTarget(from: contaminated) == nil)
         #expect(StudioUITestWindowCommandPolicy.supportedDetailWidths == [995, 996, 1_019, 1_020])
+    }
+
+    @Test("window-size commands accept only one exact reviewed property-list payload")
+    func uiTestWindowSizeCommandPolicy() {
+        let valid = Notification(
+            name: Notification.Name("test"),
+            userInfo: [
+                "width": NSNumber(value: 1_420),
+                "height": NSNumber(value: 880),
+            ]
+        )
+        let nonFinite = Notification(
+            name: Notification.Name("test"),
+            userInfo: [
+                "width": NSNumber(value: Double.infinity),
+                "height": NSNumber(value: 880),
+            ]
+        )
+        let unsupported = Notification(
+            name: Notification.Name("test"),
+            userInfo: [
+                "width": NSNumber(value: 1_000),
+                "height": NSNumber(value: 700),
+            ]
+        )
+        #expect(StudioUITestWindowCommandPolicy.windowSizeTarget(from: valid)
+            == CGSize(width: 1_420, height: 880))
+        #expect(StudioUITestWindowCommandPolicy.windowSizeTarget(from: nonFinite) == nil)
+        #expect(StudioUITestWindowCommandPolicy.windowSizeTarget(from: unsupported) == nil)
     }
 
     @Test("sidebar UI-test commands accept only an explicit Boolean target")
@@ -260,24 +332,32 @@ struct InspectorPresentationTests {
     func imageLibraryColumnPolicy() {
         #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
             itemCount: 0,
-            inspectorFits: true
+            availableWidth: 1_700
         ) == 1)
         #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
             itemCount: 2,
-            inspectorFits: true
+            availableWidth: 1_700
         ) == 2)
         #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
             itemCount: 8,
-            inspectorFits: true
+            availableWidth: 756
         ) == 4)
         #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
-            itemCount: 2,
-            inspectorFits: false
+            itemCount: 8,
+            availableWidth: 755
+        ) == 3)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 8,
+            availableWidth: 670
+        ) == 3)
+        #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
+            itemCount: 8,
+            availableWidth: 563
         ) == 2)
         #expect(StudioWorkspaceLayoutPolicy.imageLibraryColumnCount(
             itemCount: 8,
-            inspectorFits: false
-        ) == 3)
+            availableWidth: .nan
+        ) == 1)
     }
 
     @Test("temporary workspace constraints preserve the user's inspector preference")

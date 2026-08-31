@@ -5,14 +5,29 @@ enum StudioWindowIdentity {
     static let main = NSUserInterfaceItemIdentifier("dev.pxestudio.main")
 }
 
+enum StudioUITestWindowCommand: Equatable, Sendable {
+    case windowSize(width: Int, height: Int)
+    case detailWidth(Int)
+    case sidebarVisible(Bool)
+    case fullScreen(Bool)
+}
+
 enum StudioUITestWindowCommandPolicy {
     static let tokenArgument = "-PXEaseUITestWindowCommandToken"
-    static let displayNameArgument = "-PXEaseUITestDisplayName"
-    private static let notificationPrefix = "dev.pxestudio.ui-test.set-window-size."
+    static let displayIDArgument = "-PXEaseUITestDisplayID"
+    static let windowSizeArgument = "-PXEaseUITestWindowSize"
+    private static let notificationPrefix = "dev.pxestudio.ui-test.window-command."
+    private static let widthKey = "width"
+    private static let heightKey = "height"
     private static let detailWidthKey = "detailWidth"
     private static let sidebarVisibleKey = "sidebarVisible"
     private static let fullScreenKey = "fullScreen"
     static let supportedDetailWidths: Set<Int> = [995, 996, 1_019, 1_020]
+    static let supportedWindowSizes: Set<String> = [
+        "900x620",
+        "1420x880",
+        "1728x1117",
+    ]
 
     static func token(in arguments: [String]) -> String? {
         let argumentIndices = arguments.indices.filter {
@@ -27,19 +42,39 @@ enum StudioUITestWindowCommandPolicy {
         return UUID(uuidString: token) == nil ? nil : token
     }
 
-    static func displayName(in arguments: [String]) -> String? {
+    static func displayID(in arguments: [String]) -> UInt32? {
         guard token(in: arguments) != nil else { return nil }
         let argumentIndices = arguments.indices.filter {
-            arguments[$0] == displayNameArgument
+            arguments[$0] == displayIDArgument
         }
         guard argumentIndices.count == 1,
               let argumentIndex = argumentIndices.first,
               argumentIndex + 1 < arguments.count else {
             return nil
         }
-        let name = arguments[argumentIndex + 1]
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? nil : name
+        let value = arguments[argumentIndex + 1]
+        guard let displayID = UInt32(value), String(displayID) == value else { return nil }
+        return displayID
+    }
+
+    static func windowSize(in arguments: [String]) -> CGSize? {
+        guard token(in: arguments) != nil else { return nil }
+        let argumentIndices = arguments.indices.filter {
+            arguments[$0] == windowSizeArgument
+        }
+        guard argumentIndices.count == 1,
+              let argumentIndex = argumentIndices.first,
+              argumentIndex + 1 < arguments.count else {
+            return nil
+        }
+        let value = arguments[argumentIndex + 1]
+        guard supportedWindowSizes.contains(value) else { return nil }
+        return switch value {
+        case "900x620": CGSize(width: 900, height: 620)
+        case "1420x880": CGSize(width: 1_420, height: 880)
+        case "1728x1117": CGSize(width: 1_728, height: 1_117)
+        default: nil
+        }
     }
 
     static func notificationName(for token: String) -> Notification.Name {
@@ -47,56 +82,143 @@ enum StudioUITestWindowCommandPolicy {
     }
 
     static func requestWindowSize(_ size: CGSize, token: String) {
-        NotificationCenter.default.post(
-            name: notificationName(for: token),
+        let dimensions: (width: Int, height: Int)
+        if size == CGSize(width: 900, height: 620) {
+            dimensions = (900, 620)
+        } else if size == CGSize(width: 1_420, height: 880) {
+            dimensions = (1_420, 880)
+        } else {
+            return
+        }
+        post(
+            token: token,
             object: nil,
             userInfo: [
-                "width": NSNumber(value: Double(size.width)),
-                "height": NSNumber(value: Double(size.height)),
+                widthKey: NSNumber(value: dimensions.width),
+                heightKey: NSNumber(value: dimensions.height),
             ]
         )
     }
 
     static func requestDetailWidth(_ width: Int, token: String) {
         guard supportedDetailWidths.contains(width) else { return }
-        NotificationCenter.default.post(
-            name: notificationName(for: token),
+        post(
+            token: token,
             object: nil,
             userInfo: [detailWidthKey: NSNumber(value: width)]
         )
     }
 
     static func requestSidebarVisibility(_ isVisible: Bool, token: String) {
-        NotificationCenter.default.post(
-            name: notificationName(for: token),
+        post(
+            token: token,
             object: nil,
             userInfo: [sidebarVisibleKey: isVisible]
         )
     }
 
     static func requestFullScreen(_ isFullScreen: Bool, token: String) {
-        NotificationCenter.default.post(
-            name: notificationName(for: token),
+        post(
+            token: token,
             object: nil,
             userInfo: [fullScreenKey: isFullScreen]
         )
     }
 
-    static func detailWidthTarget(from notification: Notification) -> CGFloat? {
-        guard let number = notification.userInfo?[detailWidthKey] as? NSNumber else {
+    static func command(from notification: Notification) -> StudioUITestWindowCommand? {
+        guard let userInfo = notification.userInfo,
+              let keys = exactStringKeys(in: userInfo) else { return nil }
+
+        if keys == Set([widthKey, heightKey]),
+           let width = exactInteger(userInfo[widthKey]),
+           let height = exactInteger(userInfo[heightKey]),
+           supportedWindowSizes.contains("\(width)x\(height)") {
+            return .windowSize(width: width, height: height)
+        }
+        if keys == Set([detailWidthKey]),
+           let width = exactInteger(userInfo[detailWidthKey]),
+           supportedDetailWidths.contains(width) {
+            return .detailWidth(width)
+        }
+        if keys == Set([sidebarVisibleKey]),
+           let isVisible = exactBoolean(userInfo[sidebarVisibleKey]) {
+            return .sidebarVisible(isVisible)
+        }
+        if keys == Set([fullScreenKey]),
+           let isFullScreen = exactBoolean(userInfo[fullScreenKey]) {
+            return .fullScreen(isFullScreen)
+        }
+        return nil
+    }
+
+    static func windowSizeTarget(from notification: Notification) -> CGSize? {
+        guard case let .windowSize(width, height) = command(from: notification) else {
             return nil
         }
-        let width = number.intValue
-        guard supportedDetailWidths.contains(width) else { return nil }
+        return CGSize(width: CGFloat(width), height: CGFloat(height))
+    }
+
+    static func detailWidthTarget(from notification: Notification) -> CGFloat? {
+        guard case let .detailWidth(width) = command(from: notification) else {
+            return nil
+        }
         return CGFloat(width)
     }
 
     static func sidebarVisibilityTarget(from notification: Notification) -> Bool? {
-        notification.userInfo?[sidebarVisibleKey] as? Bool
+        guard case let .sidebarVisible(isVisible) = command(from: notification) else {
+            return nil
+        }
+        return isVisible
     }
 
     static func fullScreenTarget(from notification: Notification) -> Bool? {
-        notification.userInfo?[fullScreenKey] as? Bool
+        guard case let .fullScreen(isFullScreen) = command(from: notification) else {
+            return nil
+        }
+        return isFullScreen
+    }
+
+    private static func post(
+        token: String,
+        object: String?,
+        userInfo: [String: Any]
+    ) {
+        guard UUID(uuidString: token) != nil else { return }
+        DistributedNotificationCenter.default().postNotificationName(
+            notificationName(for: token),
+            object: object,
+            userInfo: userInfo,
+            deliverImmediately: true
+        )
+    }
+
+    private static func exactStringKeys(
+        in userInfo: [AnyHashable: Any]
+    ) -> Set<String>? {
+        var keys = Set<String>()
+        for key in userInfo.keys {
+            guard let string = key.base as? String else { return nil }
+            keys.insert(string)
+        }
+        return keys.count == userInfo.count ? keys : nil
+    }
+
+    private static func exactInteger(_ value: Any?) -> Int? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        let doubleValue = number.doubleValue
+        guard doubleValue.isFinite,
+              doubleValue.rounded(.towardZero) == doubleValue,
+              doubleValue >= Double(Int.min),
+              doubleValue <= Double(Int.max) else { return nil }
+        return Int(doubleValue)
+    }
+
+    private static func exactBoolean(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber,
+              CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
     }
 }
 
@@ -492,7 +614,7 @@ private final class StudioWindowConfigurationView: NSView {
     private var uiTestWindowCommandName: Notification.Name?
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        DistributedNotificationCenter.default().removeObserver(self)
     }
 
     override func viewDidMoveToWindow() {
@@ -526,11 +648,12 @@ private final class StudioWindowConfigurationView: NSView {
 
         let name = StudioUITestWindowCommandPolicy.notificationName(for: token)
         uiTestWindowCommandName = name
-        NotificationCenter.default.addObserver(
+        DistributedNotificationCenter.default().addObserver(
             self,
             selector: #selector(applyUITestWindowSizeCommand(_:)),
             name: name,
-            object: nil
+            object: nil,
+            suspensionBehavior: .deliverImmediately
         )
     }
 
@@ -540,9 +663,10 @@ private final class StudioWindowConfigurationView: NSView {
             return
         }
 
-        if let fullScreenTarget = StudioUITestWindowCommandPolicy.fullScreenTarget(
-            from: notification
-        ) {
+        guard let command = StudioUITestWindowCommandPolicy.command(from: notification) else {
+            return
+        }
+        if case let .fullScreen(fullScreenTarget) = command {
             let isFullScreen = window.styleMask.contains(.fullScreen)
             if isFullScreen != fullScreenTarget {
                 window.toggleFullScreen(nil)
@@ -550,16 +674,12 @@ private final class StudioWindowConfigurationView: NSView {
             return
         }
 
-        guard
-              let width = (notification.userInfo?["width"] as? NSNumber)?.doubleValue,
-              let height = (notification.userInfo?["height"] as? NSNumber)?.doubleValue,
-              width >= 900,
-              height >= 620 else {
+        guard case let .windowSize(width, height) = command else {
             return
         }
 
         var frame = window.frame
-        frame.size = NSSize(width: width, height: height)
+        frame.size = NSSize(width: CGFloat(width), height: CGFloat(height))
         window.setFrame(frame, display: true, animate: false)
     }
 
@@ -567,20 +687,9 @@ private final class StudioWindowConfigurationView: NSView {
         guard !didApplyUITestWindowConfiguration,
               !isApplyingUITestWindowConfiguration else { return }
         let arguments = ProcessInfo.processInfo.arguments
-        let requestedSize: NSSize? = {
-            guard let argumentIndex = arguments.firstIndex(of: "-PXEaseUITestWindowSize"),
-                  argumentIndex + 1 < arguments.count else { return nil }
-            let components = arguments[argumentIndex + 1]
-                .split(separator: "x", omittingEmptySubsequences: true)
-            guard components.count == 2,
-                  let width = Double(components[0]),
-                  let height = Double(components[1]),
-                  width >= 900,
-                  height >= 620 else { return nil }
-            return NSSize(width: width, height: height)
-        }()
-        let requestedDisplayName = StudioUITestWindowCommandPolicy.displayName(in: arguments)
-        guard requestedSize != nil || requestedDisplayName != nil else { return }
+        let requestedSize = StudioUITestWindowCommandPolicy.windowSize(in: arguments)
+        let requestedDisplayID = StudioUITestWindowCommandPolicy.displayID(in: arguments)
+        guard requestedSize != nil || requestedDisplayID != nil else { return }
         isApplyingUITestWindowConfiguration = true
 
         // WindowGroup applies its default size after the content view first
@@ -594,9 +703,10 @@ private final class StudioWindowConfigurationView: NSView {
             if let requestedSize {
                 frame.size = requestedSize
             }
-            if let requestedDisplayName {
+            if let requestedDisplayID {
                 let matchingScreens = NSScreen.screens.filter {
-                    $0.localizedName == requestedDisplayName
+                    ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+                        .uint32Value == requestedDisplayID
                 }
                 if matchingScreens.count == 1, let screen = matchingScreens.first {
                     frame.origin = NSPoint(

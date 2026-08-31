@@ -49,15 +49,33 @@ enum StudioWorkspaceLayoutPolicy {
                 != stableInspectorFit(width: proposedWidth, currentlyFits: true)
     }
 
+    static let imageLibraryMinimumCardWidth: CGFloat = 180
+    static let imageLibraryGridSpacing: CGFloat = 12
+    static let imageLibraryMaximumColumnCount = 4
+
     /// Give each sparse Image Library card one real column without inventing
-    /// empty cards. Card width is capped by the grid itself, while the maximum
-    /// count remains stable across inspector presentation so a populated
-    /// library does not churn its topology.
+    /// empty cards. The count is derived from the grid's actual post-padding
+    /// proposal, so the fixed inspector reservation cannot leave an
+    /// over-constrained row at the 1,020-point boundary.
     static func imageLibraryColumnCount(
         itemCount: Int,
-        inspectorFits: Bool
+        availableWidth: CGFloat
     ) -> Int {
-        max(1, min(max(0, itemCount), inspectorFits ? 4 : 3))
+        let populatedColumnLimit = max(
+            1,
+            min(max(0, itemCount), imageLibraryMaximumColumnCount)
+        )
+        guard availableWidth.isFinite,
+              availableWidth >= imageLibraryMinimumCardWidth else {
+            return 1
+        }
+        let fittingColumnCount = Int(
+            floor(
+                (availableWidth + imageLibraryGridSpacing)
+                    / (imageLibraryMinimumCardWidth + imageLibraryGridSpacing)
+            )
+        )
+        return max(1, min(populatedColumnLimit, fittingColumnCount))
     }
 }
 
@@ -345,7 +363,7 @@ struct StudioRootView: View {
         let name = uiTestWindowCommandToken.map(
             StudioUITestWindowCommandPolicy.notificationName(for:)
         ) ?? Notification.Name("dev.pxestudio.ui-test.disabled")
-        return NotificationCenter.default.publisher(for: name)
+        return DistributedNotificationCenter.default().publisher(for: name)
     }
 
     private func applyUITestWindowCommand(_ notification: Notification) {
@@ -989,21 +1007,15 @@ private struct StudioServerInspector: View {
                                     ? (openDiagnosticsFocused ? "keyboardFocused" : "keyboardNotFocused")
                                     : ""
                             )
-                            .buttonStyle(
-                                StudioLiquidGlassHoverButtonStyle(
-                                    tint: StudioPalette.interactiveTiffany
-                                )
-                            )
+                            .buttonStyle(.glass)
+                            .tint(StudioPalette.interactiveTiffany)
 
                             Button("Run Preflight") {
                                 model.destination = .diagnostics
                                 model.runDiagnostics()
                             }
-                            .buttonStyle(
-                                StudioLiquidGlassHoverButtonStyle(
-                                    tint: StudioPalette.interactiveTiffany
-                                )
-                            )
+                            .buttonStyle(.glass)
+                            .tint(StudioPalette.interactiveTiffany)
                             .studioControlAvailability(model.diagnosticsControlAvailability)
                             .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
                         }
