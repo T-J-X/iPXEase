@@ -1249,6 +1249,13 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
 
     public func resume() { listener.resume() }
 
+    /// Internal synchronization evidence for listener contract tests. The
+    /// production listener continues to mutate this state only while holding
+    /// `lifecycleLock`.
+    var activeConnectionCount: Int {
+        lifecycleLock.withLock { activeConnections.count }
+    }
+
     /// Invalidates admission before cancelling connection-owned work. Callers
     /// that can await should prefer `invalidateAndDrain(timeout:)`.
     public func invalidate() {
@@ -1332,7 +1339,10 @@ public final class PXEDaemonXPCListener: NSObject, NSXPCListenerDelegate, @unche
         }
         guard registered else {
             exportedService.invalidate()
-            connection.invalidate()
+            // Returning false is the documented NSXPCListener rejection path;
+            // Foundation invalidates the peer after this delegate method
+            // returns. Invalidating the still-unresumed server connection here
+            // can consume that transition before the client observes it.
             return false
         }
         print("[pxedaemon] xpc accept connection pid=\(identity.processIdentifier) uid=\(identity.effectiveUserIdentifier) generation=\(identity.connectionGeneration.uuidString)")
@@ -1575,11 +1585,31 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
     ) {
         let taskID = request.correlationID
         let registry = taskRegistry
+        let reservation: XPCConnectionTaskRegistry.Reservation
+        switch registry.reserve(id: taskID) {
+        case .reserved(let accepted):
+            reservation = accepted
+        case .duplicate:
+            permit.release()
+            Self.encode(
+                .failure(for: request, error: Self.duplicateCorrelationError()),
+                replyTo: replyBox
+            )
+            return
+        case .invalidated:
+            permit.release()
+            Self.encode(
+                .failure(for: request, error: Self.cancellationError()),
+                replyTo: replyBox
+            )
+            return
+        }
+        let startGate = XPCRequestStartGate()
         let task = Task {
-            await Task.yield()
+            await startGate.wait()
             defer {
                 permit.release()
-                registry.complete(taskID)
+                registry.complete(reservation)
             }
             guard !Task.isCancelled else {
                 Self.encode(.failure(for: request, error: Self.cancellationError()), replyTo: replyBox)
@@ -1591,7 +1621,8 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
             // after a durable mutation has already committed.
             Self.encode(response, replyTo: replyBox)
         }
-        taskRegistry.register(task, id: taskID)
+        registry.register(task, for: reservation)
+        startGate.open()
     }
 
     private static func busyError(_ controller: XPCWorkAdmissionController) -> PXECore.ServiceErrorDTO {
@@ -1609,6 +1640,14 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
             code: "cancelled",
             message: "The XPC request was cancelled.",
             details: ["source": "clientOrConnection"]
+        )
+    }
+
+    private static func duplicateCorrelationError() -> PXECore.ServiceErrorDTO {
+        PXECore.ServiceErrorDTO(
+            code: "duplicateCorrelationID",
+            message: "The XPC correlation ID is already in use by an active request.",
+            recoverySuggestion: "Retry the request with a new correlation ID."
         )
     }
 
@@ -1699,56 +1738,115 @@ extension DaemonXPCRequestKind {
     }
 }
 
-final class XPCConnectionTaskRegistry: @unchecked Sendable {
+private final class XPCRequestStartGate: @unchecked Sendable {
     private let lock = NSLock()
-    private var tasks: [UUID: Task<Void, Never>] = [:]
-    private var completedBeforeRegistration: Set<UUID> = []
-    private var cancelledBeforeRegistration: Set<UUID> = []
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeImmediately = lock.withLock { () -> Bool in
+                guard !isOpen else { return true }
+                self.continuation = continuation
+                return false
+            }
+            if resumeImmediately { continuation.resume() }
+        }
+    }
+
+    func open() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            guard !isOpen else { return nil }
+            isOpen = true
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume()
+    }
+}
+
+final class XPCConnectionTaskRegistry: @unchecked Sendable {
+    struct Reservation: Sendable {
+        fileprivate let correlationID: UUID
+        fileprivate let token: UUID
+    }
+
+    enum ReservationResult: Sendable {
+        case reserved(Reservation)
+        case duplicate
+        case invalidated
+    }
+
+    private struct Entry {
+        let token: UUID
+        var task: Task<Void, Never>?
+        var cancellationRequested: Bool
+    }
+
+    private let lock = NSLock()
+    private var entries: [UUID: Entry] = [:]
+    private var cancelledBeforeReservation: Set<UUID> = []
     private var invalidated = false
 
-    func register(_ task: Task<Void, Never>, id: UUID) {
+    func reserve(id: UUID) -> ReservationResult {
+        lock.withLock {
+            guard !invalidated else { return .invalidated }
+            guard entries[id] == nil else { return .duplicate }
+            let reservation = Reservation(correlationID: id, token: UUID())
+            entries[id] = Entry(
+                token: reservation.token,
+                task: nil,
+                cancellationRequested: cancelledBeforeReservation.remove(id) != nil
+            )
+            return .reserved(reservation)
+        }
+    }
+
+    func register(_ task: Task<Void, Never>, for reservation: Reservation) {
         let shouldCancel = lock.withLock { () -> Bool in
-            if completedBeforeRegistration.remove(id) != nil { return false }
-            if cancelledBeforeRegistration.remove(id) != nil { return true }
-            if invalidated {
-                tasks[id] = task
-                return true
-            }
-            tasks[id] = task
-            return false
+            guard var entry = entries[reservation.correlationID],
+                  entry.token == reservation.token else { return true }
+            entry.task = task
+            entries[reservation.correlationID] = entry
+            return invalidated || entry.cancellationRequested
         }
         if shouldCancel { task.cancel() }
     }
 
     func cancel(_ id: UUID) {
         let task = lock.withLock { () -> Task<Void, Never>? in
-            if let task = tasks[id] { return task }
+            if var entry = entries[id] {
+                entry.cancellationRequested = true
+                entries[id] = entry
+                return entry.task
+            }
             guard !invalidated else { return nil }
-            cancelledBeforeRegistration.insert(id)
-            if cancelledBeforeRegistration.count > 64 {
-                cancelledBeforeRegistration.removeAll(keepingCapacity: true)
+            cancelledBeforeReservation.insert(id)
+            if cancelledBeforeReservation.count > 64 {
+                cancelledBeforeReservation.removeAll(keepingCapacity: true)
             }
             return nil
         }
         task?.cancel()
     }
 
-    func complete(_ id: UUID) {
+    func complete(_ reservation: Reservation) {
         lock.withLock {
-            if tasks.removeValue(forKey: id) == nil {
-                completedBeforeRegistration.insert(id)
-                if completedBeforeRegistration.count > 64 {
-                    completedBeforeRegistration.removeAll(keepingCapacity: true)
-                }
-            }
+            guard entries[reservation.correlationID]?.token == reservation.token else { return }
+            entries.removeValue(forKey: reservation.correlationID)
         }
     }
 
     func cancelAll() {
         let running = lock.withLock { () -> [Task<Void, Never>] in
             invalidated = true
-            cancelledBeforeRegistration.removeAll(keepingCapacity: false)
-            let running = Array(tasks.values)
+            cancelledBeforeReservation.removeAll(keepingCapacity: false)
+            let running = entries.values.compactMap(\.task)
+            entries = entries.mapValues { entry in
+                var entry = entry
+                entry.cancellationRequested = true
+                return entry
+            }
             return running
         }
         for task in running { task.cancel() }
@@ -1771,19 +1869,17 @@ final class XPCConnectionTaskRegistry: @unchecked Sendable {
             abandonRemainingTasks()
             return false
         }
-        lock.withLock { completedBeforeRegistration.removeAll(keepingCapacity: false) }
         return true
     }
 
     var activeTaskCount: Int {
-        lock.withLock { tasks.count }
+        lock.withLock { entries.count }
     }
 
     private func abandonRemainingTasks() {
         let running = lock.withLock { () -> [Task<Void, Never>] in
-            let running = Array(tasks.values)
-            tasks.removeAll(keepingCapacity: false)
-            completedBeforeRegistration.removeAll(keepingCapacity: false)
+            let running = entries.values.compactMap(\.task)
+            entries.removeAll(keepingCapacity: false)
             return running
         }
         for task in running { task.cancel() }

@@ -1958,34 +1958,126 @@ struct DaemonXPCV2Tests {
         #expect(counter.value == 1)
     }
 
+    @Test("concurrent live correlation duplicates are rejected and the owner drains")
+    func liveCorrelationReservationIsExclusiveAndDrainable() async throws {
+        let handlerStarted = SuspendedTaskGate()
+        let handlerCalls = ReplyCounter()
+        let admissionController = XPCWorkAdmissionController()
+        let identity = DaemonXPCClientIdentity(
+            processIdentifier: 91,
+            effectiveUserIdentifier: 501,
+            connectionGeneration: UUID(uuidString: "C2000000-0000-0000-0000-000000000001")!
+        )
+        let service = DaemonXPCExportedService(
+            identity: identity,
+            admissionController: admissionController,
+            handler: { request, _ in
+                handlerCalls.increment()
+                handlerStarted.release()
+                while !Task.isCancelled { await Task.yield() }
+                return .failure(
+                    for: request,
+                    error: ServiceErrorDTO(
+                        code: "handlerCancelled",
+                        message: "The test handler observed connection invalidation."
+                    )
+                )
+            },
+            importHandler: { request, _, _ in
+                .failure(
+                    for: request,
+                    error: ServiceErrorDTO(
+                        code: "unexpectedImport",
+                        message: "Unexpected import route."
+                    )
+                )
+            }
+        )
+        defer { service.invalidate() }
+        let request = DaemonXPCRequest(
+            commandID: UUID(uuidString: "C2000000-0000-0000-0000-000000000002")!,
+            correlationID: UUID(uuidString: "C2000000-0000-0000-0000-000000000003")!,
+            payload: .snapshot(.init())
+        )
+
+        let ownerReply = Task { try await sendRequest(request, to: service) }
+        await handlerStarted.wait()
+        let duplicateReplies = try await withThrowingTaskGroup(
+            of: DaemonXPCResponse.self,
+            returning: [DaemonXPCResponse].self
+        ) { group in
+            for _ in 0..<4 {
+                group.addTask { try await sendRequest(request, to: service) }
+            }
+            var responses: [DaemonXPCResponse] = []
+            for try await response in group { responses.append(response) }
+            return responses
+        }
+
+        #expect(duplicateReplies.count == 4)
+        for response in duplicateReplies {
+            #expect(response.failure?.code == "duplicateCorrelationID")
+            try response.validate(for: request)
+        }
+        #expect(handlerCalls.value == 1)
+        #expect(admissionController.snapshot().total == 1)
+
+        service.prepareForListenerShutdown()
+        #expect(await service.drainInvalidatedTasks(timeout: 2))
+        let ownerResponse = try await ownerReply.value
+        #expect(ownerResponse.failure?.code == "handlerCancelled")
+        #expect(handlerCalls.value == 1)
+        #expect(admissionController.snapshot().total == 0)
+    }
+
+    @Test("stale completion cannot remove a reused correlation reservation")
+    func taskCompletionIsReservationTokenBound() throws {
+        let registry = XPCConnectionTaskRegistry()
+        let correlationID = UUID()
+        let first = try requireReservation(for: correlationID, in: registry)
+        registry.complete(first)
+        let second = try requireReservation(for: correlationID, in: registry)
+
+        registry.complete(first)
+        #expect(registry.activeTaskCount == 1)
+        registry.complete(second)
+        #expect(registry.activeTaskCount == 0)
+    }
+
     @Test("request cancellation works before and after task registration")
-    func cancellationRegistry() async {
+    func cancellationRegistry() async throws {
         let registry = XPCConnectionTaskRegistry()
         let firstID = UUID()
+        let firstReservation = try requireReservation(for: firstID, in: registry)
         let first = Task<Void, Never> {
             while !Task.isCancelled { await Task.yield() }
         }
-        registry.register(first, id: firstID)
+        registry.register(first, for: firstReservation)
         registry.cancel(firstID)
         await first.value
         #expect(first.isCancelled)
+        registry.complete(firstReservation)
 
         let secondID = UUID()
         registry.cancel(secondID)
+        let secondReservation = try requireReservation(for: secondID, in: registry)
         let second = Task<Void, Never> {
             while !Task.isCancelled { await Task.yield() }
         }
-        registry.register(second, id: secondID)
+        registry.register(second, for: secondReservation)
         await second.value
         #expect(second.isCancelled)
+        registry.complete(secondReservation)
+        #expect(registry.activeTaskCount == 0)
     }
 
     @Test("connection invalidation detaches a task that never returns by the drain deadline")
-    func boundedInvalidationDrain() async {
+    func boundedInvalidationDrain() async throws {
         let registry = XPCConnectionTaskRegistry()
         let gate = SuspendedTaskGate()
         let task = Task<Void, Never> { await gate.wait() }
-        registry.register(task, id: UUID())
+        let reservation = try requireReservation(for: UUID(), in: registry)
+        registry.register(task, for: reservation)
 
         let clock = ContinuousClock()
         let started = clock.now
@@ -2117,24 +2209,19 @@ struct DaemonXPCV2Tests {
             over: registered
         )
 
-        let duplicateEvents = XPCConnectionEventRecorder()
         let duplicate = NSXPCConnection(listenerEndpoint: anonymousListener.endpoint)
         duplicate.remoteObjectInterface = NSXPCInterface(
             with: PXEDaemonXPCProtocol.self
         )
-        duplicate.invalidationHandler = {
-            duplicateEvents.recordInvalidation()
-        }
         duplicate.resume()
         defer { duplicate.invalidate() }
         let duplicateRequest = DaemonXPCRequest(payload: .snapshot(.init()))
         let duplicateData = try JSONEncoder().encode(duplicateRequest)
         let duplicateProxy = try daemonProxy(for: duplicate)
-        duplicateProxy.sendRequest(duplicateData) { _, _ in
-            duplicateEvents.recordReply()
-        }
-        let duplicateOutcome = await duplicateEvents.waitForInvalidation()
-        #expect(duplicateOutcome.invalidated)
+        duplicateProxy.sendRequest(duplicateData) { _, _ in }
+        #expect(await generations.waitForConsumptionCount(2))
+        #expect(listener.activeConnectionCount == 1)
+        duplicate.invalidate()
 
         try await sendRequest(
             DaemonXPCRequest(payload: .snapshot(.init())),
@@ -2278,6 +2365,7 @@ private final class SuspendedTaskGate: @unchecked Sendable {
 private final class ConnectionGenerationSource: @unchecked Sendable {
     private let lock = NSLock()
     private var generations: [UUID]
+    private var consumptionCount = 0
 
     init(_ generations: [UUID]) {
         self.generations = generations
@@ -2285,11 +2373,27 @@ private final class ConnectionGenerationSource: @unchecked Sendable {
 
     func next() -> UUID {
         lock.withLock {
+            consumptionCount += 1
             guard !generations.isEmpty else {
                 return PXECoreContractIdentifiers.zeroUUID
             }
             return generations.removeFirst()
         }
+    }
+
+    func waitForConsumptionCount(
+        _ expectedCount: Int,
+        timeout: Duration = .seconds(5)
+    ) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            if lock.withLock({ consumptionCount >= expectedCount }) {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return lock.withLock { consumptionCount >= expectedCount }
     }
 }
 
@@ -2322,45 +2426,6 @@ private final class ClientIdentityRecorder: @unchecked Sendable {
     }
 }
 
-private final class XPCConnectionEventRecorder: @unchecked Sendable {
-    struct Snapshot: Sendable {
-        let invalidated: Bool
-        let receivedReply: Bool
-    }
-
-    private let lock = NSLock()
-    private var invalidated = false
-    private var receivedReply = false
-
-    func recordInvalidation() {
-        lock.withLock { invalidated = true }
-    }
-
-    func recordReply() {
-        lock.withLock { receivedReply = true }
-    }
-
-    func waitForInvalidation(timeout: Duration = .seconds(5)) async -> Snapshot {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-        while clock.now < deadline {
-            let current = snapshot
-            if current.invalidated { return current }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return snapshot
-    }
-
-    private var snapshot: Snapshot {
-        lock.withLock {
-            Snapshot(
-                invalidated: invalidated,
-                receivedReply: receivedReply
-            )
-        }
-    }
-}
-
 private func makeAnonymousXPCClient(endpoint: NSXPCListenerEndpoint) -> NSXPCConnection {
     let connection = NSXPCConnection(listenerEndpoint: endpoint)
     connection.remoteObjectInterface = NSXPCInterface(with: PXEDaemonXPCProtocol.self)
@@ -2379,6 +2444,29 @@ private func sendRequest(
             resumeXPCReply(responseData, error: error, continuation: continuation)
         }
     }
+}
+
+private func sendRequest(
+    _ request: DaemonXPCRequest,
+    to service: DaemonXPCExportedService
+) async throws -> DaemonXPCResponse {
+    let requestData = try JSONEncoder().encode(request)
+    let responseData: Data = try await withCheckedThrowingContinuation { continuation in
+        service.sendRequest(requestData) { responseData, error in
+            resumeXPCReply(responseData, error: error, continuation: continuation)
+        }
+    }
+    return try JSONDecoder().decode(DaemonXPCResponse.self, from: responseData)
+}
+
+private func requireReservation(
+    for correlationID: UUID,
+    in registry: XPCConnectionTaskRegistry
+) throws -> XPCConnectionTaskRegistry.Reservation {
+    guard case .reserved(let reservation) = registry.reserve(id: correlationID) else {
+        throw XPCIdentityTestError.reservationUnavailable
+    }
+    return reservation
 }
 
 private func sendImportRequest(
@@ -2424,4 +2512,5 @@ private func resumeXPCReply(
 private enum XPCIdentityTestError: Error {
     case proxyUnavailable
     case missingReply
+    case reservationUnavailable
 }
