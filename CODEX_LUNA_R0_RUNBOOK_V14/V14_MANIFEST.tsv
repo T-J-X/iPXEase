@@ -1,0 +1,24 @@
+path	class	purpose
+FIRST_PROMPTS/PASS_10_FIRST_PROMPT.md	required	Fresh Build 98 lifecycle and unattended-first protected-SMB task prompt
+FIRST_PROMPTS/PASS_11_FIRST_PROMPT.md	required	Installed UI and accessibility confirmation task prompt
+FIRST_PROMPTS/PASS_12_FIRST_PROMPT.md	required	Runtime and condition-based performance task prompt
+FIRST_PROMPTS/PASS_13_FIRST_PROMPT.md	required	Clean current-tip qualification task prompt
+FIRST_PROMPTS/PASS_14_FIRST_PROMPT.md	required	Pre-soak account physical-client and freeze task prompt
+FIRST_PROMPTS/PASS_15_FIRST_PROMPT.md	required	Immutable-candidate 24-hour soak task prompt
+FIRST_PROMPTS/PASS_16_FIRST_PROMPT.md	required	Post-soak final audit and freeze task prompt
+GUI_ULTRA_EXECUTION_PROFILE.md	required	Fresh-task Sol ultra Fast-mode saved-checkout execution profile
+INTEGRATION_OWNER_FINALIZATION.md	required	Two-commit identity attestation and deterministic finalization procedure
+PASS09_FINAL_IDENTITY.env	required	Central final Pass 09 source documentation remote and evidence identity
+PASS_00_09_RECONCILIATION.md	required	Historical accepted outcomes and no-replay boundaries
+PASS_10_TO_16_ROUTE.md	required	Active forward execution route
+PHASE_A_TRUTH.md	required	Pushed saved-checkout entry checkpoint and claim boundary
+README_FIRST.md	required	Operator entry point
+V14_AUTHORITY_INDEX.md	required	Authority precedence and current source index
+V14_BUILD_AUDIT.md	required	Build package installed-pair and runtime identity audit
+V14_CHANGELOG.md	required	Packet provenance and publication state
+V14_CHECKPOINTS.md	required	Pass checkpoint ledger
+V14_MANIFEST.tsv	required	Complete authored and generated packet inventory
+V14_PACKAGE_SHA256SUMS.txt	generated	Post-integration package hash list created outside the source directory
+V14_SKILL_ROUTING.md	required	Pass-specific skill selection and boundaries
+finalize_v14.sh	required	Strict deterministic instruction-packet finalizer
+validate_v14.sh	required	Structural and strict integration validator

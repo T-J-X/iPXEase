@@ -14,15 +14,18 @@ Read completely:
 4. `Docs/validation/PASS09_CONTROL_LEDGER_2026-08-30.md`
 5. `Docs/PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md`
 6. `Docs/validation/BUILD97_POST_Q2_STARTUP_HARDENING_2026-08-29.md`
-7. `CODEX_LUNA_R0_RUNBOOK_V13/PASS_04_TO_16_ROUTE.md`
-8. `CODEX_LUNA_R0_RUNBOOK_V13/PASS_08_TO_16_STARTER_PROMPTS.md`
-9. `CODEX_LUNA_R0_RUNBOOK_V10/PASS_10_PRIVILEGED_HELPER_AND_APP_LIFECYCLE.md`
+7. `CODEX_LUNA_R0_RUNBOOK_V14/README_FIRST.md`
+8. `CODEX_LUNA_R0_RUNBOOK_V14/PASS09_FINAL_IDENTITY.env`
+9. `CODEX_LUNA_R0_RUNBOOK_V14/FIRST_PROMPTS/PASS_10_FIRST_PROMPT.md`
+10. `CODEX_LUNA_R0_RUNBOOK_V10/PASS_10_PRIVILEGED_HELPER_AND_APP_LIFECYCLE.md`
 
-The reviewed Pass 09 source checkpoint is
-`f164f83dd0e5033f33e295ba7b234fa0b3152b32`, tree
-`d5a89e5cbb9e955d3b9033e14ce0efc849d4563e`. Its final reviewed closure delta
-from `3f716b98070f277819856c0efc4e621d2287b70d` is SHA-256
-`809b8add6d1a9a80ebdcf4a766ba343f9392079cc87b316f2bd9df7b964db380`.
+The final Pass 09 native source checkpoint is
+`a99952844c2e9d1825a054200d3e35507fc82551`, tree
+`6ec0b5fe14e622ead2b32f5620d04a3d95944128`. Its final documentation,
+remote-boundary, and evidence hashes are centralized in
+`CODEX_LUNA_R0_RUNBOOK_V14/PASS09_FINAL_IDENTITY.env`; do not substitute the
+historical `f164f83d` closure or a later documentation commit for product
+source identity.
 
 ## Historical authority that must not drift
 
@@ -67,7 +70,10 @@ fresh protected-SMB client campaign begin.
 4. Build the app, helper, HTTP executable, frameworks, resources, installer
    scripts and package as one coherent candidate.
 5. Do not overwrite or delete prior `dist` packages. Use a new explicit Build
-   98 output/evidence root.
+   98 output/evidence root. Read the final Pass 09 evidence manifest at
+   `/Users/terry/Documents/PXE-Evidence/2026-09-01/pass09-control-contract-4281cbfe-20260901T053900Z/evidence-manifest.json`;
+   its V10 execution-substrate result is truthfully `SUBSET`, while its indexed
+   source/test/XCResult/trace evidence carries the bounded product dispositions.
 
 ### Stage B — manifest and package audit
 
@@ -112,21 +118,29 @@ the installed app.
 
 After the exact installed candidate passes Stage C:
 
-1. Perform the attended Windows protected-SMB route against Build 98.
+1. Perform the replacement Windows protected-SMB route **unattended first**
+   against Build 98, with no guest keyboard, mouse, console, command, mapping,
+   repair, or setup input.
 2. Prove local Setup still uses the protected UNC `install.wim` while the
    verified read-only media-layout VirtDisk supplies stable layout semantics.
 3. Bind request, generation, campaign, profile, image, answer bundle, recipe,
    package, helper/app pair, one-time token and cleanup identities.
 4. Require signed/encrypted read-only SMB3 verification, owned share/lease
    counts, TCP 445 truth, broker truth and exact Stop cleanup.
-5. Run unattended only after attended passes. Preserve the same authority and
-   prove no guest input through usable desktop, normal exit and cleanup.
+5. Only after unattended acceptance, run an attended regression if current
+   authority still requires one for the same immutable candidate.
 6. Record Build 98 results as new evidence. Do not rewrite or supersede the
    immutable Build 95 evidence.
 
-If Build 98 reveals an affected-path defect, classify it, repair it through the
-full source/test/build/package lifecycle, increment the build identity, and
-rerun attended before unattended. Never patch a built bundle in place.
+If Build 98 reveals an affected-path defect, retain the failed identity,
+repair it through the full source/test/build/package lifecycle, increment the
+build identity, and restart unattended first for the affected replacement
+campaign. Never patch a built bundle in place or continue a tainted run.
+
+The old unattended Windows image must remain intact until replacement evidence
+is accepted. Acceptance is not deletion authority; any later removal requires
+exact target resolution, a separate user instruction, recoverable handling
+where practical, and separate authority before emptying Trash.
 
 ## Explicit deferrals
 
@@ -143,8 +157,9 @@ rerun attended before unattended. Never patch a built bundle in place.
 
 ## Completion boundary
 
-Pass 10 closes only when one exact fresh Build 98 source/package/install
+Pass 10 closes only when one exact fresh candidate source/package/install
 identity has complete manifests and package audit, the installed lifecycle and
-Offline cleanup matrix is evidence-bound, and attended plus unattended
-protected SMB pass against that exact candidate. Close with limitations,
+Offline cleanup matrix is evidence-bound, and unattended protected SMB passes
+against that exact candidate. Any authority-required attended regression must
+also close after unattended acceptance. Close with limitations,
 rollback/cleanup proof and an exact Pass 11 handover.

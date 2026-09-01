@@ -1,7 +1,7 @@
 # Pass 09 complete interaction ledger
 
-Date opened: 2026-08-30  
-Implementation baseline: `0e2bd1743c0ac3f687f941989bc9869721f3121c`; final source checkpoint `f164f83dd0e5033f33e295ba7b234fa0b3152b32`; source/test diff SHA-256 `8d83c0e3b1fccac9e387fc4350416e87a762f9aa8cf457d7efae8626b060b5be`
+Date opened: 2026-08-30; finalized: 2026-09-01
+Implementation baseline: `2770a7b9df1a52014277ece2d34e6bfa9f1409ae`; final source checkpoint `a99952844c2e9d1825a054200d3e35507fc82551`; final source tree `6ec0b5fe14e622ead2b32f5620d04a3d95944128`
 Implementation disposition: **CLOSED AT SOURCE — COMMITTED AND PUSHED**
 Runtime disposition: **PASS FOR APPLICABLE PASS 09 UI — NAMED LIMITATIONS/DEFERRALS ONLY**
 
@@ -18,6 +18,8 @@ Implementation state and evidence state are deliberately separate:
 - **DISABLED** — intentionally unavailable and exposes one useful reason to
   sighted and assistive-technology users;
 - **SYSTEM** — AppKit/SwiftUI owns the native window or navigation operation;
+- **INFORMATIONAL** — a read-only, identity-bound status/AX surface that
+  grants no mutation authority;
 - **BLOCKED** — a typed implementation exists, but external authority is absent;
 - **PASS** — the named evidence exercised the compiled implementation;
 - **PENDING** — evidence has not yet passed against the final committed tree;
@@ -33,7 +35,9 @@ Static controls use `surface.operation[.variant]`. Dynamic controls append an
 immutable lowercase UUID or canonical string identity. Tests never parse a
 localized label to locate a control. Read-only AX markers such as `screen.*`,
 `workspace.*`, `network.layout.*`, and status fields are evidence anchors, not
-additional controls.
+additional controls. Where a row begins with one fully qualified identifier and
+then lists suffixes, every suffix inherits that row's prefix; this is compact
+notation, not an omitted identifier.
 
 ## Closure summary
 
@@ -69,10 +73,13 @@ temporarily unavailable operation remains `WIRED`, not silently dead.
 
 | Surface | Identifiers / immutable families | State | Typed behavior or exact reason |
 |---|---|---:|---|
-| Shell inspector status | `shell.status.runPreflight`, `shell.status.retryDiagnostics` | WIRED | Runs typed preflight/diagnostics; hidden hosted inspector is disabled, hit-test suppressed and AX-hidden |
+| Shell inspector/status | `shell.status.openDiagnostics`, `shell.status.runPreflight`, `shell.status.retryDiagnostics`, `shell.alert.ok` | WIRED | Opens typed diagnostics, runs typed preflight/diagnostics, and explicitly dismisses the shell alert; the hidden hosted inspector is disabled, hit-test suppressed and AX-hidden |
+| Read-only hierarchy anchors | `sidebar.navigation`, `workspace.root`, `screen.images`, `images.view.compact.popover`, `images.manage.compact.popover`, `images.sources`, `settings.librarySources`, `onboarding.librarySources`, `librarySource.<uuid>` | INFORMATIONAL | Exact navigation, screen, popover, manager and row ancestry used to bind accessibility and UI-test queries; these markers grant no operation authority |
+| Overview routing | `overview.blocker.diagnostics`, `overview.readiness.network`, `overview.publication.profiles`, `overview.deployments.open`, `overview.operations.open`, `overview.activity.open` | WIRED | Navigates to the exact typed destination or presents Operations; no card is a decorative dead end |
 | Overview Test Boot | `overview.testBoot.configure`, `.firmware`, `.disk`, `.launch` | DISABLED | “PXEase does not yet include a reviewed client-only QEMU launcher”; qualification capture never substitutes |
 | Overview Test Boot stop/cancel | `overview.testBoot.stop`, `.cancel` | WIRED | Stop requires a daemon-reported running client; Cancel dismisses without launch |
 | Settings appearance and chrome | `settings.appearance.preference`, `settings.alert.ok`, `settings.toolbar.sidebar`, `settings.menuBarItem` | WIRED | Versioned System/Light/Dark preference, native sidebar/menu-bar settings and explicit alert dismissal |
+| Settings AI features | `settings.aiFeatures.gemmaAssistance`; read-only `settings.aiFeatures.modelStatus`, `settings.aiFeatures.modelStatusDetail` | WIRED / INFORMATIONAL | The toggle updates the typed in-process Gemma policy; status/detail report exact local model truth. Gemma remains advisory and cannot authorize readiness, publication, qualification, or a Boot Profile |
 | Settings Account readouts | `settings.account.connection`, `.service`, `.entitlement`, `.plan`, `.licenceKey` | DISABLED | Read-only fail-closed shell: Not connected / unavailable / Not verified; masked-key field only |
 | Settings Account actions | `settings.account.signIn.google`, `.signIn.apple`, `.signIn.email`, `.purchase.recognize`, `.entitlement.refresh`, `.licence.activate`, `.plans.view`, `.plan.change`, `.subscription.manage`, `.subscription.cancel` | DISABLED | No reviewed native OAuth, endpoint, origin, redirect, licence verification, billing capability or portal authority |
 | Settings drivers/network | `settings.drivers.refresh`, `settings.network.interface`, `.address`, `.httpPort` | WIRED | Refreshes real interfaces and edits validated typed network configuration |
@@ -84,10 +91,10 @@ temporarily unavailable operation remains `WIRED`, not silently dead.
 | ISO observations | `images.discovered.<uuid>.fastAddReference`, `.addReference`, `.verifyIdentity` | WIRED | Real reference creation or exact-byte identity verification with availability reasons |
 | Image locations | `images.locations.close`, `.refresh`, `.retry`, `.attach`, `.detach.confirm`, `.detach.cancel`, `.pickerError.ok`, `.prepare.start`, `.prepare.cancel`, `.prepare.retry`, `.managedCopyRemoval.cancel`, `.managedCopyRemoval.execute` | WIRED | Standalone-window-safe location lifecycle with confirmation and retry |
 | Image-location rows | `imageLocation.<uuid>.actions`, `.makePrimary`, `.detach`, `.deleteManagedCopy` | WIRED | Immutable location identity and typed mutation |
-| Deployments filters | `deployments.filter.state`, `.run`, `.profile`, `.image`, `.time`, `.reset` | WIRED | Typed filters and deterministic reset |
-| Deployment/client rows | `deployments.client.<copyEvidence|copyMAC|copyIP|inspect>.<session-uuid>` | WIRED | Redacted copy or immutable-session inspector selection |
-| Activity | `activity.filter.severity`, `.pause`, `.followNewest`, `.copyReport` | WIRED | Real stream filtering/follow state and redacted report copy |
-| Diagnostics | `diagnostics.runAll`, `.copyReport`, `diagnostics.copy.<check-id>` | WIRED | Real diagnostics invocation and redacted copy |
+| Deployments filters | `deployments.search`, `deployments.filter.state`, `.run`, `.profile`, `.image`, `.time`, `.reset` | WIRED | Typed search/filters and deterministic reset |
+| Deployment/client rows | `deployments.client.<copyEvidence|copyMAC|copyIP|inspect|openDiagnostics>.<session-uuid>` | WIRED | Redacted copy, immutable-session inspector selection, or typed diagnostics navigation |
+| Activity | `activity.search`, `activity.filter.severity`, `.pause`, `.followNewest`, `.copyReport`, `activity.event.<uuid>.<copy|copyFullReport>` | WIRED | Real search/filter/follow state and redacted event/report copy from immutable event identity |
+| Diagnostics | `diagnostics.runAll`, `.copyReport`, `diagnostics.copy.<check-id>`, `diagnostics.contextCopy.<check-id>` | WIRED | Real diagnostics invocation and bounded redacted summary/context copy |
 | Drivers | `drivers.addSource`, `.search`, `.refresh` | WIRED | Typed source editor/search/refresh, gated by Windows driver-source authority |
 | Downloads top-level | `downloads.addSource`, `.search`, `.refresh`, `.sourceRemoval.confirm`, `.sourceRemoval.cancel`, `.historyRemoval.confirm`, `.historyRemoval.cancel` | WIRED | Real source/download state with explicit destructive confirmations |
 | Download source editor | `downloads.sourceEditor.name`, `.url`, `.provenance`, `.filename`, `.byteCount`, `.sha256`, `.redirectHosts`, `.architecture`, `.operatingSystem`, `.rangeRequests`, `.confirmTrust`, `.cancel`, `.add` | WIRED | Validated, provenance-bound source creation; no display-string authority |
@@ -99,7 +106,8 @@ temporarily unavailable operation remains `WIRED`, not silently dead.
 | Windows profile fields | `profiles.editor.windows.account.username`, `.password.enabled`, `.password.value`, `.productKey.enabled`, `.productKey.value`, `.setup.hideEULA`, `.hideLocalAccount`, `.hideOnlineAccounts`, `.hideWireless`, `.autoLogon`, `.bypassTPM`, `.bypassSecureBoot`, `.bypassRAM`, `.bypassStorage`, `.bypassCPU`, `.preventDeviceEncryption`, `.postInstall.enabled`, `.postInstall.command` | WIRED | Typed manifest construction; secrets are not used as accessibility IDs or logs |
 | Profile rows/inspector | `profiles.<select|enabled|menu|makeDefault|toggle|moveEarlier|moveLater|edit|duplicate|delete|runPreflight>.<uuid>` | WIRED | Immutable profile identity resolved live; hosted inspector never latches stale authority |
 | Profile SMB-token ceremony | `profiles.<createSMBToken|regenerateSMBToken|tokenLater>.<uuid>` | WIRED | One-time protected SMB token lifecycle; no token in identifiers or logs |
-| Images top-level | `images.search`, `.search.clear`, `.filter`, `.sort`, `.layout`, `.view.compact`, `.view.compact.done`, `.manage.compact`, `.manage.compact.done`, `.organize`, `.locations.manage`, `.manageSources`, `.importISO`, `.import.cancel`, `.removeSelected`, `.remove.confirm`, `.remove.cancel` | WIRED | Real library/query/import/organization/location operations with explicit native cancel actions and confirmation |
+| Active client catalogue status | `bootCatalogue.status`, `bootCatalogue.status.list`, `bootCatalogue.entry.<canonical-id>` | INFORMATIONAL | Displays only the immutable Active publication catalogue with exact Loaded/Unloaded/Preparing/Unavailable cache state; selection/preparation authority remains on the iPXE client route |
+| Images top-level | `images.search`, `.search.clear`, `.filter`, `.sort`, `.layout`, `.view.compact`, `.view.compact.done`, `.manage.compact`, `.manage.compact.done`, `.organize`, `.organizeSelection`, `.locations.manage`, `.manageSources`, `.importISO`, `.import.cancel`, `.removeSelected`, `.remove.confirm`, `.remove.cancel`, `images.profileDraft`, `images.locations.prepare` | WIRED / INFORMATIONAL | Real library/query/import/organization/location operations with explicit native cancel actions and confirmation; profile/preparation markers expose the exact pending typed state |
 | Image rows | `images.<inspector|organize|locations|locationsCompact|remove|releaseSource>.<uuid>` | WIRED | Immutable image identity resolved at action time |
 | Network | `network.interfaces.refresh`, `.interface.picker`, `.address`, `.httpPort`, `.openDiagnostics`, `.runPreflight`, `network.dependency.<canonical-id>` | WIRED | Real interface/config/preflight/diagnostic routing; dependency rows are inspectable AX elements |
 | Operations | `operations.done`, `operations.appRequest.<uuid>.cancel`, `operations.import.<uuid>.cancel`, `operations.download.<uuid>.<pause|cancel|resume|retry>` | WIRED | Typed operation-history and cancellation/resume commands |
@@ -113,19 +121,19 @@ temporarily unavailable operation remains `WIRED`, not silently dead.
 
 | Surface | Source state | Final Pass 09 evidence disposition |
 |---|---:|---|
-| Main shell/sidebar/toolbar | WIRED / SYSTEM | PASS — final r84 plus r73/r77 cover nine routes, sizes, appearances, AX and non-overlapping native toolbar glass |
-| Overview | WIRED plus Test Boot DISABLED | PASS — presentation/accessibility matrix and typed disabled-reason tests |
-| Image Library and management windows | WIRED | PASS — minimum route, presentation/AX audit and standalone-window source/model coverage |
+| Main shell/sidebar/toolbar | WIRED / SYSTEM | PASS — final source-actionable and appearance matrices cover nine routes, sizes, appearances, AX, compact intrinsic button sizing, and non-overlapping native toolbar glass |
+| Overview | WIRED plus Test Boot DISABLED | PASS — presentation/accessibility matrix, typed routing, and disabled-reason tests; one exact scroll-edge contrast sample remains OPEN |
+| Image Library and management windows | WIRED | PASS — 1400-point width, ISO-folder modal, source-folder verification, minimum route, AX, and standalone-window source/model coverage |
 | Drivers and Downloads | WIRED | PASS — minimum route, keyboard, accessibility and model/integration suites |
 | Boot Profiles | WIRED | PASS for native source/UI; protected-SMB replay is explicitly Pass 10 Build 98 |
 | Deployments & Clients | WIRED | PASS — exact-process 50-transition crash gate and immutable-selection tests |
-| Network & Services | WIRED | PASS — r73 proves unique compact descendants, invariant fit, rail state, breakpoint combinations and toolbar spacing |
+| Network & Services | WIRED | PASS — final restart campaign proves unique compact descendants, invariant fit, rail state, breakpoint combinations, AX grouping, and toolbar spacing |
 | Activity and Diagnostics | WIRED | PASS — presentation/accessibility matrix and focused model tests |
-| Hosted Inspector | WIRED | PASS — r73/r75/r76 plus pure policy tests prove thresholds, fixed width, stale-selection and hidden-focus safety |
+| Hosted Inspector | WIRED | PASS — final breakpoint, Full Keyboard Access, 50-transition, and pure policy tests prove thresholds, fixed width, live-selection and hidden-focus safety |
 | Operations | WIRED | PASS — exact sheet ancestry, modal-background exclusion and operation-state tests |
-| Onboarding | WIRED | PASS — existing scroll/fixed-footer/accessibility suites retained green |
+| Onboarding | WIRED | PASS — final 4/4 exact-app/window campaign proves legacy/current scroll, fixed-footer, transition, and accessibility contracts through a default-off UUID-token-gated test authority |
 | Menu bar and command menus | WIRED / SYSTEM | PASS at source/command-parity scope; native transient menu AX action enumeration is a named platform limitation |
-| Settings | WIRED; Account actions DISABLED | PASS — r72/r75 prove fail-closed Account state, visual order, keyboard and fixed-window presentation |
+| Settings | WIRED; Account actions DISABLED | PASS — Account & Licence remains fail closed; AI Features has one typed Gemma toggle and exact status; visual order, keyboard, sidebar, Downloads window, and fixed-window presentation passed |
 | App/window lifecycle | SYSTEM / WIRED | PASS for exact launched-process UI continuity; installed package lifecycle moves to Build 98/Pass 10 |
 
 ## Baseline defect disposition
@@ -151,7 +159,7 @@ and AX exposure. Screenshots supplement those records and never grant service,
 hardware, purchase, licence, or SMB authority.
 
 The retained evidence index binds these dispositions to source checkpoint
-`f164f83dd0e5033f33e295ba7b234fa0b3152b32` and its reviewed hashes. `AX
+`a99952844c2e9d1825a054200d3e35507fc82551` and its reviewed evidence manifest. `AX
 Parent/Child`, native transient-menu AX action enumeration, the exact Overview
 scroll-edge contrast sampler, and VoiceOver automation remain named
 platform/tooling limitations rather than hidden passes. Account/licensing and

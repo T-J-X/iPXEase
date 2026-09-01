@@ -9,7 +9,7 @@
 <p align="center">
   <img alt="macOS 26+" src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple">
   <img alt="Swift 6.4" src="https://img.shields.io/badge/Swift-6.4-F05138?logo=swift&logoColor=white">
-  <img alt="Xcode 27 beta 6" src="https://img.shields.io/badge/Xcode-27_beta_6-147EFB?logo=xcode&logoColor=white">
+  <img alt="Xcode 27.0" src="https://img.shields.io/badge/Xcode-27.0-147EFB?logo=xcode&logoColor=white">
   <img alt="Status: R0 qualification" src="https://img.shields.io/badge/status-R0_qualification-E69F00">
 </p>
 
@@ -23,7 +23,9 @@
 
 Instead of replacing your router or asking you to hand-maintain a collection of `dnsmasq`, TFTP, HTTP, iPXE, WinPE, mount and share scripts, PXEase brings those pieces behind a SwiftUI control plane with explicit safety boundaries, a managed image library, boot profiles, client/session visibility, diagnostics, and a privileged helper for the operations that macOS will not allow a sandboxed GUI to perform directly.
 
-> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux and Q2 Windows protected-SMB attended and unattended routes have retained end-to-end PASS evidence. Secure Boot, physical-client, lifecycle, UI/accessibility, performance, soak and final-release claims remain independent. See [Current qualification status](#current-qualification-status).
+> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux and Q2 Windows protected-SMB attended and unattended routes have retained historical end-to-end PASS evidence. The Pass 09 native source/UI refactor is complete with named platform limitations. Fresh Build 98 lifecycle and protected-SMB replacement, installed-candidate confirmation, physical/Secure Boot, soak, and final release remain independent. See [Current qualification status](#current-qualification-status).
+
+> **Operator route:** Continue R0 with the [V14 runbook](CODEX_LUNA_R0_RUNBOOK_V14/README_FIRST.md), beginning with a fresh Pass 10 task. This repository root is the native macOS PXEase product; [PXEase-Website/](PXEase-Website/README.md) is a separate web product folder that shares the repository and has independent build and qualification evidence.
 
 ## Quick start for contributors
 
@@ -186,6 +188,7 @@ PXEase intentionally distinguishes **implemented**, **locally validated** and **
 | x86-64 UEFI iPXE | Qualified as part of the exact retained Q1/Q2 routes; broader firmware and physical-client claims remain gated |
 | Secure Boot | Staged but disabled / Action Required pending complete-chain qualification |
 | Automated Linux / Windows profiles | Exact Ubuntu and Windows protected-SMB profiles qualified; no blanket profile/media claim |
+| Native SwiftUI control room | Pass 09 applicable source/model/UI/layout/keyboard/accessibility and bounded performance interpretation passed; VoiceOver, Animation Hitches serialization, per-route attribution, and named Xcode AX/tooling lanes remain open |
 | 24-hour soak, physical-client matrix and final release audit | Open R0 work |
 | Developer ID / notarized public distribution | Optional later lane; not required for the personal R0 target |
 
@@ -201,14 +204,17 @@ For the exact current records, see:
 - [Current R0 gate audit](Docs/validation/R0-GATE-AUDIT-CURRENT-2026-08-29.md)
 - [Current Swift/Xcode test inventory](Docs/validation/TEST_INVENTORY_CURRENT_2026-08-29.md)
 - [Build 97 post-Q2 startup hardening](Docs/validation/BUILD97_POST_Q2_STARTUP_HARDENING_2026-08-29.md)
-- [Current Pass 08 handover](Docs/PXEASE_R0_LIVE_PASS_08_HANDOVER_2026-08-29.md)
+- [Pass 09 result](Docs/validation/PASS09_RESULT_2026-08-30.md)
+- [Current Pass 10 handover](Docs/PXEASE_R0_LIVE_PASS_10_BUILD_98_LIFECYCLE_AND_PROTECTED_SMB_HANDOVER_2026-08-30.md)
 
 ## Supported host / development environment
 
 Current project baseline:
 
 - macOS 26 or newer;
-- Xcode 27 beta 6, build `27A5252f`, for the active R0 campaign;
+- Xcode 27.0, build `27A5252f`, for the primary active R0 build lane; retained
+  UI evidence also records a bounded `27A5237l` lane and must not conflate the
+  two toolchain identities;
 - Apple Swift 6.4 (`swiftlang-6.4.0.33.1`, `clang-2100.3.33.1`);
 - Swift tools version 6.4 with Swift language mode 6;
 - XcodeGen for the generated application project;
@@ -310,8 +316,8 @@ Start here for deeper technical detail:
 - [Architecture](Docs/Architecture.md) — process boundaries, boot flow, storage model and lifecycle
 - [Security](Docs/Security.md) — trust model, XPC, mounts, networking and release gates
 - [Development](Docs/Development.md) — repository layout, build/test loop and controlled PXE testing
-- [Supported-image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-09.md) — what is detected, locally validated or qualified
-- [Known limitations](Docs/KNOWN_LIMITATIONS_2026-08-09.md) — explicit current gaps and non-claims
+- [Supported-image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-29.md) — what is detected, locally validated or qualified
+- [Known limitations](Docs/KNOWN_LIMITATIONS_2026-08-29.md) — explicit current gaps and non-claims
 
 ## Naming
 

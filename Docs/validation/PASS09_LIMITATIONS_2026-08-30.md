@@ -1,92 +1,125 @@
-# Pass 09 limitations and deferrals — 2026-08-30
+# Pass 09 limitations and deferrals — finalized 2026-09-01
 
 This record separates accepted platform/tooling limits, deliberately disabled
-product capabilities and later R0 qualification gates. None may be converted
-into a support or release claim.
+product capabilities, and later R0 qualification gates. None may be converted
+into a support, installed-candidate, hardware, or release claim.
 
 ## Accepted platform and evidence limitations
 
-1. **VoiceOver runtime automation is OPEN.** Two bounded attempts, r33 and r34,
-   ended in a macOS/Xcode `testmanagerd` SIGSEGV while querying VoiceOver. The
-   app's source semantics, unique AX census, keyboard route, Full Keyboard
-   Access, focus handoff, contrast and accessibility-setting matrices passed;
-   spoken VoiceOver traversal itself is not claimed.
-2. **AX Parent/Child is OPEN/no element.** The public XCTest surface does not
-   expose a stable Parent/Child relation for the current native split-view
-   hierarchy. The outer `NavigationSplitView` sufficient-element description
-   is also unavailable. Window-scoped unique identifiers and containment are
-   the accepted automation authority.
-3. **Native transient-menu action enumeration is inconsistent on Xcode 27.** A
-   `MenuButton` or `PopUpButton` can report no audited AX action after the real
-   native menu has opened. r84 first opens and closes every exact profile menu,
-   the Network picker and both compact image popovers; only the exact proved
-   identifiers/types and exact Xcode missing-action signature are excluded. No
-   fabricated AX action or AppKit replacement was added merely to satisfy the
-   audit.
-4. **One Xcode contrast sample is OPEN at a scroll edge.** Xcode 27 reports
+1. **VoiceOver spoken traversal is OPEN.** The final bounded attempt at
+   `final-938de878/ui-voiceover-bounded-938de878-r1.xcresult` timed out while
+   enabling VoiceOver and then lost the Xcode `testmanagerd` connection. No
+   fresh PXEase crash was produced and VoiceOver was not left running. Source
+   semantics, unique AX census, keyboard navigation, Full Keyboard Access,
+   focus handoff, contrast, and accessibility-setting matrices passed; spoken
+   traversal itself is not claimed. Earlier r33/r34 crashes remain historical
+   diagnostics.
+2. **AX Parent/Child is OPEN/no stable element.** Public XCTest does not expose
+   a stable Parent/Child relation for the current native split-view hierarchy.
+   The outer `NavigationSplitView` sufficient-element description is also
+   unavailable. Exact app/window identity, unique window-scoped identifiers,
+   containment, focus, and action results remain the automation authority.
+3. **Native transient-menu action enumeration is inconsistent on Xcode 27.**
+   `MenuButton` and `PopUpButton` can report no audited AX action after the
+   exact native menu has genuinely opened and closed. The harness excludes
+   only identifiers/types/signatures with separate action proof. It does not
+   replace the native control or invent an AX action.
+4. **One exact Xcode contrast sample is OPEN at a scroll edge.** Xcode reports
    “Contrast failed for Local test client” when `overview.testBoot` has only
-   4.5 of its 16-point text line crossing the bottom viewport edge. The r84
-   handler excludes only the exact identifier, AX value, issue signature,
-   hittable anomaly, horizontal containment, bottom-only clipping and
-   positive visible-height ratio no greater than 0.5. Any changed fact fails
-   closed. r84 is therefore a bounded source-actionable PASS, not an
+   4.5 of its 16-point line crossing the bottom viewport edge. The bounded
+   handler requires the exact identifier, value, issue signature, hittable
+   anomaly, horizontal containment, bottom-only clipping, and visible ratio no
+   greater than 0.5. Any changed fact fails closed. The campaign is therefore
+   source-actionable accessibility PASS with this OPEN exclusion, not an
    unqualified contrast PASS.
-5. **Final passing XCResults contain no explicit screenshot attachments.** The
-   retained iterative attachments and recordings document visual repairs;
-   r72–r77 and final r84 provide authoritative focused actions/assertions. The
-   r84 retained attachments are limitation text records, not publication
-   screenshots. Publication-quality screenshots are withheld until an exact
-   installed Build 98 checkpoint exists.
-6. **Instruments traces precede the last accessibility/cancel-control
-   refinements.** They measure the same hosted-inspector, navigation and
-   Network topology and show no reported bounded hitches/hangs; they are not an
-   exact installed-Build-98 performance baseline.
+5. **Animation Hitches serialization is OPEN.** Xcode 27 twice produced
+   runaway growth/CPU while serializing. The retained 36-second trace is
+   diagnostic and hash-bound; the bounded incomplete retry was removed only
+   after retaining provenance. SwiftUI, Time Profiler, Reduce Motion, and
+   Reduce Transparency captures independently passed the >250 ms hang/hang-
+   risk interpretation. No Animation Hitches PASS is claimed.
+6. **Exact per-route cold/warm performance attribution is OPEN.** The optimized
+   `AnyView` destination host removes defensible concrete route anchors from
+   Instruments' update table. The full two-cycle scenario was captured, but
+   no route timings are inferred from enum order or expected sleeps.
+7. **Final passing XCResults do not all contain explicit screenshot
+   attachments.** Iterative frames/recordings document visual repairs; final
+   bundles provide authoritative actions and assertions. Empty attachment
+   exports and text limitation records are not mislabelled as publication
+   screenshots. Installed-candidate publication media belongs to Pass 11.
+8. **Performance traces precede the final onboarding test-authority delta.**
+   They measure the same destination host, Network, hosted inspector, and
+   accessibility topology. The later UUID-token-gated onboarding authority is
+   default-off and grants no product capability. The traces remain causal
+   local-source evidence, not an installed Build 98 baseline.
+9. **The V10 evidence manifest is `SUBSET` at execution-substrate scope.** Its
+   legacy canonical-PASS profile requires desktop apps, fast/ultra mode, MCP
+   coordination, and parallel review to be disabled. Those were used and are
+   recorded truthfully. Schema, semantics, authority, artifact, and canonical
+   directory-tree verification pass; the independently adjudicated product
+   evidence is not downgraded or inflated by falsifying execution metadata.
 
 ## Deliberately disabled capabilities
 
-### Account, entitlement and licensing
+### Account, entitlement, licensing, and billing
 
-Native Google, Apple and email sign-in; website-purchase recognition;
+Native Google, Apple, and email sign-in; website-purchase recognition;
 activation; entitlement refresh; plan change; subscription management; and
-cancellation remain unavailable. The Settings shell shows local Bundle
-version/build truth, “Not connected / Account services unavailable,” and “Not
-verified,” with useful disabled reasons.
+cancellation remain unavailable. Settings shows local Bundle version/build
+truth, “Not connected / Account services unavailable,” and “Not verified,”
+with useful disabled reasons. No entitlement is an ordinary empty state and is
+never inferred as Trial.
 
-No endpoint, origin, OAuth client/redirect, signing key, Paddle/Keygen URL,
-browser-return inference, raw licence key or fabricated entitlement was added.
-This work is explicitly deferred to the reviewed pre-soak enablement phase.
+No endpoint, origin, OAuth client/redirect, issuer/audience, signing key,
+Paddle/Keygen URL, browser-return inference, raw licence key, preview token, or
+fabricated entitlement was added. A restrictive future billing state must win,
+provisioning health remains separate from entitlement, and future mutations
+require explicit server capabilities. This integration is Pass 14 immediately
+before soak.
 
 ### Test Boot
 
 Test Boot remains disabled because PXEase has no reviewed generic client-only
 launcher. Qualification capture and historical fallback launchers are not
-restored or treated as product capability.
+restored or treated as product capability. The final onboarding UI-test gate
+does not change that authority.
 
 ## Later qualification gates
 
-- Build 95 remains the immutable attended/unattended protected-SMB authority.
-  Build 97 was never a replacement live SMB qualification.
-- Pass 09 does not prove protected SMB on the refactored source. Fresh Build 98
-  package/install identities and attended/unattended protected-SMB replay move
-  to Pass 10.
-- Representative physical laptop and full Secure Boot proof remain Pass 14,
-  immediately before Pass 15 soak. QEMU, source tests, UI tests and the
-  connected LG display cannot satisfy them.
-- The installed app/helper lifecycle, macOS Local Network authorization,
-  receipt/rollback and Offline cleanup matrix remains Pass 10.
-- Pass 09 does not make a public distribution, deployed website, licence,
-  physical-client, Secure Boot or soak claim.
+- Build 95 remains the immutable historical attended/unattended protected-SMB
+  authority. Build 97 is the post-Q2 engineering baseline and was never a
+  replacement client qualification.
+- Pass 10 must create the complete fresh Build 98 app/helper/package/manifests,
+  prove the installed lifecycle and Offline cleanup, run preflight immediately
+  before Start, and execute the replacement protected-SMB run unattended
+  first. Any required attended regression follows only after unattended
+  acceptance.
+- The old unattended Windows image remains retained. Replacement acceptance
+  does not itself authorize deletion or emptying Trash.
+- Pass 11 confirms the accepted UI in the exact installed candidate; it is not
+  a second architecture/refactor pass.
+- Representative physical laptop and exact Secure Boot predicates remain Pass
+  14 immediately before the Pass 15 soak. QEMU, source tests, UI tests, the LG
+  display, and rejection controls cannot substitute for physical positive
+  proof.
+- Developer ID/notarization, account services, physical-client breadth, 24-hour
+  soak, fresh clone, and final release claims remain independent.
 
 ## Historical diagnostics
 
-Permission/notification-contaminated, ambiguous-window, interrupted and
-replacement-process runs are diagnostic only. In particular, successful
-custom-inspector candidates that encountered external
+Permission/notification-contaminated, ambiguous-window, stale-query,
+interrupted, replacement-process, and pre-fix results remain diagnostic.
+Successful early custom-inspector candidates that encountered external
 `com.apple.UserNotificationCenter` UI are causal evidence, not clean
-publication evidence. No result is upgraded because its source fix later
-passed elsewhere.
+publication evidence. No historical result is upgraded merely because its
+source repair later passed elsewhere.
+
+The six route-cycle bundles named in the Pass 09 handover and the old
+negative-coordinate-display failures remain OPEN diagnostics. The user later
+confirmed the powered-off LG/display arrangement; exact-app/window binding and
+fresh main-display campaigns—not a display assumption—provide final authority.
 
 The off-tree `/tmp/pxease-pass09-r84-swift` run is also diagnostic: compilation
 succeeded, but Xcode 27 did not resolve Sparkle when loading two app test
-bundles from the external scratch path. The supported repository check and
-Xcode build/UI lanes remain the acceptance authority.
+bundles from that scratch path. The supported repository check and Xcode lanes
+remain the accepted verification paths.
