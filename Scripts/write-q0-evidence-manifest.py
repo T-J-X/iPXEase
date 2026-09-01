@@ -145,8 +145,14 @@ def copy_input(source: Path, destination: Path, label: str) -> Path:
     return destination
 
 
-def codesign_fields(path: Path) -> dict[str, str]:
-    proc = run("/usr/bin/codesign", "-dv", "--verbose=4", str(path), check=False)
+def codesign_fields(path: Path, architecture: str | None = None) -> dict[str, str]:
+    arguments = ["/usr/bin/codesign", "-dv", "--verbose=4"]
+    if architecture is not None:
+        if architecture not in {"arm64", "x86_64"}:
+            fail(f"unsupported codesign architecture requested: {architecture}")
+        arguments.extend(["--arch", architecture])
+    arguments.append(str(path))
+    proc = run(*arguments, check=False)
     if proc.returncode != 0:
         fail(f"codesign identity could not be read for {path}")
     fields: dict[str, str] = {}
@@ -453,7 +459,22 @@ def main() -> int:
     helper_identity = codesign_fields(HELPER)
     if app_identity["Identifier"] != "dev.pxestudio.app" or helper_identity["Identifier"] != "dev.pxestudio.daemon":
         fail("installed app/helper identifiers are unexpected")
-    if peer_pair.get("applicationCDHash") != app_identity["CDHash"] or peer_pair.get("helperCDHash") != helper_identity["CDHash"]:
+    architectures = ("arm64", "x86_64")
+    expected_application_hashes = {
+        architecture: codesign_fields(APP, architecture)["CDHash"]
+        for architecture in architectures
+    }
+    expected_helper_hashes = {
+        architecture: codesign_fields(HELPER, architecture)["CDHash"]
+        for architecture in architectures
+    }
+    if (
+        peer_pair.get("schemaVersion") != 2
+        or peer_pair.get("applicationCDHashesByArchitecture") != expected_application_hashes
+        or peer_pair.get("helperCDHashesByArchitecture") != expected_helper_hashes
+        or len(set(expected_application_hashes.values())) != len(architectures)
+        or len(set(expected_helper_hashes.values())) != len(architectures)
+    ):
         fail("installed app/helper CDHashes do not match the package peer-pair manifest")
     if candidate.get("app_cdhash") != app_identity["CDHash"] or candidate.get("helper_cdhash") != helper_identity["CDHash"]:
         fail("installed app/helper CDHashes do not match the approved candidate record")

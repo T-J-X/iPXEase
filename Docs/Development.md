@@ -104,10 +104,14 @@ previous app as a backup.
 For the private no-team helper lane, use `Scripts/build-local-helper-installer.sh`.
 It is intentionally separate from the Developer ID scripts, builds a universal
 `arm64 x86_64` app/helper set with the selected supported toolchain, pins the
-exact app/helper CDHashes in a root-owned pairing manifest, and emits an unsigned
-package with installation-time ownership checks that still requires explicit
-administrator installation. The private lane uses the exact root-owned legacy
-LaunchDaemon package contract; the Developer ID lane retains `SMAppService`.
+exact app/helper CDHash for each architecture in a root-owned schema-v2 pairing
+manifest, and emits an unsigned package with installation-time ownership checks
+that still requires explicit administrator installation. The private package
+quiesces its exact launchd runner before replacement and uses an explicit
+non-relocatable, strict-identifier, atomic component policy so audited rollback
+packages are not skipped merely because their bundle version is lower. The
+private lane uses the exact root-owned legacy LaunchDaemon package contract; the
+Developer ID lane retains `SMAppService`.
 
 `Scripts/notarize.sh` accepts only a valid Developer ID Application build. It retains the submitted zip so the exact notarization input can be audited.
 

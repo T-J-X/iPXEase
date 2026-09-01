@@ -33,10 +33,11 @@ require_command() {
 }
 require_file() { [[ -f "$1" ]] || { echo "Required build input is missing: $1" >&2; exit 66; }; }
 architecture_list=("${(z)architectures}")
-[[ " ${architecture_list[*]} " == *" arm64 "* && " ${architecture_list[*]} " == *" x86_64 "* ]] || {
+if (( ${#architecture_list[@]} != 2 )) ||
+   [[ " ${architecture_list[*]} " != *" arm64 "* || " ${architecture_list[*]} " != *" x86_64 "* ]]; then
   echo "The local-helper lane requires a universal arm64+x86_64 payload; got: $architectures" >&2
   exit 64
-}
+fi
 for architecture in "${architecture_list[@]}"; do
   [[ "$architecture" == arm64 || "$architecture" == x86_64 ]] || {
     echo "Unsupported local-helper architecture: $architecture" >&2
@@ -58,21 +59,28 @@ verify_required_architecture() {
   require_file "$path"
   verify_architectures "$path"
 }
-signature_details() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1; }
-extract_cdhash() { signature_details "$1" | /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'; }
+signature_details_for_architecture() {
+  /usr/bin/codesign -dv --verbose=4 --arch "$2" "$1" 2>&1
+}
+extract_cdhash_for_architecture() {
+  signature_details_for_architecture "$1" "$2" |
+    /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'
+}
 verify_local_signature() {
-  local path="$1" identifier="$2" details
-  details="$(signature_details "$path")"
-  if ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Identifier=$identifier" ||
-     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Signature=adhoc" ||
-     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "runtime" ||
-     /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "linker-signed" ||
-     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "TeamIdentifier=not set"; then
-    echo "Unexpected local identity for $path" >&2
-    echo "$details" >&2
-    exit 65
-  fi
-  /usr/bin/codesign --verify --strict "$path"
+  local path="$1" identifier="$2" architecture details
+  for architecture in arm64 x86_64; do
+    details="$(signature_details_for_architecture "$path" "$architecture")"
+    if ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Identifier=$identifier" ||
+       ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Signature=adhoc" ||
+       ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "runtime" ||
+       /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "linker-signed" ||
+       ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "TeamIdentifier=not set"; then
+      echo "Unexpected local $architecture identity for $path" >&2
+      echo "$details" >&2
+      exit 65
+    fi
+  done
+  /usr/bin/codesign --verify --strict --all-architectures "$path"
 }
 
 require_command xcodegen
@@ -88,6 +96,7 @@ require_file "$project_root/Scripts/verify-production-app-content.sh"
 require_file "$project_root/Scripts/verify-third-party-licenses.sh"
 require_file "$project_root/Scripts/Installer/preinstall"
 require_file "$project_root/Scripts/LocalInstaller/postinstall"
+require_file "$project_root/Scripts/LocalInstaller/components.plist"
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$project_root/Resources/App/ThirdParty"
 
@@ -202,26 +211,43 @@ signed_dnsmasq_sha="$(/usr/bin/shasum -a 256 "$archived_app/Contents/Resources/T
   --entitlements "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements" \
   "$archived_app"
 
-/usr/bin/codesign --verify --deep --strict "$archived_app"
+/usr/bin/codesign --verify --deep --strict --all-architectures "$archived_app"
 verify_local_signature "$archived_app" dev.pxestudio.app
 verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" dev.pxestudio.daemon
 verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer" dev.pxestudio.http
 "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" --help >/dev/null
 
-application_cdhash="$(extract_cdhash "$archived_app")"
-helper_cdhash="$(extract_cdhash "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon")"
-[[ "$application_cdhash" =~ '^[0-9a-f]{40}$' && "$helper_cdhash" =~ '^[0-9a-f]{40}$' ]] || {
+application_arm64_cdhash="$(extract_cdhash_for_architecture "$archived_app" arm64)"
+application_x86_64_cdhash="$(extract_cdhash_for_architecture "$archived_app" x86_64)"
+helper_arm64_cdhash="$(extract_cdhash_for_architecture "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" arm64)"
+helper_x86_64_cdhash="$(extract_cdhash_for_architecture "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" x86_64)"
+for cdhash in \
+  "$application_arm64_cdhash" \
+  "$application_x86_64_cdhash" \
+  "$helper_arm64_cdhash" \
+  "$helper_x86_64_cdhash"; do
+  [[ "$cdhash" =~ '^[0-9a-f]{40}$' ]] || {
+    echo "The local pair did not produce exact universal CDHashes." >&2
+    exit 65
+  }
+done
+[[ "$application_arm64_cdhash" != "$application_x86_64_cdhash" &&
+   "$helper_arm64_cdhash" != "$helper_x86_64_cdhash" ]] || {
   echo "The local pair did not produce exact universal CDHashes." >&2
   exit 65
 }
 
 pair_manifest="$staging_root/peer-pair.plist"
 /usr/bin/plutil -create xml1 "$pair_manifest"
-/usr/bin/plutil -insert schemaVersion -integer 1 "$pair_manifest"
+/usr/bin/plutil -insert schemaVersion -integer 2 "$pair_manifest"
 /usr/bin/plutil -insert applicationIdentifier -string dev.pxestudio.app "$pair_manifest"
-/usr/bin/plutil -insert applicationCDHash -string "$application_cdhash" "$pair_manifest"
+/usr/bin/plutil -insert applicationCDHashesByArchitecture -dictionary "$pair_manifest"
+/usr/bin/plutil -insert applicationCDHashesByArchitecture.arm64 -string "$application_arm64_cdhash" "$pair_manifest"
+/usr/bin/plutil -insert applicationCDHashesByArchitecture.x86_64 -string "$application_x86_64_cdhash" "$pair_manifest"
 /usr/bin/plutil -insert helperIdentifier -string dev.pxestudio.daemon "$pair_manifest"
-/usr/bin/plutil -insert helperCDHash -string "$helper_cdhash" "$pair_manifest"
+/usr/bin/plutil -insert helperCDHashesByArchitecture -dictionary "$pair_manifest"
+/usr/bin/plutil -insert helperCDHashesByArchitecture.arm64 -string "$helper_arm64_cdhash" "$pair_manifest"
+/usr/bin/plutil -insert helperCDHashesByArchitecture.x86_64 -string "$helper_x86_64_cdhash" "$pair_manifest"
 /bin/chmod 0444 "$pair_manifest"
 
 payload_root="$staging_root/payload"
@@ -257,6 +283,7 @@ pkgbuild_raw_log="$output_root/pkgbuild-${timestamp}.raw.log"
 set +e
 /usr/bin/pkgbuild --root "$payload_root" --install-location / --ownership recommended \
   --identifier dev.pxestudio.local-helper.component --version "$build_number" \
+  --component-plist "$project_root/Scripts/LocalInstaller/components.plist" \
   --filter '(^|/)[.]_.*$' --filter '(^|/)[.]DS_Store$' \
   --filter '(^|/)(CVS|[.]svn)(/|$)' \
   --scripts "$package_scripts" "$package_path" >"$pkgbuild_raw_log" 2>&1
@@ -301,6 +328,8 @@ fi
 
 echo "Local app preflight: $published_app"
 echo "Local package (unsigned; admin approval required): $package_path"
-echo "Application CDHash: $application_cdhash"
-echo "Helper CDHash: $helper_cdhash"
+echo "Application arm64 CDHash: $application_arm64_cdhash"
+echo "Application x86_64 CDHash: $application_x86_64_cdhash"
+echo "Helper arm64 CDHash: $helper_arm64_cdhash"
+echo "Helper x86_64 CDHash: $helper_x86_64_cdhash"
 echo "No Developer ID, notarization, Gatekeeper, or physical PXE qualification is claimed."

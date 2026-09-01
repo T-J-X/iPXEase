@@ -7,14 +7,22 @@ import Testing
 @Suite("Bounded local XPC peer identity")
 struct XPCPeerIdentityTests {
     private let applicationHash = String(repeating: "a", count: 40)
+    private let applicationX86Hash = String(repeating: "c", count: 40)
     private let helperHash = String(repeating: "b", count: 40)
+    private let helperX86Hash = String(repeating: "d", count: 40)
 
     private func pair() -> XPCPeerPairManifest {
         XPCPeerPairManifest(
             applicationIdentifier: XPCPeerIdentityContract.applicationIdentifier,
-            applicationCDHash: applicationHash,
+            applicationCDHashesByArchitecture: [
+                "arm64": applicationHash,
+                "x86_64": applicationX86Hash,
+            ],
             helperIdentifier: XPCPeerIdentityContract.helperIdentifier,
-            helperCDHash: helperHash
+            helperCDHashesByArchitecture: [
+                "arm64": helperHash,
+                "x86_64": helperX86Hash,
+            ]
         )
     }
 
@@ -39,7 +47,31 @@ struct XPCPeerIdentityTests {
             inspectedPeer: helper,
             pair: pair()
         )
-        #expect(requirement == "cdhash H\"\(helperHash)\"")
+        #expect(
+            requirement
+                == "cdhash H\"\(helperHash)\" or cdhash H\"\(helperX86Hash)\""
+        )
+
+        let x86Application = XPCStaticCodeIdentity(
+            identifier: application.identifier,
+            teamIdentifier: nil,
+            cdHash: applicationX86Hash,
+            signatureFlags: application.signatureFlags
+        )
+        let x86Helper = XPCStaticCodeIdentity(
+            identifier: helper.identifier,
+            teamIdentifier: nil,
+            cdHash: helperX86Hash,
+            signatureFlags: helper.signatureFlags
+        )
+        #expect(
+            try XPCPeerIdentityContract.localRequirement(
+                current: x86Application,
+                peerRole: .helper,
+                inspectedPeer: x86Helper,
+                pair: pair()
+            ) == requirement
+        )
 
         let wrongHash = XPCStaticCodeIdentity(
             identifier: helper.identifier,
@@ -112,9 +144,34 @@ struct XPCPeerIdentityTests {
         }
 
         var malformed = pair()
-        malformed.applicationCDHash = malformed.applicationCDHash.uppercased()
+        malformed.applicationCDHashesByArchitecture["arm64"] = applicationHash.uppercased()
         #expect(throws: ServiceError.self) {
             try malformed.validate()
+        }
+
+        var missingArchitecture = pair()
+        missingArchitecture.helperCDHashesByArchitecture.removeValue(forKey: "x86_64")
+        #expect(throws: ServiceError.self) {
+            try missingArchitecture.validate()
+        }
+
+        var unexpectedArchitecture = pair()
+        unexpectedArchitecture.applicationCDHashesByArchitecture["i386"] =
+            String(repeating: "e", count: 40)
+        #expect(throws: ServiceError.self) {
+            try unexpectedArchitecture.validate()
+        }
+
+        var duplicateSlices = pair()
+        duplicateSlices.helperCDHashesByArchitecture["x86_64"] = helperHash
+        #expect(throws: ServiceError.self) {
+            try duplicateSlices.validate()
+        }
+
+        var oldSchema = pair()
+        oldSchema.schemaVersion = 1
+        #expect(throws: ServiceError.self) {
+            try oldSchema.validate()
         }
     }
 

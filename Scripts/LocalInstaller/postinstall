@@ -52,36 +52,58 @@ if [[ "$(/usr/bin/stat -f '%l' "$pair_path")" != "1" ]]; then
   exit 65
 fi
 
-if [[ "$(/usr/bin/plutil -extract schemaVersion raw -o - "$pair_path")" != "1" ||
+if [[ "$(/usr/bin/plutil -extract schemaVersion raw -o - "$pair_path")" != "2" ||
       "$(/usr/bin/plutil -extract applicationIdentifier raw -o - "$pair_path")" != "$expected_application_identifier" ||
       "$(/usr/bin/plutil -extract helperIdentifier raw -o - "$pair_path")" != "$expected_helper_identifier" ]]; then
   echo "The local helper pairing manifest does not name the expected product." >&2
   exit 65
 fi
 
-signature_details() { /usr/bin/codesign -dv --verbose=4 "$1" 2>&1; }
+signature_details_for_architecture() {
+  /usr/bin/codesign -dv --verbose=4 --arch "$2" "$1" 2>&1
+}
+
+validate_cdhash_dictionary_shape() {
+  local key="$1"
+  local dictionary_xml key_count expected_key_count
+  dictionary_xml="$(/usr/bin/plutil -extract "$key" xml1 -o - "$pair_path")" || {
+    echo "The local helper pairing manifest has no $key dictionary." >&2
+    exit 65
+  }
+  key_count="$(/usr/bin/printf '%s\n' "$dictionary_xml" | /usr/bin/grep -Ec '<key>[^<]+</key>' || true)"
+  expected_key_count="$(/usr/bin/printf '%s\n' "$dictionary_xml" | /usr/bin/grep -Ec '<key>(arm64|x86_64)</key>' || true)"
+  if [[ "$key_count" != "2" || "$expected_key_count" != "2" ]]; then
+    echo "The local helper pairing manifest does not contain the exact arm64+x86_64 architecture set." >&2
+    exit 65
+  fi
+}
+
+validate_cdhash_dictionary_shape applicationCDHashesByArchitecture
+validate_cdhash_dictionary_shape helperCDHashesByArchitecture
 
 verify_local_signature() {
   local path="$1"
   local identifier="$2"
-  local details
-  details="$(signature_details "$path")"
-  if ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Identifier=$identifier" ||
-     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Signature=adhoc" ||
-     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "runtime" ||
-     /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "linker-signed" ||
-     ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "TeamIdentifier=not set"; then
-    echo "The local artifact does not have the required sealed ad-hoc identity: $path" >&2
-    echo "$details" >&2
-    exit 65
-  fi
-  /usr/bin/codesign --verify --strict "$path"
+  local architecture details
+  for architecture in arm64 x86_64; do
+    details="$(signature_details_for_architecture "$path" "$architecture")"
+    if ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Identifier=$identifier" ||
+       ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "Signature=adhoc" ||
+       ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "runtime" ||
+       /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "linker-signed" ||
+       ! /usr/bin/printf '%s\n' "$details" | /usr/bin/grep -Fq "TeamIdentifier=not set"; then
+      echo "The local artifact does not have the required sealed ad-hoc $architecture identity: $path" >&2
+      echo "$details" >&2
+      exit 65
+    fi
+  done
+  /usr/bin/codesign --verify --strict --all-architectures "$path"
 }
 
 verify_local_signature "$app_path" "$expected_application_identifier"
 verify_local_signature "$app_path/Contents/Library/LaunchServices/PXEStudioDaemon" "$expected_helper_identifier"
 verify_local_signature "$app_path/Contents/Library/LaunchServices/PXEHTTPServer" "$expected_http_identifier"
-/usr/bin/codesign --verify --deep --strict "$app_path"
+/usr/bin/codesign --verify --deep --strict --all-architectures "$app_path"
 
 if [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_path/Contents/Info.plist")" != "$expected_application_identifier" ]]; then
   echo "The installed app bundle identifier is not PXEase's fixed identity." >&2
@@ -126,14 +148,26 @@ if [[ "$legacy_mach_service" != "1" && "$legacy_mach_service" != "true" ]]; then
   exit 65
 fi
 
-extract_cdhash() { signature_details "$1" | /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'; }
-application_hash="$(extract_cdhash "$app_path")"
-helper_hash="$(extract_cdhash "$app_path/Contents/Library/LaunchServices/PXEStudioDaemon")"
-if [[ "$(/usr/bin/plutil -extract applicationCDHash raw -o - "$pair_path")" != "$application_hash" ||
-      "$(/usr/bin/plutil -extract helperCDHash raw -o - "$pair_path")" != "$helper_hash" ]]; then
+extract_cdhash_for_architecture() {
+  signature_details_for_architecture "$1" "$2" |
+    /usr/bin/awk -F= '/^CDHash=/{ print $2; exit }'
+}
+application_arm64_hash="$(extract_cdhash_for_architecture "$app_path" arm64)"
+application_x86_64_hash="$(extract_cdhash_for_architecture "$app_path" x86_64)"
+helper_path="$app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
+helper_arm64_hash="$(extract_cdhash_for_architecture "$helper_path" arm64)"
+helper_x86_64_hash="$(extract_cdhash_for_architecture "$helper_path" x86_64)"
+if [[ "$(/usr/bin/plutil -extract applicationCDHashesByArchitecture.arm64 raw -o - "$pair_path")" != "$application_arm64_hash" ||
+      "$(/usr/bin/plutil -extract applicationCDHashesByArchitecture.x86_64 raw -o - "$pair_path")" != "$application_x86_64_hash" ||
+      "$(/usr/bin/plutil -extract helperCDHashesByArchitecture.arm64 raw -o - "$pair_path")" != "$helper_arm64_hash" ||
+      "$(/usr/bin/plutil -extract helperCDHashesByArchitecture.x86_64 raw -o - "$pair_path")" != "$helper_x86_64_hash" ]]; then
   echo "The installed app/helper pair does not match its protected manifest." >&2
   exit 65
 fi
+application_requirement="cdhash H\"$application_arm64_hash\" or cdhash H\"$application_x86_64_hash\""
+helper_requirement="cdhash H\"$helper_arm64_hash\" or cdhash H\"$helper_x86_64_hash\""
+/usr/bin/codesign --verify --deep --strict --all-architectures -R="$application_requirement" "$app_path"
+/usr/bin/codesign --verify --strict --all-architectures -R="$helper_requirement" "$helper_path"
 
 # The private arm64 lane is intentionally installed as a legacy LaunchDaemon:
 # SMAppService launch daemons require a notarized containing application, while

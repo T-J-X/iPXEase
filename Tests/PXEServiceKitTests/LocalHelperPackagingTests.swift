@@ -20,6 +20,7 @@ struct LocalHelperPackagingTests {
     func localLaneIsExplicit() throws {
         let localBuild = try source("Scripts/build-local-helper-installer.sh")
         let localPostinstall = try source("Scripts/LocalInstaller/postinstall")
+        let localComponents = try plistArray("Scripts/LocalInstaller/components.plist")
         let project = try source("project.yml")
         let localLegacyPlist = try plist("Resources/Helper/dev.pxestudio.daemon.local.plist")
         let releaseBuild = try source("Scripts/build-app.sh")
@@ -46,6 +47,12 @@ struct LocalHelperPackagingTests {
         #expect(localBuild.contains("PXEStudioDaemonLocalAdHoc.entitlements"))
         #expect(localBuild.contains("--noextattr"))
         #expect(localBuild.contains("peer-pair.plist"))
+        #expect(localBuild.contains("applicationCDHashesByArchitecture.arm64"))
+        #expect(localBuild.contains("applicationCDHashesByArchitecture.x86_64"))
+        #expect(localBuild.contains("helperCDHashesByArchitecture.arm64"))
+        #expect(localBuild.contains("helperCDHashesByArchitecture.x86_64"))
+        #expect(localBuild.contains("--all-architectures"))
+        #expect(localBuild.contains("--component-plist"))
         #expect(localBuild.contains("dev.pxestudio.daemon.local.plist"))
         #expect(localBuild.contains("Library/LaunchDaemons"))
         #expect(localBuild.contains("dev.pxestudio.local-helper.component"))
@@ -100,6 +107,17 @@ struct LocalHelperPackagingTests {
         #expect(localPostinstall.contains("expected_legacy_program"))
         #expect(localPostinstall.contains("escaped_helper_identifier"))
         #expect(localPostinstall.contains("ProgramArguments.2"))
+        #expect(localPostinstall.contains("validate_cdhash_dictionary_shape"))
+        #expect(localPostinstall.contains("application_requirement="))
+        #expect(localPostinstall.contains("helper_requirement="))
+        #expect(localPostinstall.contains("--all-architectures -R="))
+        #expect(localComponents.count == 1)
+        let localAppComponent = try #require(localComponents.first as? [String: Any])
+        #expect(localAppComponent["RootRelativeBundlePath"] as? String == "Applications/PXE Studio.app")
+        #expect(localAppComponent["BundleIsRelocatable"] as? Bool == false)
+        #expect(localAppComponent["BundleIsVersionChecked"] as? Bool == false)
+        #expect(localAppComponent["BundleHasStrictIdentifier"] as? Bool == true)
+        #expect(localAppComponent["BundleOverwriteAction"] as? String == "upgrade")
         #expect(localLegacyPlist["Label"] as? String == "dev.pxestudio.daemon")
         #expect((localLegacyPlist["ProgramArguments"] as? [String]) == [
             "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
@@ -127,13 +145,16 @@ struct LocalHelperPackagingTests {
         #expect(!preinstall.contains("id -G \"$service_name\""))
         #expect(preinstall.contains("dsAttrTypeNative:\" key"))
         #expect(preinstall.contains("$2 == attribute"))
+        #expect(preinstall.contains("require_offline_and_quiesce_runner"))
+        #expect(preinstall.contains("launchctl bootout system"))
+        #expect(preinstall.contains("Stop or repair PXEase before installation"))
 
         let appEntitlements = try plist("Resources/App/PXEStudioLocalAdHoc.entitlements")
         let helperEntitlements = try plist("Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements")
         #expect(appEntitlements["com.apple.security.cs.disable-library-validation"] as? Bool == true)
         #expect(helperEntitlements["com.apple.security.cs.disable-library-validation"] as? Bool == true)
 
-        let pairValidation = try #require(localPostinstall.range(of: "application_hash=\""))
+        let pairValidation = try #require(localPostinstall.range(of: "application_arm64_hash=\""))
         let bootstrapMutation = try #require(localPostinstall.range(of: "launch_mutation_attempted=true"))
         #expect(pairValidation.lowerBound < bootstrapMutation.lowerBound)
     }
@@ -146,6 +167,13 @@ struct LocalHelperPackagingTests {
         let data = try Data(contentsOf: repositoryRoot.appendingPathComponent(relativePath))
         return try #require(
             PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any]
+        )
+    }
+
+    private func plistArray(_ relativePath: String) throws -> [Any] {
+        let data = try Data(contentsOf: repositoryRoot.appendingPathComponent(relativePath))
+        return try #require(
+            PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [Any]
         )
     }
 

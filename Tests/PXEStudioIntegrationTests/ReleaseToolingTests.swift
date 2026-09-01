@@ -1104,6 +1104,9 @@ struct ReleaseToolingTests {
     func localHelperPackagingContract() throws {
         let localBuild = try scriptSource("Scripts/build-local-helper-installer.sh")
         let localPostinstall = try scriptSource("Scripts/LocalInstaller/postinstall")
+        let localComponentsURL = repositoryRoot.appendingPathComponent(
+            "Scripts/LocalInstaller/components.plist"
+        )
         let releaseBuild = try scriptSource("Scripts/build-app.sh")
         let releaseInstaller = try scriptSource("Scripts/build-installer.sh")
         let uninstall = try scriptSource("Scripts/uninstall.sh")
@@ -1117,12 +1120,21 @@ struct ReleaseToolingTests {
             options: [],
             format: nil
         ) as? [String: Any]
+        let localComponents = try PropertyListSerialization.propertyList(
+            from: try Data(contentsOf: localComponentsURL),
+            options: [],
+            format: nil
+        ) as? [[String: Any]]
 
         #expect(localBuild.contains("CODE_SIGN_IDENTITY=-"))
         #expect(localBuild.contains("AD_HOC_CODE_SIGNING_ALLOWED=YES"))
         #expect(localBuild.contains("PXEStudioLocalAdHoc.entitlements"))
         #expect(localBuild.contains("PXEStudioDaemonLocalAdHoc.entitlements"))
         #expect(localBuild.contains("peer-pair.plist"))
+        #expect(localBuild.contains("applicationCDHashesByArchitecture.arm64"))
+        #expect(localBuild.contains("helperCDHashesByArchitecture.x86_64"))
+        #expect(localBuild.contains("--all-architectures"))
+        #expect(localBuild.contains("--component-plist"))
         #expect(localBuild.contains("dev.pxestudio.local-helper.component"))
         #expect(localBuild.contains("No Developer ID, notarization, Gatekeeper"))
         #expect(localBuild.contains("MARKETING_VERSION=\"$marketing_version\" CURRENT_PROJECT_VERSION=\"$build_number\""))
@@ -1143,6 +1155,11 @@ struct ReleaseToolingTests {
         #expect(localPostinstall.contains("Signature=adhoc"))
         #expect(localPostinstall.contains("TeamIdentifier=not set"))
         #expect(localPostinstall.contains("--help"))
+        #expect(localPostinstall.contains("validate_cdhash_dictionary_shape"))
+        #expect(localPostinstall.contains("--all-architectures -R="))
+        #expect(localComponents?.count == 1)
+        #expect(localComponents?.first?["BundleIsVersionChecked"] as? Bool == false)
+        #expect(localComponents?.first?["BundleOverwriteAction"] as? String == "upgrade")
         #expect(uninstall.contains("local_pair_root=\"/Library/Application Support/PXEase\""))
         #expect(uninstall.contains("local_component_receipt=\"dev.pxestudio.local-helper.component\""))
         #expect(appEntitlements?["com.apple.security.cs.disable-library-validation"] as? Bool == true)

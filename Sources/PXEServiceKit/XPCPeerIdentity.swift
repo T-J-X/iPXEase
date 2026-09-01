@@ -4,26 +4,27 @@ import PXECore
 import Security
 
 public struct XPCPeerPairManifest: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
+    static let requiredArchitectures = ["arm64", "x86_64"]
 
     public var schemaVersion: Int
     public var applicationIdentifier: String
-    public var applicationCDHash: String
+    public var applicationCDHashesByArchitecture: [String: String]
     public var helperIdentifier: String
-    public var helperCDHash: String
+    public var helperCDHashesByArchitecture: [String: String]
 
     public init(
         schemaVersion: Int = Self.currentSchemaVersion,
         applicationIdentifier: String,
-        applicationCDHash: String,
+        applicationCDHashesByArchitecture: [String: String],
         helperIdentifier: String,
-        helperCDHash: String
+        helperCDHashesByArchitecture: [String: String]
     ) {
         self.schemaVersion = schemaVersion
         self.applicationIdentifier = applicationIdentifier
-        self.applicationCDHash = applicationCDHash
+        self.applicationCDHashesByArchitecture = applicationCDHashesByArchitecture
         self.helperIdentifier = helperIdentifier
-        self.helperCDHash = helperCDHash
+        self.helperCDHashesByArchitecture = helperCDHashesByArchitecture
     }
 
     public func validate() throws {
@@ -38,12 +39,26 @@ public struct XPCPeerPairManifest: Codable, Equatable, Sendable {
                 "The local helper pairing manifest names an unexpected application or helper."
             )
         }
-        guard Self.isValidCDHash(applicationCDHash),
-              Self.isValidCDHash(helperCDHash) else {
+        guard Self.isExactUniversalCDHashSet(applicationCDHashesByArchitecture),
+              Self.isExactUniversalCDHashSet(helperCDHashesByArchitecture) else {
             throw ServiceError.invalidConfiguration(
-                "The local helper pairing manifest contains an invalid exact code hash."
+                "The local helper pairing manifest does not contain one exact code hash for each required architecture."
             )
         }
+    }
+
+    func orderedApplicationCDHashes() -> [String] {
+        Self.requiredArchitectures.compactMap { applicationCDHashesByArchitecture[$0] }
+    }
+
+    func orderedHelperCDHashes() -> [String] {
+        Self.requiredArchitectures.compactMap { helperCDHashesByArchitecture[$0] }
+    }
+
+    private static func isExactUniversalCDHashSet(_ values: [String: String]) -> Bool {
+        Set(values.keys) == Set(requiredArchitectures)
+            && values.values.allSatisfy(isValidCDHash)
+            && Set(values.values).count == requiredArchitectures.count
     }
 
     private static func isValidCDHash(_ value: String) -> Bool {
@@ -93,33 +108,33 @@ public enum XPCPeerIdentityContract {
     ) throws -> String {
         try pair.validate()
         let expectedCurrentIdentifier: String
-        let expectedCurrentCDHash: String
+        let expectedCurrentCDHashes: [String]
         let expectedPeerIdentifier: String
-        let expectedPeerCDHash: String
+        let expectedPeerCDHashes: [String]
         switch peerRole {
         case .helper:
             expectedCurrentIdentifier = pair.applicationIdentifier
-            expectedCurrentCDHash = pair.applicationCDHash
+            expectedCurrentCDHashes = pair.orderedApplicationCDHashes()
             expectedPeerIdentifier = pair.helperIdentifier
-            expectedPeerCDHash = pair.helperCDHash
+            expectedPeerCDHashes = pair.orderedHelperCDHashes()
         case .application:
             expectedCurrentIdentifier = pair.helperIdentifier
-            expectedCurrentCDHash = pair.helperCDHash
+            expectedCurrentCDHashes = pair.orderedHelperCDHashes()
             expectedPeerIdentifier = pair.applicationIdentifier
-            expectedPeerCDHash = pair.applicationCDHash
+            expectedPeerCDHashes = pair.orderedApplicationCDHashes()
         }
 
         try requireExactAdHocIdentity(
             current,
             identifier: expectedCurrentIdentifier,
-            cdHash: expectedCurrentCDHash,
+            cdHashes: expectedCurrentCDHashes,
             label: "current executable"
         )
         if let inspectedPeer {
             try requireExactAdHocIdentity(
                 inspectedPeer,
                 identifier: expectedPeerIdentifier,
-                cdHash: expectedPeerCDHash,
+                cdHashes: expectedPeerCDHashes,
                 label: "bundled peer"
             )
         } else if peerRole == .helper {
@@ -128,7 +143,9 @@ public enum XPCPeerIdentityContract {
             )
         }
 
-        let requirement = "cdhash H\"\(expectedPeerCDHash)\""
+        let requirement = expectedPeerCDHashes
+            .map { "cdhash H\"\($0)\"" }
+            .joined(separator: " or ")
         try compileRequirement(requirement)
         return requirement
     }
@@ -205,14 +222,14 @@ public enum XPCPeerIdentityContract {
     private static func requireExactAdHocIdentity(
         _ identity: XPCStaticCodeIdentity,
         identifier: String,
-        cdHash: String,
+        cdHashes: [String],
         label: String
     ) throws {
         guard identity.identifier == identifier,
               identity.teamIdentifier == nil,
               identity.isAdHoc,
               !identity.isLinkerSigned,
-              identity.cdHash == cdHash else {
+              cdHashes.contains(identity.cdHash) else {
             throw ServiceError.invalidConfiguration(
                 "The \(label) does not match the exact local ad-hoc helper pairing."
             )

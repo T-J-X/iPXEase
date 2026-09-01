@@ -2,6 +2,11 @@
 set -euo pipefail
 
 service_name="_pxestudio"
+app_path="/Applications/PXE Studio.app"
+support_root="/Library/Application Support/PXE Studio"
+legacy_daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+expected_helper_identifier="dev.pxestudio.daemon"
+expected_legacy_program="$app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
 created_user=false
 created_group=false
 
@@ -22,6 +27,92 @@ record_value() {
 matching_record_names() {
   /usr/bin/dscl . -search "$1" "$2" "$3" 2>/dev/null |
     /usr/bin/awk -v attribute="$2" 'NF >= 2 && $2 == attribute { print $1 }'
+}
+
+require_offline_and_quiesce_runner() {
+  local active_program active_ledger share_ledger mount_ledger_root
+  local escaped_helper_identifier mach_service
+
+  if /usr/bin/pgrep -f '^/Applications/PXE Studio[.]app/Contents/MacOS/PXE Studio($| )' >/dev/null 2>&1; then
+    echo "Quit PXEase before installing or replacing its application bundle." >&2
+    return 65
+  fi
+  for active_program in \
+    '^/Applications/PXE Studio[.]app/Contents/Library/LaunchServices/PXEHTTPServer($| )' \
+    '^/Applications/PXE Studio[.]app/Contents/Resources/ThirdParty/dnsmasq($| )'; do
+    if /usr/bin/pgrep -f "$active_program" >/dev/null 2>&1; then
+      echo "Stop PXEase services before installing or replacing its application bundle." >&2
+      return 65
+    fi
+  done
+
+  if [[ -e "$support_root" || -L "$support_root" ]]; then
+    if [[ ! -d "$support_root" || -L "$support_root" ||
+          "$(/usr/bin/stat -f '%Su' "$support_root")" != "root" ||
+          $(( 8#$(/usr/bin/stat -f '%Lp' "$support_root") & 8#022 )) != 0 ]]; then
+      echo "The PXEase support root is not a protected root-owned directory; refusing replacement." >&2
+      return 65
+    fi
+    for active_ledger in \
+      "$support_root/State/dnsmasq-process.json" \
+      "$support_root/State/http-process.json"; do
+      if [[ -e "$active_ledger" ]]; then
+        echo "Stop or repair PXEase before installation; an owned-process ledger remains: $active_ledger" >&2
+        return 65
+      fi
+    done
+    share_ledger="$support_root/State/smb-shares.json"
+    if [[ -e "$share_ledger" && (! -f "$share_ledger" || -L "$share_ledger") ]]; then
+      echo "The PXEase SMB share ledger is not a regular protected file; refusing replacement." >&2
+      return 65
+    fi
+    if [[ -f "$share_ledger" &&
+          "$(/bin/cat "$share_ledger" | /usr/bin/tr -d '[:space:]')" != "[]" ]]; then
+      echo "Stop or repair PXEase before installation; an owned SMB share remains." >&2
+      return 65
+    fi
+    mount_ledger_root="$support_root/State/windows-mounts"
+    if [[ -e "$mount_ledger_root" && (! -d "$mount_ledger_root" || -L "$mount_ledger_root") ]]; then
+      echo "The PXEase Windows mount ledger root is not a protected directory; refusing replacement." >&2
+      return 65
+    fi
+    if [[ -d "$mount_ledger_root" &&
+          -n "$(/usr/bin/find "$mount_ledger_root" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+      echo "Stop or repair PXEase before installation; a Windows mount recovery ledger remains." >&2
+      return 65
+    fi
+  fi
+
+  if ! /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ ! -f "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ||
+        "$(/usr/bin/stat -f '%Su' "$legacy_daemon_plist")" != "root" ||
+        "$(/usr/bin/stat -f '%l' "$legacy_daemon_plist")" != "1" ||
+        $(( 8#$(/usr/bin/stat -f '%Lp' "$legacy_daemon_plist") & 8#022 )) != 0 ]]; then
+    echo "The registered PXEase runner has no protected launchd manifest; refusing replacement." >&2
+    return 65
+  fi
+  if [[ "$(/usr/bin/plutil -extract Label raw -o - "$legacy_daemon_plist")" != "$expected_helper_identifier" ||
+        "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")" != "$expected_legacy_program" ||
+        "$(/usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist")" != "--runner-only" ]] ||
+     /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
+    echo "The registered PXEase runner has an unexpected launchd contract; refusing replacement." >&2
+    return 65
+  fi
+  escaped_helper_identifier="${expected_helper_identifier//./\\.}"
+  mach_service="$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")"
+  if [[ "$mach_service" != "1" && "$mach_service" != "true" ]]; then
+    echo "The registered PXEase runner has an unexpected Mach service; refusing replacement." >&2
+    return 65
+  fi
+
+  /bin/launchctl bootout system "$legacy_daemon_plist"
+  if /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
+    echo "The PXEase runner remained registered after the bounded pre-install quiesce." >&2
+    return 65
+  fi
+  echo "PXEase local runner was quiesced before application replacement."
 }
 
 verify_identity() {
@@ -97,6 +188,7 @@ if [[ "$user_exists" == true || "$group_exists" == true ]]; then
     exit 65
   fi
   verify_identity
+  require_offline_and_quiesce_runner
   exit 0
 fi
 
@@ -140,6 +232,7 @@ created_user=true
 
 /usr/bin/dscacheutil -flushcache
 verify_identity
+require_offline_and_quiesce_runner
 created_user=false
 created_group=false
 
