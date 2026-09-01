@@ -836,13 +836,10 @@ cleanup() {
   local smbd_port_after="not-applicable"
   local smbd_state_restored="not-applicable"
   local smb_helper_log_status="not-applicable"
-  local helper_cleanup_recovery="not-needed"
-  local helper_cleanup_recovery_attempted=0
-  # Give connection-bound cleanup a full 120 seconds before recycling the
-  # helper. That exceeds the complete source-first plus path-fallback SMB
-  # detach budget, so launchd cannot orphan an in-flight detach command tree.
-  # A final 60-second window must then prove every transaction boundary is
-  # gone after the one exact sealed-job recovery attempt.
+  # Observe cleanup for a full 180 seconds without changing helper lifecycle.
+  # The harness cannot see when a bounded helper command began, so any timed
+  # recycle could orphan a command that is still inside its valid deadline.
+  # Unresolved boundaries remain a retained, fail-closed transaction result.
   for cleanup_attempt in {1..360}; do
     remaining_listeners="$(/usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>/dev/null || true)"
     remaining_capture_processes="$(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; fi)"
@@ -869,21 +866,6 @@ cleanup() {
           -z "$remaining_smb_verification_mounts" && \
           "$smbd_state_restored" != FAIL ]]; then
       break
-    fi
-    if (( cleanup_attempt == 240 && capture_started == 1 && \
-          restart_helper_before_launch == 1 && helper_cleanup_recovery_attempted == 0 )) && \
-       { [[ -n "$remaining_listeners" || -n "$new_smb_role_accounts" || \
-            -n "$remaining_smb_verification_mounts" || "$smbd_state_restored" == FAIL ]]; }; then
-      helper_cleanup_recovery_attempted=1
-      helper_cleanup_recovery="failed"
-      local cleanup_daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
-      transaction_event "cleanup-helper-recovery-begin label=dev.pxestudio.daemon" || true
-      if [[ -f "$cleanup_daemon_plist" && ! -L "$cleanup_daemon_plist" ]]; then
-        if restart_installed_helper cleanup; then
-          helper_cleanup_recovery="completed"
-        fi
-      fi
-      transaction_event "cleanup-helper-recovery-complete result=$helper_cleanup_recovery" || true
     fi
     sleep 0.5
   done
@@ -951,7 +933,7 @@ cleanup() {
     print "smbd-state-restored: $smbd_state_restored"
     print "smb-helper-log: $smb_helper_complete_log"
     print "smb-helper-log-status: $smb_helper_log_status"
-    print "helper-cleanup-recovery: $helper_cleanup_recovery"
+    print "helper-cleanup-policy: observe-only-never-recycle"
     print "transaction-cleanup-result: $transaction_cleanup_result"
   } > "$cleanup_log"
   {
