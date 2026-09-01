@@ -315,6 +315,7 @@ final class StudioAppModel {
     @ObservationIgnored private let currentDate: @Sendable () -> Date
     @ObservationIgnored private let catalogPresentationCache: StudioCatalogPresentationCache?
     @ObservationIgnored private let clientOnlyTestBootLauncherAvailable: Bool
+    @ObservationIgnored private let uiTestAllowsOnboardingInLocalAdHocLane: Bool
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var heartbeatConnectionEstablishedOnce = false
@@ -390,7 +391,8 @@ final class StudioAppModel {
     static let isLocalAdHocLane: Bool = ServiceXPCClient.usesLocalPairLane
 
     var suppressesOnboarding: Bool {
-        qualificationCaptureActive || Self.isLocalAdHocLane
+        qualificationCaptureActive
+            || (Self.isLocalAdHocLane && !uiTestAllowsOnboardingInLocalAdHocLane)
     }
     var isShowingOperations = false
     var isScanningLibrarySource: Bool {
@@ -535,6 +537,7 @@ final class StudioAppModel {
         updater: any StudioUpdating = StudioUpdateController(),
         preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore(),
         clientOnlyTestBootLauncherAvailable: Bool = false,
+        uiTestAllowsOnboardingInLocalAdHocLane: Bool = false,
         interfaceDiscovery: @escaping @Sendable () -> [StudioNetworkInterface] = StudioNetworkInterfaceDiscovery.activeWiredInterfaces,
         heartbeatInterval: Duration = .seconds(10),
         currentDate: @escaping @Sendable () -> Date = Date.init,
@@ -544,7 +547,7 @@ final class StudioAppModel {
         // The local development lane completes onboarding and enables its
         // permission gates at model construction, before any view can present
         // the setup assistant.
-        if Self.isLocalAdHocLane {
+        if Self.isLocalAdHocLane && !uiTestAllowsOnboardingInLocalAdHocLane {
             UserDefaults.standard.set(true, forKey: PXEasePreferenceKeys.hasCompletedOnboarding)
             UserDefaults.standard.set(true, forKey: PXEaseLegacyIdentity.hasCompletedOnboarding)
         }
@@ -553,6 +556,7 @@ final class StudioAppModel {
         self.currentDate = currentDate
         self.catalogPresentationCache = catalogPresentationCache
         self.clientOnlyTestBootLauncherAvailable = clientOnlyTestBootLauncherAvailable
+        self.uiTestAllowsOnboardingInLocalAdHocLane = uiTestAllowsOnboardingInLocalAdHocLane
         let interfaces = interfaceDiscovery()
         let selectedInterface = interfaces.first {
             $0.name == preferences.preferredInterfaceName

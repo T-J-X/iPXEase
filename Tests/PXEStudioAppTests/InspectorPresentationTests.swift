@@ -175,6 +175,31 @@ struct InspectorPresentationTests {
             StudioUITestPresentationPolicy.performanceScenarioArgument,
             "navigation-and-layout",
         ]) == nil)
+
+        #expect(StudioUITestPresentationPolicy.allowsOnboarding(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.allowsOnboardingArgument,
+            "true",
+        ]))
+        #expect(!StudioUITestPresentationPolicy.allowsOnboarding(in: [
+            StudioUITestPresentationPolicy.allowsOnboardingArgument,
+            "true",
+        ]))
+        #expect(!StudioUITestPresentationPolicy.allowsOnboarding(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.allowsOnboardingArgument,
+            "YES",
+        ]))
+        #expect(!StudioUITestPresentationPolicy.allowsOnboarding(in: [
+            StudioUITestWindowCommandPolicy.tokenArgument,
+            token,
+            StudioUITestPresentationPolicy.allowsOnboardingArgument,
+            "true",
+            StudioUITestPresentationPolicy.allowsOnboardingArgument,
+            "true",
+        ]))
     }
 
     @Test("UI-test System appearance overrides saved appearance only in isolated preferences")

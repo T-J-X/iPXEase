@@ -258,6 +258,7 @@ enum StudioUITestPresentationPolicy {
     static let accessibilityArgument = "-PXEaseUITestAccessibility"
     static let inspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
     static let performanceScenarioArgument = "-PXEaseUITestPerformanceScenario"
+    static let allowsOnboardingArgument = "-PXEaseUITestAllowsOnboarding"
 
     static func configuration(in arguments: [String]) -> StudioUITestPresentationConfiguration {
         guard StudioUITestWindowCommandPolicy.token(in: arguments) != nil else {
@@ -300,6 +301,11 @@ enum StudioUITestPresentationPolicy {
         return uniqueValue(after: performanceScenarioArgument, in: arguments)
             .flatMap(StudioUITestPerformanceScenario.init(rawValue:))
     }
+
+    static func allowsOnboarding(in arguments: [String]) -> Bool {
+        guard StudioUITestWindowCommandPolicy.token(in: arguments) != nil else { return false }
+        return uniqueValue(after: allowsOnboardingArgument, in: arguments) == "true"
+    }
 }
 
 @main
@@ -313,6 +319,9 @@ struct PXEaseApp: App {
         NSWindow.allowsAutomaticWindowTabbing = false
         PXEaseLegacyIdentity.migrateUserDefaults()
         let presentationConfiguration = StudioUITestPresentationPolicy.configuration(
+            in: ProcessInfo.processInfo.arguments
+        )
+        let uiTestAllowsOnboarding = StudioUITestPresentationPolicy.allowsOnboarding(
             in: ProcessInfo.processInfo.arguments
         )
         uiTestPresentationConfiguration = presentationConfiguration
@@ -334,6 +343,7 @@ struct PXEaseApp: App {
         }
         _model = State(initialValue: StudioAppModel(
             preferencesStore: preferencesStore,
+            uiTestAllowsOnboardingInLocalAdHocLane: uiTestAllowsOnboarding,
             catalogPresentationCache: StudioCatalogPresentationCache()
         ))
     }

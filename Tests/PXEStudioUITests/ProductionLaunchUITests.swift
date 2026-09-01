@@ -52,6 +52,7 @@ final class ProductionLaunchUITests: XCTestCase {
     private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
     private static let uiTestAccessibilityArgument = "-PXEaseUITestAccessibility"
     private static let uiTestInspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
+    private static let uiTestAllowsOnboardingArgument = "-PXEaseUITestAllowsOnboarding"
     private static let sourceActionableAuditTypes: XCUIAccessibilityAuditType = [
         .contrast,
         .elementDetection,
@@ -136,28 +137,52 @@ final class ProductionLaunchUITests: XCTestCase {
     func testOnboardingAccessibility() throws {
         let app = productionApplication(hasCompletedOnboarding: false)
         app.launch()
+        defer { app.terminate() }
 
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 5))
-        try performAudit(on: app)
+        let window = try exactMainWindow(in: app)
+        let sheet = try requiredUniqueOnboardingSheet(step: 0, in: window)
+        let step = try requiredUniqueElement("onboarding.step.0", in: sheet)
+        XCTAssertTrue(sheet.frame.contains(step.frame))
+        _ = try requiredUniqueElement("onboarding.continue", in: sheet)
+        // AX Parent/Child and sufficient-description remain separately OPEN
+        // platform audits. Keep this lane source-actionable and sheet-scoped.
+        try performAudit(
+            on: app,
+            types: Self.sourceActionableAuditTypes,
+            visibleFrame: sheet.frame,
+            activeRoot: sheet
+        )
     }
 
     @MainActor
-    func testOnboardingPostponeResumesAtLastStep() {
+    func testOnboardingPostponeResumesAtLastStep() throws {
         let app = productionApplication(hasCompletedOnboarding: false, onboardingStep: 0)
         app.launch()
 
-        XCTAssertTrue(element("onboarding.step.0", in: app).waitForExistence(timeout: 10))
-        app.buttons["Continue"].click()
-        XCTAssertTrue(element("onboarding.step.1", in: app).waitForExistence(timeout: 5))
-        element("onboarding.postpone", in: app).click()
-        XCTAssertFalse(element("onboarding.step.1", in: app).waitForExistence(timeout: 2))
+        let window = try exactMainWindow(in: app)
+        let initialSheet = try requiredUniqueOnboardingSheet(step: 0, in: window)
+        _ = try requiredUniqueElement("onboarding.step.0", in: initialSheet)
+        let continueButton = try requiredUniqueElement("onboarding.continue", in: initialSheet)
+        try waitForStableHittableFrame(of: continueButton)
+        try requireRunningForeground(app, context: "advancing onboarding to step 1")
+        continueButton.click()
+        try requireRunningForeground(app, context: "after advancing onboarding to step 1")
+        let stepOneSheet = try requiredUniqueOnboardingSheet(step: 1, in: window)
+        _ = try requiredUniqueElement("onboarding.step.1", in: stepOneSheet)
+        let postpone = try requiredUniqueElement("onboarding.postpone", in: stepOneSheet)
+        try waitForStableHittableFrame(of: postpone)
+        postpone.click()
+        guard stepOneSheet.waitForNonExistence(timeout: 2) else {
+            throw contractViolation("Onboarding remained visible after Postpone")
+        }
 
-        let images = element("sidebar.images", in: app)
-        XCTAssertTrue(images.waitForExistence(timeout: 5))
+        let images = try requiredUniqueElement("sidebar.images", in: window)
+        try waitForStableHittableFrame(of: images)
+        try requireRunningForeground(app, context: "opening Images after postponing onboarding")
         images.click()
-        XCTAssertTrue(element("screen.images", in: app).waitForExistence(timeout: 5))
-        XCTAssertFalse(element("onboarding.step.1", in: app).exists)
+        try requireRunningForeground(app, context: "after opening Images")
+        _ = try requiredUniqueElement("screen.images", in: window)
+        XCTAssertFalse(element("onboarding.step.1", in: window).exists)
 
         app.terminate()
 
@@ -166,44 +191,62 @@ final class ProductionLaunchUITests: XCTestCase {
             onboardingStep: nil
         )
         relaunched.launch()
-        XCTAssertTrue(element("onboarding.step.1", in: relaunched).waitForExistence(timeout: 10))
+        defer { relaunched.terminate() }
+        let relaunchedWindow = try exactMainWindow(in: relaunched)
+        let resumedSheet = try requiredUniqueOnboardingSheet(step: 1, in: relaunchedWindow)
+        _ = try requiredUniqueElement(
+            "onboarding.step.1",
+            in: resumedSheet
+        )
     }
 
     @MainActor
     func testEveryOnboardingStepKeepsOneScrollableViewportAndFixedFooter() throws {
         let app = productionApplication(hasCompletedOnboarding: false, onboardingStep: 8)
         app.launch()
+        defer { app.terminate() }
 
-        XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 10))
+        let window = try exactMainWindow(in: app)
 
         for step in stride(from: 8, through: 0, by: -1) {
-            let stepContainer = element("onboarding.step.\(step)", in: app)
-            XCTAssertTrue(stepContainer.waitForExistence(timeout: 5))
-            let progress = element("onboarding.progress", in: app)
-            let content = element("onboarding.content", in: app)
-            let footer = element("onboarding.footer", in: app)
+            let sheet = try requiredUniqueOnboardingSheet(step: step, in: window)
+            let stepContainer = try requiredUniqueElement(
+                "onboarding.step.\(step)",
+                in: sheet
+            )
+            let progress = try requiredUniqueElement("onboarding.progress", in: stepContainer)
+            let content = try requiredUniqueElement("onboarding.content", in: stepContainer)
+            let footer = try requiredUniqueElement("onboarding.footer", in: stepContainer)
+            let scrollViews = stepContainer.descendants(matching: .scrollView)
 
-            XCTAssertTrue(progress.exists)
-            XCTAssertTrue(content.exists)
-            XCTAssertTrue(footer.exists)
-            XCTAssertEqual(stepContainer.descendants(matching: .scrollView).count, 1)
+            XCTAssertEqual(scrollViews.count, 1)
             XCTAssertLessThanOrEqual(progress.frame.maxY, content.frame.minY + 2)
             XCTAssertLessThanOrEqual(content.frame.maxY, footer.frame.minY + 2)
 
             if step == 4 {
-                XCTAssertTrue(element("onboarding.addSourceFolder", in: app).exists)
-                XCTAssertTrue(element("onboarding.librarySources.optionality", in: app).exists)
+                _ = try requiredUniqueElement("onboarding.addSourceFolder", in: stepContainer)
+                _ = try requiredUniqueElement(
+                    "onboarding.librarySources.optionality",
+                    in: stepContainer
+                )
                 let footerFrame = footer.frame
-                stepContainer.descendants(matching: .scrollView).firstMatch.swipeUp()
+                scrollViews.element(boundBy: 0).swipeUp()
                 XCTAssertLessThanOrEqual(abs(footer.frame.minY - footerFrame.minY), 2)
             }
 
-            try performAudit(on: app)
+            try performAudit(
+                on: app,
+                types: Self.sourceActionableAuditTypes,
+                visibleFrame: sheet.frame,
+                activeRoot: sheet
+            )
 
             if step > 0 {
-                let back = element("onboarding.back", in: app)
-                XCTAssertTrue(back.isHittable)
+                let back = try requiredUniqueElement("onboarding.back", in: sheet)
+                try waitForStableHittableFrame(of: back)
+                try requireRunningForeground(app, context: "moving onboarding back from step \(step)")
                 back.click()
+                try requireRunningForeground(app, context: "after moving onboarding back from step \(step)")
             }
         }
     }
@@ -3201,6 +3244,12 @@ final class ProductionLaunchUITests: XCTestCase {
                 String(onboardingStep),
             ]
         }
+        if !hasCompletedOnboarding {
+            app.launchArguments += [
+                Self.uiTestAllowsOnboardingArgument,
+                "true",
+            ]
+        }
         return app
     }
 
@@ -3380,6 +3429,42 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
         return candidate
+    }
+
+    @MainActor
+    private func requiredUniqueOnboardingSheet(
+        step: Int,
+        in window: XCUIElement,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> XCUIElement {
+        let identifier = "onboarding.step.\(step)"
+        let query = window.descendants(matching: .sheet)
+            .containing(.any, identifier: identifier)
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var count = query.count
+        while count == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            count = query.count
+        }
+        guard count == 1 else {
+            throw contractViolation(
+                "Expected one onboarding sheet containing step \(step); found \(count)",
+                file: file,
+                line: line
+            )
+        }
+        let sheet = query.element(boundBy: 0)
+        guard sheet.exists else {
+            throw contractViolation(
+                "The unique onboarding sheet for step \(step) did not exist",
+                file: file,
+                line: line
+            )
+        }
+        _ = try requiredUniqueElement(identifier, in: sheet, file: file, line: line)
+        return sheet
     }
 
     @MainActor
