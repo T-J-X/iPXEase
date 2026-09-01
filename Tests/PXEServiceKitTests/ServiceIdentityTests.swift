@@ -316,6 +316,9 @@ struct PrivateBoundedLogSinkTests {
         let supervisor = DNSMasqSupervisor(
             executableURL: URL(fileURLWithPath: "/usr/bin/true"),
             configurationURL: root.appendingPathComponent("dnsmasq.conf"),
+            leaseFileURL: root.appendingPathComponent(
+                "Runtime/dnsmasq.leases"
+            ),
             runner: SuccessfulIdentityCommandRunner()
         )
 
@@ -323,6 +326,33 @@ struct PrivateBoundedLogSinkTests {
         #expect(!result.renderedConfiguration.contains("enable-tftp"))
         #expect(!result.renderedConfiguration.contains("tftp-root="))
         #expect(!FileManager.default.fileExists(atPath: missingTFTPRoot.path))
+    }
+
+    @Test("proxy-only user-drop preflight requires a managed lease path")
+    func proxyOnlyUserDropRequiresManagedLeasePath() async throws {
+        let root = try temporaryIdentityDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let identity = try ServiceIdentity.currentUser()
+        let configuration = ProxyDHCPConfiguration(
+            interfaceName: "en7",
+            subnetNetwork: "192.168.50.0",
+            subnetMask: "255.255.255.0",
+            serverAddress: "192.168.50.2",
+            tftpRoot: root.appendingPathComponent("unused-tftp"),
+            runtimeFileOwnerUserIdentifier: UInt32(identity.userID),
+            dropsToUserAccount: (identity.userName, identity.groupName)
+        )
+        let supervisor = DNSMasqSupervisor(
+            executableURL: URL(fileURLWithPath: "/usr/bin/true"),
+            configurationURL: root.appendingPathComponent("dnsmasq.conf"),
+            runner: SuccessfulIdentityCommandRunner()
+        )
+
+        await #expect(throws: ServiceError.invalidConfiguration(
+            "The privileged proxy-only lane requires a managed dnsmasq lease path."
+        )) {
+            _ = try await supervisor.preflight(configuration)
+        }
     }
 
     @Test("dnsmasq stream framing prevents identifiers split at every byte boundary")

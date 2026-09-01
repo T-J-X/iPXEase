@@ -321,6 +321,11 @@ public actor DNSMasqSupervisor {
                         "The privileged proxy-only lane is missing its authenticated numeric owner."
                     )
                 }
+                guard leaseFileURL != nil else {
+                    throw ServiceError.invalidConfiguration(
+                        "The privileged proxy-only lane requires a managed dnsmasq lease path."
+                    )
+                }
             }
         } else {
             try validateRuntimeFiles(configuration)

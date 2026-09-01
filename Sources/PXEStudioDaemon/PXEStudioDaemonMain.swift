@@ -122,6 +122,12 @@ struct PXEStudioDaemonMain {
                                 executableURL: dnsmasqExecutable,
                                 configurationURL: recovery.stateRoot
                                     .appendingPathComponent("dnsmasq.conf"),
+                                leaseFileURL: recovery.stateRoot
+                                    .appendingPathComponent(
+                                        "Runtime",
+                                        isDirectory: true
+                                    )
+                                    .appendingPathComponent("dnsmasq.leases"),
                                 ownershipLedgerURL: recovery.dnsmasqLedger,
                                 logSink: try PrivateBoundedLogSink(
                                     fileURL: recovery.stateRoot
