@@ -749,6 +749,213 @@ struct ReleaseToolingTests {
         #expect(retainedResult.contains(#""result": "PASS""#))
     }
 
+    @Test("pre-QEMU publication verifier accepts only the current isolated capture manifest")
+    func preQEMUPublicationVerifierExecutes() throws {
+        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+        let blockStartMarker = #""$evidence_root/publication-live" <<'PYEOF'"#
+        let blockStart = try #require(source.range(of: blockStartMarker)?.upperBound)
+        let blockEnd = try #require(
+            source.range(
+                of: "\nPYEOF\n\n# Retain the live current-tip service ownership",
+                range: blockStart..<source.endIndex
+            )?.lowerBound
+        )
+        let verifier = String(source[blockStart..<blockEnd])
+        #expect(verifier.contains(#"manifest.get("schemaVersion") != 5"#))
+        #expect(verifier.contains(#"manifest.get("publicationKind") != "qualificationCapture""#))
+        #expect(verifier.contains(#""catalogueSnapshot" in manifest"#))
+        #expect(verifier.contains(#"manifest.get("qualificationAdmissions") != []"#))
+        #expect(!verifier.contains(#"manifest.get("schemaVersion") != 3"#))
+
+        let fixtureRoot = try temporaryDirectory(named: "pre-qemu-publication-verifier")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let verifierURL = fixtureRoot.appendingPathComponent("verify.py")
+        let fixtureURL = fixtureRoot.appendingPathComponent("fixture.py")
+        try verifier.write(to: verifierURL, atomically: true, encoding: .utf8)
+        let fixture = #"""
+        import hashlib
+        import json
+        import os
+        import pathlib
+        import subprocess
+        import sys
+
+        verifier = pathlib.Path(sys.argv[1])
+        root = pathlib.Path(sys.argv[2]).resolve()
+        image_id = "B6F0B93D-374A-4E28-B4AF-5C02B5B1B49B"
+        profile_id = "C3C96D96-E455-43FD-B45C-B6351AD553FD"
+        other_profile_id = "D4D07EA7-F566-440E-A56D-C7462BE664AE"
+        server = "192.0.2.20"
+        port = 9090
+
+
+        def digest_bytes(value):
+            return hashlib.sha256(value).hexdigest()
+
+
+        def write_case(name, mutate=None):
+            case_root = root / name
+            boot_root = case_root / "Library" / "Boot"
+            generation_id = "865C0670-0355-41C1-B3E4-E23964C79A8C"
+            generation = boot_root / "Generations" / generation_id
+            profile_directory = generation / "Profiles"
+            profile_directory.mkdir(parents=True)
+            active = boot_root / "Active"
+            os.symlink("Generations/" + generation_id, active)
+
+            menu = (
+                "#!ipxe\n"
+                + "chain http://" + server + ":" + str(port)
+                + "/boot/profile/" + profile_id + ".ipxe\n"
+            ).encode()
+            profile = (
+                "#!ipxe\n"
+                + "kernel http://" + server + ":" + str(port)
+                + "/assets/" + image_id + "/runtime/wimboot\n"
+                + "initrd http://" + server + ":" + str(port)
+                + "/assets/" + image_id + "/sources/boot.wim boot.wim\n"
+                + "boot\n"
+            ).encode()
+            (generation / "menu.ipxe").write_bytes(menu)
+            (profile_directory / (profile_id + ".ipxe")).write_bytes(profile)
+            live_menu = case_root / "live-menu.ipxe"
+            live_profile = case_root / "live-profile.ipxe"
+            live_menu.write_bytes(menu)
+            live_profile.write_bytes(profile)
+
+            assets = []
+            for route_suffix, relative_suffix, value in (
+                ("runtime/wimboot", "runtime/wimboot", b"fixture-wimboot"),
+                ("sources/boot.wim", "sources/boot.wim", b"fixture-boot-wim"),
+            ):
+                relative = "Payloads/" + image_id + "/assets/" + relative_suffix
+                destination = generation / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(value)
+                assets.append({
+                    "route": "/assets/" + image_id + "/" + route_suffix,
+                    "relativePath": relative,
+                    "sha256": digest_bytes(value),
+                    "byteCount": len(value),
+                })
+
+            menu_entry_id = "profile-" + profile_id.lower()
+            manifest = {
+                "schemaVersion": 5,
+                "generationID": generation_id,
+                "operationID": "11111111-2222-4333-8444-555555555555",
+                "createdAt": "2026-09-01T20:00:00Z",
+                "catalogSchemaVersion": 1,
+                "catalogRevision": 165,
+                "catalogSHA256": "0" * 64,
+                "endpoint": {"address": server, "port": port},
+                "imageIDs": [image_id],
+                "profileIDs": [profile_id],
+                "menuEntries": [{
+                    "id": menu_entry_id,
+                    "profileID": profile_id,
+                    "imageID": image_id,
+                    "title": "UNATTENDED_SMB",
+                    "allowedFirmware": ["legacyBIOS", "uefiX64"],
+                    "scriptPath": "boot/profile/" + profile_id + ".ipxe",
+                }],
+                "menuDefaultEntryID": menu_entry_id,
+                "menuTimeoutMilliseconds": 8000,
+                "publicationKind": "qualificationCapture",
+                "qualificationRequiredProfileIDs": [],
+                "qualificationAdmissions": [],
+                "scripts": [
+                    {
+                        "route": "/boot/menu.ipxe",
+                        "relativePath": "menu.ipxe",
+                        "sha256": digest_bytes(menu),
+                        "byteCount": len(menu),
+                    },
+                    {
+                        "route": "/boot/profile/" + profile_id + ".ipxe",
+                        "relativePath": "Profiles/" + profile_id + ".ipxe",
+                        "sha256": digest_bytes(profile),
+                        "byteCount": len(profile),
+                    },
+                ],
+                "assets": assets,
+            }
+            if mutate is not None:
+                mutate(manifest)
+            encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+            (generation / "manifest.json").write_bytes(encoded)
+            (generation / "manifest.sha256").write_text(digest_bytes(encoded) + "\n")
+            return active, live_menu, live_profile, case_root / "publication-live"
+
+
+        def run_case(name, mutate=None, expected_error=None):
+            active, menu, profile, output = write_case(name, mutate)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(verifier),
+                    str(active),
+                    str(menu),
+                    str(profile),
+                    image_id,
+                    profile_id,
+                    server,
+                    str(port),
+                    str(output),
+                ],
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
+            if expected_error is None:
+                if result.returncode != 0:
+                    raise AssertionError(name + " unexpectedly failed: " + result.stdout)
+                if not (output / "verification.json").is_file():
+                    raise AssertionError(name + " did not retain verification.json")
+            elif result.returncode == 0 or expected_error not in result.stdout:
+                raise AssertionError(
+                    name + " did not fail closed with " + repr(expected_error)
+                    + ": " + result.stdout
+                )
+
+
+        run_case("valid")
+        run_case(
+            "legacy-schema",
+            lambda value: value.__setitem__("schemaVersion", 3),
+            "not current manifest schema 5",
+        )
+        run_case(
+            "normal-publication",
+            lambda value: value.__setitem__("publicationKind", "normal"),
+            "not an isolated qualification capture",
+        )
+        run_case(
+            "catalogue-capability",
+            lambda value: value.__setitem__("catalogueSnapshot", {"entries": []}),
+            "carries catalogue selection capabilities",
+        )
+        run_case(
+            "durable-admission",
+            lambda value: value.__setitem__("qualificationAdmissions", [{}]),
+            "carries durable campaign admissions",
+        )
+        run_case(
+            "wrong-profile",
+            lambda value: value.__setitem__("profileIDs", [other_profile_id]),
+            "does not match the exact requested capture profile",
+        )
+        """#
+        try fixture.write(to: fixtureURL, atomically: true, encoding: .utf8)
+
+        let result = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: [fixtureURL.path, verifierURL.path, fixtureRoot.path],
+            environment: [:]
+        )
+        #expect(result.status == 0, Comment(rawValue: result.output))
+    }
+
     @Test("qualification capture retains the actual mini-TFTP XPC install receipt")
     func qualificationCaptureMiniTFTPReceiptContract() throws {
         let inProcess = try scriptSource("Sources/PXEStudioApp/InProcessStudioService.swift")

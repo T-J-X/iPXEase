@@ -1802,6 +1802,7 @@ import shlex
 import shutil
 import sys
 import urllib.parse
+import uuid
 
 active_path, menu_path, profile_path, image_id, expected_profile_id, server_address, http_port, output_path = sys.argv[1:]
 active = pathlib.Path(active_path)
@@ -1819,6 +1820,18 @@ def digest(path):
     return value.hexdigest()
 
 
+def manifest_uuid(value, field):
+    if not isinstance(value, str):
+        raise SystemExit("live publication " + field + " is not a UUID string")
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        raise SystemExit("live publication " + field + " is not a UUID")
+    if str(parsed).upper() != value:
+        raise SystemExit("live publication " + field + " is not a canonical UUID")
+    return parsed
+
+
 if not active.is_symlink():
     raise SystemExit("active publication is not an atomic generation symlink")
 generation = active.resolve(strict=True)
@@ -1831,22 +1844,63 @@ manifest_digest = digest(manifest_path)
 manifest_sha_fields = manifest_sha_path.read_text(encoding="utf-8").strip().split()
 if not manifest_sha_fields or manifest_sha_fields[0] != manifest_digest:
     raise SystemExit("live publication manifest.sha256 does not authenticate manifest.json")
-if manifest.get("schemaVersion") != 3:
-    raise SystemExit("unsupported live publication manifest schema")
+if manifest.get("schemaVersion") != 5:
+    raise SystemExit("live qualification publication is not current manifest schema 5")
+if manifest.get("catalogSchemaVersion") != 1:
+    raise SystemExit("live qualification publication is not current catalog schema 1")
+if manifest.get("publicationKind") != "qualificationCapture":
+    raise SystemExit("live publication is not an isolated qualification capture")
+if "catalogueSnapshot" in manifest:
+    raise SystemExit("live qualification publication carries catalogue selection capabilities")
+if manifest.get("qualificationRequiredProfileIDs") != []:
+    raise SystemExit("live qualification publication carries normal-publication requirements")
+if manifest.get("qualificationAdmissions") != []:
+    raise SystemExit("live qualification publication carries durable campaign admissions")
 if manifest.get("endpoint") != {"address": server_address, "port": http_port}:
     raise SystemExit("live publication endpoint does not match the approved server")
-if manifest.get("imageIDs") != [image_id]:
+image_ids = manifest.get("imageIDs")
+if not isinstance(image_ids, list) or len(image_ids) != 1:
     raise SystemExit("live qualification publication is not scoped to the selected image")
-menu_entries = manifest.get("menuEntries", [])
-if len(menu_entries) != 1 or menu_entries[0].get("imageID") != image_id:
-    raise SystemExit("live publication does not contain exactly one selected image entry")
-profile_id = menu_entries[0].get("profileID")
-if expected_profile_id and profile_id.lower() != expected_profile_id.lower():
+manifest_image_id = image_ids[0]
+if manifest_uuid(manifest_image_id, "image identity") != uuid.UUID(image_id):
+    raise SystemExit("live qualification publication is not scoped to the selected image")
+profile_ids = manifest.get("profileIDs")
+if not isinstance(profile_ids, list) or len(profile_ids) != 1:
+    raise SystemExit("live qualification publication is not scoped to exactly one profile")
+profile_id = profile_ids[0]
+manifest_profile_uuid = manifest_uuid(profile_id, "profile identity")
+if expected_profile_id and manifest_profile_uuid != uuid.UUID(expected_profile_id):
     raise SystemExit("live publication profile does not match the exact requested capture profile")
+menu_entries = manifest.get("menuEntries", [])
+if not isinstance(menu_entries, list) or len(menu_entries) != 1 or not isinstance(menu_entries[0], dict):
+    raise SystemExit("live publication does not contain exactly one selected image entry")
+menu_entry = menu_entries[0]
+if manifest_uuid(menu_entry.get("imageID"), "menu image identity") != uuid.UUID(image_id):
+    raise SystemExit("live publication menu does not match the exact requested capture image")
+if manifest_uuid(menu_entry.get("profileID"), "menu profile identity") != manifest_profile_uuid:
+    raise SystemExit("live publication menu does not match its exact capture profile")
+expected_profile_path = "boot/profile/" + profile_id + ".ipxe"
+if menu_entry.get("scriptPath") != expected_profile_path:
+    raise SystemExit("live publication menu profile path does not match its exact capture profile")
+if manifest.get("menuDefaultEntryID") != menu_entry.get("id"):
+    raise SystemExit("live qualification publication does not default to its sole profile")
+menu_timeout = manifest.get("menuTimeoutMilliseconds")
+if type(menu_timeout) is not int or menu_timeout <= 0:
+    raise SystemExit("live qualification publication has no bounded menu timeout")
 published_menu = generation / "menu.ipxe"
 published_profile = generation / "Profiles" / (profile_id + ".ipxe")
-scripts = {item["route"]: item for item in manifest.get("scripts", [])}
+script_records = manifest.get("scripts")
+if not isinstance(script_records, list) or not all(isinstance(item, dict) for item in script_records):
+    raise SystemExit("live publication has malformed generated-script records")
+scripts = {}
+for item in script_records:
+    route = item.get("route")
+    if not isinstance(route, str) or route in scripts:
+        raise SystemExit("live publication has a missing or duplicate generated-script route")
+    scripts[route] = item
 expected_profile_route = "/boot/profile/" + profile_id + ".ipxe"
+if set(scripts) != {"/boot/menu.ipxe", expected_profile_route}:
+    raise SystemExit("live qualification publication scripts escape its sole capture profile")
 for route, live_copy, published in (
     ("/boot/menu.ipxe", menu, published_menu),
     (expected_profile_route, profile, published_profile),
@@ -1859,7 +1913,7 @@ for route, live_copy, published in (
             raise SystemExit("generated script bytes do not match the live publication manifest: " + route)
 
 boot_routes_by_kind = {"kernel": [], "initrd": []}
-expected_asset_prefix = "/assets/" + image_id + "/"
+expected_asset_prefix = "/assets/" + manifest_image_id + "/"
 for raw_line in published_profile.read_text(encoding="utf-8").splitlines():
     line = raw_line.strip()
     if not line or line.startswith("#"):
@@ -1908,7 +1962,7 @@ assets = []
 observed_asset_routes = set()
 for item in manifest.get("assets", []):
     route = item.get("route", "")
-    if not route.startswith("/assets/" + image_id + "/"):
+    if not route.startswith(expected_asset_prefix):
         continue
     source = generation / item["relativePath"]
     row = {
