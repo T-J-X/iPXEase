@@ -1,14 +1,84 @@
 import Darwin
 import Foundation
 import OSLog
+import PXECore
 
-/// macOS 27 can retain a fresh SMB mount in the per-user NetAuth session for
-/// roughly one minute. Keep the primary Disk Arbitration request above that
-/// cold-path boundary while leaving room in the separate 120-second session
-/// completion request for the normal, never-forced exact-path fallback.
+/// `diskutil unmount <path>` opens a network mount through StorageKit before
+/// asking Disk Arbitration to detach it. macOS 27 can block that path open
+/// indefinitely even when no process retains a descriptor. Prefer the normal
+/// `umount` interface with the exact kernel-reported SMB source identity; keep
+/// the path-based Disk Arbitration request as a bounded compatibility route.
 enum MacOSSMBVerificationCommandBudget {
-    static let detach: Duration = .seconds(90)
-    static let detachFallback: Duration = .seconds(10)
+    static let sourceDetach: Duration = .seconds(10)
+    static let pathDetachFallback: Duration = .seconds(90)
+}
+
+enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
+    case absent
+    case mounted(fileSystemType: String, source: String)
+    case unavailable
+}
+
+/// The active transaction knows the complete expected SMB source. Crash
+/// recovery has the durable, random share identity but may run after the
+/// interface address changes; in that case it still requires the fixed role
+/// account, a canonical IPv4 address, and the exact sealed share name.
+struct MacOSSMBVerificationMountSourceExpectation: Equatable, Sendable {
+    private enum AddressExpectation: Equatable, Sendable {
+        case exact(String)
+        case canonicalIPv4
+    }
+
+    private let address: AddressExpectation
+    private let shareName: String
+
+    static func active(
+        principal: String,
+        serverAddress: IPv4Address,
+        shareName: String
+    ) throws -> Self {
+        guard principal == MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+              isSafeShareName(shareName) else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        return Self(address: .exact(serverAddress.rawValue), shareName: shareName)
+    }
+
+    static func recovery(shareName: String) throws -> Self {
+        guard isSafeShareName(shareName) else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        return Self(address: .canonicalIPv4, shareName: shareName)
+    }
+
+    func accepts(_ source: String) -> Bool {
+        let prefix = "//\(MacOSWindowsSMBRoleAccountStore.stablePrincipal)@"
+        guard source.hasPrefix(prefix) else { return false }
+        let endpoint = source.dropFirst(prefix.count)
+        let components = endpoint.split(separator: "/", omittingEmptySubsequences: false)
+        guard components.count == 2,
+              String(components[1]) == shareName,
+              let observedAddress = try? IPv4Address(rawValue: String(components[0])) else {
+            return false
+        }
+        switch address {
+        case .exact(let expected):
+            return observedAddress.rawValue == expected
+        case .canonicalIPv4:
+            return observedAddress.rawValue == components[0]
+        }
+    }
+
+    private static func isSafeShareName(_ value: String) -> Bool {
+        let prefix = "PXEStudio-"
+        guard value.hasPrefix(prefix),
+              value.utf8.count == prefix.utf8.count + 32 else {
+            return false
+        }
+        return value.dropFirst(prefix.count).allSatisfy {
+            $0.isHexDigit && !$0.isUppercase
+        }
+    }
 }
 
 /// Runs a fixed tool either directly or in the login/audit session that owns
@@ -49,13 +119,12 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
 
 /// Detaches only the helper-owned SMB loopback verification mount.
 ///
-/// macOS can reject a direct `unmount(2)` call for an SMB volume with EPERM
-/// even in the root helper. Apple recommends routing volume detach through
-/// Disk Arbitration via `diskutil unmount`. This adapter keeps that command
-/// bounded, never force-unmounts, and confirms that the exact mount has left
-/// the filesystem namespace before publication can continue.
+/// The primary command never force-unmounts and selects the mount by the exact
+/// source identity returned by `statfs`, avoiding StorageKit's blocking path
+/// open. The fallback remains exact-path Disk Arbitration in the mount owner's
+/// audit session. Every observation is revalidated before success or fallback.
 struct MacOSSMBVerificationMountDetacher: Sendable {
-    typealias MountInspector = @Sendable (String) -> Bool?
+    typealias MountInspector = @Sendable (String) -> MacOSSMBVerificationMountObservation
 
     private static let verificationRoot = URL(
         fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify",
@@ -77,7 +146,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         runner: any CommandRunning,
         diskutilURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
         unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
-        mountInspector: @escaping MountInspector = Self.isExactMountPoint,
+        mountInspector: @escaping MountInspector = Self.inspectExactMountPoint,
         confirmationAttempts: Int = 50,
         confirmationDelay: Duration = .milliseconds(100)
     ) {
@@ -89,7 +158,11 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         self.confirmationDelay = confirmationDelay
     }
 
-    func detach(_ mountPoint: URL, ownerUserID: UInt32? = nil) async throws {
+    func detach(
+        _ mountPoint: URL,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
+        ownerUserID: UInt32? = nil
+    ) async throws {
         let exactURL = mountPoint.standardizedFileURL
         guard exactURL.isFileURL,
               exactURL.deletingLastPathComponent() == Self.verificationRoot,
@@ -97,19 +170,45 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
         let exactPath = exactURL.path
-
+        let source: String
         switch mountInspector(exactPath) {
-        case false:
+        case .absent:
             Self.logger.notice("authenticated SMB verification mount was already detached")
             return
-        case nil:
+        case .unavailable:
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-        case true:
-            break
+        case .mounted(let fileSystemType, let observedSource):
+            guard fileSystemType == "smbfs",
+                  sourceExpectation.accepts(observedSource) else {
+                Self.logger.error("authenticated SMB verification mount identity did not match")
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            source = observedSource
         }
 
-        var commandStatus: Int32?
-        var useFallback = false
+        var sourceStatus: Int32?
+        do {
+            let result = try await runner.run(
+                executable: unmountURL,
+                arguments: [source],
+                timeout: MacOSSMBVerificationCommandBudget.sourceDetach
+            )
+            sourceStatus = result.status
+        } catch {
+            Self.logger.error("source-identity SMB verification unmount did not complete")
+        }
+        if let confirmationAttempt = try await confirmDetached(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
+            Self.logger.notice(
+                "authenticated SMB verification mount detached by source commandStatus=\(sourceStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+            )
+            return
+        }
+
+        var diskutilStatus: Int32?
         do {
             let command = try MacOSUserAuditSessionCommand(
                 executable: diskutilURL,
@@ -119,58 +218,45 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             let result = try await runner.run(
                 executable: command.executable,
                 arguments: command.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.detach
+                timeout: MacOSSMBVerificationCommandBudget.pathDetachFallback
             )
-            commandStatus = result.status
-            useFallback = result.status != 0
+            diskutilStatus = result.status
         } catch {
-            Self.logger.error("diskutil SMB verification detach command did not complete")
-            useFallback = true
+            Self.logger.error("diskutil SMB verification detach fallback did not complete")
         }
-
-        if !useFallback,
-           let confirmationAttempt = try await confirmDetached(exactPath) {
+        if let confirmationAttempt = try await confirmDetached(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
             Self.logger.notice(
-                "authenticated SMB verification mount detached commandStatus=\(commandStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
-            )
-            return
-        }
-
-        // Disk Arbitration can itself wedge behind a macOS NetAuth session. A
-        // normal (never forced) umount of this exact, UUID-shaped,
-        // helper-owned path is the bounded secondary route.
-        var fallbackStatus: Int32?
-        do {
-            let result = try await runner.run(
-                executable: unmountURL,
-                arguments: [exactPath],
-                timeout: MacOSSMBVerificationCommandBudget.detachFallback
-            )
-            fallbackStatus = result.status
-        } catch {
-            Self.logger.error("normal SMB verification unmount fallback did not complete")
-        }
-        if let confirmationAttempt = try await confirmDetached(exactPath) {
-            Self.logger.notice(
-                "authenticated SMB verification mount detached by normal fallback diskutilStatus=\(commandStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+                "authenticated SMB verification mount detached by Disk Arbitration sourceStatus=\(sourceStatus ?? -1, privacy: .public) diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
             )
             return
         }
         Self.logger.error(
-            "authenticated SMB verification detach was not confirmed diskutilStatus=\(commandStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public)"
+            "authenticated SMB verification detach was not confirmed sourceStatus=\(sourceStatus ?? -1, privacy: .public) diskutilStatus=\(diskutilStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
     }
 
-    private func confirmDetached(_ exactPath: String) async throws -> Int? {
+    private func confirmDetached(
+        _ exactPath: String,
+        expectedSource: String,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+    ) async throws -> Int? {
         for attempt in 1...confirmationAttempts {
             switch mountInspector(exactPath) {
-            case false:
+            case .absent:
                 return attempt
-            case nil:
+            case .unavailable:
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-            case true:
-                break
+            case .mounted(let fileSystemType, let source):
+                guard fileSystemType == "smbfs",
+                      source == expectedSource,
+                      sourceExpectation.accepts(source) else {
+                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+                }
             }
             if attempt < confirmationAttempts {
                 try await Task.sleep(for: confirmationDelay)
@@ -180,19 +266,44 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     }
 
     /// `statfs` resolves an ordinary directory to its parent filesystem. The
-    /// path is mounted only when it is the exact filesystem mount root.
-    private static func isExactMountPoint(_ path: String) -> Bool? {
+    /// path is mounted only when it is the exact filesystem mount root. The
+    /// filesystem type and source are retained for command selection and
+    /// fail-closed identity checks.
+    private static func inspectExactMountPoint(
+        _ path: String
+    ) -> MacOSSMBVerificationMountObservation {
         var filesystem = statfs()
         guard statfs(path, &filesystem) == 0 else {
-            return errno == ENOENT ? false : nil
+            return errno == ENOENT ? .absent : .unavailable
         }
         var mountPointBuffer = filesystem.f_mntonname
-        let capacity = MemoryLayout.size(ofValue: mountPointBuffer)
-        let observed = withUnsafePointer(to: &mountPointBuffer) { pointer in
-            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) {
-                String(cString: $0)
+        var sourceBuffer = filesystem.f_mntfromname
+        var fileSystemTypeBuffer = filesystem.f_fstypename
+        guard let observedMountPoint = fixedCString(&mountPointBuffer),
+              let source = fixedCString(&sourceBuffer),
+              let fileSystemType = fixedCString(&fileSystemTypeBuffer) else {
+            return .unavailable
+        }
+        guard URL(fileURLWithPath: observedMountPoint).standardizedFileURL.path == path else {
+            return .absent
+        }
+        guard !source.isEmpty, !fileSystemType.isEmpty else { return .unavailable }
+        return .mounted(fileSystemType: fileSystemType, source: source)
+    }
+
+    private static func fixedCString<T>(_ value: inout T) -> String? {
+        let capacity = MemoryLayout<T>.size
+        return withUnsafePointer(to: &value) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) { characters in
+                let length = strnlen(characters, capacity)
+                guard length < capacity else { return nil }
+                let bytes = UnsafeRawPointer(characters)
+                    .assumingMemoryBound(to: UInt8.self)
+                return String(
+                    decoding: UnsafeBufferPointer(start: bytes, count: length),
+                    as: UTF8.self
+                )
             }
         }
-        return URL(fileURLWithPath: observed).standardizedFileURL.path == path
     }
 }

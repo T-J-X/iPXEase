@@ -134,7 +134,8 @@ typealias PrivilegedWindowsSMBRecoveryLayoutProvider = @Sendable () throws
     -> PrivilegedWindowsSMBRecoveryLayout
 typealias PrivilegedWindowsSMBVerificationMountReconciler = @Sendable (
     _ mountPoint: URL,
-    _ ownerUserID: UInt32
+    _ ownerUserID: UInt32,
+    _ expectedShareName: String
 ) async throws -> Void
 typealias PrivilegedWindowsSMBShareReconciler = @Sendable (
     _ shares: [TemporarySMBShare],
@@ -252,10 +253,17 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.smbServiceController = MacOSSMBServiceController()
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
-        self.verificationMountReconciler = { mountPoint, ownerUserID in
+        self.verificationMountReconciler = { mountPoint, ownerUserID, expectedShareName in
+            let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
+                shareName: expectedShareName
+            )
             try await MacOSSMBVerificationMountDetacher(
                 runner: FoundationCommandRunner()
-            ).detach(mountPoint, ownerUserID: ownerUserID)
+            ).detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: ownerUserID
+            )
         }
         self.shareReconciler = { shares, publicationRoot, ledgerURL in
             let manager = try TemporarySMBShareManager(
@@ -284,10 +292,17 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.smbServiceController = smbServiceController
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
-        self.verificationMountReconciler = { mountPoint, ownerUserID in
+        self.verificationMountReconciler = { mountPoint, ownerUserID, expectedShareName in
+            let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
+                shareName: expectedShareName
+            )
             try await MacOSSMBVerificationMountDetacher(
                 runner: FoundationCommandRunner()
-            ).detach(mountPoint, ownerUserID: ownerUserID)
+            ).detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: ownerUserID
+            )
         }
         self.shareReconciler = { shares, publicationRoot, ledgerURL in
             let manager = try TemporarySMBShareManager(
@@ -354,13 +369,19 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
 
             for session in snapshot.sessions {
                 guard let mountPoint = session.verificationMountPoint else { continue }
-                guard let ownerUserID = session.ownerUserID else {
+                guard let ownerUserID = session.ownerUserID,
+                      session.shares.count == 1,
+                      let expectedShareName = session.shares.first?.name else {
                     failedPhases.insert(.verificationMount)
                     continue
                 }
                 do {
                     try layout.validatePathAuthority()
-                    try await verificationMountReconciler(mountPoint, ownerUserID)
+                    try await verificationMountReconciler(
+                        mountPoint,
+                        ownerUserID,
+                        expectedShareName
+                    )
                     try layout.removeVerificationDirectory(
                         sessionID: session.sessionID,
                         ownerUserID: ownerUserID

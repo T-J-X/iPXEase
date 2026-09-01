@@ -1458,6 +1458,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     private struct PendingAppVerification: Sendable {
         let challenge: DaemonWindowsSMBVerificationChallenge
         let expectedDigests: [UUID: Data]
+        let sourceExpectation: MacOSSMBVerificationMountSourceExpectation
         let ownerUserID: UInt32
         let mountDirectory: PrivilegedWindowsSMBDirectoryHandle
     }
@@ -1675,6 +1676,11 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         let challengeID = UUID()
         let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
             .appendingPathComponent(admission.sessionID.uuidString, isDirectory: true)
+        let sourceExpectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: admission.principal,
+            serverAddress: brokerConfiguration.address,
+            shareName: admission.shareName
+        )
         let challenge: DaemonWindowsSMBVerificationChallenge
         let expectedDigests: [UUID: Data]
         do {
@@ -1789,6 +1795,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             pendingAppVerifications[admission.sessionID] = PendingAppVerification(
                 challenge: challenge,
                 expectedDigests: expectedDigests,
+                sourceExpectation: sourceExpectation,
                 ownerUserID: ownerUserID,
                 mountDirectory: preparedMountDirectory
             )
@@ -1802,6 +1809,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 do {
                     try await detachVerificationMount(
                         at: mountPoint,
+                        sourceExpectation: sourceExpectation,
                         ownerUserID: ownerUserID
                     )
                 }
@@ -1853,6 +1861,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         do {
             try await detachVerificationMount(
                 at: pending.challenge.mountPoint,
+                sourceExpectation: pending.sourceExpectation,
                 ownerUserID: pending.ownerUserID
             )
             try pending.mountDirectory.removeEmptyDirectory()
@@ -1884,6 +1893,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         guard let pending = pendingAppVerifications[admission.sessionID] else { return }
         try await detachVerificationMount(
             at: pending.challenge.mountPoint,
+            sourceExpectation: pending.sourceExpectation,
             ownerUserID: pending.ownerUserID
         )
         try pending.mountDirectory.removeEmptyDirectory()
@@ -1894,6 +1904,14 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         guard let record = await credentials.record(for: admission.sessionID),
               record.principal == admission.principal,
               record.shareName == admission.shareName else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        guard let serverAddress = try? IPv4Address(rawValue: record.serverAddress),
+              let sourceExpectation = try? MacOSSMBVerificationMountSourceExpectation.active(
+                  principal: record.principal,
+                  serverAddress: serverAddress,
+                  shareName: record.shareName
+              ) else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
 
@@ -1965,7 +1983,10 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         var detached = !mounted
         if mounted {
             do {
-                try await detachVerificationMount(at: mountPoint)
+                try await detachVerificationMount(
+                    at: mountPoint,
+                    sourceExpectation: sourceExpectation
+                )
                 detached = true
             } catch where failure == nil {
                 failure = error
@@ -1984,15 +2005,18 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
     }
 
-    /// Route the exact helper-owned verification mount through Disk
-    /// Arbitration. The detacher never force-unmounts and confirms namespace
-    /// removal before this provider can publish the source.
+    /// Route the exact helper-owned verification mount through source-identity
+    /// normal unmount, with bounded Disk Arbitration compatibility fallback.
+    /// The detacher never force-unmounts and confirms namespace removal before
+    /// this provider can publish the source.
     private func detachVerificationMount(
         at mountPoint: URL,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
         ownerUserID: UInt32? = nil
     ) async throws {
         try await MacOSSMBVerificationMountDetacher(runner: runner).detach(
             mountPoint,
+            sourceExpectation: sourceExpectation,
             ownerUserID: ownerUserID
         )
     }

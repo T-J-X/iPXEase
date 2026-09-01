@@ -418,13 +418,23 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
-    @Test("SMB verification detach runs in the mount owner's audit session")
-    func verificationDetachUsesMountOwnerAuditSession() async throws {
+    @Test("SMB verification detach uses the exact kernel-reported SMB source")
+    func verificationDetachUsesExactSourceIdentity() async throws {
         let runner = SMBVerificationCommandRunner()
-        let inspection = SMBMountInspectionSequence([true, false])
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .absent,
+        ])
         let mountPoint = URL(
             fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
             isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
@@ -433,21 +443,21 @@ struct WindowsSMBNativePreparationTests {
             confirmationDelay: .zero
         )
 
-        try await detacher.detach(mountPoint, ownerUserID: 501)
+        try await detacher.detach(
+            mountPoint,
+            sourceExpectation: expectation,
+            ownerUserID: 501
+        )
 
         let invocations = await runner.invocations
         #expect(invocations.count == 1)
-        #expect(invocations.first?.executablePath == "/bin/launchctl")
-        #expect(invocations.first?.arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/usr/sbin/diskutil", "unmount", mountPoint.path,
-        ])
-        #expect(invocations.first?.timeout == .seconds(90))
+        #expect(invocations.first?.executablePath == "/sbin/umount")
+        #expect(invocations.first?.arguments == [source])
+        #expect(invocations.first?.timeout == .seconds(10))
     }
 
-    @Test("SMB verification detach falls back to an exact normal unmount")
-    func verificationDetachUsesNormalUnmountFallback() async throws {
+    @Test("SMB verification detach falls back to exact-path Disk Arbitration")
+    func verificationDetachUsesDiskArbitrationFallback() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
             .result(CommandResult(
@@ -456,10 +466,21 @@ struct WindowsSMBNativePreparationTests {
                 standardError: Data()
             )),
         ])
-        let inspection = SMBMountInspectionSequence([true, false])
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+            .absent,
+        ])
         let mountPoint = URL(
             fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
             isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
@@ -468,29 +489,183 @@ struct WindowsSMBNativePreparationTests {
             confirmationDelay: .zero
         )
 
-        try await detacher.detach(mountPoint, ownerUserID: 501)
+        try await detacher.detach(
+            mountPoint,
+            sourceExpectation: expectation,
+            ownerUserID: 501
+        )
 
         let invocations = await runner.invocations
         #expect(invocations.count == 2)
-        #expect(invocations[0].executablePath == "/bin/launchctl")
-        #expect(invocations[0].arguments == [
+        #expect(invocations[0].executablePath == "/sbin/umount")
+        #expect(invocations[0].arguments == [source])
+        #expect(invocations[0].timeout == .seconds(10))
+        #expect(invocations[1].executablePath == "/bin/launchctl")
+        #expect(invocations[1].arguments == [
             "asuser", "501",
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
             "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
-        #expect(invocations[0].timeout == .seconds(90))
-        #expect(invocations[1].executablePath == "/sbin/umount")
-        #expect(invocations[1].arguments == [mountPoint.path])
-        #expect(invocations[1].timeout == .seconds(10))
+        #expect(invocations[1].timeout == .seconds(90))
     }
 
-    @Test("SMB detach budgets outlive cold NetAuth and fit session completion")
+    @Test("SMB verification detach refuses a mismatched kernel source")
+    func verificationDetachRejectsMismatchedSource() async throws {
+        let runner = SMBVerificationCommandRunner()
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(
+                fileSystemType: "smbfs",
+                source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
+            ),
+        ])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501
+            )
+        }
+        #expect(await runner.invocations.isEmpty)
+    }
+
+    @Test(
+        "SMB verification detach refuses unavailable or non-SMB mount identity",
+        arguments: [
+            MacOSSMBVerificationMountObservation.unavailable,
+            .mounted(
+                fileSystemType: "apfs",
+                source: "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef"
+            ),
+        ]
+    )
+    func verificationDetachRejectsUntrustedObservation(
+        _ observation: MacOSSMBVerificationMountObservation
+    ) async throws {
+        let runner = SMBVerificationCommandRunner()
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let inspection = SMBMountInspectionSequence([observation])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501
+            )
+        }
+        #expect(await runner.invocations.isEmpty)
+    }
+
+    @Test("SMB verification detach stops if mount identity changes after command")
+    func verificationDetachRejectsIdentityRace() async throws {
+        let runner = SMBVerificationCommandRunner()
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(
+                fileSystemType: "smbfs",
+                source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
+            ),
+        ])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501
+            )
+        }
+        let invocations = await runner.invocations
+        #expect(invocations.count == 1)
+        #expect(invocations.first?.executablePath == "/sbin/umount")
+        #expect(invocations.first?.arguments == [source])
+    }
+
+    @Test("SMB recovery detach accepts only the exact durable share identity")
+    func verificationRecoveryExpectationIsShareBound() async throws {
+        let runner = SMBVerificationCommandRunner()
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .absent,
+        ])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try await detacher.detach(
+            mountPoint,
+            sourceExpectation: expectation,
+            ownerUserID: 501
+        )
+        #expect(await runner.invocations.first?.arguments == [source])
+    }
+
+    @Test("SMB detach budgets keep source-first teardown inside session completion")
     func verificationDetachCommandBudgetsAreBounded() {
-        #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(90))
-        #expect(MacOSSMBVerificationCommandBudget.detachFallback == .seconds(10))
+        #expect(MacOSSMBVerificationCommandBudget.sourceDetach == .seconds(10))
+        #expect(MacOSSMBVerificationCommandBudget.pathDetachFallback == .seconds(90))
         #expect(
-            MacOSSMBVerificationCommandBudget.detach
-                + MacOSSMBVerificationCommandBudget.detachFallback
+            MacOSSMBVerificationCommandBudget.sourceDetach
+                + MacOSSMBVerificationCommandBudget.pathDetachFallback
                 < .seconds(120)
         )
     }
@@ -691,15 +866,15 @@ private actor SMBVerificationScriptedCommandRunner: CommandRunning {
 
 private final class SMBMountInspectionSequence: @unchecked Sendable {
     private let lock = NSLock()
-    private var values: [Bool?]
+    private var values: [MacOSSMBVerificationMountObservation]
 
-    init(_ values: [Bool?]) {
+    init(_ values: [MacOSSMBVerificationMountObservation]) {
         self.values = values
     }
 
-    func next() -> Bool? {
+    func next() -> MacOSSMBVerificationMountObservation {
         lock.withLock {
-            guard !values.isEmpty else { return false }
+            guard !values.isEmpty else { return .absent }
             return values.removeFirst()
         }
     }

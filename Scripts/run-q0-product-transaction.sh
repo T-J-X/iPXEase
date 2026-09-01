@@ -838,11 +838,12 @@ cleanup() {
   local smb_helper_log_status="not-applicable"
   local helper_cleanup_recovery="not-needed"
   local helper_cleanup_recovery_attempted=0
-  # Give the ordinary connection-bound stop a full 30 seconds. If an owned
-  # helper data-plane boundary still survives, recycle only the exact sealed
-  # launchd job once and retain that recovery in cleanup evidence. A second
-  # 30-second window must then prove every transaction boundary is gone.
-  for cleanup_attempt in {1..120}; do
+  # Give connection-bound cleanup a full 120 seconds before recycling the
+  # helper. That exceeds the complete source-first plus path-fallback SMB
+  # detach budget, so launchd cannot orphan an in-flight detach command tree.
+  # A final 60-second window must then prove every transaction boundary is
+  # gone after the one exact sealed-job recovery attempt.
+  for cleanup_attempt in {1..360}; do
     remaining_listeners="$(/usr/sbin/lsof -nP -iTCP:"$http_port" -iUDP:4011 -iUDP:69 2>/dev/null || true)"
     remaining_capture_processes="$(if [[ "$capture_started" == 1 ]]; then capture_process_pids || true; fi)"
     remaining_qemu_processes="$(pgrep -af "qemu-system-x86_64.*$client_mac" || true)"
@@ -869,7 +870,7 @@ cleanup() {
           "$smbd_state_restored" != FAIL ]]; then
       break
     fi
-    if (( cleanup_attempt == 60 && capture_started == 1 && \
+    if (( cleanup_attempt == 240 && capture_started == 1 && \
           restart_helper_before_launch == 1 && helper_cleanup_recovery_attempted == 0 )) && \
        { [[ -n "$remaining_listeners" || -n "$new_smb_role_accounts" || \
             -n "$remaining_smb_verification_mounts" || "$smbd_state_restored" == FAIL ]]; }; then

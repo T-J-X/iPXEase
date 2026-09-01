@@ -329,7 +329,7 @@ struct PrivilegedWindowsSMBRecoveryTests {
             recoveryLayoutProvider: {
                 try fixture.reopenLayout(directorySync: directorySync)
             },
-            verificationMountReconciler: { _, _ in
+            verificationMountReconciler: { _, _, _ in
                 await recorder.append(.mount)
             },
             shareReconciler: { _, _, _ in
@@ -367,7 +367,8 @@ struct PrivilegedWindowsSMBRecoveryTests {
             smbServiceController: service,
             requiredEffectiveUserID: geteuid(),
             recoveryLayoutProvider: { fixture.layout },
-            verificationMountReconciler: { _, _ in
+            verificationMountReconciler: { _, _, shareName in
+                #expect(shareName == prepared.share?.name)
                 await recorder.append(.mount)
             },
             shareReconciler: { _, _, _ in
@@ -634,7 +635,7 @@ struct PrivilegedWindowsSMBRecoveryTests {
             smbServiceController: SMBRecoveryServiceController(recorder: recorder),
             requiredEffectiveUserID: geteuid(),
             recoveryLayoutProvider: { fixture.layout },
-            verificationMountReconciler: { _, _ in
+            verificationMountReconciler: { _, _, _ in
                 await recorder.append(.mount)
             },
             shareReconciler: { _, _, _ in
