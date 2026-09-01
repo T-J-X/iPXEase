@@ -52,6 +52,12 @@ final class ProductionLaunchUITests: XCTestCase {
     private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
     private static let uiTestAccessibilityArgument = "-PXEaseUITestAccessibility"
     private static let uiTestInspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
+    private static let sourceActionableAuditTypes: XCUIAccessibilityAuditType = [
+        .contrast,
+        .elementDetection,
+        .hitRegion,
+        .action,
+    ]
     private static let xcodeScrollEdgeContrastContracts = [
         XcodeScrollEdgeContrastContract(
             identifier: "overview.testBoot",
@@ -216,13 +222,6 @@ final class ProductionLaunchUITests: XCTestCase {
         // expose for source-level labeling. Preserve both as separate OPEN
         // diagnostic bundles; cover the source-actionable public categories on
         // every PXEase route instead.
-        let sourceActionableAuditTypes: XCUIAccessibilityAuditType = [
-            .contrast,
-            .elementDetection,
-            .hitRegion,
-            .action,
-        ]
-
         let destinations = [
             ("overview", "sidebar.overview", "screen.overview"),
             ("images", "sidebar.images", "screen.images"),
@@ -295,7 +294,7 @@ final class ProductionLaunchUITests: XCTestCase {
             }
             try performAudit(
                 on: app,
-                types: sourceActionableAuditTypes,
+                types: Self.sourceActionableAuditTypes,
                 visibleFrame: window.frame,
                 provenNativeMenuButtonIdentifiers: provenNativeMenuButtonIdentifiers,
                 provenNativePopUpButtonIdentifiers: provenNativePopUpButtonIdentifiers,
@@ -320,7 +319,7 @@ final class ProductionLaunchUITests: XCTestCase {
         )
         try performAudit(
             on: app,
-            types: sourceActionableAuditTypes,
+            types: Self.sourceActionableAuditTypes,
             visibleFrame: operationsSheet.frame,
             activeRoot: operationsSheet,
             unattributedContrastObservation: operationsContrastObservation
@@ -1008,6 +1007,29 @@ final class ProductionLaunchUITests: XCTestCase {
             accuracy: 2,
             "Image Library cards must preserve the design-system grid gap"
         )
+        try waitForStableHittableFrame(of: cards[0])
+        try requireRunningForeground(app, context: "selecting an Image Library grid card")
+        cards[0].click()
+        try requireRunningForeground(app, context: "after selecting an Image Library grid card")
+        _ = try requiredUniqueElement("images.view.compact", in: window)
+        _ = try requiredUniqueElement("images.manage.compact", in: window)
+        XCTAssertFalse(
+            element("images.manageSources", in: window).exists,
+            "Image selection must not change the compact management branch at 1,420 points"
+        )
+        try resize(app: app, to: CGSize(width: 1_728, height: 1_117))
+        _ = try requiredUniqueElement("images.manageSources", in: window)
+        XCTAssertFalse(
+            element("images.manage.compact", in: window).exists,
+            "The complete selected-image action set must fit the large workspace"
+        )
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        _ = try requiredUniqueElement("images.view.compact", in: window)
+        _ = try requiredUniqueElement("images.manage.compact", in: window)
+        XCTAssertFalse(
+            element("images.manageSources", in: window).exists,
+            "Returning to 1,420 points must restore the compact branch without changing selection"
+        )
         attachUIState("wide-image-library-grid-balanced-width", app: app, window: window)
     }
 
@@ -1650,17 +1672,21 @@ final class ProductionLaunchUITests: XCTestCase {
             context: "opening Image Library for ISO Folders"
         )
         _ = try requiredUniqueElement("screen.images", in: window)
-        let manageSources = try requiredUniqueElement("images.manageSources", in: window)
-        try waitForStableHittableFrame(of: manageSources)
-        try requireRunningForeground(app, context: "opening ISO Folders")
-        manageSources.click()
-        try requireRunningForeground(app, context: "after opening ISO Folders")
-
-        let scroller = try requiredUniqueElement("images.isoFolders.scroller", in: window)
-        _ = try requiredUniqueElement("images.isoFolders.addFolder", in: window)
-        let close = try requiredUniqueElement("images.isoFolders.close", in: window)
+        let isoFoldersSheet = try openISOFoldersFromCurrentImageState(
+            app: app,
+            window: window,
+            context: "minimum-window ISO Folders"
+        )
+        let scroller = try requiredUniqueElement("images.isoFolders.scroller", in: isoFoldersSheet)
+        _ = try requiredUniqueElement("images.isoFolders.addFolder", in: isoFoldersSheet)
+        let close = try requiredUniqueElement("images.isoFolders.close", in: isoFoldersSheet)
         try waitForStableHittableFrame(of: close)
-        try performAudit(on: app)
+        try performAudit(
+            on: app,
+            types: Self.sourceActionableAuditTypes,
+            visibleFrame: isoFoldersSheet.frame,
+            activeRoot: isoFoldersSheet
+        )
         try requireRunningForeground(app, context: "closing ISO Folders")
         close.click()
         try requireRunningForeground(app, context: "after closing ISO Folders")
@@ -1672,6 +1698,11 @@ final class ProductionLaunchUITests: XCTestCase {
         let fixture = try Self.makeDisposableSourceFolderFixture()
         let app = productionApplication()
         app.launchEnvironment["PXEASE_IN_PROCESS_ROOT"] = fixture.appDataRoot.path
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+            Self.uiTestInspectorPresentedArgument, "false",
+        ]
         defer {
             if app.state != .notRunning {
                 app.terminate()
@@ -1697,6 +1728,8 @@ final class ProductionLaunchUITests: XCTestCase {
 
         app.launch()
         let window = try exactMainWindow(in: app)
+        XCTAssertLessThanOrEqual(abs(window.frame.width - 1420), 24)
+        XCTAssertLessThanOrEqual(abs(window.frame.height - 880), 24)
         try clickSidebarDestination(
             "sidebar.images",
             app: app,
@@ -1704,20 +1737,23 @@ final class ProductionLaunchUITests: XCTestCase {
             context: "opening Image Library for disposable Source Folder verification"
         )
         _ = try requiredUniqueElement("screen.images", in: window)
-        let manageSources = try requiredUniqueElement("images.manageSources", in: window)
-        try waitForStableHittableFrame(of: manageSources)
-        try requireRunningForeground(app, context: "opening disposable ISO Folders")
-        manageSources.click()
-        try requireRunningForeground(app, context: "after opening disposable ISO Folders")
+        let isoFoldersSheet = try openISOFoldersFromCurrentImageState(
+            app: app,
+            window: window,
+            context: "disposable Source Folder verification"
+        )
 
-        _ = try requiredUniqueElement("images.isoFolders.scroller", in: window)
-        let addFolder = try requiredUniqueElement("images.isoFolders.addFolder", in: window)
+        let sourceFoldersScroller = try requiredUniqueElement(
+            "images.isoFolders.scroller",
+            in: isoFoldersSheet
+        )
+        let addFolder = try requiredUniqueElement("images.isoFolders.addFolder", in: isoFoldersSheet)
         try waitForStableHittableFrame(of: addFolder)
         try requireRunningForeground(app, context: "opening the Source Folder picker")
         addFolder.click()
         try requireRunningForeground(app, context: "after opening the Source Folder picker")
 
-        let openPanel = try requiredUniqueOpenPanel(in: app)
+        let openPanel = try requiredUniqueOpenPanel(in: app, window: window)
         try performKeyCommand(
             "g",
             modifiers: [.command, .shift],
@@ -1763,10 +1799,13 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
         let verify = verifyQuery.element(boundBy: 0)
-        let rowIdentifier = String(
-            verify.identifier.dropLast(".verifyIdentity".count)
-        )
-        _ = try requiredUniqueElement(rowIdentifier, in: window)
+        // Discovery can place the action below the native sheet viewport.
+        // Reveal the one already-bound action with bounded scrolling; never
+        // retry the mutation itself.
+        for _ in 0..<4 where !verify.isHittable {
+            sourceFoldersScroller.swipeUp()
+            try requireRunningForeground(app, context: "revealing disposable ISO verification")
+        }
         try waitForStableHittableFrame(of: verify)
         try requireRunningForeground(app, context: "verifying the disposable read-only ISO")
         verify.click()
@@ -1777,7 +1816,8 @@ final class ProductionLaunchUITests: XCTestCase {
             "Linked to canonical image",
         ]
         let terminalPredicate = NSPredicate(
-            format: "label IN %@",
+            format: "label IN %@ OR value IN %@",
+            terminalIdentityLabels,
             terminalIdentityLabels
         )
         let verificationDeadline = Date(timeIntervalSinceNow: 120)
@@ -1785,8 +1825,12 @@ final class ProductionLaunchUITests: XCTestCase {
         while terminalCount == 0, Date() < verificationDeadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
             try requireRunningForeground(app, context: "waiting for disposable ISO verification")
-            let row = try requiredUniqueElement(rowIdentifier, in: window, timeout: 0.1)
-            terminalCount = row.staticTexts.matching(terminalPredicate).count
+            // macOS 27 does not materialize the SwiftUI discovered-row
+            // container as a stable AX element. Bind the typed terminal state
+            // to the one exact active ISO Folders sheet and the one exact
+            // request-derived Verify action instead of inventing a parent.
+            terminalCount = isoFoldersSheet.descendants(matching: .any)
+                .matching(terminalPredicate).count
         }
         guard terminalCount == 1 else {
             attachUIState("source-folder-verify-timeout", app: app, window: window)
@@ -1823,13 +1867,73 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         attachUIState("source-folder-verify-complete", app: app, window: window)
 
-        let close = try requiredUniqueElement("images.isoFolders.close", in: window)
+        let close = try requiredUniqueElement("images.isoFolders.close", in: isoFoldersSheet)
         try waitForStableHittableFrame(of: close)
         try requireRunningForeground(app, context: "closing verified disposable ISO Folders")
         close.click()
         try requireRunningForeground(app, context: "after closing verified disposable ISO Folders")
         app.terminate()
         XCTAssertEqual(app.state, .notRunning)
+    }
+
+    @MainActor
+    private func openISOFoldersFromCurrentImageState(
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws -> XCUIElement {
+        let directSourceFolders = window.descendants(matching: .any)
+            .matching(identifier: "images.manageSources")
+        let compactManage = window.descendants(matching: .any)
+            .matching(identifier: "images.manage.compact")
+        let emptyState = window.descendants(matching: .any)
+            .matching(identifier: "images.emptyState")
+
+        if directSourceFolders.count == 1,
+           compactManage.count == 0,
+           emptyState.count == 1 {
+            let manageSources = directSourceFolders.element(boundBy: 0)
+            try waitForStableHittableFrame(of: manageSources)
+            try requireRunningForeground(app, context: "opening empty-state ISO Folders for \(context)")
+            manageSources.click()
+            try requireRunningForeground(app, context: "after opening empty-state ISO Folders for \(context)")
+        } else if directSourceFolders.count == 0,
+                  compactManage.count == 1,
+                  emptyState.count == 0 {
+            let compactManageButton = compactManage.element(boundBy: 0)
+            try waitForStableHittableFrame(of: compactManageButton)
+            try requireRunningForeground(app, context: "opening compact management for \(context)")
+            compactManageButton.click()
+            try requireRunningForeground(app, context: "after opening compact management for \(context)")
+
+            let compactManagePopover = try requiredUniqueElement(
+                "images.manage.compact.popover",
+                in: app
+            )
+            let manageSources = try requiredUniqueElement("images.manageSources", in: app)
+            try waitForStableHittableFrame(of: manageSources)
+            try requireRunningForeground(app, context: "opening ISO Folders for \(context)")
+            manageSources.click()
+            try requireRunningForeground(app, context: "after opening ISO Folders for \(context)")
+            guard compactManagePopover.waitForNonExistence(timeout: 2) else {
+                throw contractViolation(
+                    "Compact management remained open after choosing Source Folders for \(context)"
+                )
+            }
+        } else {
+            throw contractViolation(
+                "The \(context) route was ambiguous: direct=\(directSourceFolders.count), "
+                    + "compact=\(compactManage.count), emptyState=\(emptyState.count)"
+            )
+        }
+
+        let sheets = window.descendants(matching: .sheet)
+        guard sheets.count == 1 else {
+            throw contractViolation(
+                "Expected one exact ISO Folders sheet for \(context); found \(sheets.count)"
+            )
+        }
+        return sheets.element(boundBy: 0)
     }
 
     @MainActor
@@ -2266,24 +2370,33 @@ final class ProductionLaunchUITests: XCTestCase {
         disabledNativePopUpButtonIdentifiers: Set<String> = [],
         unattributedContrastObservation: XcodeUnattributedContrastObservation? = nil
     ) throws {
-        let activeElements = activeRoot.map {
-            [$0] + $0.descendants(matching: .any).allElementsBoundByIndex
-        } ?? []
+        if let activeRoot {
+            guard activeRoot.elementType == .sheet,
+                  activeRoot.exists,
+                  let visibleFrame,
+                  visibleFrame == activeRoot.frame else {
+                throw contractViolation(
+                    "An active-root audit requires one existing sheet and its exact visible frame"
+                )
+            }
+        }
         try app.performAccessibilityAudit(for: types) { issue in
             let elementDescription = issue.element?.debugDescription ?? "No element reported"
-            if activeRoot != nil,
+            if let activeRoot,
                let element = issue.element,
-               !activeElements.contains(where: { $0.isEqual(element) }) {
+               !([activeRoot] + activeRoot.descendants(matching: .any).allElementsBoundByIndex)
+                   .contains(where: { $0.isEqual(element) }) {
                 let attachment = XCTAttachment(
                     string: """
                     Audit type: \(issue.auditType.rawValue)
                     Summary: \(issue.compactDescription)
                     Detail: \(issue.detailedDescription)
-                    Disposition: ignored because the reported element belongs to the intentionally dimmed workspace behind the one exact active modal sheet.
+                    Disposition: ignored because this audit is explicitly scoped to the one exact active modal sheet and a fresh query proves the reported element is outside that sheet. This makes no claim about background hittability; every current sheet descendant fails normally.
+                    Active modal root: \(activeRoot.debugDescription)
                     Element: \(elementDescription)
                     """
                 )
-                attachment.name = "accessibility-audit-inactive-modal-background"
+                attachment.name = "accessibility-audit-outside-active-modal-root"
                 attachment.lifetime = .keepAlways
                 self.add(attachment)
                 return true
@@ -2972,34 +3085,36 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    private func requiredUniqueOpenPanel(in app: XCUIApplication) throws -> XCUIElement {
+    private func requiredUniqueOpenPanel(
+        in app: XCUIApplication,
+        window: XCUIElement
+    ) throws -> XCUIElement {
         try requireRunningForeground(app, context: "binding the Source Folder picker")
+        let query = window.descendants(matching: .sheet).matching(identifier: "open-panel")
         let deadline = Date(timeIntervalSinceNow: 5)
-        var candidates = openPanelCandidates(in: app.windows)
-        while candidates.isEmpty, Date() < deadline {
+        var count = query.count
+        while count == 0, Date() < deadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             try requireRunningForeground(app, context: "waiting for the Source Folder picker")
-            candidates = openPanelCandidates(in: app.windows)
+            count = query.count
         }
-        if candidates.isEmpty {
-            candidates = openPanelCandidates(in: app.dialogs)
-        }
-        guard candidates.count == 1 else {
+        guard count == 1 else {
+            let attachment = XCTAttachment(string: app.debugDescription)
+            attachment.name = "source-folder-picker-query-failure"
+            attachment.lifetime = .keepAlways
+            add(attachment)
             throw contractViolation(
-                "Expected one exact Source Folder picker; found \(candidates.count)"
+                "Expected one exact open-panel sheet in the main window; found \(count)"
             )
         }
-        return candidates[0]
-    }
-
-    @MainActor
-    private func openPanelCandidates(in query: XCUIElementQuery) -> [XCUIElement] {
-        let actionPredicate = NSPredicate(format: "label IN %@", ["Open", "Choose"])
-        let cancelPredicate = NSPredicate(format: "label == %@", "Cancel")
-        return query.allElementsBoundByIndex.filter { candidate in
-            candidate.buttons.matching(actionPredicate).count == 1
-                && candidate.buttons.matching(cancelPredicate).count == 1
+        let openPanel = query.element(boundBy: 0)
+        guard openPanel.buttons.matching(identifier: "OKButton").count == 1,
+              openPanel.buttons.matching(identifier: "CancelButton").count == 1 else {
+            throw contractViolation(
+                "The exact open-panel sheet must expose one OKButton and one CancelButton"
+            )
         }
+        return openPanel
     }
 
     @MainActor
@@ -3037,8 +3152,7 @@ final class ProductionLaunchUITests: XCTestCase {
     private func requiredUniqueOpenPanelAction(
         in openPanel: XCUIElement
     ) throws -> XCUIElement {
-        let actionPredicate = NSPredicate(format: "label IN %@", ["Open", "Choose"])
-        let query = openPanel.buttons.matching(actionPredicate)
+        let query = openPanel.buttons.matching(identifier: "OKButton")
         let deadline = Date(timeIntervalSinceNow: 5)
         var count = query.count
         while count == 0, Date() < deadline {
@@ -3047,7 +3161,7 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         guard count == 1 else {
             throw contractViolation(
-                "The Source Folder picker must expose one Open/Choose action; found \(count)"
+                "The Source Folder picker must expose one exact OKButton action; found \(count)"
             )
         }
         return query.element(boundBy: 0)
@@ -3784,6 +3898,8 @@ final class ProductionLaunchUITests: XCTestCase {
             dimensions = (900, 620)
         case (1_420, 880):
             dimensions = (1_420, 880)
+        case (1_728, 1_117):
+            dimensions = (1_728, 1_117)
         default:
             throw contractViolation("Unsupported exact UI-test window size \(size)")
         }

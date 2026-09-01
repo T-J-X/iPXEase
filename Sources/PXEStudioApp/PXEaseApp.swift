@@ -87,6 +87,8 @@ enum StudioUITestWindowCommandPolicy {
             dimensions = (900, 620)
         } else if size == CGSize(width: 1_420, height: 880) {
             dimensions = (1_420, 880)
+        } else if size == CGSize(width: 1_728, height: 1_117) {
+            dimensions = (1_728, 1_117)
         } else {
             return
         }

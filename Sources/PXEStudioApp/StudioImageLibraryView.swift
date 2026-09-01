@@ -2,6 +2,16 @@ import AppKit
 import PXECore
 import SwiftUI
 
+enum StudioImageLibraryControlsLayoutPolicy {
+    // The complete wide row includes selection-only organize, remove, and
+    // location actions. Conditional controls must not shrink the candidate's
+    // fit authority and make ViewThatFits change branches when selection
+    // changes. The documented 1,420-point window therefore keeps the compact
+    // controls. The 1,728-point large workspace supplies at least 1,400
+    // content points and proves the complete one-selection action set fits.
+    static let wideMinimumWidth: CGFloat = 1_400
+}
+
 enum StudioImageLibraryImportSelection {
     static func isoURLs(from urls: [URL]) -> [URL] {
         urls.filter { $0.pathExtension.caseInsensitiveCompare("iso") == .orderedSame }
@@ -387,6 +397,10 @@ struct StudioImageLibraryView: View {
                 manageSourcesButton
                 importButton
             }
+            .frame(
+                minWidth: StudioImageLibraryControlsLayoutPolicy.wideMinimumWidth,
+                alignment: .leading
+            )
 
             HStack(alignment: .center, spacing: StudioSpacing.small) {
                 compactViewButton
