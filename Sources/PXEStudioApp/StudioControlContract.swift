@@ -48,10 +48,17 @@ enum StudioControlID {
         static let openDiagnostics = "shell.status.openDiagnostics"
         static let runPreflight = "shell.status.runPreflight"
         static let retryDiagnostics = "shell.status.retryDiagnostics"
+        static let alertOK = "shell.alert.ok"
         static let settings = "sidebar.settings"
     }
 
     enum Overview {
+        static let blockerDiagnostics = "overview.blocker.diagnostics"
+        static let readinessNetwork = "overview.readiness.network"
+        static let publicationProfiles = "overview.publication.profiles"
+        static let deploymentsOpen = "overview.deployments.open"
+        static let operationsOpen = "overview.operations.open"
+        static let activityOpen = "overview.activity.open"
         static let testBootConfigure = "overview.testBoot.configure"
         static let testBootStop = "overview.testBoot.stop"
         static let testBootFirmware = "overview.testBoot.firmware"
@@ -157,6 +164,7 @@ enum StudioControlID {
     }
 
     enum Deployments {
+        static let search = "deployments.search"
         static let stateFilter = "deployments.filter.state"
         static let runFilter = "deployments.filter.run"
         static let profileFilter = "deployments.filter.profile"
@@ -176,10 +184,15 @@ enum StudioControlID {
     }
 
     enum Activity {
+        static let search = "activity.search"
         static let severityFilter = "activity.filter.severity"
         static let pause = "activity.pause"
         static let followNewest = "activity.followNewest"
         static let copyReport = "activity.copyReport"
+
+        static func event(_ operation: String, id: UUID) -> String {
+            "activity.event.\(id.uuidString.lowercased()).\(operation)"
+        }
     }
 
     enum Diagnostics {
@@ -188,6 +201,10 @@ enum StudioControlID {
 
         static func copy(_ id: String) -> String {
             "diagnostics.copy.\(id)"
+        }
+
+        static func contextCopy(_ id: String) -> String {
+            "diagnostics.contextCopy.\(id)"
         }
     }
 
@@ -330,6 +347,7 @@ enum StudioControlID {
         static let compactManagePopover = "images.manage.compact.popover"
         static let compactManageDone = "images.manage.compact.done"
         static let organize = "images.organize"
+        static let organizeSelection = "images.organizeSelection"
         static let manageLocations = "images.locations.manage"
         static let manageSources = "images.manageSources"
         static let importISO = "images.importISO"
@@ -337,6 +355,8 @@ enum StudioControlID {
         static let remove = "images.removeSelected"
         static let confirmRemoval = "images.remove.confirm"
         static let cancelRemoval = "images.remove.cancel"
+        static let profileDraft = "images.profileDraft"
+        static let locationPreparation = "images.locations.prepare"
 
         static func control(_ operation: String, id: UUID) -> String {
             "images.\(operation).\(id.uuidString.lowercased())"

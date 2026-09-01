@@ -154,7 +154,9 @@ struct StudioImageLocationsSheet: View {
                     model.prepareReferencedImage(for: candidate.imageID)
                 }
             }
+            .accessibilityIdentifier(StudioControlID.ImageLocations.prepareStart)
             Button("Cancel", role: .cancel) { pendingPreparation = nil }
+                .accessibilityIdentifier(StudioControlID.ImageLocations.prepareCancel)
         } message: { candidate in
             Text(
                 "PXEase will verify \(candidate.filename) in place and create only disposable derived PXE artifacts. The original in \(candidate.sourceName) remains user-owned and untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."

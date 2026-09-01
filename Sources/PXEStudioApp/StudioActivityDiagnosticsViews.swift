@@ -94,6 +94,7 @@ struct StudioActivityView: View {
         // header into the ancestor detail-host AX element on macOS 27.
         .accessibilityElement(children: .contain)
         .searchable(text: $searchQuery, placement: .toolbar, prompt: "Search activity")
+        .accessibilityIdentifier(StudioControlID.Activity.search)
     }
 
     private var activityFilter: some View {
@@ -168,7 +169,9 @@ struct StudioActivityView: View {
         .accessibilityIdentifier(event.accessibilityIdentifier)
         .contextMenu {
             Button("Copy Event", systemImage: "doc.on.doc") { copy(event) }
+                .accessibilityIdentifier(StudioControlID.Activity.event("copy", id: event.id))
             Button("Copy Full Report", systemImage: "doc.on.doc.fill") { copyReport() }
+                .accessibilityIdentifier(StudioControlID.Activity.event("copyFullReport", id: event.id))
         }
     }
 
@@ -399,7 +402,10 @@ struct StudioDiagnosticsView: View {
         }
         .padding(StudioSpacing.large)
         .accessibilityElement(children: .contain)
-        .contextMenu { Button("Copy Diagnostic", systemImage: "doc.on.doc") { copy(check) } }
+        .contextMenu {
+            Button("Copy Diagnostic", systemImage: "doc.on.doc") { copy(check) }
+                .accessibilityIdentifier(StudioControlID.Diagnostics.contextCopy(check.id))
+        }
     }
 
     private var summaryTitle: String {

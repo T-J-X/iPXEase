@@ -275,6 +275,7 @@ struct StudioDevicesView: View {
             placement: .toolbar,
             prompt: "Search client, address, profile, image, or identity"
         )
+        .accessibilityIdentifier(StudioControlID.Deployments.search)
     }
 
     private var runHeader: some View {
@@ -742,10 +743,13 @@ struct StudioSessionInspector: View {
                             ?? "The service did not report deterministic failure detail for this session.",
                         symbol: "xmark.octagon.fill",
                         tint: StudioPalette.rose,
-                        actionTitle: "Open Diagnostics"
-                    ) {
-                        model.navigate(to: .diagnostics)
-                    }
+                        actionTitle: "Open Diagnostics",
+                        action: { model.navigate(to: .diagnostics) },
+                        actionAccessibilityIdentifier: StudioControlID.Dynamic.session(
+                            "openDiagnostics",
+                            id: session.id
+                        )
+                    )
                 } else if session.resultLabel == "Ended" {
                     StudioNotice(
                         title: "Session ended without a terminal result",

@@ -38,7 +38,7 @@ struct StudioOverviewView: View {
                         tint: StudioPalette.diagnosticColor(blocker.status),
                         actionTitle: "Open Diagnostics",
                         action: { model.navigate(to: .diagnostics) },
-                        actionAccessibilityIdentifier: "overview.blocker.diagnostics"
+                        actionAccessibilityIdentifier: StudioControlID.Overview.blockerDiagnostics
                     )
                 }
 
@@ -139,7 +139,7 @@ struct StudioOverviewView: View {
             subtitle: "Each gate remains independently authoritative.",
             symbol: "checklist",
             actionTitle: "Open Network",
-            actionIdentifier: "overview.readiness.network"
+            actionIdentifier: StudioControlID.Overview.readinessNetwork
         ) {
             model.navigate(to: .network)
         } content: {
@@ -179,7 +179,7 @@ struct StudioOverviewView: View {
             subtitle: "Read from the immutable Active generation.",
             symbol: "rectangle.stack.badge.play",
             actionTitle: "Open Profiles",
-            actionIdentifier: "overview.publication.profiles"
+            actionIdentifier: StudioControlID.Overview.publicationProfiles
         ) {
             model.navigate(to: .profiles)
         } content: {
@@ -227,7 +227,7 @@ struct StudioOverviewView: View {
             subtitle: deploymentSubtitle,
             symbol: "laptopcomputer.and.arrow.down",
             actionTitle: "Open Deployments",
-            actionIdentifier: "overview.deployments.open"
+            actionIdentifier: StudioControlID.Overview.deploymentsOpen
         ) {
             model.navigate(to: .devices)
         } content: {
@@ -314,7 +314,7 @@ struct StudioOverviewView: View {
                 : "Commands still owned by this app session.",
             symbol: "clock.arrow.circlepath",
             actionTitle: "Show All",
-            actionIdentifier: "overview.operations.open"
+            actionIdentifier: StudioControlID.Overview.operationsOpen
         ) {
             model.presentOperations()
         } content: {
@@ -398,7 +398,7 @@ struct StudioOverviewView: View {
             subtitle: "Latest daemon and library events; timestamps are absolute.",
             symbol: "waveform.path.ecg.rectangle",
             actionTitle: "Open Activity",
-            actionIdentifier: "overview.activity.open"
+            actionIdentifier: StudioControlID.Overview.activityOpen
         ) {
             model.navigate(to: .activity)
         } content: {

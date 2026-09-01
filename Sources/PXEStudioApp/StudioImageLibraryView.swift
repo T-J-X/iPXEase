@@ -819,6 +819,7 @@ struct StudioImageLibraryView: View {
                     model.isShowingBulkOrganizer = true
                 }
                 .studioControlAvailability(imageOrganizationAvailability)
+                .accessibilityIdentifier(StudioControlID.Images.organizeSelection)
             }
         }
     }
@@ -1182,7 +1183,7 @@ struct StudioImageInspector: View {
                     .buttonStyle(.borderedProminent)
                     .tint(StudioPalette.primaryAction)
                     .studioControlAvailability(profileDraftAvailability)
-                    .accessibilityIdentifier("images.profileDraft")
+                    .accessibilityIdentifier(StudioControlID.Images.profileDraft)
                 }
 
                 if let note = image.note {
@@ -1302,7 +1303,7 @@ struct StudioImageInspector: View {
                     }
                     .buttonStyle(.bordered)
                     .studioControlAvailability(locationPreparationAvailability)
-                    .accessibilityIdentifier("images.locations.prepare")
+                    .accessibilityIdentifier(StudioControlID.Images.locationPreparation)
                 }
 
                 Divider()

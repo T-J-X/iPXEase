@@ -228,6 +228,7 @@ struct StudioRootView: View {
             )
         ) {
             Button("OK", role: .cancel) { model.presentedError = nil }
+                .accessibilityIdentifier(StudioControlID.Shell.alertOK)
         } message: {
             Text(model.presentedError ?? "Unknown error")
         }
@@ -1004,8 +1005,10 @@ private struct StudioServerInspector: View {
                         detail: blocker.remediation ?? blocker.detail,
                         symbol: blocker.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
                         tint: StudioPalette.diagnosticColor(blocker.status),
-                        actionTitle: "Diagnostics"
-                    ) { model.destination = .diagnostics }
+                        actionTitle: "Diagnostics",
+                        action: { model.destination = .diagnostics },
+                        actionAccessibilityIdentifier: StudioControlID.Shell.openDiagnostics
+                    )
                 } else {
                     GlassEffectContainer(spacing: 0) {
                         VStack(alignment: .leading, spacing: StudioSpacing.small) {
@@ -1077,8 +1080,10 @@ private struct StudioServerInspector: View {
                     detail: degradedEvidence,
                     symbol: "exclamationmark.octagon.fill",
                     tint: StudioPalette.amber,
-                    actionTitle: "Open Diagnostics"
-                ) { model.destination = .diagnostics }
+                    actionTitle: "Open Diagnostics",
+                    action: { model.destination = .diagnostics },
+                    actionAccessibilityIdentifier: StudioControlID.Shell.openDiagnostics
+                )
                 commonProperties
                 Button("Retry Diagnostics") { model.runDiagnostics() }
                     .studioControlAvailability(model.diagnosticsControlAvailability)
