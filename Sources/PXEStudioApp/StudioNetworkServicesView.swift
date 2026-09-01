@@ -94,7 +94,10 @@ struct StudioNetworkServicesView: View {
     }
 
     private func compactWorkspace(dependencies: [ServiceDependency]) -> some View {
-        LazyVStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
+        // This branch has only five finite sections. Keep it eager so the
+        // below-the-fold dependency detail remains present in the macOS
+        // accessibility tree at the 900 x 620 minimum window size.
+        VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
             interfaceGroup
             proxySafety
             serviceDependencyGroup(dependencies: dependencies)
