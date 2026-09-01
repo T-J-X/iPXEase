@@ -1818,6 +1818,39 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testFullScreenTopologyRebindsTheExactAppWindow() throws {
+        let app = productionApplication(
+            appearance: "system",
+            windowSize: "1420x880"
+        )
+        app.launchArguments += [
+            Self.uiTestInspectorPresentedArgument, "false",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        var window = try exactMainWindow(in: app)
+        try bringWindowToFront(window, app: app, context: "focusing the fullscreen topology window")
+        let restoredFrame = window.frame
+        window = try setFullScreen(
+            true,
+            app: app,
+            window: window,
+            context: "entering focused fullscreen topology proof",
+            expectedRestoredFrame: nil
+        )
+        _ = try requiredUniqueElement("screen.overview", in: window)
+        window = try setFullScreen(
+            false,
+            app: app,
+            window: window,
+            context: "leaving focused fullscreen topology proof",
+            expectedRestoredFrame: restoredFrame
+        )
+        _ = try requiredUniqueElement("screen.overview", in: window)
+    }
+
+    @MainActor
     func testHostedInspectorHandsKeyboardFocusToVisibleDetailWhenHidden() throws {
         let app = productionApplication(
             appearance: "system",
@@ -2080,7 +2113,7 @@ final class ProductionLaunchUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let window = try exactMainWindow(in: app)
+        var window = try exactMainWindow(in: app)
         try bringWindowToFront(window, app: app, context: "focusing the presentation window")
         let requestedComponents = windowSize.split(separator: "x")
         if requestedComponents.count == 2,
@@ -2092,7 +2125,7 @@ final class ProductionLaunchUITests: XCTestCase {
 
         let preFullScreenFrame = window.frame
         if entersFullScreen {
-            try setFullScreen(
+            window = try setFullScreen(
                 true,
                 app: app,
                 window: window,
@@ -2144,7 +2177,7 @@ final class ProductionLaunchUITests: XCTestCase {
         }
 
         if entersFullScreen {
-            try setFullScreen(
+            window = try setFullScreen(
                 false,
                 app: app,
                 window: window,
@@ -3417,7 +3450,7 @@ final class ProductionLaunchUITests: XCTestCase {
         window: XCUIElement,
         context: String,
         expectedRestoredFrame: CGRect?
-    ) throws {
+    ) throws -> XCUIElement {
         let matchingScreens = NSScreen.screens.filter {
             displayID(for: $0) == uiTestDisplayID
         }
@@ -3435,21 +3468,130 @@ final class ProductionLaunchUITests: XCTestCase {
             window: window,
             context: context
         )
-        try waitForWindowFrame(window, app: app, context: context) { frame in
-            let expectedFrame = target ? builtInScreen.frame : expectedRestoredFrame!
-            return abs(frame.width - expectedFrame.width) <= 2
-                && abs(frame.height - expectedFrame.height) <= 2
-                && abs(frame.midX - expectedFrame.midX) <= 2
-                && abs(frame.midY - expectedFrame.midY) <= 2
-        }
-        let containingScreens = NSScreen.screens.filter {
-            $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
-        }
-        guard containingScreens.count == 1,
-              containingScreens.first.flatMap(displayID(for:)) == uiTestDisplayID else {
+        // A fresh XCUI fullscreen window reports the display's visible frame
+        // in accessibility's top-left coordinate space. A stale pre-transition
+        // proxy can incorrectly report the raw NSScreen frame before becoming
+        // invalid, so derive the expected frame from the live display contract.
+        let expectedFrame = target
+            ? try xcuiFrame(for: builtInScreen.visibleFrame)
+            : expectedRestoredFrame!
+        let reboundWindow = try reboundExactWindowAfterTopologyTransition(
+            in: app,
+            expectedFrame: expectedFrame,
+            context: context
+        )
+        let xcuiDisplayFrame = try xcuiFrame(for: builtInScreen.frame)
+        guard xcuiDisplayFrame.contains(
+            CGPoint(x: expectedFrame.midX, y: expectedFrame.midY)
+        ) else {
             throw contractViolation("Full-screen transition left the exact built-in display")
         }
         try requireRunningForeground(app, context: "completing \(context)")
+        return reboundWindow
+    }
+
+    private func xcuiFrame(for appKitFrame: CGRect) throws -> CGRect {
+        let originScreens = NSScreen.screens.filter { $0.frame.origin == .zero }
+        guard originScreens.count == 1, let originScreen = originScreens.first else {
+            throw contractViolation(
+                "XCUI coordinate conversion requires one unambiguous AppKit origin display; found \(originScreens.count)"
+            )
+        }
+        return CGRect(
+            x: appKitFrame.minX,
+            y: originScreen.frame.maxY - appKitFrame.maxY,
+            width: appKitFrame.width,
+            height: appKitFrame.height
+        )
+    }
+
+    @MainActor
+    private func reboundExactWindowAfterTopologyTransition(
+        in app: XCUIApplication,
+        expectedFrame: CGRect,
+        context: String,
+        timeout: TimeInterval = 12
+    ) throws -> XCUIElement {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var stableSince: Date?
+        var lastObservedFrame: CGRect?
+        var lastWindowCount = 0
+
+        while Date() < deadline {
+            try requireRunningForeground(app, context: "waiting for \(context)")
+            let query = app.windows
+            let count = query.count
+            lastWindowCount = count
+            guard count <= 1 else {
+                throw contractViolation(
+                    "The exact launched app exposed \(count) windows while \(context)"
+                )
+            }
+
+            if count == 1 {
+                let candidate = query.element(boundBy: 0)
+                guard candidate.exists else {
+                    lastObservedFrame = nil
+                    stableSince = nil
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                    continue
+                }
+                let observedFrame = candidate.frame
+                lastObservedFrame = observedFrame
+                if frame(observedFrame, matches: expectedFrame, accuracy: 2) {
+                    if let stableStart = stableSince,
+                       Date().timeIntervalSince(stableStart) >= 0.35 {
+                        let finalQuery = app.windows
+                        guard finalQuery.count == 1 else {
+                            throw contractViolation(
+                                "The exact launched app window became ambiguous after \(context)"
+                            )
+                        }
+                        let validatedWindow = finalQuery.element(boundBy: 0)
+                        guard validatedWindow.exists else {
+                            stableSince = nil
+                            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                            continue
+                        }
+                        let validatedFrame = validatedWindow.frame
+                        guard frame(validatedFrame, matches: expectedFrame, accuracy: 2) else {
+                            stableSince = nil
+                            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                            continue
+                        }
+                        guard app.windows.count == 1 else {
+                            throw contractViolation(
+                                "The exact launched app window became ambiguous while returning from \(context)"
+                            )
+                        }
+                        return validatedWindow
+                    }
+                    if stableSince == nil {
+                        stableSince = Date()
+                    }
+                } else {
+                    stableSince = nil
+                }
+            } else {
+                stableSince = nil
+            }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+
+        throw contractViolation(
+            "The exact launched app did not expose one stable window at \(NSStringFromRect(expectedFrame)) while \(context); last count was \(lastWindowCount), last frame was \(lastObservedFrame.map(NSStringFromRect) ?? "none")"
+        )
+    }
+
+    private func frame(
+        _ actual: CGRect,
+        matches expected: CGRect,
+        accuracy: CGFloat
+    ) -> Bool {
+        abs(actual.width - expected.width) <= accuracy
+            && abs(actual.height - expected.height) <= accuracy
+            && abs(actual.midX - expected.midX) <= accuracy
+            && abs(actual.midY - expected.midY) <= accuracy
     }
 
     @MainActor
