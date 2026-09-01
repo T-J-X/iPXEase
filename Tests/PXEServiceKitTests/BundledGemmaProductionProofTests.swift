@@ -81,7 +81,7 @@ struct BundledGemmaProductionProofTests {
         #expect(payload.identity.revision == "ac82b4e820549b854eebf28ce6dedaf9fdfa17b3")
         #expect(
             payload.identity.classifierTreeManifestSHA256
-                == "662de5d4c90f3d7d5c589ab9cb6d83465a7e7734d0342d79dccf8519799ba5e9"
+                == "3581b57c34e46a0dcae5fe63196b86dafd48e3cc37e1dbc11767066ebc523bfc"
         )
         #expect(
             payload.identity.vocabularySHA256
@@ -93,7 +93,7 @@ struct BundledGemmaProductionProofTests {
         )
         #expect(
             payload.identity.compositeSHA256
-                == "120de6f96c5b04b09d91203b15b96d8979f3a9070ef15213b2f45409da4fcb11"
+                == "1c0edb60f8955af56a009f1e5787c876c24cb19cdc474f27ac9f58b497a07fbb"
         )
         #expect(locator.verificationCountForTesting == 1)
 

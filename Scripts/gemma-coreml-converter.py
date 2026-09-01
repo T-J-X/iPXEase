@@ -3,12 +3,74 @@ import importlib.metadata
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 
 import sentencepiece as spm
 import numpy as np
 from huggingface_hub import hf_hub_download
+
+
+HASH_CHUNK_SIZE = 1024 * 1024
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(HASH_CHUNK_SIZE), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_tree_field(value, description):
+    if any(character in value for character in ("\t", "\r", "\n")):
+        raise RuntimeError(f"{description} cannot be represented canonically")
+    return value
+
+
+def canonical_tree_manifest(root):
+    root = pathlib.Path(root)
+    if root.is_symlink() or not root.is_dir():
+        raise RuntimeError("the classifier tree must be a real directory")
+    rows = []
+    for current, directory_names, file_names in os.walk(
+        root, topdown=True, followlinks=False
+    ):
+        current_path = pathlib.Path(current)
+        real_directories = []
+        for name in sorted(directory_names):
+            path = current_path / name
+            relative = _safe_tree_field(path.relative_to(root).as_posix(), "relative path")
+            entry = path.lstat()
+            if stat.S_ISLNK(entry.st_mode):
+                target = _safe_tree_field(os.readlink(path), "symbolic-link target")
+                rows.append(f"SYMLINK\t{relative}\t{target}\n")
+            elif stat.S_ISDIR(entry.st_mode):
+                rows.append(f"DIR\t{relative}/\n")
+                real_directories.append(name)
+            else:
+                raise RuntimeError(f"unsupported classifier directory entry: {path}")
+        directory_names[:] = real_directories
+        for name in sorted(file_names):
+            path = current_path / name
+            relative = _safe_tree_field(path.relative_to(root).as_posix(), "relative path")
+            entry = path.lstat()
+            if stat.S_ISLNK(entry.st_mode):
+                target = _safe_tree_field(os.readlink(path), "symbolic-link target")
+                rows.append(f"SYMLINK\t{relative}\t{target}\n")
+            elif stat.S_ISREG(entry.st_mode):
+                rows.append(
+                    f"FILE\t{relative}\t{entry.st_size}\t{sha256_file(path)}\n"
+                )
+            else:
+                raise RuntimeError(f"unsupported classifier file entry: {path}")
+    rows.sort(key=lambda row: row.rstrip("\n").split("\t")[1].encode("utf-8"))
+    return "".join(rows).encode("utf-8")
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
 
 work_dir = pathlib.Path(sys.argv[1])
 project_root = pathlib.Path(sys.argv[2])
@@ -42,7 +104,7 @@ for filename in required_files:
         )
     )
     actual_size = path.stat().st_size
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = sha256_file(path)
     input_hashes[filename] = {"sizeBytes": actual_size, "sha256": digest}
 
 print("Loading model with transformers...")
@@ -191,6 +253,15 @@ compiled_path = compiled_root / "GemmaClassifier.mlmodelc"
 if not compiled_path.is_dir():
     raise SystemExit("coremlcompiler did not produce GemmaClassifier.mlmodelc")
 
+mil_hardening_script = project_root / "Scripts" / "gemma-mil-broadcast-hardening.py"
+if not mil_hardening_script.is_file():
+    raise SystemExit("The fail-closed Gemma MIL broadcast hardening script is missing")
+print("Hardening the Core ML 8.2 dynamic-expand broadcast...")
+subprocess.run(
+    [sys.executable, str(mil_hardening_script), str(compiled_path / "model.mil")],
+    check=True,
+)
+
 print("Running compiled first-token qualification probe...")
 try:
     compiled_model = ct.models.CompiledMLModel(
@@ -303,9 +374,6 @@ vectors["chatTemplate"] = {
 vectors_path = work_dir / "tokenizer-test-vectors.json"
 vectors_path.write_text(json.dumps(vectors, separators=(",", ":")) + "\n", encoding="utf-8")
 
-sys.path.insert(0, str(project_root / "QWEN_DEEPSEEK_R0_RUNBOOK_V7_4"))
-from evidence_hashing import canonical_tree_manifest, sha256_bytes, sha256_file
-
 model_tree_digest = sha256_bytes(canonical_tree_manifest(compiled_path))
 manifest = {
     "schemaVersion": 2,
@@ -344,6 +412,10 @@ manifest = {
             "sentencepiece": importlib.metadata.version("sentencepiece"),
             "dtype": "float16",
             "palettization": "4-bit",
+            "milBroadcastHardening": {
+                "revision": "negative-one-expand-sentinel-v1",
+                "scriptSHA256": hashlib.sha256(mil_hardening_script.read_bytes()).hexdigest(),
+            },
         },
         "inputs": input_hashes,
     },

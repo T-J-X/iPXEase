@@ -186,6 +186,15 @@ fi
 /usr/bin/ditto --norsrc --noextattr --noqtn --noacl --clone \
   "$gemma_payload_source" "$gemma_payload_staged" || fail "Unable to stage the local Gemma qualification payload"
 
+gemma_mil_hardener="$qualification_project_root/Scripts/gemma-mil-broadcast-hardening.py"
+if [[ ! -f "$gemma_mil_hardener" || -L "$gemma_mil_hardener" ]]; then
+  fail "Gemma MIL broadcast hardening script is missing or unsafe"
+fi
+capture "$evidence_dir/gemma-mil-broadcast-check.txt" \
+  /usr/bin/python3 "$gemma_mil_hardener" --check \
+  --manifest "$gemma_payload_staged/model-manifest.json" \
+  "$gemma_payload_staged/GemmaClassifier.mlmodelc/model.mil" || exit $?
+
 gemma_source_manifest="$evidence_dir/gemma-payload-files.txt"
 gemma_staged_manifest="$qualification_stage_root/gemma-payload-files.txt"
 write_regular_file_manifest "$gemma_payload_source" > "$gemma_source_manifest" || fail "Unable to inventory the source Gemma payload"

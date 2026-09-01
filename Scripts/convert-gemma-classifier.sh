@@ -43,7 +43,7 @@ command -v xcrun >/dev/null 2>&1 || { echo "xcrun is required." >&2; exit 69; }
   exit 64
 }
 require_file() { [[ -f "$1" ]] || { echo "Required input is missing: $1" >&2; exit 66; }; }
-require_file "$project_root/QWEN_DEEPSEEK_R0_RUNBOOK_V7_4/evidence_hashing.py"
+require_file "$project_root/Scripts/gemma-mil-broadcast-hardening.py"
 require_file "$project_root/Resources/App/ThirdParty/gemma-NOTICE.txt"
 require_file "$project_root/Resources/App/ThirdParty/licenses/gemma-TERMS-OF-USE.txt"
 require_file "$project_root/Resources/App/ThirdParty/licenses/gemma-PROHIBITED-USE-POLICY.txt"
