@@ -443,7 +443,7 @@ struct WindowsSMBNativePreparationTests {
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
             "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
-        #expect(invocations.first?.timeout == .seconds(20))
+        #expect(invocations.first?.timeout == .seconds(90))
     }
 
     @Test("SMB verification detach falls back to an exact normal unmount")
@@ -478,16 +478,21 @@ struct WindowsSMBNativePreparationTests {
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
             "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
-        #expect(invocations[0].timeout == .seconds(20))
+        #expect(invocations[0].timeout == .seconds(90))
         #expect(invocations[1].executablePath == "/sbin/umount")
         #expect(invocations[1].arguments == [mountPoint.path])
         #expect(invocations[1].timeout == .seconds(10))
     }
 
-    @Test("SMB detach command budgets remain below the startup deadline")
+    @Test("SMB detach budgets outlive cold NetAuth and fit session completion")
     func verificationDetachCommandBudgetsAreBounded() {
-        #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(20))
+        #expect(MacOSSMBVerificationCommandBudget.detach == .seconds(90))
         #expect(MacOSSMBVerificationCommandBudget.detachFallback == .seconds(10))
+        #expect(
+            MacOSSMBVerificationCommandBudget.detach
+                + MacOSSMBVerificationCommandBudget.detachFallback
+                < .seconds(120)
+        )
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")

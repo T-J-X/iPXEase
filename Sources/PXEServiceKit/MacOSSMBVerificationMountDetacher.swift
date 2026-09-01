@@ -2,11 +2,12 @@ import Darwin
 import Foundation
 import OSLog
 
-/// Keep both supported detach routes below the app's server-start boundary.
-/// The primary path remains Disk Arbitration; the secondary path is a normal,
-/// never-forced unmount of the exact helper-owned UUID mount.
+/// macOS 27 can retain a fresh SMB mount in the per-user NetAuth session for
+/// roughly one minute. Keep the primary Disk Arbitration request above that
+/// cold-path boundary while leaving room in the separate 120-second session
+/// completion request for the normal, never-forced exact-path fallback.
 enum MacOSSMBVerificationCommandBudget {
-    static let detach: Duration = .seconds(20)
+    static let detach: Duration = .seconds(90)
     static let detachFallback: Duration = .seconds(10)
 }
 
