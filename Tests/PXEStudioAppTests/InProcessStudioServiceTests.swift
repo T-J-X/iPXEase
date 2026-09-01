@@ -329,6 +329,37 @@ struct InProcessStudioServiceTests {
         #expect(runner.calls == ["stop"])
     }
 
+    @Test("runner Stop uses exact component residue instead of unavailable aggregate telemetry")
+    func stopAcceptsRunnerOnlyUnavailableAggregateTelemetry() async throws {
+        let runner = PrivilegedRunnerStub()
+        runner.snapshot.authoritativeActiveWorkCount = nil
+        runner.snapshot.activeTransferTelemetryAvailability = .unavailable
+        runner.snapshot.sessionTelemetryAvailability = .unavailable
+        let (service, _) = try makeService(runner: runner)
+
+        let stopped = try await service.stop()
+
+        #expect(stopped.phase == .offline)
+        #expect(runner.calls == ["stop"])
+    }
+
+    @Test("runner Stop rejects residual process evidence")
+    func stopRejectsRunnerProcessResidue() async throws {
+        let runner = PrivilegedRunnerStub()
+        let proxyIndex = try #require(
+            runner.snapshot.services.firstIndex { $0.kind == .proxyDHCP }
+        )
+        runner.snapshot.services[proxyIndex].processIdentifier = 999
+        let (service, _) = try makeService(runner: runner)
+
+        await #expect(throws: InProcessCompositeLifecycleError.self) {
+            try await service.stop()
+        }
+
+        #expect(runner.calls == ["stop"])
+        #expect(service.initialSnapshot.phase == .degraded)
+    }
+
     @Test("maintenance uses local maintenance Stop followed by ordinary runner Stop")
     func maintenanceUsesOrdinaryRunnerStop() async throws {
         let runner = PrivilegedRunnerStub()

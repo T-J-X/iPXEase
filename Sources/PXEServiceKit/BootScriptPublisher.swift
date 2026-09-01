@@ -1425,9 +1425,11 @@ public actor BootScriptPublisher {
             )
             let imageByID = Dictionary(uniqueKeysWithValues: catalog.images.map { ($0.id, $0) })
             let sourceByID = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })
-            try createPrivateDirectory(
-                at: stagingURL.appendingPathComponent("Profiles", isDirectory: true)
+            let profilesRoot = stagingURL.appendingPathComponent(
+                "Profiles",
+                isDirectory: true
             )
+            var profilesRootCreated = false
             var entries: [PXECore.BootCatalogueEntry] = []
             var collectedImageIDs = Set<UUID>()
             var representedObservationIDs = Set<UUID>()
@@ -1500,6 +1502,10 @@ public actor BootScriptPublisher {
                 publishedProfileIDs.append(profile.id)
                 if collectedImageIDs.insert(image.id).inserted { imageIDs.append(image.id) }
                 if let capability {
+                    if !profilesRootCreated {
+                        try createPrivateDirectory(at: profilesRoot)
+                        profilesRootCreated = true
+                    }
                     let route = "/\(capability.selectionPath.rawValue)"
                     let relativePath = "Profiles/selection-\(capability.token).ipxe"
                     let fallback = try PXECore.BootCatalogueIPXERenderer.renderSelection(

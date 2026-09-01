@@ -7,6 +7,28 @@ import Testing
 
 @Suite("Atomic boot publication", .serialized)
 struct BootPublicationTests {
+    @Test("empty metadata catalogue does not create unmanifested profile content")
+    func emptyMetadataCatalogueSealsWithoutAnEmptyProfilesDirectory() async throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let publisher = fixture.publisher()
+
+        let publication = try await publisher.publishCatalogue(
+            catalog: ImageCatalog(revision: 1, images: []),
+            profiles: [],
+            serverAddress: "192.0.2.80",
+            httpPort: 8080
+        )
+
+        #expect(!FileManager.default.fileExists(
+            atPath: publication.generationURL
+                .appendingPathComponent("Profiles", isDirectory: true)
+                .path
+        ))
+        #expect(try await publisher.validatedActivePublication()?.generationID
+            == publication.generationID)
+    }
+
     @Test("publisher honors exact retained qualification instead of static fallback")
     func publisherHonorsExactQualificationEvidence() async throws {
         let fixture = try PublicationFixture()

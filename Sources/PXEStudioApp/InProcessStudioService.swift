@@ -1015,14 +1015,20 @@ final class InProcessStudioService: StudioServiceFacade {
         let stopped = try await runner.stop()
         let runnerKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
         let runnerServices = stopped.services.filter { runnerKinds.contains($0.kind) }
+        // The runner surface deliberately reports aggregate session and
+        // transfer telemetry as unavailable: it owns only proxy-DHCP and the
+        // sealed mini-TFTP listener. Exact Stop evidence therefore comes from
+        // those two authoritative component observations, including the
+        // absence of both process and bind-endpoint residue.
         guard stopped.connectionState == .available,
               stopped.phase == .offline,
-              stopped.authoritativeActiveWorkCount == 0,
-              stopped.activeSessionCount == 0,
               runnerServices.count == runnerKinds.count,
+              Set(runnerServices.map(\.kind)) == runnerKinds,
               runnerServices.allSatisfy({
                   $0.observationAvailability == .available
                       && $0.lifecycle == .stopped
+                      && $0.processIdentifier == nil
+                      && $0.bindEndpoints.isEmpty
               }) else {
             throw ServiceError.invalidConfiguration(
                 "The privileged runner did not return exact Offline, zero-work Stop evidence."
