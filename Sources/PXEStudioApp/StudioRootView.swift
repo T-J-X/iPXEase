@@ -1004,38 +1004,13 @@ private struct StudioServerInspector: View {
                         title: blocker.title,
                         detail: blocker.remediation ?? blocker.detail,
                         symbol: blocker.status == .failed ? "xmark.octagon.fill" : "exclamationmark.triangle.fill",
-                        tint: StudioPalette.diagnosticColor(blocker.status),
-                        actionTitle: "Diagnostics",
-                        action: { model.destination = .diagnostics },
-                        actionAccessibilityIdentifier: StudioControlID.Shell.openDiagnostics
+                        tint: StudioPalette.diagnosticColor(blocker.status)
                     )
-                } else {
-                    GlassEffectContainer(spacing: 0) {
-                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                            Button("Open Diagnostics", systemImage: "stethoscope") {
-                                model.destination = .diagnostics
-                            }
-                            .focused($openDiagnosticsFocused)
-                            .accessibilityIdentifier(StudioControlID.Shell.openDiagnostics)
-                            .accessibilityValue(
-                                reportsUITestFocus
-                                    ? (openDiagnosticsFocused ? "keyboardFocused" : "keyboardNotFocused")
-                                    : ""
-                            )
-                            .buttonStyle(.glass)
-                            .tint(StudioPalette.interactiveTiffany)
-
-                            Button("Run Preflight") {
-                                model.destination = .diagnostics
-                                model.runDiagnostics()
-                            }
-                            .buttonStyle(.glass)
-                            .tint(StudioPalette.interactiveTiffany)
-                            .studioControlAvailability(model.diagnosticsControlAvailability)
-                            .accessibilityIdentifier(StudioControlID.Shell.runPreflight)
-                        }
-                    }
                 }
+                recoveryActions(
+                    diagnosticsTitle: "Run Preflight",
+                    diagnosticsIdentifier: StudioControlID.Shell.runPreflight
+                )
             }
         case .starting:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -1079,15 +1054,13 @@ private struct StudioServerInspector: View {
                     title: "Service degraded",
                     detail: degradedEvidence,
                     symbol: "exclamationmark.octagon.fill",
-                    tint: StudioPalette.amber,
-                    actionTitle: "Open Diagnostics",
-                    action: { model.destination = .diagnostics },
-                    actionAccessibilityIdentifier: StudioControlID.Shell.openDiagnostics
+                    tint: StudioPalette.amber
                 )
                 commonProperties
-                Button("Retry Diagnostics") { model.runDiagnostics() }
-                    .studioControlAvailability(model.diagnosticsControlAvailability)
-                    .accessibilityIdentifier(StudioControlID.Shell.retryDiagnostics)
+                recoveryActions(
+                    diagnosticsTitle: "Retry Diagnostics",
+                    diagnosticsIdentifier: StudioControlID.Shell.retryDiagnostics
+                )
             }
         case .stopping:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -1096,6 +1069,37 @@ private struct StudioServerInspector: View {
                 Text("PXEase is closing listeners and temporary shares. Keep the app open until Offline is confirmed.")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func recoveryActions(
+        diagnosticsTitle: String,
+        diagnosticsIdentifier: String
+    ) -> some View {
+        GlassEffectContainer(spacing: 0) {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                Button("Open Diagnostics", systemImage: "stethoscope") {
+                    model.destination = .diagnostics
+                }
+                .focused($openDiagnosticsFocused)
+                .accessibilityIdentifier(StudioControlID.Shell.openDiagnostics)
+                .accessibilityValue(
+                    reportsUITestFocus
+                        ? (openDiagnosticsFocused ? "keyboardFocused" : "keyboardNotFocused")
+                        : ""
+                )
+                .buttonStyle(.glass)
+                .tint(StudioPalette.interactiveTiffany)
+
+                Button(diagnosticsTitle) {
+                    model.destination = .diagnostics
+                    model.runDiagnostics()
+                }
+                .buttonStyle(.glass)
+                .tint(StudioPalette.interactiveTiffany)
+                .studioControlAvailability(model.diagnosticsControlAvailability)
+                .accessibilityIdentifier(diagnosticsIdentifier)
             }
         }
     }

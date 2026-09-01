@@ -1872,13 +1872,16 @@ final class ProductionLaunchUITests: XCTestCase {
             timeout: 30,
             message: "The helper did not settle to the offline recovery-action state within 30 seconds"
         )
-        let runPreflight = try requiredUniqueElement(
-            "shell.status.runPreflight",
+        let secondaryRecoveryAction = try requiredUniqueElement(
+            oneOf: [
+                "shell.status.runPreflight",
+                "shell.status.retryDiagnostics",
+            ],
             in: window,
             timeout: 30,
-            message: "The offline recovery state did not expose one Run Preflight control"
+            message: "The server inspector did not expose exactly one truthful preflight recovery control"
         )
-        for control in [openDiagnostics, runPreflight] {
+        for control in [openDiagnostics, secondaryRecoveryAction.element] {
             XCTAssertTrue(control.isEnabled)
             XCTAssertTrue(
                 inspector.frame.contains(control.frame),
@@ -1898,12 +1901,14 @@ final class ProductionLaunchUITests: XCTestCase {
             app: app,
             window: window
         )
-        runPreflight.coordinate(
+        secondaryRecoveryAction.element.coordinate(
             withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
         ).hover()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.35))
         attachUIState(
-            "inspector-run-preflight-liquid-glass-hover",
+            secondaryRecoveryAction.identifier == "shell.status.runPreflight"
+                ? "inspector-run-preflight-liquid-glass-hover"
+                : "inspector-retry-diagnostics-liquid-glass-hover",
             app: app,
             window: window
         )
@@ -2945,6 +2950,50 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
         return candidate
+    }
+
+    @MainActor
+    private func requiredUniqueElement(
+        oneOf identifiers: [String],
+        in root: XCUIElement,
+        timeout: TimeInterval = 5,
+        message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> (identifier: String, element: XCUIElement) {
+        let queries = identifiers.map { identifier in
+            (
+                identifier,
+                root.descendants(matching: .any).matching(identifier: identifier)
+            )
+        }
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        var counts = queries.map { $0.1.count }
+        while counts.reduce(0, +) == 0, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            counts = queries.map { $0.1.count }
+        }
+        guard counts.allSatisfy({ $0 <= 1 }), counts.reduce(0, +) == 1,
+              let selectedIndex = counts.firstIndex(of: 1) else {
+            let observed = zip(identifiers, counts)
+                .map { "\($0)=\($1)" }
+                .joined(separator: ", ")
+            throw contractViolation(
+                "\(message); observed \(observed)",
+                file: file,
+                line: line
+            )
+        }
+        let selected = queries[selectedIndex]
+        let candidate = selected.1.element(boundBy: 0)
+        guard candidate.exists else {
+            throw contractViolation(
+                "\(message); the selected \(selected.0) proxy did not exist",
+                file: file,
+                line: line
+            )
+        }
+        return (selected.0, candidate)
     }
 
     @MainActor
