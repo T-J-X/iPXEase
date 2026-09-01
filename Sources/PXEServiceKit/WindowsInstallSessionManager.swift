@@ -41,6 +41,33 @@ public struct WindowsBootPublicationContext: Codable, Sendable, Equatable {
     }
 }
 
+/// Non-secret, exact ownership identity for one manager-retained Windows
+/// install session. The complete admission is retained so rollback cannot
+/// authorize cleanup from an image ID or client binding alone.
+public struct WindowsInstallSessionOwnershipIdentity: Sendable, Equatable {
+    public let imageID: UUID
+    public let admission: WindowsSMBSessionAdmission
+
+    init(context: WindowsBootPublicationContext) {
+        self.imageID = context.imageID
+        self.admission = context.admission
+    }
+}
+
+/// Proof returned by an additional-session preparation. A reused session is
+/// represented explicitly and never grants cleanup authority to its caller.
+public struct WindowsInstallSessionPreparationReceipt: Sendable, Equatable {
+    public let context: WindowsBootPublicationContext
+    public let newlyCreated: Bool
+    public let ownership: WindowsInstallSessionOwnershipIdentity
+
+    init(context: WindowsBootPublicationContext, newlyCreated: Bool) {
+        self.context = context
+        self.newlyCreated = newlyCreated
+        self.ownership = WindowsInstallSessionOwnershipIdentity(context: context)
+    }
+}
+
 /// Owns the complete lifetime of each Windows installer source capability:
 /// exact managed ISO -> private read-only mount -> opaque authenticated,
 /// encrypted/read-only SMB share -> deterministic WinPE startup files. The
@@ -48,10 +75,16 @@ public struct WindowsBootPublicationContext: Codable, Sendable, Equatable {
 /// target-compatible worker can provision and revoke one-time credentials;
 /// service stop, lease expiry, and daemon restart retain bounded cleanup paths.
 public actor WindowsInstallSessionManager {
+    private enum SessionLifecycle: Sendable, Equatable {
+        case active
+        case tearingDown
+    }
+
     private struct ActiveSession: Sendable {
         var context: WindowsBootPublicationContext
         var mountedImage: MountedDiskImage
         var ledger: DiskImageMountLedger
+        var lifecycle: SessionLifecycle
         var shareRemoved: Bool
         var admissionRevoked: Bool
         var mountDetached: Bool
@@ -74,6 +107,7 @@ public actor WindowsInstallSessionManager {
     private let admissionLedgerURL: URL
     private var sessions: [UUID: ActiveSession] = [:]
     private var expiryTasks: [UUID: Task<Void, Never>] = [:]
+    private var teardownInFlight: Set<UUID> = []
     private var inFlightBindings: [UUID: String] = [:]
     private var inFlightGenerations: [UUID: UInt64] = [:]
     private var lifecycleGeneration: UInt64 = 0
@@ -175,17 +209,21 @@ public actor WindowsInstallSessionManager {
             }
             throw preparationError
         }
-        return Dictionary(uniqueKeysWithValues: sessions.map { ($0.key, $0.value.context) })
+        return Dictionary(uniqueKeysWithValues: activeContexts().map { ($0.imageID, $0) })
     }
 
     public func activeContexts() -> [WindowsBootPublicationContext] {
-        sessions.values.map(\.context).sorted { $0.imageID.uuidString < $1.imageID.uuidString }
+        let currentTime = now()
+        return sessions.values
+            .filter { $0.lifecycle == .active && $0.context.expiresAt > currentTime }
+            .map(\.context)
+            .sorted { $0.imageID.uuidString < $1.imageID.uuidString }
     }
 
     public func prepareAdditional(
         image: ManagedBootImage,
         serverAddress _: String
-    ) async throws -> WindowsBootPublicationContext {
+    ) async throws -> WindowsInstallSessionPreparationReceipt {
         throw WindowsSMBSessionAdmissionFailure.providerUnavailable
     }
 
@@ -193,8 +231,12 @@ public actor WindowsInstallSessionManager {
         image: ManagedBootImage,
         serverAddress: String,
         clientBinding: String
-    ) async throws -> WindowsBootPublicationContext {
-        if let existing = sessions[image.id]?.context {
+    ) async throws -> WindowsInstallSessionPreparationReceipt {
+        if let retained = sessions[image.id] {
+            guard retained.lifecycle == .active else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            let existing = retained.context
             guard existing.expiresAt > now() else {
                 do {
                     try await stop(imageID: image.id)
@@ -206,7 +248,10 @@ public actor WindowsInstallSessionManager {
             guard existing.admission.clientBinding == clientBinding else {
                 throw WindowsSMBSessionAdmissionFailure.clientConflict
             }
-            return existing
+            return WindowsInstallSessionPreparationReceipt(
+                context: existing,
+                newlyCreated: false
+            )
         }
         if batchPreparationInFlight || inFlightBindings[image.id] != nil {
             throw WindowsSMBSessionAdmissionFailure.clientConflict
@@ -216,10 +261,44 @@ public actor WindowsInstallSessionManager {
         }
         let address = try PXECore.IPv4Address(serverAddress)
         try await prepare(image: image, serverAddress: address, clientBinding: clientBinding)
-        guard let context = sessions[image.id]?.context else {
+        guard let retained = sessions[image.id] else {
             throw ServiceError.invalidConfiguration("The Windows install session was not retained after preparation.")
         }
-        return context
+        guard retained.lifecycle == .active else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        guard retained.context.expiresAt > now() else {
+            do {
+                try await stop(imageID: image.id)
+            } catch {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        return WindowsInstallSessionPreparationReceipt(
+            context: retained.context,
+            newlyCreated: true
+        )
+    }
+
+    /// Rolls back only a session created by this exact receipt. Reused-session
+    /// receipts carry no cleanup authority, and a stale receipt cannot revoke
+    /// a replacement session retained under the same image ID.
+    @discardableResult
+    public func rollback(
+        _ receipt: WindowsInstallSessionPreparationReceipt
+    ) async throws -> Bool {
+        guard receipt.ownership == WindowsInstallSessionOwnershipIdentity(context: receipt.context) else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        guard receipt.newlyCreated else { return false }
+        guard let session = sessions[receipt.ownership.imageID] else { return false }
+        guard session.context == receipt.context,
+              WindowsInstallSessionOwnershipIdentity(context: session.context) == receipt.ownership else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        try await stop(imageID: receipt.ownership.imageID)
+        return true
     }
 
     public func stopAll() async throws {
@@ -514,6 +593,7 @@ public actor WindowsInstallSessionManager {
                 context: context,
                 mountedImage: mounted,
                 ledger: ledger,
+                lifecycle: .active,
                 shareRemoved: false,
                 admissionRevoked: false,
                 mountDetached: false,
@@ -686,6 +766,14 @@ public actor WindowsInstallSessionManager {
 
     private func stop(imageID: UUID, cancelExpiryTask: Bool = true) async throws {
         guard var session = sessions[imageID] else { return }
+        guard teardownInFlight.insert(imageID).inserted else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        defer { teardownInFlight.remove(imageID) }
+        if session.lifecycle == .active {
+            session.lifecycle = .tearingDown
+            sessions[imageID] = session
+        }
         if cancelExpiryTask { expiryTasks.removeValue(forKey: imageID)?.cancel() }
         var failures: [String] = []
         if !session.admissionRevoked {

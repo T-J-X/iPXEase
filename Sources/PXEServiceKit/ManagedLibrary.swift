@@ -104,6 +104,10 @@ public actor ManagedLibrary {
     /// enrichment failure leaves the deterministic classification untouched;
     /// the model can never fail admission.
     private let gemmaClassifier: (any GemmaEvidenceClassifying)?
+    /// Durable history sink for service-confirmed advisory outcomes. A missing
+    /// or failing sink disables advisory application: deterministic evidence
+    /// remains authoritative and admission itself is never failed by Gemma.
+    private let gemmaAuditRecorder: (any GemmaAdvisoryAuditRecording)?
     /// Bounded verdict cache keyed by evidence fingerprint + model identity;
     /// advisory, degrades to re-running the classifier.
     private let gemmaCache: GemmaEnrichmentCache
@@ -145,6 +149,30 @@ public actor ManagedLibrary {
         var preparedTargets: [LibraryOperationTarget]
         var retainedPrimary: RetainedManagedPrimarySnapshot?
     }
+
+    private struct PendingGemmaEnrichment {
+        let deterministicClassification: ISOClassification
+        let enrichedClassification: ISOClassification?
+        let verdict: GemmaEvidenceVerdict?
+        let cacheKey: String?
+        let auditRequest: GemmaAdvisoryAuditConditionalCommitRequest
+        let executionController: any GemmaAdvisoryExecutionControlling
+
+        var modelWasInvoked: Bool {
+            auditRequest.candidate.modelWasInvoked
+        }
+    }
+
+    private enum GemmaEnrichmentPreparation {
+        case deterministic(ISOClassification)
+        case pending(PendingGemmaEnrichment)
+    }
+
+    private struct FinalizedGemmaEnrichment {
+        let classification: ISOClassification
+        let terminalAuditWasCommitted: Bool
+    }
+
     private var pendingRemovals: [UUID: PendingRemoval] = [:]
 
     public init(
@@ -152,6 +180,7 @@ public actor ManagedLibrary {
         classifier: (any ISOClassifying)? = nil,
         mounter: (any DiskImageMounting)? = SystemDiskImageMounter(),
         gemmaClassifier: (any GemmaEvidenceClassifying)? = CoreMLGemmaEvidenceClassifier(),
+        gemmaAuditRecorder: (any GemmaAdvisoryAuditRecording)? = nil,
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         recipePackTrustStore: RecipePackTrustStore = .init(),
         appVersion: SemanticVersion = SemanticVersion("0.1.0")!,
@@ -163,6 +192,7 @@ public actor ManagedLibrary {
             classifier: classifier,
             mounter: mounter,
             gemmaClassifier: gemmaClassifier,
+            gemmaAuditRecorder: gemmaAuditRecorder,
             faultInjector: faultInjector,
             availableCapacity: Self.volumeAvailableCapacity,
             recipePackTrustStore: recipePackTrustStore,
@@ -177,6 +207,7 @@ public actor ManagedLibrary {
         classifier: (any ISOClassifying)? = nil,
         mounter: (any DiskImageMounting)? = SystemDiskImageMounter(),
         gemmaClassifier: (any GemmaEvidenceClassifying)? = CoreMLGemmaEvidenceClassifier(),
+        gemmaAuditRecorder: (any GemmaAdvisoryAuditRecording)? = nil,
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         availableCapacity: @escaping @Sendable (URL) throws -> Int64?,
         recipePackTrustStore: RecipePackTrustStore = .init(),
@@ -229,6 +260,7 @@ public actor ManagedLibrary {
         )
         self.configuredClassifier = classifier
         self.gemmaClassifier = gemmaClassifier
+        self.gemmaAuditRecorder = gemmaAuditRecorder
         self.gemmaCache = GemmaEnrichmentCache(
             url: canonicalState.appendingPathComponent("gemma-enrichment-cache.json")
         )
@@ -567,12 +599,15 @@ public actor ManagedLibrary {
     private func classifySourceObservationWithMountedEvidence(
         bookmarkData: Data,
         sourceFilename: String,
-        expectedSeal: DescriptorSeal
+        expectedSeal: DescriptorSeal,
+        auditAttemptID: UUID,
+        auditSubject: GemmaAdvisoryAuditSubject
     ) async throws -> ISOClassification {
         guard let mounter else {
             return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
         }
         var mountedImage: MountedDiskImage?
+        var pendingGemmaEnrichment: PendingGemmaEnrichment?
         do {
             let imageURL = try Self.resolveSourceObservationBookmark(bookmarkData)
             var metadata = stat()
@@ -595,14 +630,29 @@ public actor ManagedLibrary {
                 sourceFilename: sourceFilename,
                 mountedAt: mounted.mountPoint
             )
-            let enriched = try await enrichWithGemma(
+            let gemmaPreparation = await prepareGemmaEnrichment(
                 classification,
                 sourceFileURL: imageURL,
-                sourceFilename: sourceFilename
+                sourceFilename: sourceFilename,
+                auditAttemptID: auditAttemptID,
+                auditSubject: auditSubject
             )
+            if case .pending(let pending) = gemmaPreparation {
+                pendingGemmaEnrichment = pending
+            }
             try await mounter.unmount(mounted)
             try sourceInspectionMountLedger.clear()
-            return enriched
+            mountedImage = nil
+            try Task.checkCancellation()
+            let finalization = await finalizeGemmaEnrichment(gemmaPreparation)
+            if finalization.terminalAuditWasCommitted {
+                // The conditional append owns this attempt's one terminal
+                // event. A cancellation observed after finalization must not
+                // submit a second failed-closed row from the outer catch.
+                pendingGemmaEnrichment = nil
+            }
+            try Task.checkCancellation()
+            return finalization.classification
         } catch is CancellationError {
             if let mountedImage {
                 if (try? await mounter.unmount(mountedImage)) != nil {
@@ -610,6 +660,9 @@ public actor ManagedLibrary {
                 }
             } else {
                 try? await sourceInspectionMountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+            }
+            if let pendingGemmaEnrichment {
+                await recordFailedClosedGemmaEnrichment(pendingGemmaEnrichment)
             }
             throw CancellationError()
         } catch {
@@ -620,23 +673,47 @@ public actor ManagedLibrary {
             } else {
                 try? await sourceInspectionMountLedger.cleanOrphan(awaitProvisionalAttachment: false)
             }
+            if let pendingGemmaEnrichment {
+                await recordFailedClosedGemmaEnrichment(pendingGemmaEnrichment)
+            }
             return try await classifyISO(sourceFilename: sourceFilename, mountedAt: nil)
         }
     }
 
-    /// Runs the on-device evidence classifier over the source ISO's
-    /// deterministic evidence bundle and merges the validated verdict into
-    /// the classification. Enrichment is advisory: absent payload, extraction
-    /// failure, classifier failure, or a below-threshold verdict all leave the
-    /// deterministic classification untouched.
-    private func enrichWithGemma(
+    /// Prepares a bounded advisory candidate without exposing it, caching it,
+    /// or recording a positive terminal outcome. Final authority is deferred
+    /// until mounted-source cleanup succeeds.
+    private func prepareGemmaEnrichment(
         _ classification: ISOClassification,
         sourceFileURL: URL,
-        sourceFilename: String
-    ) async throws -> ISOClassification {
-        guard let gemmaClassifier else { return classification }
+        sourceFilename: String,
+        auditAttemptID: UUID,
+        auditSubject: GemmaAdvisoryAuditSubject
+    ) async -> GemmaEnrichmentPreparation {
+        guard let gemmaClassifier else { return .deterministic(classification) }
+        guard let executionController = gemmaClassifier as? any GemmaAdvisoryExecutionControlling else {
+            _ = await recordGemmaAdvisoryAudit(
+                attemptID: auditAttemptID,
+                subject: auditSubject,
+                result: .failedClosed(modelWasInvoked: false),
+                modelIdentity: nil
+            )
+            return .deterministic(classification)
+        }
+        let executionBinding = executionController.advisoryExecutionBinding
+        let modelIdentity = validatedGemmaAdvisoryModelIdentity(
+            executionBinding.modelIdentitySHA256
+        )
         var metadata = stat()
-        guard lstat(sourceFileURL.path, &metadata) == 0 else { return classification }
+        guard lstat(sourceFileURL.path, &metadata) == 0 else {
+            _ = await recordGemmaAdvisoryAudit(
+                attemptID: auditAttemptID,
+                subject: auditSubject,
+                result: .failedClosed(modelWasInvoked: false),
+                modelIdentity: modelIdentity
+            )
+            return .deterministic(classification)
+        }
         do {
             let handle = try FileHandle(forReadingFrom: sourceFileURL)
             defer { try? handle.close() }
@@ -647,30 +724,281 @@ public actor ManagedLibrary {
             )
             let key = GemmaEnrichmentCache.key(
                 for: bundle,
-                modelIdentity: gemmaClassifier.modelIdentity
+                modelIdentity: modelIdentity
             )
-            if let key, let cached = gemmaCache.entry(forKey: key) {
-                return GemmaVerdictEnrichment.apply(
+            if let key,
+               gemmaExecutionBindingIsCurrent(
+                   executionBinding,
+                   for: executionController
+               ),
+               let cached = gemmaCache.entry(forKey: key) {
+                guard gemmaExecutionBindingIsCurrent(
+                    executionBinding,
+                    for: executionController
+                ) else {
+                    _ = await recordGemmaAdvisoryAudit(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        result: .failedClosed(modelWasInvoked: false),
+                        modelIdentity: modelIdentity
+                    )
+                    return .deterministic(classification)
+                }
+                let enriched = GemmaVerdictEnrichment.apply(
                     verdict: cached,
                     to: classification,
                     bundle: bundle,
-                    modelIdentity: gemmaClassifier.modelIdentity
+                    modelIdentity: modelIdentity
                 )
+                guard enriched.gemmaAssessment != nil else {
+                    _ = await recordGemmaAdvisoryAudit(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        result: .failedClosed(modelWasInvoked: false),
+                        modelIdentity: modelIdentity
+                    )
+                    return .deterministic(classification)
+                }
+                guard gemmaExecutionBindingIsCurrent(
+                    executionBinding,
+                    for: executionController
+                ) else {
+                    _ = await recordGemmaAdvisoryAudit(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        result: .failedClosed(modelWasInvoked: false),
+                        modelIdentity: modelIdentity
+                    )
+                    return .deterministic(classification)
+                }
+                return .pending(PendingGemmaEnrichment(
+                    deterministicClassification: classification,
+                    enrichedClassification: enriched,
+                    verdict: cached,
+                    cacheKey: nil,
+                    auditRequest: GemmaAdvisoryAuditConditionalCommitRequest(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        operation: .evidenceClassification,
+                        candidate: .cacheApplied,
+                        executionBinding: executionBinding
+                    ),
+                    executionController: executionController
+                ))
             }
-            guard let verdict = try await gemmaClassifier.classify(bundle) else {
-                return classification
-            }
-            if let key {
-                gemmaCache.store(verdict, forKey: key)
-            }
-            return GemmaVerdictEnrichment.apply(
-                verdict: verdict,
-                to: classification,
-                bundle: bundle,
-                modelIdentity: gemmaClassifier.modelIdentity
+
+            let execution = await executionController.classify(
+                bundle,
+                boundTo: executionBinding
             )
+            switch execution {
+            case .notAdmitted, .notInvoked, .capacityBeforeInvocation,
+                 .invokedResultInvalidated, .invokedFailure:
+                _ = await recordGemmaAdvisoryAudit(
+                    attemptID: auditAttemptID,
+                    subject: auditSubject,
+                    result: .failedClosed(
+                        modelWasInvoked: execution.modelWasInvoked
+                    ),
+                    modelIdentity: modelIdentity
+                )
+                return .deterministic(classification)
+            case .invokedAbstained:
+                guard modelIdentity != nil else {
+                    _ = await recordGemmaAdvisoryAudit(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        result: .failedClosed(modelWasInvoked: true),
+                        modelIdentity: nil
+                    )
+                    return .deterministic(classification)
+                }
+                return .pending(PendingGemmaEnrichment(
+                    deterministicClassification: classification,
+                    enrichedClassification: nil,
+                    verdict: nil,
+                    cacheKey: nil,
+                    auditRequest: GemmaAdvisoryAuditConditionalCommitRequest(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        operation: .evidenceClassification,
+                        candidate: .modelAbstained,
+                        executionBinding: executionBinding
+                    ),
+                    executionController: executionController
+                ))
+            case .invokedSuccess(let verdict):
+                guard modelIdentity != nil else {
+                    _ = await recordGemmaAdvisoryAudit(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        result: .failedClosed(modelWasInvoked: true),
+                        modelIdentity: nil
+                    )
+                    return .deterministic(classification)
+                }
+                let enriched = GemmaVerdictEnrichment.apply(
+                    verdict: verdict,
+                    to: classification,
+                    bundle: bundle,
+                    modelIdentity: modelIdentity
+                )
+                guard enriched.gemmaAssessment != nil else {
+                    return .pending(PendingGemmaEnrichment(
+                        deterministicClassification: classification,
+                        enrichedClassification: nil,
+                        verdict: nil,
+                        cacheKey: nil,
+                        auditRequest: GemmaAdvisoryAuditConditionalCommitRequest(
+                            attemptID: auditAttemptID,
+                            subject: auditSubject,
+                            operation: .evidenceClassification,
+                            candidate: .modelAbstained,
+                            executionBinding: executionBinding
+                        ),
+                        executionController: executionController
+                    ))
+                }
+                guard gemmaExecutionBindingIsCurrent(
+                    executionBinding,
+                    for: executionController
+                ) else {
+                    _ = await recordGemmaAdvisoryAudit(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        result: .failedClosed(modelWasInvoked: true),
+                        modelIdentity: modelIdentity
+                    )
+                    return .deterministic(classification)
+                }
+                return .pending(PendingGemmaEnrichment(
+                    deterministicClassification: classification,
+                    enrichedClassification: enriched,
+                    verdict: verdict,
+                    cacheKey: key,
+                    auditRequest: GemmaAdvisoryAuditConditionalCommitRequest(
+                        attemptID: auditAttemptID,
+                        subject: auditSubject,
+                        operation: .evidenceClassification,
+                        candidate: .modelApplied,
+                        executionBinding: executionBinding
+                    ),
+                    executionController: executionController
+                ))
+            }
         } catch {
-            return classification
+            _ = await recordGemmaAdvisoryAudit(
+                attemptID: auditAttemptID,
+                subject: auditSubject,
+                result: .failedClosed(modelWasInvoked: false),
+                modelIdentity: modelIdentity
+            )
+            return .deterministic(classification)
+        }
+    }
+
+    private func finalizeGemmaEnrichment(
+        _ preparation: GemmaEnrichmentPreparation
+    ) async -> FinalizedGemmaEnrichment {
+        let pending: PendingGemmaEnrichment
+        switch preparation {
+        case .deterministic(let classification):
+            return FinalizedGemmaEnrichment(
+                classification: classification,
+                terminalAuditWasCommitted: false
+            )
+        case .pending(let candidate):
+            pending = candidate
+        }
+        // This is the final suspension before returning the classification.
+        // The receipt accepts this service-level advisory attempt only;
+        // catalog persistence remains governed by the later commit saga.
+        guard let selection = await commitGemmaAdvisoryAuditCandidate(
+            pending.auditRequest,
+            classifier: pending.executionController
+        ) else {
+            return FinalizedGemmaEnrichment(
+                classification: pending.deterministicClassification,
+                terminalAuditWasCommitted: false
+            )
+        }
+        guard selection == .bindingCurrent else {
+            return FinalizedGemmaEnrichment(
+                classification: pending.deterministicClassification,
+                terminalAuditWasCommitted: true
+            )
+        }
+        if let cacheKey = pending.cacheKey,
+           let verdict = pending.verdict {
+            gemmaCache.store(verdict, forKey: cacheKey)
+        }
+        return FinalizedGemmaEnrichment(
+            classification: pending.enrichedClassification
+                ?? pending.deterministicClassification,
+            terminalAuditWasCommitted: true
+        )
+    }
+
+    private func gemmaExecutionBindingIsCurrent(
+        _ executionBinding: GemmaAdvisoryExecutionBinding,
+        for classifier: any GemmaAdvisoryExecutionControlling
+    ) -> Bool {
+        executionBinding.permitsModelInvocation
+            && classifier.advisoryExecutionBinding == executionBinding
+    }
+
+    private func commitGemmaAdvisoryAuditCandidate(
+        _ request: GemmaAdvisoryAuditConditionalCommitRequest,
+        classifier: any GemmaAdvisoryExecutionControlling
+    ) async -> GemmaAdvisoryAuditCommitSelection? {
+        guard let gemmaAuditRecorder else { return nil }
+        do {
+            let acknowledgement = try await gemmaAuditRecorder
+                .commitGemmaAdvisoryAuditIfSupported(
+                    request,
+                    currentExecutionBinding: {
+                        classifier.advisoryExecutionBinding
+                    }
+                )
+            guard case .committed(let receipt) = acknowledgement,
+                  receipt.isValid(for: request) else {
+                return nil
+            }
+            return receipt.selection
+        } catch {
+            return nil
+        }
+    }
+
+    private func recordFailedClosedGemmaEnrichment(
+        _ pending: PendingGemmaEnrichment
+    ) async {
+        _ = await recordGemmaAdvisoryAudit(
+            attemptID: pending.auditRequest.attemptID,
+            subject: pending.auditRequest.subject,
+            result: .failedClosed(modelWasInvoked: pending.modelWasInvoked),
+            modelIdentity: pending.auditRequest.executionBinding.modelIdentitySHA256
+        )
+    }
+
+    private func recordGemmaAdvisoryAudit(
+        attemptID: UUID,
+        subject: GemmaAdvisoryAuditSubject,
+        result: GemmaAdvisoryAuditTerminalResult,
+        modelIdentity: String?
+    ) async -> Bool {
+        guard let gemmaAuditRecorder else { return false }
+        do {
+            _ = try await gemmaAuditRecorder.recordGemmaAdvisoryAudit(
+                attemptID: attemptID,
+                subject: subject,
+                operation: .evidenceClassification,
+                result: result,
+                modelIdentitySHA256: modelIdentity
+            )
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -1914,7 +2242,12 @@ public actor ManagedLibrary {
         let classification = try await classifySourceObservationWithMountedEvidence(
             bookmarkData: request.bookmarkData,
             sourceFilename: observation.filename,
-            expectedSeal: verification.seal
+            expectedSeal: verification.seal,
+            auditAttemptID: commandID,
+            auditSubject: .sourceObservation(
+                sourceID: source.id,
+                observationID: observation.id
+            )
         )
         return .verified(VerifiedLibrarySourceObservation(
             request: request,

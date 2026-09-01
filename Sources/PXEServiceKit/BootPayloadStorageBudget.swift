@@ -331,6 +331,9 @@ public final class BootPayloadStorageBudget: @unchecked Sendable {
                     && pending <= configuredCeilingBytes - committed
                     && maximumPhysicalBytes <= configuredCeilingBytes - committed - pending
                 let available = try availableCapacity(capacityRoot)
+                guard available != nil || minimumFreeSpaceReserveBytes == 0 else {
+                    return .denied
+                }
                 let withinFreeSpace: Bool
                 if let available {
                     let (pendingAndNew, firstOverflow) = pending.addingReportingOverflow(
@@ -528,8 +531,34 @@ public final class BootPayloadStorageBudget: @unchecked Sendable {
     }
 
     public static func defaultAvailableCapacity(at url: URL) throws -> Int64? {
-        try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage
+        let resourceValues = try? url.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+        )
+        return trustworthyAvailableCapacity(
+            at: url,
+            importantUsageCapacity: resourceValues?.volumeAvailableCapacityForImportantUsage
+        )
+    }
+
+    static func trustworthyAvailableCapacity(
+        at url: URL,
+        importantUsageCapacity: Int64?
+    ) -> Int64? {
+        if let importantUsageCapacity, importantUsageCapacity >= 0 {
+            return importantUsageCapacity
+        }
+        var filesystem = statfs()
+        guard statfs(url.path, &filesystem) == 0 else { return nil }
+        return availableByteCount(
+            blocks: filesystem.f_bavail,
+            blockSize: UInt64(filesystem.f_bsize)
+        )
+    }
+
+    static func availableByteCount(blocks: UInt64, blockSize: UInt64) -> Int64? {
+        let (bytes, overflow) = blocks.multipliedReportingOverflow(by: blockSize)
+        guard !overflow, bytes <= UInt64(Int64.max) else { return nil }
+        return Int64(bytes)
     }
 
     private enum ReservationDecision {

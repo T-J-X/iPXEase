@@ -363,6 +363,23 @@ public actor DaemonServiceRuntime {
     private static let maximumRecentSessions = 256
     private static let maximumSessionEvents = 128
     private static let sessionInactivityInterval: TimeInterval = 30 * 60
+    private static let maximumPendingFailureInsightAudits = maximumRecentSessions
+
+    private struct FailureInsightAuditToken: Sendable {
+        let attemptID: UUID
+        let sessionID: UUID
+        let observedAt: Date
+    }
+
+    private struct PendingFailureInsightAudit: Sendable {
+        let attemptID: UUID
+        let sessionID: UUID
+        let result: GemmaAdvisoryAuditTerminalResult
+        let observedAt: Date
+        /// Disabled-inference records coalesce by deterministic session until
+        /// their one terminal audit attempt has completed.
+        let coalescingSessionID: UUID?
+    }
     private struct CommandKey: Hashable {
         let processIdentifier: Int32
         let effectiveUserIdentifier: UInt32
@@ -424,11 +441,32 @@ public actor DaemonServiceRuntime {
     private var managementPolicy: ManagementOwnerPolicy?
     private var enforceSensitiveReadAuthorization = true
     private var serviceEventJournal: ServiceEventJournal?
+    /// Test seam for proving that an unavailable advisory-history sink cannot
+    /// expose model output. Production always uses `serviceEventJournal`.
+    private var gemmaAuditRecorderOverride: (any GemmaAdvisoryAuditRecording)?
     /// Qualification records are helper-owned state. Loading the authority on
     /// every authoritative snapshot makes a corrupt store fail closed before
     /// UI or publication code can project a qualification claim.
     private var qualificationEvidenceAuthority: QualificationEvidenceAuthority?
     private var eventPipelineFailure: String?
+    private var deterministicEventHistoryFailure: String?
+    private var advisoryAuditDiscontinuity:
+        ServiceEventJournal.AdvisoryAuditDiscontinuity?
+    private var advisoryAuditDiscontinuityAuthorityEpoch: UInt64 = 0
+    private var advisoryAuditDiscontinuityHydrated = false
+    private var advisoryAuditDiscontinuityHydrationInProgress = false
+    private var advisoryAuditDiscontinuityHydrationWaiters: [
+        CheckedContinuation<Void, Never>
+    ] = []
+#if DEBUG
+    private var advisoryAuditDiscontinuityHydrationAttemptCount = 0
+    private var advisoryAuditDiscontinuityHydrationReadOverride: (
+        @Sendable () async throws -> ServiceEventJournal.AdvisoryAuditDiscontinuity?
+    )?
+#endif
+    /// Runtime-sticky fallback used only when the durable marker itself could
+    /// not be confirmed. It deliberately does not claim durable persistence.
+    private var advisoryAuditDiscontinuityPersistenceFailure: String?
     private var lastPublishedServiceState: PXECore.ServiceState?
     private var lastPublishedServiceComponents: [PXECore.ServiceComponentKind: PXECore.ServiceComponentSnapshot] = [:]
     private var telemetryIngress: BoundedDataPlaneObservationIngress?
@@ -442,6 +480,26 @@ public actor DaemonServiceRuntime {
     private var telemetrySessionByMAC: [PXECore.MACAddress: UUID] = [:]
     private var telemetrySessionByIP: [PXECore.IPv4Address: UUID] = [:]
     private var telemetrySessionLastActivity: [UUID: Date] = [:]
+    /// Model-advice admission has its own authority lifetime. It deliberately
+    /// does not derive from telemetry monitoring: Stop closes this epoch before
+    /// the deterministic ingress is finished and drained.
+    private var failureInsightAdmissionEpoch: UInt64 = 0
+    private var openFailureInsightAdmissionEpoch: UInt64?
+    /// Disabled session-inference and lifecycle terminal audits share one
+    /// tracked bounded dispatcher. No observation creates an untracked task.
+    private var pendingFailureInsightAudits: [PendingFailureInsightAudit] = []
+    private var pendingFailureInsightAuditAttemptIDs: Set<UUID> = []
+    private var pendingFailureInsightAuditSessionIDs: Set<UUID> = []
+    private var failureInsightAuditDrainTask: Task<Void, Never>?
+    private var maximumObservedPendingFailureInsightAuditCount = 0
+#if DEBUG
+    private var shouldFailNextDeterministicTelemetrySessionPersistenceForTesting = false
+    private var shouldFailNextHTTPTransferEventPersistenceForTesting = false
+#endif
+    /// Runtime actor methods can re-enter while the library actor commits. A
+    /// tiny FIFO gate keeps deterministic session upserts in admitted order.
+    private var telemetrySessionPersistenceInFlight = false
+    private var telemetrySessionPersistenceWaiters: [CheckedContinuation<Void, Never>] = []
     /// Complete helper-authoritative identity for sessions admitted by the
     /// currently active immutable publication. This changes only when the
     /// local service starts or the coordinator activates a new generation.
@@ -472,7 +530,7 @@ public actor DaemonServiceRuntime {
     private var lazySelectionOverlay: [LazySelectionOverlayKey: PXECore.BootCatalogueCacheState] = [:]
     private var lazyPublicationStopping = true
     private var bootPayloadStorageBudget: BootPayloadStorageBudget?
-    private var activePreparedGenerationIDs: Set<UUID> = []
+    private var activePreparedGenerations = LazyPublicationPreparedGenerationOwnership()
     private var serviceConfiguration: PXECore.ServerConfiguration?
     private var lease: ServiceLease?
     private var owner: DaemonXPCClientIdentity?
@@ -500,16 +558,13 @@ public actor DaemonServiceRuntime {
     /// Invalidates an in-flight start without making stop wait behind the
     /// ordinary mutation queue.
     private var stopGeneration: UInt64 = 0
-    /// The on-device failure-insight source (design 13c troubleshooting
-    /// tier). The daemon's session lifecycle calls
-    /// `interpretSessionFailure` when a client session fails (transfer
-    /// abort, boot attempt that never completed) and records the structured
-    /// verdict on the session. Nil disables the tier (deterministic-only
-    /// daemon deployments).
-    private let failureInsightSource: (any GemmaEvidenceClassifying)?
-    /// Optional shared evidence classifier used by ManagedLibrary ISO
-    /// enrichment. Composition roots may inject the same controller used for
-    /// failure insight so both advisory paths share one bounded gate.
+    /// Legacy composition signal for a typed model-not-invoked session audit.
+    /// The classifier object is not retained or queried; model execution is
+    /// reserved for separately scoped ISO evidence.
+    private let recordsSessionFailureModelNotInvokedAudit: Bool
+    /// Optional shared evidence classifier used only by ManagedLibrary ISO
+    /// enrichment. Composition roots may pass the same controller through the
+    /// legacy session parameter, but only this ISO-scoped reference is retained.
     private let gemmaClassifier: (any GemmaEvidenceClassifying)?
     private let windowsSMBAdmissionProviderOverride: (any WindowsSMBSessionAdmissionProviding)?
 
@@ -540,7 +595,7 @@ public actor DaemonServiceRuntime {
         self.librarySourceRefresh = librarySourceRefresh
         self.qualificationPublicationContext = qualificationPublicationContext
         self.managementPolicy = managementPolicy
-        self.failureInsightSource = failureInsightSource
+        self.recordsSessionFailureModelNotInvokedAudit = failureInsightSource != nil
         self.gemmaClassifier = gemmaClassifier
         self.windowsSMBAdmissionProviderOverride = windowsSMBAdmissionProvider
         self.initializedAt = Date()
@@ -948,6 +1003,13 @@ public actor DaemonServiceRuntime {
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
         return response
+    }
+
+    /// Composition roots call this after dynamic Gemma policy/status mutation.
+    /// Session-failure inference is disabled, so there is no model work or
+    /// session token to invalidate here.
+    public func notifyGemmaAssistanceAuthorityChanged() {
+        // Intentionally empty. ISO evidence enrichment owns its separate gate.
     }
 
     /// Transport-agnostic entry point for the app-hosted control plane. Routes
@@ -4479,6 +4541,7 @@ public actor DaemonServiceRuntime {
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
         stopGeneration &+= 1
+        closeFailureInsightAdmission()
         await stopLazyPublicationControl()
         if let coordinator {
             await recordStateTransition(.stopping)
@@ -4894,6 +4957,9 @@ public actor DaemonServiceRuntime {
                         request,
                         clientBinding: clientBinding
                     )
+                },
+                retirement: { [weak self] retirement in
+                    await self?.retireLazyPublicationSelection(retirement)
                 }
             )
             let socketURL = filesystem.layout.runtimeRoot
@@ -5081,6 +5147,7 @@ public actor DaemonServiceRuntime {
             }
         }
         stopGeneration &+= 1
+        closeFailureInsightAdmission()
         await stopLazyPublicationControl()
         guard let coordinator else {
             await finishDataPlaneObservationCapture(
@@ -6069,6 +6136,7 @@ public actor DaemonServiceRuntime {
         let library = try ManagedLibrary(
             root: libraryRoot,
             gemmaClassifier: gemmaClassifier,
+            gemmaAuditRecorder: ensureServiceEventJournal(),
             expectedOwnerUID: resolvedLibraryOwnerUID(libraryRoot: libraryRoot),
             alternateOwnerUID: geteuid()
         )
@@ -6387,15 +6455,13 @@ public actor DaemonServiceRuntime {
     }
 
     private func releaseLazyPreparedGenerations() async {
-        guard let publisher else {
-            activePreparedGenerationIDs.removeAll(keepingCapacity: true)
-            return
+        let ownership = activePreparedGenerations.drain()
+        guard let publisher else { return }
+        for entry in ownership {
+            for _ in 0..<entry.count {
+                await publisher.releasePreparedGeneration(entry.generationID)
+            }
         }
-        let generationIDs = activePreparedGenerationIDs
-        for generationID in generationIDs {
-            await publisher.releasePreparedGeneration(generationID)
-        }
-        activePreparedGenerationIDs.subtract(generationIDs)
     }
 
     private func handleLazyPublicationControl(
@@ -6500,15 +6566,41 @@ public actor DaemonServiceRuntime {
         revision &+= 1
     }
 
+    private func retireLazyPublicationSelection(
+        _ retirement: LazyPublicationSelectionRetirement
+    ) async {
+        if retirement.removesSelectionState {
+            let key = LazySelectionOverlayKey(
+                catalogueGenerationID: retirement.catalogueGenerationID,
+                capabilityToken: retirement.capabilityToken,
+                clientBinding: retirement.clientBinding
+            )
+            if lazySelectionOverlay.removeValue(forKey: key) != nil {
+                revision &+= 1
+            }
+        }
+        guard let generationID = retirement.preparedGenerationID,
+              activePreparedGenerations.consumeRetirement(generationID) else {
+            return
+        }
+        await publisher?.releasePreparedGeneration(generationID)
+    }
+
     private func prepareLazyPublicationSelection(
         _ request: LazyPublicationControlRequest,
         clientBinding: String
     ) async throws -> LazyPublicationPreparationResult {
         let admittedStopGeneration = stopGeneration
         var attachedSource: PreparedAttachedPublicationSource?
-        var windowsContextInstalled = false
-        var windowsContextImageID: UUID?
+        var windowsPreparation: (
+            manager: WindowsInstallSessionManager,
+            publisher: BootScriptPublisher,
+            coordinator: PXEServiceCoordinator?,
+            receipt: WindowsInstallSessionPreparationReceipt
+        )?
+        var windowsRollbackFailure: Error?
         var capacityReservation: BootPayloadStorageReservation?
+        var retainedPreparedGenerationID: UUID?
         do {
             guard !lazyPublicationStopping,
                   lazyCatalogueGenerationID == request.catalogueGenerationID,
@@ -6607,16 +6699,22 @@ public actor DaemonServiceRuntime {
                         "The required privileged client-bound Windows source provider is unavailable for this media."
                     )
                 }
-                let context = try await windowsInstallSessions.prepareAdditional(
+                let receipt = try await windowsInstallSessions.prepareAdditional(
                     image: image,
                     serverAddress: configuration.serverAddress.rawValue,
                     clientBinding: clientBinding
                 )
-                await publisher.setWindowsPublicationContext(context)
-                windowsContextInstalled = true
-                windowsContextImageID = image.id
-                let activeWindowsContexts = await windowsInstallSessions.activeContexts()
-                await coordinator?.updateHelperOwnedSMBContexts(activeWindowsContexts)
+                windowsPreparation = (
+                    manager: windowsInstallSessions,
+                    publisher: publisher,
+                    coordinator: coordinator,
+                    receipt: receipt
+                )
+                try await Self.reconcileWindowsPublicationContexts(
+                    manager: windowsInstallSessions,
+                    publisher: publisher,
+                    coordinator: coordinator
+                )
             }
 
             try Task.checkCancellation()
@@ -6645,7 +6743,8 @@ public actor DaemonServiceRuntime {
                 minimumFreeSpaceReserve: 0
             )
             try await publisher.retainPreparedGeneration(selection.generationID)
-            activePreparedGenerationIDs.insert(selection.generationID)
+            activePreparedGenerations.recordRetain(selection.generationID)
+            retainedPreparedGenerationID = selection.generationID
             await publisher.clearPublicationSourceURLs()
             if let preparedSource = attachedSource {
                 try await library.releasePreparedAttachedPublicationSource(preparedSource)
@@ -6659,18 +6758,21 @@ public actor DaemonServiceRuntime {
                 String(selection.scriptRoute.drop(while: { $0 == "/" }))
             )
             let result = LazyPublicationPreparationResult.loaded(
+                generationID: selection.generationID,
                 identity: identity,
                 bootScriptPath: scriptPath
             )
-            updateLazySelectionOverlay(
-                request: request,
-                clientBinding: clientBinding,
-                outcome: .loaded(identity: identity, bootScriptPath: scriptPath)
-            )
+            // The coordinator now owns the receipt and will retire it on TTL,
+            // capacity eviction, invalidation, or a stale completion.
+            retainedPreparedGenerationID = nil
             return result
         } catch {
             if let capacityReservation {
                 bootPayloadStorageBudget?.cancel(capacityReservation)
+            }
+            if let generationID = retainedPreparedGenerationID,
+               activePreparedGenerations.consumeRetirement(generationID) {
+                await publisher?.releasePreparedGeneration(generationID)
             }
             await publisher?.clearPublicationSourceURLs()
             if let attachedSource, let library {
@@ -6679,12 +6781,28 @@ public actor DaemonServiceRuntime {
                     revokingSourceLease: true
                 )
             }
-            if windowsContextInstalled, let windowsContextImageID {
-                await publisher?.removeWindowsPublicationContext(for: windowsContextImageID)
-                try? await windowsInstallSessions?.stopAll()
+            if let windowsPreparation {
+                do {
+                    try await windowsPreparation.manager.rollback(windowsPreparation.receipt)
+                } catch {
+                    windowsRollbackFailure = error
+                }
+                do {
+                    try await Self.reconcileWindowsPublicationContexts(
+                        manager: windowsPreparation.manager,
+                        publisher: windowsPreparation.publisher,
+                        coordinator: windowsPreparation.coordinator
+                    )
+                } catch {
+                    if windowsRollbackFailure == nil {
+                        windowsRollbackFailure = error
+                    }
+                }
             }
             let reason: String
-            if error is CancellationError {
+            if windowsRollbackFailure != nil {
+                reason = "The failed Windows source session could not be cleaned up completely."
+            } else if error is CancellationError {
                 reason = "Preparation was cancelled because the service stopped."
             } else if error is BootPayloadStorageBudgetError {
                 reason = "Protected storage capacity is unavailable for this selection."
@@ -6700,6 +6818,26 @@ public actor DaemonServiceRuntime {
             )
             return .unavailable(reason: reason)
         }
+    }
+
+    @discardableResult
+    nonisolated static func reconcileWindowsPublicationContexts(
+        manager: WindowsInstallSessionManager,
+        publisher: BootScriptPublisher,
+        coordinator: PXEServiceCoordinator?
+    ) async throws -> [UUID: WindowsBootPublicationContext] {
+        for _ in 0..<8 {
+            let contexts = await manager.activeContexts()
+            await publisher.replaceWindowsPublicationContexts(with: contexts)
+            await coordinator?.updateHelperOwnedSMBContexts(contexts)
+            guard await manager.activeContexts() == contexts else { continue }
+            var authoritative: [UUID: WindowsBootPublicationContext] = [:]
+            for context in contexts {
+                authoritative[context.imageID] = context
+            }
+            return authoritative
+        }
+        throw ServiceError.busy(retryAfterMilliseconds: 250)
     }
 
     private nonisolated static func safeLazyUnavailableReason(_ value: String) -> String {
@@ -6821,11 +6959,19 @@ public actor DaemonServiceRuntime {
                 reason: "PXE service observation restarted."
             )
         }
+        closeFailureInsightAdmission()
         try await hydrateTelemetrySessionsIfNeeded(library: library)
         telemetryDiscontinuity = nil
-        await endActiveTelemetrySessions(
+        let priorSessionsClosed = await endActiveTelemetrySessions(
             reason: "The previous PXE service observation ended before this daemon started."
         )
+
+        // A new failure-audit authority opens only after all prior deterministic
+        // sessions have been durably closed. Telemetry may continue in an
+        // unavailable state when closure failed, but the audit stays shut.
+        if priorSessionsClosed, telemetryDiscontinuity == nil {
+            openFailureInsightAdmission()
+        }
 
         let startedAt = Date()
         telemetryMonitoringStartedAt = startedAt
@@ -6867,6 +7013,10 @@ public actor DaemonServiceRuntime {
         endingSessions: Bool,
         reason: String
     ) async {
+        // Close session-failure audit admission before finishing ingress.
+        // Observations already accepted by the bounded stream still drain
+        // deterministically, but cannot schedule a failure audit after Stop.
+        closeFailureInsightAdmission()
         let ingress = telemetryIngress
         let drainTask = telemetryDrainTask
         telemetryIngress = nil
@@ -6879,7 +7029,7 @@ public actor DaemonServiceRuntime {
             )
         }
         if endingSessions {
-            await endActiveTelemetrySessions(reason: reason)
+            _ = await endActiveTelemetrySessions(reason: reason)
         }
         if telemetryMonitoringStartedAt != nil {
             telemetryLastObservedAt = Date()
@@ -6892,7 +7042,26 @@ public actor DaemonServiceRuntime {
 
     private func hydrateTelemetrySessionsIfNeeded(library: ManagedLibrary) async throws {
         guard !telemetrySessionsHydrated else { return }
-        let sessions = try await library.recentClientSessions(limit: Self.maximumRecentSessions)
+        let persistedSessions = try await library.recentClientSessions(
+            limit: Self.maximumRecentSessions
+        )
+        var sessions: [PXECore.ClientSession] = []
+        sessions.reserveCapacity(persistedSessions.count)
+        for var session in persistedSessions {
+            if session.failureInsight != nil {
+                // Earlier candidates may have persisted advisory output. Scrub
+                // it with an exact session upsert before any runtime projection;
+                // deterministic events and all other session fields stay field-
+                // for-field equivalent under the typed contract. A failed scrub
+                // aborts hydration, so stale advice is never exposed.
+                session.failureInsight = nil
+                try session.validateForPersistence()
+                let mutation = PXECore.CatalogMetadataMutation.upsertSession(session)
+                let receipt = try await library.applyCatalogMetadataMutation(mutation)
+                try receipt.validate(for: mutation)
+            }
+            sessions.append(session)
+        }
         telemetrySessions.removeAll(keepingCapacity: true)
         telemetrySessionOrder.removeAll(keepingCapacity: true)
         telemetrySessionByMAC.removeAll(keepingCapacity: true)
@@ -7072,8 +7241,9 @@ public actor DaemonServiceRuntime {
             }
         }
 
+        var deterministicSessionPersisted = false
         if let sessionID {
-            _ = await updateTelemetrySession(
+            deterministicSessionPersisted = await updateTelemetrySession(
                 id: sessionID,
                 observedAt: observedAt,
                 proposedStage: sessionStage,
@@ -7083,24 +7253,6 @@ public actor DaemonServiceRuntime {
                 message: message,
                 alwaysAppendEvent: record.phase == .failed
             )
-            // Transfer abort: the insight source interprets the failure
-            // evidence and records the structured verdict on the session
-            // (a retry may still complete the session; the stage is not
-            // flipped here).
-            if record.phase == .failed,
-               var session = telemetrySessions[sessionID],
-               await attachFailureInsightIfNeeded(
-                   to: &session,
-                   endReason: message,
-                   markFailed: false,
-                   observedAt: observedAt
-               ) {
-                _ = await persistTelemetrySession(
-                    session,
-                    newEvent: session.events.last,
-                    observedAt: observedAt
-                )
-            }
         }
 
         switch record.phase {
@@ -7132,7 +7284,7 @@ public actor DaemonServiceRuntime {
             await recordRevisionChange()
         case .failed:
             revision &+= 1
-            _ = await recordServiceEvent(
+            let transferEventPersisted = await recordServiceEvent(
                 .transferObserved(.init(
                     transport: .http,
                     sessionID: sessionID,
@@ -7142,7 +7294,21 @@ public actor DaemonServiceRuntime {
                 )),
                 timestamp: observedAt
             )
+            if !transferEventPersisted {
+                deterministicEventHistoryFailure =
+                    "Deterministic event history is incomplete: an HTTP transfer failure event could not be durably confirmed."
+            }
             await recordRevisionChange()
+            // Both the deterministic session row and typed transfer event are
+            // durable before the model-not-invoked audit is admitted.
+            if let sessionID,
+               deterministicSessionPersisted,
+               transferEventPersisted {
+                await scheduleFailureInsightIfNeeded(
+                    for: sessionID,
+                    observedAt: observedAt
+                )
+            }
         case .gap:
             break
         }
@@ -7177,12 +7343,6 @@ public actor DaemonServiceRuntime {
                     observedAt,
                     oldest.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? oldest.startedAt
                 )
-                let diagnosisEvent = await attachFailureInsightIfNeeded(
-                    to: &oldest,
-                    endReason: "Client-session tracking rotated the oldest active record at capacity.",
-                    markFailed: true,
-                    observedAt: endedAt
-                )
                 let sequence = (oldest.events.map(\.sequence).max() ?? 0) &+ 1
                 oldest.endedAt = endedAt
                 let event = PXECore.ClientSessionEvent(
@@ -7197,7 +7357,7 @@ public actor DaemonServiceRuntime {
                 oldest.events.append(event)
                 guard await persistTelemetrySession(
                     oldest,
-                    newEvent: diagnosisEvent ? oldest.events.last : event,
+                    newEvent: event,
                     observedAt: endedAt
                 ) else {
                     return nil
@@ -7326,112 +7486,245 @@ public actor DaemonServiceRuntime {
         return await persistTelemetrySession(next, newEvent: event, observedAt: timestamp)
     }
 
-    /// Failure-insight producer: when a client session fails — an explicit
-    /// HTTP transfer abort, or a boot attempt (TFTP bootstrap or later) that
-    /// ends without completion — the on-device insight source interprets the
-    /// bounded failure evidence and the structured verdict (failure code +
-    /// message) is recorded on the session with a timeline event. The tier
-    /// is presentation-only: it never changes session authority, and a nil
-    /// source or verdict leaves the session untouched.
-    private func attachFailureInsightIfNeeded(
-        to session: inout PXECore.ClientSession,
-        endReason: String?,
-        markFailed: Bool,
+    /// Session-failure inference is disabled in this release. No configured
+    /// classifier object or dynamic assistance binding is consulted, and no
+    /// session stage, error text, profile name, or other client evidence leaves
+    /// deterministic session authority. The optional terminal audit is
+    /// explicitly model-not-invoked and coalesced while its append is pending.
+    private func scheduleFailureInsightIfNeeded(
+        for sessionID: UUID,
         observedAt: Date
-    ) async -> Bool {
-        guard session.failureInsight == nil,
-              session.endedAt == nil,
+    ) async {
+        guard telemetryDiscontinuity == nil,
+              openFailureInsightAdmissionEpoch != nil,
+              recordsSessionFailureModelNotInvokedAudit,
+              let session = telemetrySessions[sessionID],
+              session.failureInsight == nil,
               Self.sessionStageRank(session.stage) >= Self.sessionStageRank(.tftpBootstrap),
-              let source = failureInsightSource else { return false }
-        let verdict: PXECore.GemmaFailureVerdict?
+              !pendingFailureInsightAuditSessionIDs.contains(sessionID) else { return }
+
+        let token = FailureInsightAuditToken(
+            attemptID: UUID(),
+            sessionID: sessionID,
+            observedAt: observedAt
+        )
+        await enqueueFailureInsightAudit(
+            token: token,
+            result: .failedClosed(modelWasInvoked: false),
+            coalescingSessionID: sessionID
+        )
+    }
+
+    private func openFailureInsightAdmission() {
+        guard telemetryDiscontinuity == nil,
+              openFailureInsightAdmissionEpoch == nil else { return }
+        failureInsightAdmissionEpoch &+= 1
+        openFailureInsightAdmissionEpoch = failureInsightAdmissionEpoch
+    }
+
+    private func closeFailureInsightAdmission() {
+        failureInsightAdmissionEpoch &+= 1
+        openFailureInsightAdmissionEpoch = nil
+    }
+
+    private func enqueueFailureInsightAudit(
+        token: FailureInsightAuditToken,
+        result: GemmaAdvisoryAuditTerminalResult,
+        coalescingSessionID: UUID? = nil
+    ) async {
+        guard !pendingFailureInsightAuditAttemptIDs.contains(token.attemptID) else { return }
+        if let coalescingSessionID,
+           pendingFailureInsightAuditSessionIDs.contains(coalescingSessionID) {
+            return
+        }
+        guard pendingFailureInsightAudits.count < Self.maximumPendingFailureInsightAudits else {
+            // Audit saturation must never poison deterministic telemetry. The
+            // fixed queue is sized to retained session authority; exhaustion is
+            // surfaced as a sticky advisory-only discontinuity.
+            await noteAdvisoryAuditDiscontinuity(
+                cause: .queueCapacityExceeded,
+                observedAt: token.observedAt
+            )
+            return
+        }
+
+        pendingFailureInsightAudits.append(PendingFailureInsightAudit(
+            attemptID: token.attemptID,
+            sessionID: token.sessionID,
+            result: result,
+            observedAt: token.observedAt,
+            coalescingSessionID: coalescingSessionID
+        ))
+        pendingFailureInsightAuditAttemptIDs.insert(token.attemptID)
+        if let coalescingSessionID {
+            pendingFailureInsightAuditSessionIDs.insert(coalescingSessionID)
+        }
+        maximumObservedPendingFailureInsightAuditCount = max(
+            maximumObservedPendingFailureInsightAuditCount,
+            pendingFailureInsightAudits.count
+        )
+        startFailureInsightAuditDrainIfNeeded()
+    }
+
+    private func startFailureInsightAuditDrainIfNeeded() {
+        guard failureInsightAuditDrainTask == nil,
+              !pendingFailureInsightAudits.isEmpty else { return }
+        let runtime = self
+        failureInsightAuditDrainTask = Task {
+            await runtime.drainPendingFailureInsightAudits()
+        }
+    }
+
+    private func drainPendingFailureInsightAudits() async {
+        while let request = pendingFailureInsightAudits.first {
+            let recorded = await recordGemmaAdvisoryAudit(
+                attemptID: request.attemptID,
+                subject: .clientSession(sessionID: request.sessionID),
+                operation: .sessionFailureSuggestion,
+                result: request.result,
+                modelIdentity: nil,
+                timestamp: request.observedAt
+            )
+            if !recorded {
+                await noteAdvisoryAuditDiscontinuity(
+                    cause: .terminalAppendUnconfirmed,
+                    observedAt: request.observedAt
+                )
+            }
+            guard pendingFailureInsightAudits.first?.attemptID == request.attemptID else {
+                continue
+            }
+            pendingFailureInsightAudits.removeFirst()
+            pendingFailureInsightAuditAttemptIDs.remove(request.attemptID)
+            if let coalescingSessionID = request.coalescingSessionID {
+                pendingFailureInsightAuditSessionIDs.remove(coalescingSessionID)
+            }
+        }
+        failureInsightAuditDrainTask = nil
+    }
+
+    private func noteAdvisoryAuditDiscontinuity(
+        cause: ServiceEventJournal.AdvisoryAuditDiscontinuityCause,
+        observedAt: Date
+    ) async {
+        guard advisoryAuditDiscontinuity == nil else { return }
         do {
-            verdict = try await source.interpretSessionFailure(
-                stageReached: session.stage.rawValue,
-                errorDescriptions: [session.errorDescription, endReason].compactMap { $0 },
-                kernelOutputExcerpt: nil,
-                initrdOutputExcerpt: nil,
-                profileDisplayName: await profileDisplayName(for: session.profileID)
-            )
+            let marker = try await ensureServiceEventJournal()
+                .markAdvisoryAuditDiscontinuity(
+                    cause: cause,
+                    observedAt: observedAt
+                )
+            advisoryAuditDiscontinuityAuthorityEpoch &+= 1
+            advisoryAuditDiscontinuity = marker
+            advisoryAuditDiscontinuityHydrated = true
+            advisoryAuditDiscontinuityPersistenceFailure = nil
+            revision &+= 1
         } catch {
-            await noteTelemetryDiscontinuity(
-                "Failure-insight production failed: \(Self.sanitizedEventText(error.localizedDescription))"
+            advisoryAuditDiscontinuityAuthorityEpoch &+= 1
+            advisoryAuditDiscontinuityPersistenceFailure =
+                "Advisory history is incomplete, but its durable discontinuity marker could not be confirmed."
+            noteEventPipelineFailure(error)
+        }
+    }
+
+    private func hydrateAdvisoryAuditDiscontinuityIfNeeded() async {
+        guard !advisoryAuditDiscontinuityHydrated else { return }
+        if advisoryAuditDiscontinuityHydrationInProgress {
+            await withCheckedContinuation { continuation in
+                advisoryAuditDiscontinuityHydrationWaiters.append(continuation)
+            }
+            return
+        }
+        advisoryAuditDiscontinuityHydrationInProgress = true
+        let hydrationAuthorityEpoch = advisoryAuditDiscontinuityAuthorityEpoch
+#if DEBUG
+        advisoryAuditDiscontinuityHydrationAttemptCount += 1
+#endif
+        defer {
+            advisoryAuditDiscontinuityHydrated = true
+            advisoryAuditDiscontinuityHydrationInProgress = false
+            let waiters = advisoryAuditDiscontinuityHydrationWaiters
+            advisoryAuditDiscontinuityHydrationWaiters.removeAll(keepingCapacity: false)
+            waiters.forEach { $0.resume() }
+        }
+        do {
+            let hydratedMarker: ServiceEventJournal.AdvisoryAuditDiscontinuity?
+#if DEBUG
+            if let advisoryAuditDiscontinuityHydrationReadOverride {
+                hydratedMarker = try await advisoryAuditDiscontinuityHydrationReadOverride()
+            } else {
+                hydratedMarker = try await ensureServiceEventJournal()
+                    .advisoryAuditDiscontinuityIfPresent()
+            }
+#else
+            hydratedMarker = try await ensureServiceEventJournal()
+                .advisoryAuditDiscontinuityIfPresent()
+#endif
+            guard advisoryAuditDiscontinuityAuthorityEpoch == hydrationAuthorityEpoch else {
+                return
+            }
+            advisoryAuditDiscontinuityAuthorityEpoch &+= 1
+            advisoryAuditDiscontinuity = hydratedMarker
+        } catch {
+            guard advisoryAuditDiscontinuityAuthorityEpoch == hydrationAuthorityEpoch else {
+                return
+            }
+            advisoryAuditDiscontinuityAuthorityEpoch &+= 1
+            advisoryAuditDiscontinuityPersistenceFailure =
+                "Advisory history trust is unavailable: its durable discontinuity marker could not be read."
+        }
+    }
+
+    private func endActiveTelemetrySessions(reason: String) async -> Bool {
+        let activeIDs = telemetrySessionOrder.filter { telemetrySessions[$0]?.endedAt == nil }
+        var allSessionsEnded = true
+        for id in activeIDs {
+            let sessionEnded = await endTelemetrySession(
+                id: id,
+                reason: reason,
+                endedAt: Date()
             )
-            return false
+            if !sessionEnded {
+                allSessionsEnded = false
+            }
         }
-        guard let verdict else { return false }
-        session.failureInsight = verdict
-        if session.errorDescription == nil {
-            session.errorDescription = [session.errorDescription, endReason]
-                .compactMap { $0 }
-                .joined(separator: " ")
-        }
-        if markFailed {
-            session.stage = .failed
-        }
-        let nextSequence = (session.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
+        return allSessionsEnded
+    }
+
+    @discardableResult
+    private func endTelemetrySession(
+        id: UUID,
+        reason: String,
+        endedAt proposedEndedAt: Date,
+        eventID: UUID = UUID()
+    ) async -> Bool {
+        guard var next = telemetrySessions[id], next.endedAt == nil else { return false }
+        let endedAt = max(
+            proposedEndedAt,
+            next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
+        )
+        let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
         guard !nextSequence.overflow else {
             await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
             return false
         }
-        let timestamp = max(
-            observedAt,
-            session.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? session.startedAt
-        )
+        next.endedAt = endedAt
         let event = PXECore.ClientSessionEvent(
+            id: eventID,
             sequence: nextSequence.partialValue,
-            timestamp: timestamp,
-            stage: .failed,
-            message: "Boot-failure diagnosis: \(verdict.failureClass ?? "unknown") — \(verdict.probableCause ?? "no probable cause recorded")."
+            timestamp: endedAt,
+            stage: next.stage,
+            message: reason
         )
-        if session.events.count >= Self.maximumSessionEvents {
-            session.events.removeFirst(session.events.count - Self.maximumSessionEvents + 1)
+        if next.events.count >= Self.maximumSessionEvents {
+            next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
         }
-        session.events.append(event)
-        return true
-    }
-
-    private func profileDisplayName(for profileID: UUID?) async -> String? {
-        guard let profileID, let library else { return nil }
-        let profiles = try? await library.catalogMetadataSnapshot().profiles
-        return profiles?.first { $0.id == profileID }?.name
-    }
-
-    private func endActiveTelemetrySessions(reason: String) async {
-        let activeIDs = telemetrySessionOrder.filter { telemetrySessions[$0]?.endedAt == nil }
-        for id in activeIDs {
-            guard var next = telemetrySessions[id], next.endedAt == nil else { continue }
-            let endedAt = max(
-                Date(),
-                next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
-            )
-            let diagnosisEvent = await attachFailureInsightIfNeeded(
-                to: &next,
-                endReason: reason,
-                markFailed: true,
-                observedAt: endedAt
-            )
-            let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
-            guard !nextSequence.overflow else {
-                await noteTelemetryDiscontinuity("A client-session event sequence exhausted its bounded range.")
-                continue
-            }
-            next.endedAt = endedAt
-            let event = PXECore.ClientSessionEvent(
-                sequence: nextSequence.partialValue,
-                timestamp: endedAt,
-                stage: next.stage,
-                message: reason
-            )
-            if next.events.count >= Self.maximumSessionEvents {
-                next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
-            }
-            next.events.append(event)
-            _ = await persistTelemetrySession(
-                next,
-                newEvent: diagnosisEvent ? next.events.last : event,
-                observedAt: endedAt
-            )
-        }
+        next.events.append(event)
+        return await persistTelemetrySession(
+            next,
+            newEvent: event,
+            observedAt: endedAt
+        )
     }
 
     private func expireInactiveTelemetrySessions(at observedAt: Date) async {
@@ -7445,12 +7738,6 @@ public actor DaemonServiceRuntime {
             let endedAt = max(
                 observedAt,
                 next.events.max(by: { $0.sequence < $1.sequence })?.timestamp ?? next.startedAt
-            )
-            let diagnosisEvent = await attachFailureInsightIfNeeded(
-                to: &next,
-                endReason: "Client-session observation expired after inactivity.",
-                markFailed: true,
-                observedAt: endedAt
             )
             let nextSequence = (next.events.map(\.sequence).max() ?? 0).addingReportingOverflow(1)
             guard !nextSequence.overflow else {
@@ -7468,11 +7755,17 @@ public actor DaemonServiceRuntime {
                 next.events.removeFirst(next.events.count - Self.maximumSessionEvents + 1)
             }
             next.events.append(event)
-            _ = await persistTelemetrySession(
+            let persisted = await persistTelemetrySession(
                 next,
-                newEvent: diagnosisEvent ? next.events.last : event,
+                newEvent: event,
                 observedAt: endedAt
             )
+            if persisted {
+                await scheduleFailureInsightIfNeeded(
+                    for: id,
+                    observedAt: endedAt
+                )
+            }
         }
     }
 
@@ -7481,10 +7774,58 @@ public actor DaemonServiceRuntime {
         newEvent: PXECore.ClientSessionEvent?,
         observedAt: Date
     ) async -> Bool {
+        await acquireTelemetrySessionPersistence()
+        var candidate = session
+        // Session-failure output is shadow-only. Every deterministic write also
+        // acts as a fail-closed scrub, so advice cannot survive in live state or
+        // durable session metadata.
+        candidate.failureInsight = nil
+        let persisted = await persistTelemetrySessionWhileHoldingGate(
+            candidate,
+            newEvent: newEvent,
+            observedAt: observedAt
+        )
+        releaseTelemetrySessionPersistence()
+        return persisted
+    }
+
+    private func acquireTelemetrySessionPersistence() async {
+        if !telemetrySessionPersistenceInFlight {
+            telemetrySessionPersistenceInFlight = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            telemetrySessionPersistenceWaiters.append(continuation)
+        }
+    }
+
+    private func releaseTelemetrySessionPersistence() {
+        guard !telemetrySessionPersistenceWaiters.isEmpty else {
+            telemetrySessionPersistenceInFlight = false
+            return
+        }
+        let next = telemetrySessionPersistenceWaiters.removeFirst()
+        next.resume()
+    }
+
+    private func persistTelemetrySessionWhileHoldingGate(
+        _ session: PXECore.ClientSession,
+        newEvent: PXECore.ClientSessionEvent?,
+        observedAt: Date
+    ) async -> Bool {
         guard let library else {
             await noteTelemetryDiscontinuity("The durable client-session catalog is unavailable.")
             return false
         }
+#if DEBUG
+        if shouldFailNextDeterministicTelemetrySessionPersistenceForTesting {
+            shouldFailNextDeterministicTelemetrySessionPersistenceForTesting = false
+            await noteTelemetryDiscontinuity(
+                "The durable client-session catalog rejected an observation; live telemetry is incomplete."
+            )
+            return false
+        }
+#endif
         do {
             try session.validateForPersistence()
             let receipt = try await library.applyCatalogMetadataMutation(.upsertSession(session))
@@ -7538,6 +7879,11 @@ public actor DaemonServiceRuntime {
     private func noteTelemetryDiscontinuity(_ reason: String) async {
         let firstObservation = telemetryDiscontinuity == nil
         telemetryDiscontinuity = reason
+        if firstObservation {
+            // Deterministic evidence is incomplete, so this capture can no
+            // longer admit a session-failure audit.
+            closeFailureInsightAdmission()
+        }
         telemetryLastObservedAt = Date()
         activeHTTPTransferCount = 0
         throughputSnapshotValue.activeHTTPConnections = 0
@@ -7654,6 +8000,7 @@ public actor DaemonServiceRuntime {
 
     private func snapshot() async throws -> PXECore.ServiceSnapshot {
         let snapshotStartedAt = Date()
+        await hydrateAdvisoryAuditDiscontinuityIfNeeded()
         _ = try ensureQualificationEvidenceAuthority()
         Self.runtimeLog.info("snapshot step authority \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         let observedAt = Date()
@@ -7739,12 +8086,35 @@ public actor DaemonServiceRuntime {
     }
 
     private func combinedStatusMessage(backendError: String?) -> String? {
-        let messages = [backendError, eventPipelineFailure, telemetryDiscontinuity].compactMap { value -> String? in
+        let durableAdvisoryDiscontinuity = advisoryAuditDiscontinuity.map {
+            Self.advisoryAuditDiscontinuityMessage($0)
+        }
+        let messages = [
+            durableAdvisoryDiscontinuity,
+            advisoryAuditDiscontinuityPersistenceFailure,
+            deterministicEventHistoryFailure,
+            telemetryDiscontinuity,
+            backendError,
+            eventPipelineFailure,
+        ].compactMap { value -> String? in
             guard let value, !value.isEmpty else { return nil }
             return value
         }
         guard !messages.isEmpty else { return nil }
         return String(messages.joined(separator: " ").prefix(4_096))
+    }
+
+    private static func advisoryAuditDiscontinuityMessage(
+        _ marker: ServiceEventJournal.AdvisoryAuditDiscontinuity
+    ) -> String {
+        switch marker.cause {
+        case .queueCapacityExceeded:
+            "Advisory history is incomplete: one or more model-not-invoked "
+                + "session-failure audits were dropped at bounded queue capacity."
+        case .terminalAppendUnconfirmed:
+            "Advisory history is incomplete: a model-not-invoked session-failure "
+                + "audit could not be durably confirmed."
+        }
     }
 
     private func activeTransferTelemetry(
@@ -8083,6 +8453,7 @@ public actor DaemonServiceRuntime {
         let library = try ManagedLibrary(
             root: libraryRoot,
             gemmaClassifier: gemmaClassifier,
+            gemmaAuditRecorder: ensureServiceEventJournal(),
             expectedOwnerUID: resolvedLibraryOwnerUID(libraryRoot: libraryRoot),
             alternateOwnerUID: geteuid()
         )
@@ -8508,8 +8879,47 @@ public actor DaemonServiceRuntime {
         _ payload: PXECore.ServiceEventPayload,
         timestamp: Date = Date()
     ) async -> Bool {
+#if DEBUG
+        if shouldFailNextHTTPTransferEventPersistenceForTesting,
+           case .transferObserved(let transfer) = payload,
+           transfer.transport == .http,
+           transfer.bytesTransferred == 0 {
+            shouldFailNextHTTPTransferEventPersistenceForTesting = false
+            noteEventPipelineFailure(ServiceError.catalogCorrupt(
+                "Injected HTTP transfer-event append failure."
+            ))
+            return false
+        }
+#endif
         do {
             _ = try await ensureServiceEventJournal().append(payload, timestamp: timestamp)
+            eventPipelineFailure = nil
+            return true
+        } catch {
+            noteEventPipelineFailure(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    private func recordGemmaAdvisoryAudit(
+        attemptID: UUID,
+        subject: PXECore.GemmaAdvisoryAuditSubject,
+        operation: PXECore.GemmaAdvisoryAuditOperation,
+        result: GemmaAdvisoryAuditTerminalResult,
+        modelIdentity: String?,
+        timestamp: Date
+    ) async -> Bool {
+        do {
+            let recorder = gemmaAuditRecorderOverride ?? ensureServiceEventJournal()
+            _ = try await recorder.recordGemmaAdvisoryAudit(
+                attemptID: attemptID,
+                subject: subject,
+                operation: operation,
+                result: result,
+                modelIdentitySHA256: modelIdentity,
+                timestamp: timestamp
+            )
             eventPipelineFailure = nil
             return true
         } catch {
@@ -8661,6 +9071,135 @@ public actor DaemonServiceRuntime {
         _ identity: PXECore.DeploymentRunIdentity?
     ) {
         activeDeploymentRunIdentity = identity
+    }
+
+    func setGemmaAdvisoryAuditRecorderForTesting(
+        _ recorder: (any GemmaAdvisoryAuditRecording)?
+    ) {
+        gemmaAuditRecorderOverride = recorder
+    }
+
+    func installTelemetrySessionForTesting(_ session: PXECore.ClientSession) async -> Bool {
+        await persistTelemetrySession(
+            session,
+            newEvent: nil,
+            observedAt: session.events.last?.timestamp ?? session.startedAt
+        )
+    }
+
+    func scheduleFailureInsightForTesting(
+        sessionID: UUID,
+        observedAt: Date
+    ) async {
+        await scheduleFailureInsightIfNeeded(
+            for: sessionID,
+            observedAt: observedAt
+        )
+    }
+
+    func enqueueModelNotInvokedSessionFailureAuditForTesting(
+        sessionID: UUID,
+        observedAt: Date
+    ) async {
+        await enqueueFailureInsightAudit(
+            token: FailureInsightAuditToken(
+                attemptID: UUID(),
+                sessionID: sessionID,
+                observedAt: observedAt
+            ),
+            result: .failedClosed(modelWasInvoked: false),
+            coalescingSessionID: sessionID
+        )
+    }
+
+    func combinedStatusMessageForTesting(backendError: String?) -> String? {
+        combinedStatusMessage(backendError: backendError)
+    }
+
+    func advisoryAuditDiscontinuityHydrationAttemptCountForTesting() -> Int {
+        advisoryAuditDiscontinuityHydrationAttemptCount
+    }
+
+    func setAdvisoryAuditDiscontinuityHydrationReadForTesting(
+        _ read: (
+            @Sendable () async throws -> ServiceEventJournal.AdvisoryAuditDiscontinuity?
+        )?
+    ) {
+        advisoryAuditDiscontinuityHydrationReadOverride = read
+    }
+
+    func persistAdvisoryAuditDiscontinuityForTesting(
+        cause: ServiceEventJournal.AdvisoryAuditDiscontinuityCause,
+        observedAt: Date
+    ) async {
+        await noteAdvisoryAuditDiscontinuity(
+            cause: cause,
+            observedAt: observedAt
+        )
+    }
+
+    func failureInsightAdmissionIsOpenForTesting() -> Bool {
+        openFailureInsightAdmissionEpoch != nil
+    }
+
+    func failureInsightPendingAuditCountForTesting() -> Int {
+        pendingFailureInsightAudits.count
+    }
+
+    func failureInsightMaximumObservedPendingAuditCountForTesting() -> Int {
+        maximumObservedPendingFailureInsightAuditCount
+    }
+
+    func failureInsightPendingAuditCapacityForTesting() -> Int {
+        Self.maximumPendingFailureInsightAudits
+    }
+
+    func telemetrySessionEventCountForTesting() -> Int {
+        telemetrySessions.values.reduce(into: 0) { count, session in
+            count += session.events.count
+        }
+    }
+
+    func beginHeldTelemetrySessionPersistenceForTesting() async {
+        await acquireTelemetrySessionPersistence()
+    }
+
+    func telemetrySessionPersistenceWaiterCountForTesting() -> Int {
+        telemetrySessionPersistenceWaiters.count
+    }
+
+    func endHeldTelemetrySessionPersistenceForTesting() {
+        releaseTelemetrySessionPersistence()
+    }
+
+    func failNextDeterministicTelemetrySessionPersistenceForTesting() {
+        shouldFailNextDeterministicTelemetrySessionPersistenceForTesting = true
+    }
+
+    func failNextHTTPTransferEventPersistenceForTesting() {
+        shouldFailNextHTTPTransferEventPersistenceForTesting = true
+    }
+
+    func expireInactiveTelemetrySessionsForTesting(at observedAt: Date) async {
+        await expireInactiveTelemetrySessions(at: observedAt)
+    }
+
+    func endTelemetrySessionForTesting(
+        id: UUID,
+        reason: String,
+        endedAt: Date,
+        eventID: UUID
+    ) async -> Bool {
+        await endTelemetrySession(
+            id: id,
+            reason: reason,
+            endedAt: endedAt,
+            eventID: eventID
+        )
+    }
+
+    func hasAuthoritativeLazyClientForTesting(address: String) -> Bool {
+        authoritativeLazyClient(address: address) != nil
     }
 
     func finishDataPlaneObservationCaptureForTesting() async {

@@ -3,6 +3,103 @@ import Testing
 import PXECore
 @testable import PXEServiceKit
 
+/// Test doubles opt into the same typed boundary explicitly; an arbitrary
+/// GemmaEvidenceClassifying value cannot authorize ManagedLibrary exposure.
+private protocol TestGemmaAdvisoryControlling:
+    GemmaAdvisoryExecutionControlling,
+    GemmaPhysicalExecutionClassifying
+{}
+
+private extension TestGemmaAdvisoryControlling {
+    var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding {
+        GemmaAdvisoryExecutionBinding(
+            permitsModelInvocation: true,
+            assistanceStatusRevision: 1,
+            modelIdentitySHA256: modelIdentity
+        )
+    }
+
+    func classify(
+        _ bundle: ISOEvidenceBundle,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) async -> GemmaAdvisoryControllerExecution<GemmaEvidenceVerdict> {
+        guard !Task.isCancelled else { return .notInvoked }
+        guard executionBinding.permitsModelInvocation,
+              advisoryExecutionBinding == executionBinding else {
+            return .notAdmitted
+        }
+        do {
+            let verdict = try await classify(bundle)
+            guard advisoryExecutionBinding == executionBinding else {
+                return .invokedResultInvalidated
+            }
+            guard let verdict else { return .invokedAbstained }
+            return .invokedSuccess(verdict)
+        } catch let error as GemmaClassificationError
+            where error == .inferenceCapacityUnavailable {
+            return .capacityBeforeInvocation
+        } catch {
+            guard advisoryExecutionBinding == executionBinding else {
+                return .invokedResultInvalidated
+            }
+            return .invokedFailure
+        }
+    }
+
+    func classifyWithPhysicalExecution(
+        _ bundle: ISOEvidenceBundle
+    ) async -> GemmaPhysicalExecutionOutcome<GemmaEvidenceVerdict> {
+        guard !Task.isCancelled else {
+            return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+        }
+        do {
+            let verdict = try await classify(bundle)
+            if Task.isCancelled { return .invokedCancelled }
+            guard let verdict else { return .invokedAbstained }
+            return .invokedSuccess(verdict)
+        } catch is CancellationError {
+            return .invokedCancelled
+        } catch let error as GemmaClassificationError
+            where error == .inferenceCapacityUnavailable {
+            return .notInvoked(.capacityUnavailable, error: error)
+        } catch {
+            return .invokedFailure(error)
+        }
+    }
+
+    func interpretSessionFailureWithPhysicalExecution(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async -> GemmaPhysicalExecutionOutcome<GemmaFailureVerdict> {
+        guard !Task.isCancelled else {
+            return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+        }
+        do {
+            let verdict = try await interpretSessionFailure(
+                stageReached: stageReached,
+                errorDescriptions: errorDescriptions,
+                kernelOutputExcerpt: kernelOutputExcerpt,
+                initrdOutputExcerpt: initrdOutputExcerpt,
+                profileDisplayName: profileDisplayName
+            )
+            if Task.isCancelled { return .invokedCancelled }
+            guard let verdict else { return .invokedAbstained }
+            return .invokedSuccess(verdict)
+        } catch is CancellationError {
+            return .invokedCancelled
+        } catch let error as GemmaClassificationError
+            where error == .inferenceCapacityUnavailable {
+            return .notInvoked(.capacityUnavailable, error: error)
+        } catch {
+            return .invokedFailure(error)
+        }
+    }
+
+}
+
 @Suite("Gemma verdict enrichment seam", .serialized)
 struct GemmaVerdictEnrichmentTests {
     // MARK: - Helpers
@@ -518,12 +615,235 @@ struct GemmaVerdictEnrichmentTests {
         }
     }
 
-    private struct StubGemmaClassifier: GemmaEvidenceClassifying {
+    private struct StubGemmaClassifier: TestGemmaAdvisoryControlling {
         let verdict: GemmaEvidenceVerdict?
         var modelIdentity: String? { GemmaVerdictEnrichmentTests.modelIdentity }
 
         func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
             verdict
+        }
+    }
+
+    private struct ContendedModelInvocationCounts: Equatable, Sendable {
+        var classifications: Int
+        var failureInterpretations: Int
+    }
+
+    private actor SuspendedFailureInterpreter: GemmaPhysicalExecutionClassifying {
+        private let classificationVerdict: GemmaEvidenceVerdict
+        private var counts = ContendedModelInvocationCounts(
+            classifications: 0,
+            failureInterpretations: 0
+        )
+        private var invocationWaiters: [CheckedContinuation<Void, Never>] = []
+        private var releaseContinuation: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        init(classificationVerdict: GemmaEvidenceVerdict) {
+            self.classificationVerdict = classificationVerdict
+        }
+
+        func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+            counts.classifications += 1
+            return classificationVerdict
+        }
+
+        func classifyWithPhysicalExecution(
+            _ bundle: ISOEvidenceBundle
+        ) async -> GemmaPhysicalExecutionOutcome<GemmaEvidenceVerdict> {
+            guard !Task.isCancelled else {
+                return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+            }
+            counts.classifications += 1
+            return .invokedSuccess(classificationVerdict)
+        }
+
+        func interpretSessionFailure(
+            stageReached: String?,
+            errorDescriptions: [String],
+            kernelOutputExcerpt: String?,
+            initrdOutputExcerpt: String?,
+            profileDisplayName: String?
+        ) async throws -> GemmaFailureVerdict? {
+            counts.failureInterpretations += 1
+            let waiters = invocationWaiters
+            invocationWaiters.removeAll(keepingCapacity: true)
+            waiters.forEach { $0.resume() }
+            if !released {
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                }
+            }
+            return nil
+        }
+
+        func interpretSessionFailureWithPhysicalExecution(
+            stageReached: String?,
+            errorDescriptions: [String],
+            kernelOutputExcerpt: String?,
+            initrdOutputExcerpt: String?,
+            profileDisplayName: String?
+        ) async -> GemmaPhysicalExecutionOutcome<GemmaFailureVerdict> {
+            guard !Task.isCancelled else {
+                return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+            }
+            counts.failureInterpretations += 1
+            return .invokedAbstained
+        }
+
+        func waitUntilFailureInterpretationStarts() async {
+            guard counts.failureInterpretations == 0 else { return }
+            await withCheckedContinuation { continuation in
+                invocationWaiters.append(continuation)
+            }
+        }
+
+        func release() {
+            guard !released else { return }
+            released = true
+            let continuation = releaseContinuation
+            releaseContinuation = nil
+            continuation?.resume()
+        }
+
+        func invocationCounts() -> ContendedModelInvocationCounts {
+            counts
+        }
+    }
+
+    private actor SuspendedEvidenceClassifier: GemmaPhysicalExecutionClassifying {
+        private let classificationVerdict: GemmaEvidenceVerdict
+        private var calls = 0
+        private var invocationWaiters: [CheckedContinuation<Void, Never>] = []
+        private var releaseContinuation: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        init(classificationVerdict: GemmaEvidenceVerdict) {
+            self.classificationVerdict = classificationVerdict
+        }
+
+        func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+            await performClassification()
+        }
+
+        func classifyWithPhysicalExecution(
+            _ bundle: ISOEvidenceBundle
+        ) async -> GemmaPhysicalExecutionOutcome<GemmaEvidenceVerdict> {
+            guard !Task.isCancelled else {
+                return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+            }
+            let verdict = await performClassification()
+            return Task.isCancelled
+                ? .invokedCancelled
+                : .invokedSuccess(verdict)
+        }
+
+        func interpretSessionFailureWithPhysicalExecution(
+            stageReached: String?,
+            errorDescriptions: [String],
+            kernelOutputExcerpt: String?,
+            initrdOutputExcerpt: String?,
+            profileDisplayName: String?
+        ) async -> GemmaPhysicalExecutionOutcome<GemmaFailureVerdict> {
+            .notInvoked(.preflightFailed, error: nil)
+        }
+
+        private func performClassification() async -> GemmaEvidenceVerdict {
+            calls += 1
+            let waiters = invocationWaiters
+            invocationWaiters.removeAll(keepingCapacity: true)
+            waiters.forEach { $0.resume() }
+            if !released {
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                }
+            }
+            return classificationVerdict
+        }
+
+        func waitUntilClassificationStarts() async {
+            guard calls == 0 else { return }
+            await withCheckedContinuation { continuation in
+                invocationWaiters.append(continuation)
+            }
+        }
+
+        func release() {
+            guard !released else { return }
+            released = true
+            let continuation = releaseContinuation
+            releaseContinuation = nil
+            continuation?.resume()
+        }
+
+        func invocationCount() -> Int { calls }
+    }
+
+    private actor SuspendedControllerEntryClassifier: GemmaAdvisoryExecutionControlling {
+        nonisolated let controller: GemmaAssistanceController
+        private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+        private var releaseContinuation: CheckedContinuation<Void, Never>?
+        private var entered = false
+        private var released = false
+
+        init(controller: GemmaAssistanceController) {
+            self.controller = controller
+        }
+
+        nonisolated var modelIdentity: String? { controller.modelIdentity }
+        nonisolated var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding {
+            controller.advisoryExecutionBinding
+        }
+
+        func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+            try await controller.classify(bundle)
+        }
+
+        func classify(
+            _ bundle: ISOEvidenceBundle,
+            boundTo executionBinding: GemmaAdvisoryExecutionBinding
+        ) async -> GemmaAdvisoryControllerExecution<GemmaEvidenceVerdict> {
+            entered = true
+            let waiters = entryWaiters
+            entryWaiters.removeAll(keepingCapacity: true)
+            waiters.forEach { $0.resume() }
+            if !released {
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                }
+            }
+            return await controller.classify(bundle, boundTo: executionBinding)
+        }
+
+        func interpretSessionFailure(
+            stageReached: String?,
+            errorDescriptions: [String],
+            kernelOutputExcerpt: String?,
+            initrdOutputExcerpt: String?,
+            profileDisplayName: String?
+        ) async throws -> GemmaFailureVerdict? {
+            try await controller.interpretSessionFailure(
+                stageReached: stageReached,
+                errorDescriptions: errorDescriptions,
+                kernelOutputExcerpt: kernelOutputExcerpt,
+                initrdOutputExcerpt: initrdOutputExcerpt,
+                profileDisplayName: profileDisplayName
+            )
+        }
+
+        func waitUntilControllerEntryIsSuspended() async {
+            guard !entered else { return }
+            await withCheckedContinuation { continuation in
+                entryWaiters.append(continuation)
+            }
+        }
+
+        func release() {
+            guard !released else { return }
+            released = true
+            let continuation = releaseContinuation
+            releaseContinuation = nil
+            continuation?.resume()
         }
     }
 
@@ -539,6 +859,221 @@ struct GemmaVerdictEnrichmentTests {
         }
 
         func unmount(_ image: MountedDiskImage) async throws {}
+    }
+
+    private struct FailingUnmountSourceMounting: DiskImageMounting {
+        struct UnmountFailed: Error {}
+
+        let mountPoint: URL
+
+        func mountReadOnly(imageURL: URL) async throws -> MountedDiskImage {
+            MountedDiskImage(
+                deviceIdentifier: "disk5",
+                mountPoint: mountPoint,
+                sourceImageURL: imageURL
+            )
+        }
+
+        func unmount(_ image: MountedDiskImage) async throws {
+            throw UnmountFailed()
+        }
+    }
+
+    private actor CancellationSuspendingSourceMounting: DiskImageMounting {
+        let mountPoint: URL
+        private var unmountCalls = 0
+        private var firstUnmountWaiters: [CheckedContinuation<Void, Never>] = []
+
+        init(mountPoint: URL) {
+            self.mountPoint = mountPoint
+        }
+
+        func mountReadOnly(imageURL: URL) async throws -> MountedDiskImage {
+            MountedDiskImage(
+                deviceIdentifier: "disk5",
+                mountPoint: mountPoint,
+                sourceImageURL: imageURL
+            )
+        }
+
+        func unmount(_ image: MountedDiskImage) async throws {
+            unmountCalls += 1
+            if unmountCalls == 1 {
+                let waiters = firstUnmountWaiters
+                firstUnmountWaiters.removeAll(keepingCapacity: true)
+                waiters.forEach { $0.resume() }
+            }
+            try await Task.sleep(for: .seconds(30))
+        }
+
+        func waitUntilFirstUnmountStarts() async {
+            guard unmountCalls == 0 else { return }
+            await withCheckedContinuation { continuation in
+                firstUnmountWaiters.append(continuation)
+            }
+        }
+    }
+
+    private actor SuspendedConditionalAuditForwarder:
+        GemmaAdvisoryAuditRecording,
+        GemmaAdvisoryAuditConditionalRecording {
+        private let journal: ServiceEventJournal
+        private var conditionalCommitCount = 0
+        private var commitWaiters: [CheckedContinuation<Void, Never>] = []
+        private var releaseContinuation: CheckedContinuation<Void, Never>?
+        private var released = false
+
+        init(journal: ServiceEventJournal) {
+            self.journal = journal
+        }
+
+        func recordGemmaAdvisoryAudit(
+            _ event: GemmaAdvisoryAuditEvent,
+            timestamp: Date
+        ) async throws -> ServiceEvent {
+            try await journal.recordGemmaAdvisoryAudit(event, timestamp: timestamp)
+        }
+
+        func commitGemmaAdvisoryAudit(
+            _ request: GemmaAdvisoryAuditConditionalCommitRequest,
+            currentExecutionBinding: @escaping @Sendable () -> GemmaAdvisoryExecutionBinding
+        ) async throws -> GemmaAdvisoryAuditCommitReceipt {
+            conditionalCommitCount += 1
+            let waiters = commitWaiters
+            commitWaiters.removeAll(keepingCapacity: true)
+            waiters.forEach { $0.resume() }
+            if !released {
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                }
+            }
+            return try await journal.commitGemmaAdvisoryAudit(
+                request,
+                currentExecutionBinding: currentExecutionBinding
+            )
+        }
+
+        func waitUntilConditionalCommitIsSuspended() async {
+            guard conditionalCommitCount == 0 else { return }
+            await withCheckedContinuation { continuation in
+                commitWaiters.append(continuation)
+            }
+        }
+
+        func release() {
+            guard !released else { return }
+            released = true
+            let continuation = releaseContinuation
+            releaseContinuation = nil
+            continuation?.resume()
+        }
+    }
+
+    private struct BindingReadForwardingAuditRecorder:
+        GemmaAdvisoryAuditRecording,
+        GemmaAdvisoryAuditConditionalRecording {
+        let journal: ServiceEventJournal
+        let didReadBinding: @Sendable () -> Void
+
+        func recordGemmaAdvisoryAudit(
+            _ event: GemmaAdvisoryAuditEvent,
+            timestamp: Date
+        ) async throws -> ServiceEvent {
+            try await journal.recordGemmaAdvisoryAudit(event, timestamp: timestamp)
+        }
+
+        func commitGemmaAdvisoryAudit(
+            _ request: GemmaAdvisoryAuditConditionalCommitRequest,
+            currentExecutionBinding: @escaping @Sendable () -> GemmaAdvisoryExecutionBinding
+        ) async throws -> GemmaAdvisoryAuditCommitReceipt {
+            try await journal.commitGemmaAdvisoryAudit(
+                request,
+                currentExecutionBinding: {
+                    let binding = currentExecutionBinding()
+                    didReadBinding()
+                    return binding
+                }
+            )
+        }
+    }
+
+    private struct FailingConditionalAuditRecorder:
+        GemmaAdvisoryAuditRecording,
+        GemmaAdvisoryAuditConditionalRecording {
+        struct AppendFailed: Error {}
+
+        func recordGemmaAdvisoryAudit(
+            _ event: GemmaAdvisoryAuditEvent,
+            timestamp: Date
+        ) async throws -> ServiceEvent {
+            throw AppendFailed()
+        }
+
+        func commitGemmaAdvisoryAudit(
+            _ request: GemmaAdvisoryAuditConditionalCommitRequest,
+            currentExecutionBinding: @escaping @Sendable () -> GemmaAdvisoryExecutionBinding
+        ) async throws -> GemmaAdvisoryAuditCommitReceipt {
+            throw AppendFailed()
+        }
+    }
+
+    private struct MismatchedReceiptAuditRecorder:
+        GemmaAdvisoryAuditRecording,
+        GemmaAdvisoryAuditConditionalRecording {
+        func recordGemmaAdvisoryAudit(
+            _ event: GemmaAdvisoryAuditEvent,
+            timestamp: Date
+        ) async throws -> ServiceEvent {
+            ServiceEvent(sequence: 1, timestamp: timestamp, payload: .gemmaAdvisoryAudit(event))
+        }
+
+        func commitGemmaAdvisoryAudit(
+            _ request: GemmaAdvisoryAuditConditionalCommitRequest,
+            currentExecutionBinding: @escaping @Sendable () -> GemmaAdvisoryExecutionBinding
+        ) async throws -> GemmaAdvisoryAuditCommitReceipt {
+            let mismatchedAudit = GemmaAdvisoryAuditEvent(
+                attemptID: request.attemptID,
+                subject: request.subject,
+                operation: request.operation,
+                outcome: .failedClosed,
+                executionDisposition: .modelNotInvoked,
+                authorityDisposition: .deterministicEvidenceOnly,
+                reviewRequirement: .notApplicable,
+                modelBinding: .current(
+                    modelIdentitySHA256: request.executionBinding.modelIdentitySHA256
+                )
+            )
+            let event = ServiceEvent(
+                sequence: 1,
+                timestamp: Date(),
+                payload: .gemmaAdvisoryAudit(mismatchedAudit)
+            )
+            return GemmaAdvisoryAuditCommitReceipt(
+                event: event,
+                executionBinding: request.executionBinding,
+                selection: .bindingCurrent
+            )
+        }
+    }
+
+    private actor TestSignal {
+        private var signaled = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func signal() {
+            guard !signaled else { return }
+            signaled = true
+            let continuations = waiters
+            waiters.removeAll(keepingCapacity: true)
+            continuations.forEach { $0.resume() }
+        }
+
+        func wait() async {
+            guard !signaled else { return }
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
     }
 
     private static func makeISO() -> Data {
@@ -607,6 +1142,22 @@ struct GemmaVerdictEnrichmentTests {
         )
     }
 
+    private static func makeAuditJournal(for fixture: Fixture) -> ServiceEventJournal {
+        ServiceEventJournal(
+            databaseURL: fixture.parentRoot.appendingPathComponent("State/service-events.sqlite3")
+        )
+    }
+
+    private static func gemmaAuditEvents(
+        in journal: ServiceEventJournal
+    ) async throws -> [GemmaAdvisoryAuditEvent] {
+        let page = try await journal.page(.init(limit: ServiceEventListingRequest.maximumLimit))
+        return page.events.compactMap { event in
+            guard case .gemmaAdvisoryAudit(let audit) = event.payload else { return nil }
+            return audit
+        }
+    }
+
     private func makeVerifyRequest(
         fixture: Fixture
     ) throws -> LibrarySourceObservationReconciliationRequest {
@@ -627,23 +1178,46 @@ struct GemmaVerdictEnrichmentTests {
         return request
     }
 
+    private static func enrichmentCacheEntry(
+        for fixture: Fixture,
+        modelIdentity: String = GemmaVerdictEnrichmentTests.modelIdentity
+    ) throws -> (cache: GemmaEnrichmentCache, key: String) {
+        let handle = try FileHandle(forReadingFrom: fixture.observedISO)
+        defer { try? handle.close() }
+        let bundle = try ISOEvidenceBundleExtractor.extract(
+            from: handle,
+            filename: fixture.observation.filename,
+            byteCount: fixture.observation.byteCount
+        )
+        let key = try #require(GemmaEnrichmentCache.key(
+            for: bundle,
+            modelIdentity: modelIdentity
+        ))
+        let url = fixture.parentRoot
+            .appendingPathComponent("State/gemma-enrichment-cache.json")
+        return (GemmaEnrichmentCache(url: url), key)
+    }
+
     @Test("mounted-evidence admission adds only a provenance-bound advisory assessment")
     func mountedAdmissionAddsOnlyAdvisoryAssessment() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let library = try ManagedLibrary(
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: StubGemmaClassifier(verdict: verdict())
+            gemmaClassifier: StubGemmaClassifier(verdict: verdict()),
+            gemmaAuditRecorder: auditJournal
         )
 
         let preparation = try await library.prepareLibrarySourceObservationReconciliation(
             fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
             request: try makeVerifyRequest(fixture: fixture),
-            commandID: UUID()
+            commandID: commandID
         )
         guard case .verified(let verified) = preparation else {
             Issue.record("The verification preparation was not verified")
@@ -666,12 +1240,28 @@ struct GemmaVerdictEnrichmentTests {
         #expect(assessment?.requiresUserReview == true)
         #expect(assessment?.filledFields.isEmpty == true)
         #expect(assessment?.modelIdentity == Self.modelIdentity)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.subject == .sourceObservation(
+            sourceID: fixture.source.id,
+            observationID: fixture.observation.id
+        ))
+        #expect(audit.operation == .evidenceClassification)
+        #expect(audit.outcome == .classifiedEvidence)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .advisorySupplement)
+        #expect(audit.reviewRequirement == .required)
+        #expect(audit.modelBinding == .current(modelIdentitySHA256: Self.modelIdentity))
     }
 
     @Test("malformed mounted media never reaches the Gemma classifier")
     func malformedMountedMediaSkipsGemma() async throws {
         let fixture = try await Self.makeFixture(isoData: Data("not-an-iso".utf8))
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let classifier = CountingGemmaClassifier(
@@ -682,13 +1272,14 @@ struct GemmaVerdictEnrichmentTests {
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: classifier
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: auditJournal
         )
 
         let preparation = try await library.prepareLibrarySourceObservationReconciliation(
             fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
             request: try makeVerifyRequest(fixture: fixture),
-            commandID: UUID()
+            commandID: commandID
         )
         guard case .verified(let verified) = preparation else {
             Issue.record("The malformed-media preparation was not verified")
@@ -697,19 +1288,29 @@ struct GemmaVerdictEnrichmentTests {
         #expect(verified.classification.family == .unknown)
         #expect(verified.classification.gemmaAssessment == nil)
         #expect(classifier.calls == 0)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelNotInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        #expect(audit.reviewRequirement == .notApplicable)
     }
 
     @Test("verify commit and reload retain only bounded advisory provenance")
     func committedAssessmentRoundTripsWithoutAuthorityMutation() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let library = try ManagedLibrary(
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: StubGemmaClassifier(verdict: verdict(profileCompatibility: .high))
+            gemmaClassifier: StubGemmaClassifier(verdict: verdict(profileCompatibility: .high)),
+            gemmaAuditRecorder: auditJournal
         )
 
         let metadataBefore = try await library.catalogMetadataSnapshot()
@@ -806,19 +1407,22 @@ struct GemmaVerdictEnrichmentTests {
     func absentGemmaTierLeavesClassificationUntouched() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let library = try ManagedLibrary(
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: StubGemmaClassifier(verdict: nil)
+            gemmaClassifier: StubGemmaClassifier(verdict: nil),
+            gemmaAuditRecorder: auditJournal
         )
 
         let preparation = try await library.prepareLibrarySourceObservationReconciliation(
             fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
             request: try makeVerifyRequest(fixture: fixture),
-            commandID: UUID()
+            commandID: commandID
         )
         guard case .verified(let verified) = preparation else {
             Issue.record("The verification preparation was not verified")
@@ -828,6 +1432,14 @@ struct GemmaVerdictEnrichmentTests {
         #expect(verified.classification.kernelArguments == nil)
         #expect(verified.classification.recommendation == nil)
         #expect(verified.classification.observedFirmware == nil)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .abstained)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        #expect(audit.reviewRequirement == .notApplicable)
     }
 
     @Test("a disabled Gemma policy makes zero calls and preserves deterministic classification")
@@ -870,22 +1482,621 @@ struct GemmaVerdictEnrichmentTests {
         #expect(controller.modelIdentity == nil)
     }
 
+    @Test("an untyped classifier cannot consume a matching cache entry")
+    func untypedClassifierFailsClosedBeforeInvocation() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let cachedVerdict = verdict()
+        let cacheEntry = try Self.enrichmentCacheEntry(for: fixture)
+        cacheEntry.cache.store(cachedVerdict, forKey: cacheEntry.key)
+        let classifier = UncontrolledGemmaClassifier(verdict: cachedVerdict)
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: auditJournal
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: commandID
+        )
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The untyped-classifier verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 0)
+        #expect(classifier.bindingReads == 0)
+        #expect(classifier.modelIdentityReads == 0)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelNotInvoked)
+        #expect(audit.modelBinding.modelIdentitySHA256 == nil)
+        #expect(audits.allSatisfy { $0.outcome != .cacheHit })
+        #expect(cacheEntry.cache.entry(forKey: cacheEntry.key) == cachedVerdict)
+    }
+
+    @Test("a gate change before controller entry fails closed without invocation")
+    func gateChangeBeforeControllerEntryFailsClosedAsNotInvoked() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .available(modelIdentity: Self.modelIdentity) }
+        )
+        let observed = try await controller.status()
+        let enabled = try await controller.setPolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        let suspendedEntry = SuspendedControllerEntryClassifier(controller: controller)
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: suspendedEntry,
+            gemmaAuditRecorder: auditJournal
+        )
+        let preparationTask = Task {
+            try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: commandID
+            )
+        }
+        await suspendedEntry.waitUntilControllerEntryIsSuspended()
+
+        _ = try await controller.setPolicy(.init(
+            policy: .disabled,
+            expectedRevision: enabled.revision
+        ))
+        await suspendedEntry.release()
+        let preparation = try await preparationTask.value
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The not-admitted verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 0)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelNotInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+    }
+
+    @Test("a contended model slot fails ISO enrichment before invocation without caching")
+    func contendedModelSlotFailsISOEnrichmentBeforeInvocation() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = SuspendedFailureInterpreter(
+            classificationVerdict: verdict()
+        )
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .available(modelIdentity: Self.modelIdentity) }
+        )
+        let observed = try await controller.status()
+        let enabled = try await controller.setPolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        #expect(enabled.permitsModelInvocation)
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: controller,
+            gemmaAuditRecorder: auditJournal
+        )
+        let occupiedSlot = Task {
+            try await controller.interpretSessionFailure(
+                stageReached: "http",
+                errorDescriptions: ["non-cooperative failure interpretation"],
+                kernelOutputExcerpt: nil,
+                initrdOutputExcerpt: nil,
+                profileDisplayName: nil
+            )
+        }
+        await classifier.waitUntilFailureInterpretationStarts()
+
+        do {
+            let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: commandID
+            )
+            let countsDuringContention = await classifier.invocationCounts()
+            let cacheURL = fixture.parentRoot
+                .appendingPathComponent("State/gemma-enrichment-cache.json")
+            let evidenceHandle = try FileHandle(forReadingFrom: fixture.observedISO)
+            defer { try? evidenceHandle.close() }
+            let extractedBundle = try ISOEvidenceBundleExtractor.extract(
+                from: evidenceHandle,
+                filename: fixture.observation.filename,
+                byteCount: fixture.observation.byteCount
+            )
+            let cacheKey = try #require(GemmaEnrichmentCache.key(
+                for: extractedBundle,
+                modelIdentity: Self.modelIdentity
+            ))
+
+            await classifier.release()
+            #expect(try await occupiedSlot.value == nil)
+
+            guard case .verified(let verified) = preparation else {
+                Issue.record("The contended verification preparation was not verified")
+                return
+            }
+            #expect(verified.classification.family == .unknown)
+            #expect(verified.classification.displayName == "Unresolved by deterministic rules")
+            #expect(verified.classification.gemmaAssessment == nil)
+            #expect(countsDuringContention == .init(
+                classifications: 0,
+                failureInterpretations: 1
+            ))
+            #expect(await classifier.invocationCounts() == countsDuringContention)
+
+            let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+            #expect(audits.count == 1)
+            let audit = try #require(audits.first)
+            #expect(audit.attemptID == commandID)
+            #expect(audit.subject == .sourceObservation(
+                sourceID: fixture.source.id,
+                observationID: fixture.observation.id
+            ))
+            #expect(audit.operation == .evidenceClassification)
+            #expect(audit.outcome == .failedClosed)
+            #expect(audit.executionDisposition == .modelNotInvoked)
+            #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+            #expect(audit.reviewRequirement == .notApplicable)
+            #expect(audit.modelBinding == .current(modelIdentitySHA256: Self.modelIdentity))
+            #expect(GemmaEnrichmentCache(url: cacheURL).entry(forKey: cacheKey) == nil)
+        } catch {
+            await classifier.release()
+            occupiedSlot.cancel()
+            _ = try? await occupiedSlot.value
+            throw error
+        }
+    }
+
+    @Test("a gate change during inference fails closed after a confirmed invocation")
+    func gateChangeDuringInferenceFailsClosedAsInvoked() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = SuspendedEvidenceClassifier(classificationVerdict: verdict())
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .available(modelIdentity: Self.modelIdentity) }
+        )
+        let observed = try await controller.status()
+        let enabled = try await controller.setPolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: controller,
+            gemmaAuditRecorder: auditJournal
+        )
+        let preparationTask = Task {
+            try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: commandID
+            )
+        }
+        await classifier.waitUntilClassificationStarts()
+
+        _ = try await controller.setPolicy(.init(
+            policy: .disabled,
+            expectedRevision: enabled.revision
+        ))
+        await classifier.release()
+        let preparation = try await preparationTask.value
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The invalidated verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(await classifier.invocationCount() == 1)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        let cacheURL = fixture.parentRoot
+            .appendingPathComponent("State/gemma-enrichment-cache.json")
+        #expect(!FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    @Test("cleanup failure precedes positive audit and cache admission")
+    func cleanupFailurePreventsPositiveAuditAndCacheAdmission() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: FailingUnmountSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: auditJournal
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: commandID
+        )
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The cleanup-failed verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 1)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        let cacheURL = fixture.parentRoot
+            .appendingPathComponent("State/gemma-enrichment-cache.json")
+        #expect(!FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    @Test("cleanup failure replaces a deferred abstention with one invoked failure")
+    func cleanupFailureBeforeAbstentionCommitFailsClosed() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: FailingUnmountSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: StubGemmaClassifier(verdict: nil),
+            gemmaAuditRecorder: auditJournal
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: commandID
+        )
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The abstention-cleanup-failed preparation was not verified")
+            return
+        }
+        #expect(verified.classification.gemmaAssessment == nil)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+    }
+
+    @Test("cancellation after candidate preparation records one failed-closed terminal event")
+    func cancellationAfterPendingCandidateFailsClosed() async throws {
+        enum CandidateSource: Equatable {
+            case model
+            case cache
+        }
+
+        for source in [CandidateSource.model, .cache] {
+            let fixture = try await Self.makeFixture()
+            defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+            let auditJournal = Self.makeAuditJournal(for: fixture)
+            let commandID = UUID()
+            let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+            try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+            let candidateVerdict = verdict()
+            let cacheEntry = try Self.enrichmentCacheEntry(for: fixture)
+            if source == .cache {
+                cacheEntry.cache.store(candidateVerdict, forKey: cacheEntry.key)
+            }
+            let classifier = CountingGemmaClassifier(
+                identity: Self.modelIdentity,
+                verdict: candidateVerdict
+            )
+            let mounter = CancellationSuspendingSourceMounting(mountPoint: mountPoint)
+            let library = try ManagedLibrary(
+                root: fixture.libraryRoot,
+                classifier: UnknownFamilyClassifier(),
+                mounter: mounter,
+                gemmaClassifier: classifier,
+                gemmaAuditRecorder: auditJournal
+            )
+            let preparationTask = Task {
+                try await library.prepareLibrarySourceObservationReconciliation(
+                    fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                    request: try makeVerifyRequest(fixture: fixture),
+                    commandID: commandID
+                )
+            }
+            await mounter.waitUntilFirstUnmountStarts()
+
+            preparationTask.cancel()
+            await #expect(throws: CancellationError.self) {
+                try await preparationTask.value
+            }
+
+            let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+            #expect(audits.count == 1)
+            let audit = try #require(audits.first)
+            #expect(audit.attemptID == commandID)
+            #expect(audit.outcome == .failedClosed)
+            #expect(audit.executionDisposition == (
+                source == .model ? .modelInvoked : .modelNotInvoked
+            ))
+            #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+            if source == .model {
+                #expect(classifier.calls == 1)
+                #expect(cacheEntry.cache.entry(forKey: cacheEntry.key) == nil)
+            } else {
+                #expect(classifier.calls == 0)
+                #expect(cacheEntry.cache.entry(forKey: cacheEntry.key) == candidateVerdict)
+            }
+        }
+    }
+
+    @Test("cancellation while conditional audit commit is suspended fails closed exactly once")
+    func cancellationDuringConditionalAuditCommitFailsClosedExactlyOnce() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let auditRecorder = SuspendedConditionalAuditForwarder(journal: auditJournal)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let cacheEntry = try Self.enrichmentCacheEntry(for: fixture)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: auditRecorder
+        )
+        let preparationTask = Task {
+            try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: commandID
+            )
+        }
+        await auditRecorder.waitUntilConditionalCommitIsSuspended()
+
+        preparationTask.cancel()
+        await auditRecorder.release()
+
+        await #expect(throws: CancellationError.self) {
+            try await preparationTask.value
+        }
+        #expect(classifier.calls == 1)
+        #expect(cacheEntry.cache.entry(forKey: cacheEntry.key) == nil)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.subject == .sourceObservation(
+            sourceID: fixture.source.id,
+            observationID: fixture.observation.id
+        ))
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        #expect(audit.reviewRequirement == .notApplicable)
+    }
+
     @Test("a throwing Gemma tier never fails admission")
     func throwingGemmaTierNeverFailsAdmission() async throws {
-        struct ThrowingClassifier: GemmaEvidenceClassifying {
+        struct ThrowingClassifier: TestGemmaAdvisoryControlling {
+            var modelIdentity: String? { GemmaVerdictEnrichmentTests.modelIdentity }
+
             func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
                 throw GemmaClassificationError.invalidModelOutput("boom")
             }
         }
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let library = try ManagedLibrary(
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: ThrowingClassifier()
+            gemmaClassifier: ThrowingClassifier(),
+            gemmaAuditRecorder: auditJournal
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: commandID
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.gemmaAssessment == nil)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        #expect(audit.reviewRequirement == .notApplicable)
+        let encodedAudit = String(decoding: try JSONEncoder().encode(audit), as: UTF8.self)
+        #expect(!encodedAudit.contains("boom"))
+    }
+
+    @Test("an invalid model identity cannot apply advice and records fail closed")
+    func invalidModelIdentityFailsClosed() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: "invalid-model-identity",
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: auditJournal
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: commandID
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The verification preparation was not verified")
+            return
+        }
+        #expect(classifier.calls == 1)
+        #expect(verified.classification.gemmaAssessment == nil)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        #expect(audit.modelBinding.modelIdentitySHA256 == nil)
+    }
+
+    @Test("an unavailable audit sink prevents advisory exposure and cache admission")
+    func auditFailureKeepsDeterministicClassification() async throws {
+        struct ThrowingAuditRecorder: GemmaAdvisoryAuditRecording {
+            struct AuditUnavailable: Error {}
+
+            func recordGemmaAdvisoryAudit(
+                _ event: GemmaAdvisoryAuditEvent,
+                timestamp: Date
+            ) async throws -> ServiceEvent {
+                throw AuditUnavailable()
+            }
+        }
+
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: ThrowingAuditRecorder()
+        )
+
+        func reconcile() async throws -> ISOClassification {
+            let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: UUID()
+            )
+            guard case .verified(let verified) = preparation else {
+                Issue.record("The verification preparation was not verified")
+                return ISOClassification(family: .unknown, displayName: "")
+            }
+            return verified.classification
+        }
+
+        let first = try await reconcile()
+        let second = try await reconcile()
+        #expect(first.family == .unknown)
+        #expect(first.gemmaAssessment == nil)
+        #expect(second.gemmaAssessment == nil)
+        #expect(classifier.calls == 2, "an unaudited verdict must not enter the advisory cache")
+        let cacheURL = fixture.parentRoot
+            .appendingPathComponent("State/gemma-enrichment-cache.json")
+        #expect(!FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    @Test("a conditional audit append failure prevents advisory exposure and cache admission")
+    func conditionalAuditAppendFailureKeepsDeterministicClassification() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: FailingConditionalAuditRecorder()
         )
 
         let preparation = try await library.prepareLibrarySourceObservationReconciliation(
@@ -893,16 +2104,105 @@ struct GemmaVerdictEnrichmentTests {
             request: try makeVerifyRequest(fixture: fixture),
             commandID: UUID()
         )
+
         guard case .verified(let verified) = preparation else {
-            Issue.record("The verification preparation was not verified")
+            Issue.record("The append-failed verification preparation was not verified")
             return
         }
-        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 1)
+        let cacheURL = fixture.parentRoot
+            .appendingPathComponent("State/gemma-enrichment-cache.json")
+        #expect(!FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    @Test("a mismatched conditional audit receipt cannot authorize advisory exposure")
+    func mismatchedAuditReceiptKeepsDeterministicClassification() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: MismatchedReceiptAuditRecorder()
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: UUID()
+        )
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The receipt-mismatched verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 1)
+        let cacheURL = fixture.parentRoot
+            .appendingPathComponent("State/gemma-enrichment-cache.json")
+        #expect(!FileManager.default.fileExists(atPath: cacheURL.path))
+    }
+
+    @Test("conditional audit commit rejects missing and invalid assistance revisions")
+    func conditionalAuditCommitRejectsInvalidAssistanceRevisions() async throws {
+        let invalidRevisions: [UInt64?] = [
+            nil,
+            0,
+            UInt64(Int64.max) + 1,
+        ]
+        for revision in invalidRevisions {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "PXEGemmaInvalidRevisionAudit-\(UUID().uuidString)",
+                isDirectory: true
+            )
+            defer { try? FileManager.default.removeItem(at: root) }
+            let journal = ServiceEventJournal(
+                databaseURL: root.appendingPathComponent("service-events.sqlite3")
+            )
+            let binding = GemmaAdvisoryExecutionBinding(
+                permitsModelInvocation: true,
+                assistanceStatusRevision: revision,
+                modelIdentitySHA256: Self.modelIdentity
+            )
+            let request = GemmaAdvisoryAuditConditionalCommitRequest(
+                attemptID: UUID(),
+                subject: .sourceObservation(sourceID: UUID(), observationID: UUID()),
+                operation: .evidenceClassification,
+                candidate: .cacheApplied,
+                executionBinding: binding
+            )
+
+            let receipt = try await journal.commitGemmaAdvisoryAudit(
+                request,
+                currentExecutionBinding: { binding }
+            )
+
+            #expect(receipt.selection == .failedClosed)
+            let audit: GemmaAdvisoryAuditEvent? = if case .gemmaAdvisoryAudit(let event) = receipt.event.payload {
+                event
+            } else {
+                nil
+            }
+            let committedAudit = try #require(audit)
+            #expect(committedAudit.outcome == .failedClosed)
+            #expect(committedAudit.executionDisposition == .modelNotInvoked)
+            #expect(committedAudit.authorityDisposition == .deterministicEvidenceOnly)
+            let page = try await journal.page(.init(limit: 10))
+            #expect(page.events.count == 1)
+        }
     }
 
     // MARK: - Enrichment cache
 
-    private final class CountingGemmaClassifier: GemmaEvidenceClassifying, @unchecked Sendable {
+    private final class CountingGemmaClassifier: TestGemmaAdvisoryControlling, @unchecked Sendable {
         private let lock = NSLock()
         private let identity: String?
         private var classifyCount = 0
@@ -913,6 +2213,43 @@ struct GemmaVerdictEnrichmentTests {
 
         init(identity: String?, verdict: GemmaEvidenceVerdict?) {
             self.identity = identity
+            self.verdict = verdict
+        }
+
+        func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+            lock.withLock { classifyCount += 1 }
+            return verdict
+        }
+    }
+
+    private final class UncontrolledGemmaClassifier: GemmaEvidenceClassifying, @unchecked Sendable {
+        private let lock = NSLock()
+        private var classifyCount = 0
+        private var bindingReadCount = 0
+        private var modelIdentityReadCount = 0
+        let verdict: GemmaEvidenceVerdict?
+
+        var modelIdentity: String? {
+            lock.withLock {
+                modelIdentityReadCount += 1
+                return GemmaVerdictEnrichmentTests.modelIdentity
+            }
+        }
+        var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding {
+            lock.withLock {
+                bindingReadCount += 1
+                return GemmaAdvisoryExecutionBinding(
+                    permitsModelInvocation: true,
+                    assistanceStatusRevision: 1,
+                    modelIdentitySHA256: GemmaVerdictEnrichmentTests.modelIdentity
+                )
+            }
+        }
+        var calls: Int { lock.withLock { classifyCount } }
+        var bindingReads: Int { lock.withLock { bindingReadCount } }
+        var modelIdentityReads: Int { lock.withLock { modelIdentityReadCount } }
+
+        init(verdict: GemmaEvidenceVerdict?) {
             self.verdict = verdict
         }
 
@@ -965,6 +2302,9 @@ struct GemmaVerdictEnrichmentTests {
     func repeatedAdmissionHitsTheCache() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let firstCommandID = UUID()
+        let secondCommandID = UUID()
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
         let classifier = CountingGemmaClassifier(
@@ -975,14 +2315,15 @@ struct GemmaVerdictEnrichmentTests {
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: classifier
+            gemmaClassifier: classifier,
+            gemmaAuditRecorder: auditJournal
         )
 
-        func reconcile() async throws -> ISOClassification {
+        func reconcile(commandID: UUID) async throws -> ISOClassification {
             let preparation = try await library.prepareLibrarySourceObservationReconciliation(
                 fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
                 request: try makeVerifyRequest(fixture: fixture),
-                commandID: UUID()
+                commandID: commandID
             )
             guard case .verified(let verified) = preparation else {
                 Issue.record("The verification preparation was not verified")
@@ -991,23 +2332,164 @@ struct GemmaVerdictEnrichmentTests {
             return verified.classification
         }
 
-        let first = try await reconcile()
+        let first = try await reconcile(commandID: firstCommandID)
         #expect(first.family == .unknown)
         #expect(first.architecture == .unknown)
         #expect(first.recipeID == nil)
         #expect(first.gemmaAssessment?.modelIdentity == Self.modelIdentity)
         #expect(classifier.calls == 1)
-        let second = try await reconcile()
+        let second = try await reconcile(commandID: secondCommandID)
         #expect(second.family == .unknown)
         #expect(second.gemmaAssessment?.modelIdentity == Self.modelIdentity)
         #expect(second == first)
         #expect(classifier.calls == 1, "the second admission must reuse the cached verdict")
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.map(\.attemptID) == [firstCommandID, secondCommandID])
+        #expect(audits.map(\.outcome) == [.classifiedEvidence, .cacheHit])
+        #expect(audits.map(\.executionDisposition) == [.modelInvoked, .validatedCacheUsed])
+        #expect(audits.allSatisfy {
+            $0.subject == .sourceObservation(
+                sourceID: fixture.source.id,
+                observationID: fixture.observation.id
+            )
+        })
+    }
+
+    @Test("a binding change while cache audit waits commits one model-not-invoked failure")
+    func bindingChangeWhileCacheAuditWaitsFailsClosed() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let auditRecorder = SuspendedConditionalAuditForwarder(journal: auditJournal)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let cachedVerdict = verdict()
+        let cacheEntry = try Self.enrichmentCacheEntry(for: fixture)
+        cacheEntry.cache.store(cachedVerdict, forKey: cacheEntry.key)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: cachedVerdict
+        )
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .available(modelIdentity: Self.modelIdentity) }
+        )
+        let observed = try await controller.status()
+        let enabled = try await controller.setPolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: controller,
+            gemmaAuditRecorder: auditRecorder
+        )
+        let preparationTask = Task {
+            try await library.prepareLibrarySourceObservationReconciliation(
+                fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+                request: try makeVerifyRequest(fixture: fixture),
+                commandID: commandID
+            )
+        }
+        await auditRecorder.waitUntilConditionalCommitIsSuspended()
+
+        _ = try await controller.setPolicy(.init(
+            policy: .disabled,
+            expectedRevision: enabled.revision
+        ))
+        await auditRecorder.release()
+        let preparation = try await preparationTask.value
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The cache-invalidated verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.gemmaAssessment == nil)
+        #expect(classifier.calls == 0)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .failedClosed)
+        #expect(audit.executionDisposition == .modelNotInvoked)
+        #expect(audit.authorityDisposition == .deterministicEvidenceOnly)
+        #expect(audit.reviewRequirement == .notApplicable)
+        #expect(cacheEntry.cache.entry(forKey: cacheEntry.key) == cachedVerdict)
+    }
+
+    @Test("the journal binding read linearizes before an overlapping disable")
+    func bindingReadWinsOverlappingDisable() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let commandID = UUID()
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(
+            identity: Self.modelIdentity,
+            verdict: verdict()
+        )
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { .available(modelIdentity: Self.modelIdentity) }
+        )
+        let observed = try await controller.status()
+        let enabled = try await controller.setPolicy(.init(
+            policy: .enabled,
+            expectedRevision: observed.revision
+        ))
+        let disableCompleted = TestSignal()
+        let auditRecorder = BindingReadForwardingAuditRecorder(
+            journal: auditJournal,
+            didReadBinding: {
+                Task {
+                    _ = try? await controller.setPolicy(.init(
+                        policy: .disabled,
+                        expectedRevision: enabled.revision
+                    ))
+                    await disableCompleted.signal()
+                }
+            }
+        )
+        let library = try ManagedLibrary(
+            root: fixture.libraryRoot,
+            classifier: UnknownFamilyClassifier(),
+            mounter: StubSourceMounting(mountPoint: mountPoint),
+            gemmaClassifier: controller,
+            gemmaAuditRecorder: auditRecorder
+        )
+
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: try FileHandle(forReadingFrom: fixture.observedISO),
+            request: try makeVerifyRequest(fixture: fixture),
+            commandID: commandID
+        )
+        await disableCompleted.wait()
+
+        guard case .verified(let verified) = preparation else {
+            Issue.record("The binding-linearized verification preparation was not verified")
+            return
+        }
+        #expect(verified.classification.gemmaAssessment != nil)
+        #expect(classifier.calls == 1)
+        #expect(!controller.advisoryExecutionBinding.permitsModelInvocation)
+        let audits = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(audits.count == 1)
+        let audit = try #require(audits.first)
+        #expect(audit.attemptID == commandID)
+        #expect(audit.outcome == .classifiedEvidence)
+        #expect(audit.executionDisposition == .modelInvoked)
+        #expect(audit.authorityDisposition == .advisorySupplement)
     }
 
     @Test("a model identity swap invalidates cached verdict provenance")
     func modelIdentitySwapInvalidatesCachedVerdict() async throws {
         let fixture = try await Self.makeFixture()
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
         let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
         try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
 
@@ -1032,7 +2514,8 @@ struct GemmaVerdictEnrichmentTests {
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: firstClassifier
+            gemmaClassifier: firstClassifier,
+            gemmaAuditRecorder: auditJournal
         )
         let first = try await reconcile(using: firstLibrary)
         #expect(first.family == .unknown)
@@ -1048,7 +2531,8 @@ struct GemmaVerdictEnrichmentTests {
             root: fixture.libraryRoot,
             classifier: UnknownFamilyClassifier(),
             mounter: StubSourceMounting(mountPoint: mountPoint),
-            gemmaClassifier: swappedClassifier
+            gemmaClassifier: swappedClassifier,
+            gemmaAuditRecorder: auditJournal
         )
         let swapped = try await reconcile(using: swappedLibrary)
         #expect(swapped.family == .unknown)

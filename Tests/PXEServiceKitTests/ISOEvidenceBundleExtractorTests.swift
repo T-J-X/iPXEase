@@ -5,6 +5,8 @@ import PXECore
 
 @Suite("ISO evidence-bundle extractor")
 struct ISOEvidenceBundleExtractorTests {
+    private final class FixtureBundleAnchor: NSObject {}
+
     private static let sectorSize = ISOEvidenceBundleExtractor.sectorSize
     private static let pvdOffset = ISO9660FixtureBuilder.absoluteOffset(
         sector: UInt32(ISO9660FixtureBuilder.pvdSector)
@@ -466,7 +468,7 @@ struct ISOEvidenceBundleExtractorTests {
 
     @Test("xorriso 1.5.8 dual-boot fixture follows the same standards path")
     func extractsRealToolFixture() throws {
-        let url = try #require(Bundle.module.url(
+        let url = try #require(fixtureBundle.url(
             forResource: "xorriso-1.5.8-dual-boot",
             withExtension: "iso"
         ))
@@ -494,5 +496,13 @@ struct ISOEvidenceBundleExtractorTests {
             requestedByteCount: ISOEvidenceBundleExtractor.maximumHeaderBytes,
             actualByteCount: ISOEvidenceBundleExtractor.maximumHeaderBytes
         )])
+    }
+
+    private var fixtureBundle: Bundle {
+#if SWIFT_PACKAGE
+        Bundle.module
+#else
+        Bundle(for: FixtureBundleAnchor.self)
+#endif
     }
 }

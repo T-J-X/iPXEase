@@ -1628,6 +1628,90 @@ func privateReadOnlyUDFMount() async throws {
     try await mounter.unmount(mounted)
 }
 
+@Test("ISO detach waits for the exact association to disappear after eject")
+func privateReadOnlyISODetachWaitsForAssociationRemoval() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("delayed-eject.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner(ejectAssociationLagChecks: 2)
+    let mounter = SystemDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+    try await mounter.unmount(mounted)
+
+    #expect(await runner.postEjectAssociationChecks == 3)
+}
+
+@Test("ISO detach bounds permanently malformed post-eject hdiutil snapshots")
+func privateReadOnlyISODetachBoundsMalformedAssociationSnapshots() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("malformed-after-eject.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner(
+        permanentlyMalformedPostEjectAssociationSnapshots: true
+    )
+    let mounter = SystemDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+    let clock = ContinuousClock()
+    let started = clock.now
+    await #expect(throws: ServiceError.self) {
+        try await mounter.unmount(mounted)
+    }
+    let elapsed = started.duration(to: clock.now)
+    let postEjectChecks = await runner.postEjectAssociationChecks
+    let postEjectTimeouts = await runner.postEjectAssociationTimeouts
+
+    #expect(postEjectChecks > 0)
+    #expect(postEjectChecks <= 50)
+    #expect(postEjectTimeouts.count == postEjectChecks)
+    #expect(postEjectTimeouts.allSatisfy { $0 > .zero && $0 <= .seconds(5) })
+    // Cooperative test scheduling can delay a 100 ms sleep while the full
+    // suite saturates the executor. Keep only a broad anti-hang wall bound;
+    // command count and each remaining-deadline timeout are deterministic.
+    #expect(elapsed < .seconds(30))
+}
+
+@Test("ISO association validation retries a transient process-global hdiutil snapshot")
+func privateReadOnlyISOMountRetriesTransientAssociationSnapshot() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let imageURL = root.appendingPathComponent("transient-association.iso")
+    try Data().write(to: imageURL)
+    let runner = MountCommandRunner(transientMalformedAssociationChecks: 2)
+    let mounter = SystemDiskImageMounter(
+        runner: runner,
+        diskutilURL: URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        cd9660MountURL: URL(fileURLWithPath: "/sbin/mount_cd9660"),
+        udfMountURL: URL(fileURLWithPath: "/sbin/mount_udf"),
+        unmountURL: URL(fileURLWithPath: "/sbin/umount"),
+        stagingRoot: root.appendingPathComponent("mounts", isDirectory: true),
+        mountStateValidator: { _, _ in }
+    )
+
+    let mounted = try await mounter.mountReadOnly(imageURL: imageURL)
+    #expect(await runner.malformedAssociationChecksReturned == 2)
+    try await mounter.unmount(mounted)
+}
+
 @Test("advertised UDF media bypasses a mountable but incomplete ISO9660 bridge")
 func advertisedUDFMountBypassesISOBridge() async throws {
     let root = try makeTemporaryDirectory()
@@ -2127,8 +2211,16 @@ private actor MountCommandRunner: CommandRunning {
     let attachAssociatesBeforeThrow: Bool
     let unmountThrows: Bool
     let additionalAssociations: [Association]
+    let ejectAssociationLagChecks: Int
+    let permanentlyMalformedPostEjectAssociationSnapshots: Bool
     private var attachedImagePath = "/tmp/unknown.iso"
     private var isAttached = false
+    private var ejectWasIssued = false
+    private var remainingAssociationChecksAfterEject = 0
+    private(set) var postEjectAssociationChecks = 0
+    private(set) var postEjectAssociationTimeouts: [Duration] = []
+    private var remainingMalformedAssociationChecks: Int
+    private(set) var malformedAssociationChecksReturned = 0
 
     init(
         attachmentEntities: [(String, Int64)] = [("disk98", 0), ("disk98s1", 0)],
@@ -2140,7 +2232,10 @@ private actor MountCommandRunner: CommandRunning {
         attachThrows: Bool = false,
         attachAssociatesBeforeThrow: Bool = false,
         unmountThrows: Bool = false,
-        additionalAssociations: [Association] = []
+        additionalAssociations: [Association] = [],
+        ejectAssociationLagChecks: Int = 0,
+        transientMalformedAssociationChecks: Int = 0,
+        permanentlyMalformedPostEjectAssociationSnapshots: Bool = false
     ) {
         self.attachmentEntities = attachmentEntities
         self.associationDevices = associationDevices ?? attachmentEntities.map(\.0)
@@ -2151,6 +2246,27 @@ private actor MountCommandRunner: CommandRunning {
         self.attachAssociatesBeforeThrow = attachAssociatesBeforeThrow
         self.unmountThrows = unmountThrows
         self.additionalAssociations = additionalAssociations
+        self.ejectAssociationLagChecks = max(0, ejectAssociationLagChecks)
+        self.permanentlyMalformedPostEjectAssociationSnapshots =
+            permanentlyMalformedPostEjectAssociationSnapshots
+        self.remainingMalformedAssociationChecks = max(
+            0,
+            transientMalformedAssociationChecks
+        )
+    }
+
+    private func malformedAssociationSnapshot() throws -> CommandResult {
+        CommandResult(
+            status: 0,
+            standardOutput: try PropertyListSerialization.data(
+                fromPropertyList: [
+                    "images": [["image-path": attachedImagePath]],
+                ],
+                format: .xml,
+                options: 0
+            ),
+            standardError: Data()
+        )
     }
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
@@ -2179,6 +2295,23 @@ private actor MountCommandRunner: CommandRunning {
             )
         }
         if executable.path == "/usr/bin/hdiutil", arguments == ["info", "-plist"] {
+            if remainingMalformedAssociationChecks > 0 {
+                remainingMalformedAssociationChecks -= 1
+                malformedAssociationChecksReturned += 1
+                return try malformedAssociationSnapshot()
+            }
+            if ejectWasIssued {
+                postEjectAssociationChecks += 1
+                postEjectAssociationTimeouts.append(timeout)
+                if permanentlyMalformedPostEjectAssociationSnapshots {
+                    return try malformedAssociationSnapshot()
+                }
+                if remainingAssociationChecksAfterEject > 0 {
+                    remainingAssociationChecksAfterEject -= 1
+                } else {
+                    isAttached = false
+                }
+            }
             var images: [[String: Any]] = isAttached
                 ? [[
                     "image-path": attachedImagePath,
@@ -2236,7 +2369,11 @@ private actor MountCommandRunner: CommandRunning {
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
         if arguments.first == "eject" {
-            isAttached = false
+            ejectWasIssued = true
+            remainingAssociationChecksAfterEject = ejectAssociationLagChecks
+            if remainingAssociationChecksAfterEject == 0 {
+                isAttached = false
+            }
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
         return CommandResult(status: 1, standardOutput: Data(), standardError: Data("unexpected".utf8))

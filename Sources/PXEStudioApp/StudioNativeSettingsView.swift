@@ -1002,7 +1002,6 @@ struct StudioSettingsView: View {
             isUpdating: model.isUpdatingGemmaAssistance,
             failure: model.gemmaAssistanceFailure
         )
-        let toggleHelp = "Use the bundled Gemma model on this Mac for advisory ISO and boot-failure suggestions. Turning it off prevents model invocation; deterministic checks and PXE services continue."
 
         return Form {
             Section("On-device assistance") {
@@ -1010,10 +1009,10 @@ struct StudioSettingsView: View {
                     get: { model.isGemmaAssistanceRequested },
                     set: { model.setGemmaAssistanceRequested($0) }
                 ))
-                .help(toggleHelp)
+                .help(StudioGemmaAssistancePresentation.toggleHelp)
                 .accessibilityLabel("Use Gemma assistance")
                 .accessibilityValue(model.isGemmaAssistanceRequested ? "On" : "Off")
-                .accessibilityHint(toggleHelp)
+                .accessibilityHint(StudioGemmaAssistancePresentation.toggleHelp)
                 .accessibilityIdentifier(StudioControlID.Settings.gemmaAssistance)
 
                 LabeledContent("Model status") {
@@ -1032,13 +1031,13 @@ struct StudioSettingsView: View {
             }
 
             Section("Advisory only") {
-                Text("Gemma processes bounded ISO and boot-failure evidence on this Mac. Its suggestions never set readiness, publish a boot menu, qualify an image, or change Boot Profiles.")
+                Text(StudioGemmaAssistancePresentation.capabilityDetail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
             Section {
-                Text("When Gemma assistance is off or unavailable, PXEase continues its deterministic ISO inspection and normal service behavior without invoking the model.")
+                Text(StudioGemmaAssistancePresentation.deterministicFallbackDetail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -7,6 +7,16 @@ import SQLite3
 /// telemetry observations. The journal has its own generation identifier so a
 /// client can distinguish retention loss from replacement of durable state.
 public actor ServiceEventJournal {
+    enum AdvisoryAuditDiscontinuityCause: String, CaseIterable, Sendable {
+        case queueCapacityExceeded = "queue_capacity_exceeded"
+        case terminalAppendUnconfirmed = "terminal_append_unconfirmed"
+    }
+
+    struct AdvisoryAuditDiscontinuity: Equatable, Sendable {
+        let cause: AdvisoryAuditDiscontinuityCause
+        let observedAt: Date
+    }
+
     private struct MigrationSchemaColumn {
         let ordinal: Int32
         let type: String
@@ -16,8 +26,23 @@ public actor ServiceEventJournal {
         let hidden: Int32
     }
 
+    private struct DatabaseFileIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ metadata: stat) {
+            device = metadata.st_dev
+            inode = metadata.st_ino
+        }
+    }
+
+    private struct DatabaseAuthorityIdentity: Equatable {
+        let directory: DatabaseFileIdentity
+        let file: DatabaseFileIdentity
+    }
+
     public static let maximumRetainedEvents = 4_096
-    static let databaseSchemaVersion: Int32 = 1
+    static let databaseSchemaVersion: Int32 = 2
     private static let maximumDatabaseBytes: Int64 = 128 * 1_024 * 1_024
 
     public let databaseURL: URL
@@ -25,6 +50,7 @@ public actor ServiceEventJournal {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    private var fullyValidatedDatabaseAuthority: DatabaseAuthorityIdentity?
 
     public init(
         databaseURL: URL,
@@ -41,7 +67,7 @@ public actor ServiceEventJournal {
     func validateDataRootMigrationAuthority(
         expectedUserVersion: Int32
     ) throws {
-        guard expectedUserVersion == Self.databaseSchemaVersion else {
+        guard (1...Self.databaseSchemaVersion).contains(expectedUserVersion) else {
             throw ServiceError.catalogCorrupt(
                 "Unsupported service-event migration schema version \(expectedUserVersion)."
             )
@@ -53,8 +79,118 @@ public actor ServiceEventJournal {
                     "The private service-event migration snapshot changed schema version."
                 )
             }
-            try configureAndMigrate(database)
+            try configureAndMigrate(database, databaseAuthority: nil)
             try verifyExpectedSchema(database)
+        }
+    }
+
+    func advisoryAuditDiscontinuity() throws -> AdvisoryAuditDiscontinuity? {
+        try withDatabase { database in
+            try readAdvisoryAuditDiscontinuity(database)
+        }
+    }
+
+    /// Reads an already-existing journal without creating or migrating durable
+    /// state. Read-only runtime surfaces use this path so an absent data root
+    /// remains absent; schema v1 cannot contain this v2 marker and therefore
+    /// returns nil after its authority has been validated.
+    func advisoryAuditDiscontinuityIfPresent() throws -> AdvisoryAuditDiscontinuity? {
+        let loaded: AdvisoryAuditDiscontinuity?? = try withExistingReadOnlyDatabase {
+            database in
+            try execute("PRAGMA trusted_schema = OFF", database: database)
+            try execute("PRAGMA query_only = ON", database: database)
+            var committed = false
+            try execute("BEGIN", database: database)
+            defer { if !committed { try? execute("ROLLBACK", database: database) } }
+            guard try scalarText("PRAGMA quick_check", database: database) == "ok" else {
+                throw ServiceError.catalogCorrupt(
+                    "The service-event journal failed its read-only integrity check."
+                )
+            }
+            let version = try scalarInt32("PRAGMA user_version", database: database)
+            guard version == 1 || version == Self.databaseSchemaVersion else {
+                throw ServiceError.catalogCorrupt(
+                    "Unsupported service-event journal schema version \(version); this build supports \(Self.databaseSchemaVersion)."
+                )
+            }
+            try verifyExpectedSchema(
+                database,
+                schemaVersion: version,
+                performConstraintWriteProbes: false
+            )
+            let marker = version == Self.databaseSchemaVersion
+                ? try readAdvisoryAuditDiscontinuity(database)
+                : nil
+            try execute("COMMIT", database: database)
+            committed = true
+            return marker
+        }
+        return loaded ?? nil
+    }
+
+    @discardableResult
+    func markAdvisoryAuditDiscontinuity(
+        cause: AdvisoryAuditDiscontinuityCause,
+        observedAt: Date = Date()
+    ) throws -> AdvisoryAuditDiscontinuity {
+        let persistedTimestamp = observedAt.timeIntervalSince1970
+        guard persistedTimestamp.isFinite, persistedTimestamp >= 0 else {
+            throw ServiceError.invalidConfiguration(
+                "The advisory-audit discontinuity timestamp is invalid."
+            )
+        }
+        let persisted = AdvisoryAuditDiscontinuity(
+            cause: cause,
+            observedAt: Date(timeIntervalSince1970: persistedTimestamp)
+        )
+        return try withDatabase { database in
+            var committed = false
+            try execute("BEGIN IMMEDIATE", database: database)
+            defer { if !committed { try? execute("ROLLBACK", database: database) } }
+
+            if let existing = try readAdvisoryAuditDiscontinuity(database) {
+                try execute("COMMIT", database: database)
+                committed = true
+                return existing
+            }
+            try withStatement(
+                """
+                UPDATE journal_metadata
+                SET advisory_audit_discontinuity_kind = ?,
+                    advisory_audit_discontinuity_observed_at = ?,
+                    updated_at = ?
+                WHERE singleton = 1
+                  AND advisory_audit_discontinuity_kind IS NULL
+                  AND advisory_audit_discontinuity_observed_at IS NULL
+                """,
+                database: database,
+                context: "persist the advisory-audit discontinuity"
+            ) { statement in
+                guard sqlite3_bind_text(
+                    statement,
+                    1,
+                    cause.rawValue,
+                    -1,
+                    sqliteTransient
+                ) == SQLITE_OK,
+                sqlite3_bind_double(statement, 2, persistedTimestamp) == SQLITE_OK,
+                sqlite3_bind_double(statement, 3, persistedTimestamp) == SQLITE_OK,
+                sqlite3_step(statement) == SQLITE_DONE,
+                sqlite3_changes(database) == 1 else {
+                    throw databaseError(
+                        database,
+                        context: "persist the advisory-audit discontinuity"
+                    )
+                }
+            }
+            guard try readAdvisoryAuditDiscontinuity(database) == persisted else {
+                throw ServiceError.catalogCorrupt(
+                    "The advisory-audit discontinuity was not persisted exactly."
+                )
+            }
+            try execute("COMMIT", database: database)
+            committed = true
+            return persisted
         }
     }
 
@@ -261,8 +397,58 @@ public actor ServiceEventJournal {
         }
     }
 
+    private func readAdvisoryAuditDiscontinuity(
+        _ database: OpaquePointer
+    ) throws -> AdvisoryAuditDiscontinuity? {
+        try withStatement(
+            """
+            SELECT advisory_audit_discontinuity_kind,
+                   advisory_audit_discontinuity_observed_at
+            FROM journal_metadata
+            WHERE singleton = 1
+            """,
+            database: database,
+            context: "read the advisory-audit discontinuity"
+        ) { statement in
+            guard sqlite3_step(statement) == SQLITE_ROW else {
+                throw databaseError(database, context: "read the advisory-audit discontinuity")
+            }
+            let kindType = sqlite3_column_type(statement, 0)
+            let timestampType = sqlite3_column_type(statement, 1)
+            let result: AdvisoryAuditDiscontinuity?
+            if kindType == SQLITE_NULL, timestampType == SQLITE_NULL {
+                result = nil
+            } else {
+                guard kindType == SQLITE_TEXT,
+                      timestampType == SQLITE_FLOAT,
+                      let kindBytes = sqlite3_column_text(statement, 0),
+                      let cause = AdvisoryAuditDiscontinuityCause(
+                          rawValue: String(cString: kindBytes)
+                      ) else {
+                    throw ServiceError.catalogCorrupt(
+                        "The advisory-audit discontinuity metadata is invalid."
+                    )
+                }
+                let timestamp = sqlite3_column_double(statement, 1)
+                guard timestamp.isFinite, timestamp >= 0 else {
+                    throw ServiceError.catalogCorrupt(
+                        "The advisory-audit discontinuity timestamp is invalid."
+                    )
+                }
+                result = AdvisoryAuditDiscontinuity(
+                    cause: cause,
+                    observedAt: Date(timeIntervalSince1970: timestamp)
+                )
+            }
+            guard sqlite3_step(statement) == SQLITE_DONE else {
+                throw databaseError(database, context: "finish the advisory-audit discontinuity")
+            }
+            return result
+        }
+    }
+
     private func withDatabase<Result>(_ body: (OpaquePointer) throws -> Result) throws -> Result {
-        try prepareDatabaseFile()
+        let expectedAuthority = try prepareDatabaseFile()
         var database: OpaquePointer?
         let status = sqlite3_open_v2(
             databaseURL.path,
@@ -278,7 +464,8 @@ public actor ServiceEventJournal {
         defer { sqlite3_close_v2(database) }
         sqlite3_extended_result_codes(database, 1)
         sqlite3_busy_timeout(database, 5_000)
-        try configureAndMigrate(database)
+        try validateDatabaseAuthorityIdentity(expectedAuthority)
+        try configureAndMigrate(database, databaseAuthority: expectedAuthority)
         return try body(database)
     }
 
@@ -308,6 +495,72 @@ public actor ServiceEventJournal {
         defer { sqlite3_close_v2(database) }
         sqlite3_extended_result_codes(database, 1)
         sqlite3_busy_timeout(database, 0)
+        return try body(database)
+    }
+
+    private func withExistingReadOnlyDatabase<Result>(
+        _ body: (OpaquePointer) throws -> Result
+    ) throws -> Result? {
+        guard databaseURL.isFileURL,
+              databaseURL.path.hasPrefix("/"),
+              !databaseURL.lastPathComponent.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "The service-event journal requires an absolute local path."
+            )
+        }
+        let directory = databaseURL.deletingLastPathComponent()
+        var directoryMetadata = stat()
+        if lstat(directory.path, &directoryMetadata) != 0 {
+            guard errno == ENOENT else {
+                throw ServiceError.catalogCorrupt(
+                    "The service-event journal directory could not be inspected read-only."
+                )
+            }
+            return nil
+        }
+        guard directoryMetadata.st_mode & S_IFMT == S_IFDIR,
+              directoryMetadata.st_uid == geteuid(),
+              directoryMetadata.st_mode & mode_t(0o7777) == mode_t(0o700) else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal directory is not private and owner-controlled."
+            )
+        }
+
+        var metadata = stat()
+        if lstat(databaseURL.path, &metadata) != 0 {
+            guard errno == ENOENT else {
+                throw ServiceError.catalogCorrupt(
+                    "The service-event journal could not be inspected read-only."
+                )
+            }
+            return nil
+        }
+        try validateDatabaseFileMetadata(metadata)
+        let expectedAuthority = DatabaseAuthorityIdentity(
+            directory: DatabaseFileIdentity(directoryMetadata),
+            file: DatabaseFileIdentity(metadata)
+        )
+
+        var database: OpaquePointer?
+        let status = sqlite3_open_v2(
+            databaseURL.path,
+            &database,
+            SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
+            nil
+        )
+        guard status == SQLITE_OK, let database else {
+            let message = database.map {
+                String(cString: sqlite3_errmsg($0))
+            } ?? "SQLite could not open the existing file."
+            if let database { sqlite3_close_v2(database) }
+            throw ServiceError.catalogCorrupt(
+                "Could not open the existing service-event journal read-only: \(message)"
+            )
+        }
+        defer { sqlite3_close_v2(database) }
+        sqlite3_extended_result_codes(database, 1)
+        sqlite3_busy_timeout(database, 5_000)
+        try validateDatabaseAuthorityIdentity(expectedAuthority)
         return try body(database)
     }
 
@@ -349,7 +602,10 @@ public actor ServiceEventJournal {
         }
     }
 
-    private func configureAndMigrate(_ database: OpaquePointer) throws {
+    private func configureAndMigrate(
+        _ database: OpaquePointer,
+        databaseAuthority: DatabaseAuthorityIdentity?
+    ) throws {
         try execute("PRAGMA trusted_schema = OFF", database: database)
         try execute("PRAGMA journal_mode = DELETE", database: database)
         try execute("PRAGMA synchronous = FULL", database: database)
@@ -373,31 +629,13 @@ public actor ServiceEventJournal {
             var committed = false
             try execute("BEGIN EXCLUSIVE", database: database)
             defer { if !committed { try? execute("ROLLBACK", database: database) } }
-            try execute(
-                """
-                CREATE TABLE journal_metadata(
-                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                    schema_version INTEGER NOT NULL CHECK(schema_version = 1),
-                    journal_id TEXT NOT NULL,
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """,
-                database: database
-            )
-            try execute(
-                """
-                CREATE TABLE service_event(
-                    sequence INTEGER PRIMARY KEY AUTOINCREMENT CHECK(sequence > 0),
-                    timestamp REAL NOT NULL,
-                    payload BLOB NOT NULL CHECK(length(payload) > 0 AND length(payload) <= \(PXECore.ServiceEvent.maximumEncodedPayloadBytes))
-                )
-                """,
-                database: database
-            )
+            try execute(metadataTableDefinition(schemaVersion: 2), database: database)
+            try execute(serviceEventTableDefinition(), database: database)
             let now = Date().timeIntervalSince1970
             let journalID = UUID().uuidString
-            let insert = "INSERT INTO journal_metadata(singleton, schema_version, journal_id, created_at, updated_at) VALUES(1, 1, ?, ?, ?)"
+            let insert =
+                "INSERT INTO journal_metadata(singleton, schema_version, journal_id, created_at, updated_at) "
+                + "VALUES(1, 2, ?, ?, ?)"
             try withStatement(insert, database: database, context: "create service-event journal metadata") { statement in
                 guard sqlite3_bind_text(statement, 1, journalID, -1, sqliteTransient) == SQLITE_OK,
                       sqlite3_bind_double(statement, 2, now) == SQLITE_OK,
@@ -406,18 +644,127 @@ public actor ServiceEventJournal {
                     throw databaseError(database, context: "create service-event journal metadata")
                 }
             }
-            try execute("PRAGMA user_version = 1", database: database)
+            try execute("PRAGMA user_version = 2", database: database)
             try execute("COMMIT", database: database)
             committed = true
+        } else if version == 1 {
+            try verifyExpectedSchema(database, schemaVersion: 1)
+            try migrateSchemaV1ToV2(database)
         }
-        guard try scalarInt32("SELECT count(*) FROM journal_metadata", database: database) == 1,
+        guard try scalarInt32("PRAGMA user_version", database: database)
+                == Self.databaseSchemaVersion,
+              try scalarInt32("SELECT count(*) FROM journal_metadata", database: database) == 1,
+              try scalarInt32("SELECT count(*) FROM pragma_table_info('journal_metadata')", database: database) == 7,
               try scalarInt32("SELECT count(*) FROM pragma_table_info('service_event')", database: database) == 3 else {
             throw ServiceError.catalogCorrupt("The service-event journal schema is incomplete.")
         }
         _ = try readJournalID(database)
+        _ = try readAdvisoryAuditDiscontinuity(database)
+        let requiresConstraintWriteProbes = databaseAuthority.map {
+            fullyValidatedDatabaseAuthority != $0
+        } ?? true
+        try verifyExpectedSchema(
+            database,
+            performConstraintWriteProbes: requiresConstraintWriteProbes
+        )
+        fullyValidatedDatabaseAuthority = databaseAuthority
     }
 
-    private func verifyExpectedSchema(_ database: OpaquePointer) throws {
+    private func migrateSchemaV1ToV2(_ database: OpaquePointer) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", database: database)
+        defer { if !committed { try? execute("ROLLBACK", database: database) } }
+        try execute(
+            "ALTER TABLE journal_metadata RENAME TO journal_metadata_v1",
+            database: database
+        )
+        try execute(metadataTableDefinition(schemaVersion: 2), database: database)
+        try execute(
+            """
+            INSERT INTO journal_metadata(
+                singleton,
+                schema_version,
+                journal_id,
+                created_at,
+                updated_at,
+                advisory_audit_discontinuity_kind,
+                advisory_audit_discontinuity_observed_at
+            )
+            SELECT singleton, 2, journal_id, created_at, updated_at, NULL, NULL
+            FROM journal_metadata_v1
+            """,
+            database: database
+        )
+        try execute("DROP TABLE journal_metadata_v1", database: database)
+        try execute("PRAGMA user_version = 2", database: database)
+        try execute("COMMIT", database: database)
+        committed = true
+        fullyValidatedDatabaseAuthority = nil
+    }
+
+    private func metadataTableDefinition(schemaVersion: Int32) -> String {
+        if schemaVersion == 1 {
+            return """
+                CREATE TABLE journal_metadata(
+                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                    schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+                    journal_id TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
+        }
+        return """
+            CREATE TABLE journal_metadata(
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                schema_version INTEGER NOT NULL CHECK(schema_version = 2),
+                journal_id TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                advisory_audit_discontinuity_kind TEXT,
+                advisory_audit_discontinuity_observed_at REAL,
+                CHECK(
+                    (
+                        advisory_audit_discontinuity_kind IS NULL
+                        AND advisory_audit_discontinuity_observed_at IS NULL
+                    )
+                    OR (
+                        advisory_audit_discontinuity_kind IS NOT NULL
+                        AND advisory_audit_discontinuity_observed_at IS NOT NULL
+                        AND typeof(advisory_audit_discontinuity_kind) = 'text'
+                        AND advisory_audit_discontinuity_kind IN (
+                            'queue_capacity_exceeded',
+                            'terminal_append_unconfirmed'
+                        )
+                        AND typeof(advisory_audit_discontinuity_observed_at) = 'real'
+                        AND advisory_audit_discontinuity_observed_at >= 0
+                    )
+                )
+            )
+            """
+    }
+
+    private func serviceEventTableDefinition() -> String {
+        """
+        CREATE TABLE service_event(
+            sequence INTEGER PRIMARY KEY AUTOINCREMENT CHECK(sequence > 0),
+            timestamp REAL NOT NULL,
+            payload BLOB NOT NULL CHECK(length(payload) > 0 AND length(payload) <= \(PXECore.ServiceEvent.maximumEncodedPayloadBytes))
+        )
+        """
+    }
+
+    private func verifyExpectedSchema(
+        _ database: OpaquePointer,
+        schemaVersion: Int32 = ServiceEventJournal.databaseSchemaVersion,
+        performConstraintWriteProbes: Bool = true
+    ) throws {
+        guard schemaVersion == 1 || schemaVersion == Self.databaseSchemaVersion,
+              try scalarInt32("PRAGMA user_version", database: database) == schemaVersion else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal schema version is not authoritative."
+            )
+        }
         let expectedTables: Set<String> = ["journal_metadata", "service_event"]
         guard try userTableNames(database) == expectedTables else {
             throw ServiceError.catalogCorrupt(
@@ -429,16 +776,26 @@ public actor ServiceEventJournal {
             "journal_metadata",
             database: database
         )
-        let metadataOrder = [
+        var metadataOrder = [
             "singleton", "schema_version", "journal_id", "created_at", "updated_at",
         ]
-        let metadataAuthority: [(String, String, Bool, Int32)] = [
+        var metadataAuthority: [(String, String, Bool, Int32)] = [
             ("singleton", "INTEGER", false, 1),
             ("schema_version", "INTEGER", true, 0),
             ("journal_id", "TEXT", true, 0),
             ("created_at", "REAL", true, 0),
             ("updated_at", "REAL", true, 0),
         ]
+        if schemaVersion == 2 {
+            metadataOrder.append(contentsOf: [
+                "advisory_audit_discontinuity_kind",
+                "advisory_audit_discontinuity_observed_at",
+            ])
+            metadataAuthority.append(contentsOf: [
+                ("advisory_audit_discontinuity_kind", "TEXT", false, 0),
+                ("advisory_audit_discontinuity_observed_at", "REAL", false, 0),
+            ])
+        }
         guard migrationSchemaColumns(
             metadataColumns,
             matchOrder: metadataOrder,
@@ -468,9 +825,13 @@ public actor ServiceEventJournal {
             )
         }
 
-        try verifyCanonicalTableDefinitions(database)
+        try verifyCanonicalTableDefinitions(database, schemaVersion: schemaVersion)
         try verifySchemaObjectInventory(database)
-        try verifyOperationalConstraints(database)
+        try verifyOperationalConstraints(
+            database,
+            schemaVersion: schemaVersion,
+            performWriteProbes: performConstraintWriteProbes
+        )
     }
 
     private func userTableNames(_ database: OpaquePointer) throws -> Set<String> {
@@ -572,27 +933,16 @@ public actor ServiceEventJournal {
         }
     }
 
-    private func verifyCanonicalTableDefinitions(_ database: OpaquePointer) throws {
-        let metadata = """
-            CREATE TABLE journal_metadata(
-                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                schema_version INTEGER NOT NULL CHECK(schema_version = 1),
-                journal_id TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
-            )
-            """
-        let events = """
-            CREATE TABLE service_event(
-                sequence INTEGER PRIMARY KEY AUTOINCREMENT CHECK(sequence > 0),
-                timestamp REAL NOT NULL,
-                payload BLOB NOT NULL CHECK(length(payload) > 0 AND length(payload) <= \(PXECore.ServiceEvent.maximumEncodedPayloadBytes))
-            )
-            """
+    private func verifyCanonicalTableDefinitions(
+        _ database: OpaquePointer,
+        schemaVersion: Int32
+    ) throws {
         guard try migrationSchemaTokens(table: "journal_metadata", database: database)
-                == canonicalMigrationSQLTokens(metadata),
+                == canonicalMigrationSQLTokens(
+                    metadataTableDefinition(schemaVersion: schemaVersion)
+                ),
               try migrationSchemaTokens(table: "service_event", database: database)
-                == canonicalMigrationSQLTokens(events) else {
+                == canonicalMigrationSQLTokens(serviceEventTableDefinition()) else {
             throw ServiceError.catalogCorrupt(
                 "The service-event journal table definitions are not canonical."
             )
@@ -685,9 +1035,13 @@ public actor ServiceEventJournal {
         }
     }
 
-    private func verifyOperationalConstraints(_ database: OpaquePointer) throws {
+    private func verifyOperationalConstraints(
+        _ database: OpaquePointer,
+        schemaVersion: Int32,
+        performWriteProbes: Bool
+    ) throws {
         guard try scalarInt32(
-            "SELECT count(*) FROM journal_metadata WHERE singleton = 1 AND schema_version = 1",
+            "SELECT count(*) FROM journal_metadata WHERE singleton = 1 AND schema_version = \(schemaVersion)",
             database: database
         ) == 1,
         try scalarInt32(
@@ -702,6 +1056,12 @@ public actor ServiceEventJournal {
             )
         }
 
+        if schemaVersion == 2 {
+            _ = try readAdvisoryAuditDiscontinuity(database)
+        }
+
+        guard performWriteProbes else { return }
+
         try withRollbackOnlySchemaProbe(database) {
             try execute("DELETE FROM journal_metadata", database: database)
             let journalID = UUID().uuidString
@@ -709,7 +1069,7 @@ public actor ServiceEventJournal {
                 """
                 INSERT INTO journal_metadata(
                     singleton, schema_version, journal_id, created_at, updated_at
-                ) VALUES(2, 1, '\(journalID)', 0, 0)
+                ) VALUES(2, \(schemaVersion), '\(journalID)', 0, 0)
                 """,
                 database: database,
                 context: "journal singleton check"
@@ -718,11 +1078,74 @@ public actor ServiceEventJournal {
                 """
                 INSERT INTO journal_metadata(
                     singleton, schema_version, journal_id, created_at, updated_at
-                ) VALUES(1, 2, '\(journalID)', 0, 0)
+                ) VALUES(1, \(schemaVersion == 1 ? 2 : 1), '\(journalID)', 0, 0)
                 """,
                 database: database,
                 context: "journal schema-version check"
             )
+            if schemaVersion == 2 {
+                try executeExpectingConstraint(
+                    """
+                    INSERT INTO journal_metadata(
+                        singleton,
+                        schema_version,
+                        journal_id,
+                        created_at,
+                        updated_at,
+                        advisory_audit_discontinuity_kind,
+                        advisory_audit_discontinuity_observed_at
+                    ) VALUES(
+                        1,
+                        2,
+                        '\(journalID)',
+                        0,
+                        0,
+                        'queue_capacity_exceeded',
+                        NULL
+                    )
+                    """,
+                    database: database,
+                    context: "advisory-audit discontinuity pair check"
+                )
+                try executeExpectingConstraint(
+                    """
+                    INSERT INTO journal_metadata(
+                        singleton,
+                        schema_version,
+                        journal_id,
+                        created_at,
+                        updated_at,
+                        advisory_audit_discontinuity_kind,
+                        advisory_audit_discontinuity_observed_at
+                    ) VALUES(1, 2, '\(journalID)', 0, 0, 'unsupported', 1.0)
+                    """,
+                    database: database,
+                    context: "advisory-audit discontinuity cause check"
+                )
+                try executeExpectingConstraint(
+                    """
+                    INSERT INTO journal_metadata(
+                        singleton,
+                        schema_version,
+                        journal_id,
+                        created_at,
+                        updated_at,
+                        advisory_audit_discontinuity_kind,
+                        advisory_audit_discontinuity_observed_at
+                    ) VALUES(
+                        1,
+                        2,
+                        '\(journalID)',
+                        0,
+                        0,
+                        'terminal_append_unconfirmed',
+                        -1.0
+                    )
+                    """,
+                    database: database,
+                    context: "advisory-audit discontinuity timestamp check"
+                )
+            }
             try executeExpectingConstraint(
                 "INSERT INTO service_event(sequence, timestamp, payload) VALUES(0, 0, x'00')",
                 database: database,
@@ -933,7 +1356,52 @@ public actor ServiceEventJournal {
         return result
     }
 
-    private func prepareDatabaseFile() throws {
+    private func validateDatabaseDirectoryMetadata(_ metadata: stat) throws {
+        guard metadata.st_mode & S_IFMT == S_IFDIR,
+              metadata.st_uid == geteuid(),
+              metadata.st_mode & mode_t(0o7777) == mode_t(0o700) else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal directory is not private and owner-controlled."
+            )
+        }
+    }
+
+    private func validateDatabaseFileMetadata(_ metadata: stat) throws {
+        guard metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == geteuid(),
+              metadata.st_nlink == 1,
+              metadata.st_mode & mode_t(0o7777) == mode_t(0o600),
+              metadata.st_size >= 0,
+              metadata.st_size <= Self.maximumDatabaseBytes else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal file is unsafe or exceeds its size bound."
+            )
+        }
+    }
+
+    private func validateDatabaseAuthorityIdentity(
+        _ expected: DatabaseAuthorityIdentity
+    ) throws {
+        let directory = databaseURL.deletingLastPathComponent()
+        var directoryMetadata = stat()
+        var fileMetadata = stat()
+        guard lstat(directory.path, &directoryMetadata) == 0,
+              lstat(databaseURL.path, &fileMetadata) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal authority changed while it was opened."
+            )
+        }
+        try validateDatabaseDirectoryMetadata(directoryMetadata)
+        try validateDatabaseFileMetadata(fileMetadata)
+        guard DatabaseFileIdentity(directoryMetadata) == expected.directory,
+              DatabaseFileIdentity(fileMetadata) == expected.file else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal authority changed while it was opened."
+            )
+        }
+    }
+
+    private func prepareDatabaseFile() throws -> DatabaseAuthorityIdentity {
         guard databaseURL.isFileURL,
               databaseURL.path.hasPrefix("/"),
               !databaseURL.lastPathComponent.isEmpty else {
@@ -950,12 +1418,12 @@ public actor ServiceEventJournal {
         guard chmod(directory.path, 0o700) == 0 else {
             throw ServiceError.catalogCorrupt("Could not secure the service-event journal directory.")
         }
-        guard lstat(directory.path, &directoryMetadata) == 0,
-              directoryMetadata.st_mode & S_IFMT == S_IFDIR,
-              directoryMetadata.st_uid == geteuid(),
-              directoryMetadata.st_mode & mode_t(0o7777) == 0o700 else {
-            throw ServiceError.catalogCorrupt("The service-event journal directory is not private and owner-controlled.")
+        guard lstat(directory.path, &directoryMetadata) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "The service-event journal directory could not be reinspected."
+            )
         }
+        try validateDatabaseDirectoryMetadata(directoryMetadata)
         var metadata = stat()
         if lstat(databaseURL.path, &metadata) != 0 {
             guard errno == ENOENT else {
@@ -974,14 +1442,11 @@ public actor ServiceEventJournal {
                 throw ServiceError.catalogCorrupt("The service-event journal could not be reinspected.")
             }
         }
-        guard metadata.st_mode & S_IFMT == S_IFREG,
-              metadata.st_uid == geteuid(),
-              metadata.st_nlink == 1,
-              metadata.st_mode & mode_t(0o7777) == 0o600,
-              metadata.st_size >= 0,
-              metadata.st_size <= Self.maximumDatabaseBytes else {
-            throw ServiceError.catalogCorrupt("The service-event journal file is unsafe or exceeds its size bound.")
-        }
+        try validateDatabaseFileMetadata(metadata)
+        return DatabaseAuthorityIdentity(
+            directory: DatabaseFileIdentity(directoryMetadata),
+            file: DatabaseFileIdentity(metadata)
+        )
     }
 
     private func withStatement<Result>(

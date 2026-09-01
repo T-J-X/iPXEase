@@ -318,6 +318,23 @@ public actor BootScriptPublisher {
         windowsPublicationContexts.removeValue(forKey: imageID)
     }
 
+    /// Replaces the complete Windows context projection from the session
+    /// manager's authoritative active set. This prevents a failed concurrent
+    /// selection from leaving either a stale entry or a missing survivor.
+    public func replaceWindowsPublicationContexts(
+        with contexts: [WindowsBootPublicationContext]
+    ) {
+        var replacements: [UUID: WindowsBootPublicationContext] = [:]
+        for context in contexts {
+            replacements[context.imageID] = context
+        }
+        windowsPublicationContexts = replacements
+    }
+
+    func windowsPublicationContextsSnapshot() -> [UUID: WindowsBootPublicationContext] {
+        windowsPublicationContexts
+    }
+
     /// Resolves only the sole active generation-bound core capability. Runtime
     /// composition must still bind the requesting IPv4 address to an
     /// authoritative client session before it starts preparation.

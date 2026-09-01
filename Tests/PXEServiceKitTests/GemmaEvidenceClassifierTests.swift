@@ -170,6 +170,18 @@ struct GemmaEvidenceClassifierTests {
         }
     }
 
+    private static func expectNotInvoked<Output: Sendable>(
+        _ outcome: GemmaPhysicalExecutionOutcome<Output>,
+        reason expectedReason: GemmaPhysicalNonInvocationReason
+    ) {
+        #expect(!outcome.modelWasInvoked)
+        guard case .notInvoked(let reason, _) = outcome else {
+            Issue.record("Expected a not-invoked physical execution outcome")
+            return
+        }
+        #expect(reason == expectedReason)
+    }
+
     // MARK: - Prompt
 
     @Test func promptIsDeterministicAndBounded() throws {
@@ -467,6 +479,799 @@ struct GemmaEvidenceClassifierTests {
         }
     }
 
+    // MARK: - Bounded physical inference
+
+    private final class ManualDeadlineCancellation:
+        GemmaExecutionDeadlineCancellation,
+        Sendable
+    {
+        private struct State: Sendable {
+            var action: (@Sendable () -> Void)?
+        }
+
+        private let state: Mutex<State>
+
+        init(action: @escaping @Sendable () -> Void) {
+            state = Mutex(State(action: action))
+        }
+
+        func cancel() {
+            state.withLock { $0.action = nil }
+        }
+
+        func fire() {
+            let action = state.withLock { state -> (@Sendable () -> Void)? in
+                defer { state.action = nil }
+                return state.action
+            }
+            action?()
+        }
+
+        var isArmed: Bool {
+            state.withLock { $0.action != nil }
+        }
+    }
+
+    private final class ManualDeadlineClock: GemmaExecutionDeadlineClock, Sendable {
+        private struct State: Sendable {
+            var deadlines: [ManualDeadlineCancellation] = []
+        }
+
+        private let state = Mutex(State())
+
+        func schedule(
+            after delay: Duration,
+            _ action: @escaping @Sendable () -> Void
+        ) -> any GemmaExecutionDeadlineCancellation {
+            #expect(delay > .zero)
+            let deadline = ManualDeadlineCancellation(action: action)
+            state.withLock { $0.deadlines.append(deadline) }
+            return deadline
+        }
+
+        func fireAll() {
+            let deadlines = state.withLock { state -> [ManualDeadlineCancellation] in
+                defer { state.deadlines.removeAll() }
+                return state.deadlines
+            }
+            for deadline in deadlines { deadline.fire() }
+        }
+
+        var armedCount: Int {
+            state.withLock { $0.deadlines.count(where: \.isArmed) }
+        }
+    }
+
+    private final class BlockingPredictionProbe: @unchecked Sendable {
+        private let lock = NSLock()
+        private let releaseSemaphore = DispatchSemaphore(value: 0)
+        private var releaseWasSignalled = false
+        private var physicalStartCount = 0
+        private var lateDiscardCount = 0
+        private var startWaiters: [CheckedContinuation<Void, Never>] = []
+        private var discardWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func runBlockedPrediction() -> String {
+            recordPhysicalStart()
+            releaseSemaphore.wait()
+            return "late-result"
+        }
+
+        func recordPhysicalStart() {
+            let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                physicalStartCount += 1
+                defer { startWaiters.removeAll() }
+                return startWaiters
+            }
+            for waiter in waiters { waiter.resume() }
+        }
+
+        func recordLateDiscard() {
+            let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                lateDiscardCount += 1
+                defer { discardWaiters.removeAll() }
+                return discardWaiters
+            }
+            for waiter in waiters { waiter.resume() }
+        }
+
+        func waitUntilStarted() async {
+            await withCheckedContinuation { continuation in
+                let alreadyStarted = lock.withLock { () -> Bool in
+                    guard physicalStartCount == 0 else { return true }
+                    startWaiters.append(continuation)
+                    return false
+                }
+                if alreadyStarted { continuation.resume() }
+            }
+        }
+
+        func waitUntilLateResultWasDiscarded() async {
+            await withCheckedContinuation { continuation in
+                let alreadyDiscarded = lock.withLock { () -> Bool in
+                    guard lateDiscardCount == 0 else { return true }
+                    discardWaiters.append(continuation)
+                    return false
+                }
+                if alreadyDiscarded { continuation.resume() }
+            }
+        }
+
+        func releaseBlockedPrediction() {
+            let shouldSignal = lock.withLock { () -> Bool in
+                guard !releaseWasSignalled else { return false }
+                releaseWasSignalled = true
+                return true
+            }
+            if shouldSignal { releaseSemaphore.signal() }
+        }
+
+        var starts: Int {
+            lock.withLock { physicalStartCount }
+        }
+
+        var discardedLateResults: Int {
+            lock.withLock { lateDiscardCount }
+        }
+    }
+
+    private final class CompletionHandoffProbe: Sendable {
+        private let occupiedState = Mutex<Bool?>(nil)
+
+        func record(physicalSlotWasOccupied: Bool) {
+            occupiedState.withLock { $0 = physicalSlotWasOccupied }
+        }
+
+        var recordedOccupiedState: Bool? {
+            occupiedState.withLock { $0 }
+        }
+    }
+
+    private final class SuspendedTaskGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isReleased = false
+        private var waiter: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                let shouldResume = lock.withLock { () -> Bool in
+                    guard !isReleased else { return true }
+                    precondition(waiter == nil)
+                    waiter = continuation
+                    return false
+                }
+                if shouldResume { continuation.resume() }
+            }
+        }
+
+        func release() {
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                isReleased = true
+                defer { self.waiter = nil }
+                return self.waiter
+            }
+            waiter?.resume()
+        }
+    }
+
+    private final class PhysicalOperationCounter: Sendable {
+        private let countState = Mutex(0)
+
+        func recordStart() {
+            countState.withLock { $0 += 1 }
+        }
+
+        var count: Int {
+            countState.withLock { $0 }
+        }
+    }
+
+    private final class SynchronousAdmissionGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let releaseSemaphore = DispatchSemaphore(value: 0)
+        private var releaseWasSignalled = false
+        private var didEnter = false
+        private var entryWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func pause() {
+            let waiters = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                didEnter = true
+                defer { entryWaiters.removeAll() }
+                return entryWaiters
+            }
+            for waiter in waiters { waiter.resume() }
+            releaseSemaphore.wait()
+        }
+
+        func waitUntilEntered() async {
+            await withCheckedContinuation { continuation in
+                let alreadyEntered = lock.withLock { () -> Bool in
+                    guard !didEnter else { return true }
+                    entryWaiters.append(continuation)
+                    return false
+                }
+                if alreadyEntered { continuation.resume() }
+            }
+        }
+
+        func release() {
+            let shouldSignal = lock.withLock { () -> Bool in
+                guard !releaseWasSignalled else { return false }
+                releaseWasSignalled = true
+                return true
+            }
+            if shouldSignal { releaseSemaphore.signal() }
+        }
+    }
+
+    @Test func blockingPredictionReturnsAtDeadlineAndKeepsPhysicalSlotQuarantined() async throws {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.blocking-prediction",
+            deadlineClock: clock
+        )
+        let probe = BlockingPredictionProbe()
+        defer { probe.releaseBlockedPrediction() }
+
+        let firstPrediction = Task {
+            try await lane.perform(
+                timeout: .milliseconds(25),
+                onLateCompletion: { probe.recordLateDiscard() }
+            ) { _ in
+                probe.runBlockedPrediction()
+            }
+        }
+        await probe.waitUntilStarted()
+
+        // The injected clock expires while the synchronous prediction remains
+        // blocked. The caller returns without waiting for physical completion.
+        clock.fireAll()
+        await #expect(
+            throws: GemmaClassificationError.generationFailed(
+                "The Gemma generation exceeded its bounded execution deadline."
+            )
+        ) {
+            _ = try await firstPrediction.value
+        }
+
+        // Deadline return does not free physical capacity. This closure must
+        // never start while the first framework call remains blocked.
+        await #expect(throws: GemmaClassificationError.inferenceCapacityUnavailable) {
+            _ = try await lane.perform(timeout: .milliseconds(25)) { _ in
+                probe.recordPhysicalStart()
+                return "must-not-run"
+            }
+        }
+        #expect(probe.starts == 1)
+
+        probe.releaseBlockedPrediction()
+        await probe.waitUntilLateResultWasDiscarded()
+        #expect(probe.discardedLateResults == 1)
+
+        // Capacity becomes reusable only after the blocked closure actually
+        // exits, and its late value cannot replace this fresh result.
+        let freshResult = try await lane.perform(timeout: .milliseconds(25)) { authority in
+            try authority.check()
+            probe.recordPhysicalStart()
+            return "fresh-result"
+        }
+        #expect(freshResult == "fresh-result")
+        #expect(probe.starts == 2)
+        #expect(clock.armedCount == 0)
+    }
+
+    @Test func completedPredictionReleasesSlotBeforeCallerHandoff() async throws {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.completion-handoff",
+            deadlineClock: clock
+        )
+        let handoff = CompletionHandoffProbe()
+
+        let firstResult = try await lane.perform(
+            timeout: .milliseconds(25),
+            onBeforeResultDelivery: {
+                handoff.record(
+                    physicalSlotWasOccupied: lane.isOccupiedForTesting
+                )
+                // The physical result already won atomically. Even an injected
+                // deadline at the final pre-delivery boundary cannot overtake it.
+                clock.fireAll()
+            }
+        ) { authority in
+            try authority.check()
+            return "first-result"
+        }
+        #expect(firstResult == "first-result")
+        #expect(handoff.recordedOccupiedState == false)
+
+        // The awakened caller can reuse the lane immediately; there is no
+        // post-completion capacityUnavailable window.
+        let followUpResult = try await lane.perform(
+            timeout: .milliseconds(25)
+        ) { authority in
+            try authority.check()
+            return "follow-up-result"
+        }
+        #expect(followUpResult == "follow-up-result")
+        #expect(clock.armedCount == 0)
+    }
+
+    @Test func alreadyCancelledRequestsNeverValidateTimeoutOrPerturbCapacity() async throws {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.already-cancelled",
+            deadlineClock: clock
+        )
+        let operationCounter = PhysicalOperationCounter()
+
+        let freeGate = SuspendedTaskGate()
+        let cancelledWhileFree = Task {
+            await freeGate.wait()
+            return try await lane.perform(timeout: .zero) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        cancelledWhileFree.cancel()
+        freeGate.release()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledWhileFree.value
+        }
+        #expect(operationCounter.count == 0)
+        #expect(lane.isOccupiedForTesting == false)
+        #expect(clock.armedCount == 0)
+
+        let freeReuse = try await lane.perform(timeout: .milliseconds(25)) { authority in
+            try authority.check()
+            operationCounter.recordStart()
+            return "free-reuse"
+        }
+        #expect(freeReuse == "free-reuse")
+        #expect(operationCounter.count == 1)
+
+        let blockingProbe = BlockingPredictionProbe()
+        defer { blockingProbe.releaseBlockedPrediction() }
+        let occupyingPrediction = Task {
+            try await lane.perform(timeout: .milliseconds(25)) { _ in
+                blockingProbe.runBlockedPrediction()
+            }
+        }
+        await blockingProbe.waitUntilStarted()
+        #expect(lane.isOccupiedForTesting)
+
+        let occupiedGate = SuspendedTaskGate()
+        let cancelledWhileOccupied = Task {
+            await occupiedGate.wait()
+            return try await lane.perform(timeout: .zero) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        cancelledWhileOccupied.cancel()
+        occupiedGate.release()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledWhileOccupied.value
+        }
+        #expect(operationCounter.count == 1)
+        #expect(lane.isOccupiedForTesting)
+        #expect(clock.armedCount == 1)
+
+        await #expect(throws: GemmaClassificationError.inferenceCapacityUnavailable) {
+            _ = try await lane.perform(timeout: .milliseconds(25)) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        #expect(operationCounter.count == 1)
+
+        blockingProbe.releaseBlockedPrediction()
+        #expect(try await occupyingPrediction.value == "late-result")
+        #expect(lane.isOccupiedForTesting == false)
+
+        let occupiedReuse = try await lane.perform(timeout: .milliseconds(25)) { authority in
+            try authority.check()
+            operationCounter.recordStart()
+            return "occupied-reuse"
+        }
+        #expect(occupiedReuse == "occupied-reuse")
+        #expect(operationCounter.count == 2)
+        #expect(clock.armedCount == 0)
+    }
+
+    @Test func cancellationDuringAdmissionWinsAndReleasesAnyReservation() async throws {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.admission-cancellation-race",
+            deadlineClock: clock
+        )
+        let operationCounter = PhysicalOperationCounter()
+
+        let invalidTimeoutGate = SynchronousAdmissionGate()
+        defer { invalidTimeoutGate.release() }
+        let cancelledBeforeInvalidTimeout = Task {
+            try await lane.perform(
+                timeout: .zero,
+                onAfterEntryCancellationCheck: { invalidTimeoutGate.pause() }
+            ) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        await invalidTimeoutGate.waitUntilEntered()
+        cancelledBeforeInvalidTimeout.cancel()
+        invalidTimeoutGate.release()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledBeforeInvalidTimeout.value
+        }
+        #expect(operationCounter.count == 0)
+        #expect(lane.isOccupiedForTesting == false)
+
+        let blockingProbe = BlockingPredictionProbe()
+        defer { blockingProbe.releaseBlockedPrediction() }
+        let occupyingPrediction = Task {
+            try await lane.perform(timeout: .milliseconds(25)) { _ in
+                blockingProbe.runBlockedPrediction()
+            }
+        }
+        await blockingProbe.waitUntilStarted()
+
+        let occupiedGate = SynchronousAdmissionGate()
+        defer { occupiedGate.release() }
+        let cancelledBeforeCapacityFailure = Task {
+            try await lane.perform(
+                timeout: .milliseconds(25),
+                onAfterEntryCancellationCheck: { occupiedGate.pause() }
+            ) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        await occupiedGate.waitUntilEntered()
+        cancelledBeforeCapacityFailure.cancel()
+        occupiedGate.release()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledBeforeCapacityFailure.value
+        }
+        #expect(operationCounter.count == 0)
+        #expect(lane.isOccupiedForTesting)
+
+        blockingProbe.releaseBlockedPrediction()
+        #expect(try await occupyingPrediction.value == "late-result")
+        #expect(lane.isOccupiedForTesting == false)
+
+        let reservationGate = SynchronousAdmissionGate()
+        defer { reservationGate.release() }
+        let cancelledAfterReservation = Task {
+            try await lane.perform(
+                timeout: .milliseconds(25),
+                onAfterReservation: { reservationGate.pause() }
+            ) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        await reservationGate.waitUntilEntered()
+        #expect(lane.isOccupiedForTesting)
+        cancelledAfterReservation.cancel()
+        reservationGate.release()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledAfterReservation.value
+        }
+        #expect(operationCounter.count == 0)
+        #expect(lane.isOccupiedForTesting == false)
+        #expect(clock.armedCount == 0)
+
+        let installGate = SynchronousAdmissionGate()
+        defer { installGate.release() }
+        let cancellationHandoff = CompletionHandoffProbe()
+        let cancelledBeforeContinuationInstall = Task {
+            try await lane.perform(
+                timeout: .milliseconds(25),
+                onBeforeResultDelivery: {
+                    cancellationHandoff.record(
+                        physicalSlotWasOccupied: lane.isOccupiedForTesting
+                    )
+                },
+                onBeforeContinuationInstall: { installGate.pause() }
+            ) { _ in
+                operationCounter.recordStart()
+                return "must-not-run"
+            }
+        }
+        await installGate.waitUntilEntered()
+        #expect(lane.isOccupiedForTesting)
+        cancelledBeforeContinuationInstall.cancel()
+        installGate.release()
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledBeforeContinuationInstall.value
+        }
+        #expect(operationCounter.count == 0)
+        #expect(cancellationHandoff.recordedOccupiedState == false)
+        #expect(lane.isOccupiedForTesting == false)
+        #expect(clock.armedCount == 0)
+
+        let reusableResult = try await lane.perform(timeout: .milliseconds(25)) { authority in
+            try authority.check()
+            operationCounter.recordStart()
+            return "reusable"
+        }
+        #expect(reusableResult == "reusable")
+        #expect(operationCounter.count == 1)
+        #expect(clock.armedCount == 0)
+    }
+
+    @Test func quarantinedPredictionCancellationReturnsWithoutReleasingPhysicalSlot() async {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.cancelled-prediction",
+            deadlineClock: clock
+        )
+        let probe = BlockingPredictionProbe()
+        defer { probe.releaseBlockedPrediction() }
+
+        let prediction = Task {
+            try await lane.perform(
+                timeout: .milliseconds(25),
+                onLateCompletion: { probe.recordLateDiscard() }
+            ) { _ in
+                probe.runBlockedPrediction()
+            }
+        }
+        await probe.waitUntilStarted()
+        prediction.cancel()
+        await #expect(throws: CancellationError.self) {
+            _ = try await prediction.value
+        }
+        await #expect(throws: GemmaClassificationError.inferenceCapacityUnavailable) {
+            _ = try await lane.perform(timeout: .milliseconds(25)) { _ in
+                probe.recordPhysicalStart()
+                return "must-not-run"
+            }
+        }
+        #expect(probe.starts == 1)
+        #expect(clock.armedCount == 0)
+
+        probe.releaseBlockedPrediction()
+        await probe.waitUntilLateResultWasDiscarded()
+        #expect(probe.discardedLateResults == 1)
+    }
+
+    @Test func quarantinedPredictionLanePreservesSuccessAndFailureResults() async throws {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.result-regressions",
+            deadlineClock: clock
+        )
+
+        let response = try await lane.perform(timeout: .milliseconds(25)) { authority in
+            try authority.check()
+            return "success"
+        }
+        #expect(response == "success")
+        #expect(clock.armedCount == 0)
+
+        await #expect(throws: GemmaClassificationError.generationFailed("prediction failed")) {
+            _ = try await lane.perform(timeout: .milliseconds(25)) { authority in
+                try authority.check()
+                throw GemmaClassificationError.generationFailed("prediction failed")
+            }
+        }
+        #expect(clock.armedCount == 0)
+    }
+
+    @Test func physicalExecutionOutcomeLinearizesCancellationAtInvocationBoundary() async {
+        do {
+            let clock = ManualDeadlineClock()
+            let lane = GemmaQuarantinedExecutionLane(
+                label: "test.gemma.physical-outcome.cancel-before",
+                deadlineClock: clock
+            )
+            let probe = BlockingPredictionProbe()
+            let prediction = Task {
+                await lane.performWithPhysicalExecution(
+                    timeout: .milliseconds(25),
+                    onLateCompletion: { probe.recordLateDiscard() }
+                ) { authority in
+                    let response = probe.runBlockedPrediction()
+                    try authority.beginPhysicalInvocation()
+                    return response
+                }
+            }
+            await probe.waitUntilStarted()
+            prediction.cancel()
+
+            let outcome = await prediction.value
+            Self.expectNotInvoked(outcome, reason: .cancelledBeforeStart)
+            #expect(lane.isOccupiedForTesting)
+
+            probe.releaseBlockedPrediction()
+            await probe.waitUntilLateResultWasDiscarded()
+            #expect(!lane.isOccupiedForTesting)
+            #expect(probe.discardedLateResults == 1)
+            #expect(clock.armedCount == 0)
+        }
+
+        do {
+            let clock = ManualDeadlineClock()
+            let lane = GemmaQuarantinedExecutionLane(
+                label: "test.gemma.physical-outcome.cancel-after",
+                deadlineClock: clock
+            )
+            let probe = BlockingPredictionProbe()
+            let prediction = Task {
+                await lane.performWithPhysicalExecution(
+                    timeout: .milliseconds(25),
+                    onLateCompletion: { probe.recordLateDiscard() }
+                ) { authority in
+                    try authority.beginPhysicalInvocation()
+                    return probe.runBlockedPrediction()
+                }
+            }
+            await probe.waitUntilStarted()
+            prediction.cancel()
+
+            let outcome = await prediction.value
+            #expect(outcome.modelWasInvoked)
+            guard case .invokedCancelled = outcome else {
+                Issue.record("Expected cancellation after physical invocation")
+                probe.releaseBlockedPrediction()
+                return
+            }
+            #expect(lane.isOccupiedForTesting)
+
+            probe.releaseBlockedPrediction()
+            await probe.waitUntilLateResultWasDiscarded()
+            #expect(!lane.isOccupiedForTesting)
+            #expect(probe.discardedLateResults == 1)
+            #expect(clock.armedCount == 0)
+        }
+    }
+
+    @Test func physicalExecutionOutcomeDistinguishesFailuresAcrossInvocationBoundary() async {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.physical-outcome.failures",
+            deadlineClock: clock
+        )
+
+        let beforeInvocation: GemmaPhysicalExecutionOutcome<String> =
+            await lane.performWithPhysicalExecution(timeout: .milliseconds(25)) { _ in
+                throw GemmaClassificationError.generationFailed("preflight failed")
+            }
+        Self.expectNotInvoked(beforeInvocation, reason: .preflightFailed)
+
+        let afterInvocation: GemmaPhysicalExecutionOutcome<String> =
+            await lane.performWithPhysicalExecution(timeout: .milliseconds(25)) { authority in
+                try authority.beginPhysicalInvocation()
+                throw GemmaClassificationError.generationFailed("prediction failed")
+            }
+        #expect(afterInvocation.modelWasInvoked)
+        guard case .invokedFailure(let error) = afterInvocation else {
+            Issue.record("Expected failure after physical invocation")
+            return
+        }
+        #expect(
+            (error as? GemmaClassificationError)
+                == .generationFailed("prediction failed")
+        )
+        #expect(clock.armedCount == 0)
+    }
+
+    @Test func physicalExecutionOutcomeReportsTimeoutTruthOnBothSidesOfInvocation() async {
+        do {
+            let clock = ManualDeadlineClock()
+            let lane = GemmaQuarantinedExecutionLane(
+                label: "test.gemma.physical-outcome.timeout-before",
+                deadlineClock: clock
+            )
+            let probe = BlockingPredictionProbe()
+            let prediction = Task {
+                await lane.performWithPhysicalExecution(
+                    timeout: .milliseconds(25),
+                    onLateCompletion: { probe.recordLateDiscard() }
+                ) { authority in
+                    let response = probe.runBlockedPrediction()
+                    try authority.beginPhysicalInvocation()
+                    return response
+                }
+            }
+            await probe.waitUntilStarted()
+            clock.fireAll()
+
+            let outcome = await prediction.value
+            Self.expectNotInvoked(outcome, reason: .timedOutBeforeStart)
+            #expect(lane.isOccupiedForTesting)
+
+            probe.releaseBlockedPrediction()
+            await probe.waitUntilLateResultWasDiscarded()
+            #expect(!lane.isOccupiedForTesting)
+        }
+
+        do {
+            let clock = ManualDeadlineClock()
+            let lane = GemmaQuarantinedExecutionLane(
+                label: "test.gemma.physical-outcome.timeout-after",
+                deadlineClock: clock
+            )
+            let probe = BlockingPredictionProbe()
+            let prediction = Task {
+                await lane.performWithPhysicalExecution(
+                    timeout: .milliseconds(25),
+                    onLateCompletion: { probe.recordLateDiscard() }
+                ) { authority in
+                    try authority.beginPhysicalInvocation()
+                    return probe.runBlockedPrediction()
+                }
+            }
+            await probe.waitUntilStarted()
+            clock.fireAll()
+
+            let outcome = await prediction.value
+            #expect(outcome.modelWasInvoked)
+            guard case .invokedTimedOut = outcome else {
+                Issue.record("Expected timeout after physical invocation")
+                probe.releaseBlockedPrediction()
+                return
+            }
+            #expect(lane.isOccupiedForTesting)
+
+            probe.releaseBlockedPrediction()
+            await probe.waitUntilLateResultWasDiscarded()
+            #expect(!lane.isOccupiedForTesting)
+        }
+    }
+
+    @Test func physicalExecutionOutcomeReportsInvalidDeadlineAndCapacityWithoutInvocation() async {
+        let clock = ManualDeadlineClock()
+        let lane = GemmaQuarantinedExecutionLane(
+            label: "test.gemma.physical-outcome.admission",
+            deadlineClock: clock
+        )
+        let operationCounter = PhysicalOperationCounter()
+
+        let invalidDeadline = await lane.performWithPhysicalExecution(
+            timeout: .zero
+        ) { authority in
+            operationCounter.recordStart()
+            try authority.beginPhysicalInvocation()
+            return "must-not-run"
+        }
+        Self.expectNotInvoked(invalidDeadline, reason: .invalidDeadline)
+        #expect(operationCounter.count == 0)
+
+        let probe = BlockingPredictionProbe()
+        let occupyingPrediction = Task {
+            await lane.performWithPhysicalExecution(timeout: .milliseconds(25)) { authority in
+                try authority.beginPhysicalInvocation()
+                return probe.runBlockedPrediction()
+            }
+        }
+        await probe.waitUntilStarted()
+
+        let denied = await lane.performWithPhysicalExecution(
+            timeout: .milliseconds(25)
+        ) { authority in
+            operationCounter.recordStart()
+            try authority.beginPhysicalInvocation()
+            return "must-not-run"
+        }
+        Self.expectNotInvoked(denied, reason: .capacityUnavailable)
+        #expect(operationCounter.count == 0)
+        #expect(lane.isOccupiedForTesting)
+
+        probe.releaseBlockedPrediction()
+        let occupyingOutcome = await occupyingPrediction.value
+        #expect(occupyingOutcome.modelWasInvoked)
+        guard case .invokedSuccess(let response) = occupyingOutcome else {
+            Issue.record("Expected the occupying physical operation to succeed")
+            return
+        }
+        #expect(response == "late-result")
+        #expect(!lane.isOccupiedForTesting)
+        #expect(clock.armedCount == 0)
+    }
+
     // MARK: - Core ML compatibility
 
     @Test func landedStatelessModelUsesManifestBoundFullPrefixOrFailsWithRedactedCoreMLCategory() async throws {
@@ -670,7 +1475,7 @@ struct GemmaEvidenceClassifierTests {
         }
     }
 
-    private struct StubGemmaEngine: GemmaGenerationEngine {
+    private struct StubGemmaEngine: GemmaPhysicalExecutionGenerating {
         let response: @Sendable (String, Int) throws -> String
         let counter: StubEngineCounter
 
@@ -684,12 +1489,204 @@ struct GemmaEvidenceClassifierTests {
         }
 
         func generate(prompt: String, maxNewTokens: Int) async throws -> String {
-            try response(prompt, maxNewTokens)
+            let outcome = await generateWithPhysicalExecution(
+                prompt: prompt,
+                maxNewTokens: maxNewTokens
+            )
+            guard let response = try outcome.compatibilityValue() else {
+                throw GemmaClassificationError.generationFailed(
+                    "The stub Gemma generation abstained."
+                )
+            }
+            return response
+        }
+
+        func generateWithPhysicalExecution(
+            prompt: String,
+            maxNewTokens: Int
+        ) async -> GemmaPhysicalExecutionOutcome<String> {
+            if Task.isCancelled {
+                return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+            }
+            do {
+                return .invokedSuccess(try response(prompt, maxNewTokens))
+            } catch is CancellationError {
+                return .invokedCancelled
+            } catch let error as GemmaClassificationError
+                where error == .inferenceCapacityUnavailable {
+                return .notInvoked(.capacityUnavailable, error: error)
+            } catch {
+                return .invokedFailure(error)
+            }
         }
 
         func unload() async {
             counter.recordUnload()
         }
+    }
+
+    private struct FixedPhysicalOutcomeGemmaEngine: GemmaPhysicalExecutionGenerating {
+        let outcome: GemmaPhysicalExecutionOutcome<String>
+        let counter: StubEngineCounter
+
+        init(
+            outcome: GemmaPhysicalExecutionOutcome<String>,
+            counter: StubEngineCounter
+        ) {
+            self.outcome = outcome
+            self.counter = counter
+            counter.recordLoad()
+        }
+
+        func generate(prompt: String, maxNewTokens: Int) async throws -> String {
+            guard let response = try outcome.compatibilityValue() else {
+                throw GemmaClassificationError.generationFailed(
+                    "The fixed Gemma generation abstained."
+                )
+            }
+            return response
+        }
+
+        func generateWithPhysicalExecution(
+            prompt: String,
+            maxNewTokens: Int
+        ) async -> GemmaPhysicalExecutionOutcome<String> {
+            outcome
+        }
+
+        func unload() async {
+            counter.recordUnload()
+        }
+    }
+
+    @Test func typedClassifierReportsMissingPreflightDeadlineAndCapacityWithoutInvocation() async throws {
+        let emptyRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("gemma-payload-none-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: emptyRoot) }
+        let missingCounter = StubEngineCounter()
+        let missingClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: GemmaModelLocator(resourceRoot: emptyRoot),
+            engineFactory: { _ in
+                StubGemmaEngine(response: { _, _ in "{}" }, counter: missingCounter)
+            }
+        )
+        let missing = await missingClassifier.classifyWithPhysicalExecution(Self.makeBundle())
+        Self.expectNotInvoked(missing, reason: .payloadUnavailable)
+        #expect(missingCounter.loads == 0)
+        #expect(missingCounter.unloads == 0)
+
+        let root = try Self.makeClassifierPayload()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let locator = GemmaModelLocator(resourceRoot: root)
+        let preflightClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: locator,
+            engineFactory: { _ in
+                throw GemmaClassificationError.generationFailed("factory preflight failed")
+            }
+        )
+        let preflight = await preflightClassifier.classifyWithPhysicalExecution(
+            Self.makeBundle()
+        )
+        Self.expectNotInvoked(preflight, reason: .preflightFailed)
+
+        let invalidDeadlineClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: locator,
+            engineFactory: { payload in
+                try CoreMLGemmaGenerationEngine(
+                    payload: payload,
+                    maximumGenerationDuration: .zero
+                )
+            }
+        )
+        let invalidDeadline = await invalidDeadlineClassifier.classifyWithPhysicalExecution(
+            Self.makeBundle()
+        )
+        Self.expectNotInvoked(invalidDeadline, reason: .invalidDeadline)
+
+        let capacityCounter = StubEngineCounter()
+        let capacityClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: locator,
+            engineFactory: { _ in
+                StubGemmaEngine(
+                    response: { _, _ in
+                        throw GemmaClassificationError.inferenceCapacityUnavailable
+                    },
+                    counter: capacityCounter
+                )
+            }
+        )
+        let capacity = await capacityClassifier.classifyWithPhysicalExecution(Self.makeBundle())
+        Self.expectNotInvoked(capacity, reason: .capacityUnavailable)
+        #expect(capacityCounter.loads == 1)
+        #expect(capacityCounter.unloads == 1)
+    }
+
+    @Test func typedClassifierPreservesInvokedSuccessAbstentionAndDecodeFailure() async throws {
+        let root = try Self.makeClassifierPayload()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let locator = GemmaModelLocator(resourceRoot: root)
+
+        let successCounter = StubEngineCounter()
+        let successClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: locator,
+            engineFactory: { _ in
+                StubGemmaEngine(
+                    response: { _, _ in
+                        #"{"family":"ubuntu","architecture":"x86_64","bootModes":["uefiX64"],"confidence":0.91}"#
+                    },
+                    counter: successCounter
+                )
+            }
+        )
+        let success = await successClassifier.classifyWithPhysicalExecution(Self.makeBundle())
+        #expect(success.modelWasInvoked)
+        guard case .invokedSuccess(let verdict) = success else {
+            Issue.record("Expected a physically invoked classification success")
+            return
+        }
+        #expect(verdict.family == .ubuntu)
+        #expect(verdict.confidence == 0.91)
+        #expect(successCounter.unloads == 1)
+
+        let abstentionCounter = StubEngineCounter()
+        let abstainingClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: locator,
+            engineFactory: { _ in
+                FixedPhysicalOutcomeGemmaEngine(
+                    outcome: .invokedAbstained,
+                    counter: abstentionCounter
+                )
+            }
+        )
+        let abstention = await abstainingClassifier.classifyWithPhysicalExecution(
+            Self.makeBundle()
+        )
+        #expect(abstention.modelWasInvoked)
+        guard case .invokedAbstained = abstention else {
+            Issue.record("Expected a physically invoked abstention")
+            return
+        }
+        #expect(abstentionCounter.unloads == 1)
+
+        let failureCounter = StubEngineCounter()
+        let failingClassifier = CoreMLGemmaEvidenceClassifier(
+            locator: locator,
+            engineFactory: { _ in
+                StubGemmaEngine(
+                    response: { _, _ in "not a verdict" },
+                    counter: failureCounter
+                )
+            }
+        )
+        let failure = await failingClassifier.classifyWithPhysicalExecution(Self.makeBundle())
+        #expect(failure.modelWasInvoked)
+        guard case .invokedFailure(let error) = failure else {
+            Issue.record("Expected a post-invocation decoder failure")
+            return
+        }
+        #expect(error is GemmaClassificationError)
+        #expect(failureCounter.unloads == 1)
     }
 
     @Test func classifierRunsPipelineAndUnloadsAfterwards() async throws {

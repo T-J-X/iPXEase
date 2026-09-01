@@ -93,17 +93,63 @@ struct StudioGemmaAssistanceTests {
         #expect(model.gemmaAssistanceFailure?.contains("on-device Gemma assistance policy") == true)
     }
 
-    @Test("available, unavailable, and incompatible states use explicit user-facing copy")
-    func statusPresentation() throws {
+    @Test("enabled presentation exposes only advisory ISO and source-evidence classification")
+    func enabledPresentation() {
         let enabled = StudioGemmaAssistancePresentation.resolve(
             requestedPolicy: .enabled,
             status: status(policy: .enabled, availability: .available, revision: 2),
             isUpdating: false,
             failure: nil
         )
-        #expect(enabled.statusTitle == "Available · On-device")
-        #expect(enabled.statusDetail.contains("advisory"))
 
+        #expect(enabled.statusTitle == "Available · On-device")
+        #expect(enabled.symbol == "checkmark.circle")
+        #expect(
+            enabled.statusDetail
+                == "The bundled Gemma model is available only for advisory ISO and source-evidence classification on this Mac. The model does not process client-session evidence. Session-failure inference and advice are unavailable in this build."
+        )
+        expectPass09CapabilityBoundary(enabled.statusDetail)
+    }
+
+    @Test("disabled presentation keeps deterministic checks and PXE services available")
+    func disabledPresentation() {
+        let disabled = StudioGemmaAssistancePresentation.resolve(
+            requestedPolicy: .disabled,
+            status: status(policy: .disabled, availability: .available, revision: 3),
+            isUpdating: false,
+            failure: nil
+        )
+
+        #expect(disabled.statusTitle == "Available · Off")
+        #expect(disabled.symbol == "pause.circle")
+        #expect(disabled.statusDetail.contains("Deterministic checks and PXE services continue."))
+        expectPass09CapabilityBoundary(disabled.statusDetail)
+    }
+
+    @Test("updating presentation never advertises session-failure advice")
+    func updatingPresentation() {
+        let turningOn = StudioGemmaAssistancePresentation.resolve(
+            requestedPolicy: .enabled,
+            status: status(policy: .disabled, availability: .available, revision: 4),
+            isUpdating: true,
+            failure: "A stale failure must not replace the in-flight state."
+        )
+        let turningOff = StudioGemmaAssistancePresentation.resolve(
+            requestedPolicy: .disabled,
+            status: status(policy: .enabled, availability: .available, revision: 5),
+            isUpdating: true,
+            failure: nil
+        )
+
+        #expect(turningOn.statusTitle == "Turning on…")
+        #expect(turningOff.statusTitle == "Turning off…")
+        #expect(turningOn.statusDetail == turningOff.statusDetail)
+        #expect(turningOn.symbol == "arrow.trianglehead.2.clockwise.rotate.90")
+        expectPass09CapabilityBoundary(turningOn.statusDetail)
+    }
+
+    @Test("unavailable presentation names the bounded feature and rejects session processing")
+    func unavailablePresentation() throws {
         let unavailableStatus = GemmaAssistanceStatus(
             policy: .enabled,
             availability: .unavailable,
@@ -118,8 +164,14 @@ struct StudioGemmaAssistanceTests {
             failure: nil
         )
         #expect(unavailable.statusTitle == "Model unavailable")
-        #expect(unavailable.statusDetail == "The bundled model is missing.")
+        #expect(unavailable.symbol == "exclamationmark.triangle")
+        #expect(unavailable.statusDetail.contains("Advisory ISO and source-evidence classification is unavailable."))
+        #expect(unavailable.statusDetail.contains("The bundled model is missing."))
+        expectPass09CapabilityBoundary(unavailable.statusDetail)
+    }
 
+    @Test("incompatible and unconfirmed states remain fail closed")
+    func failClosedPresentation() throws {
         let incompatibleStatus = GemmaAssistanceStatus(
             policy: .enabled,
             availability: .incompatible,
@@ -135,6 +187,7 @@ struct StudioGemmaAssistanceTests {
         )
         #expect(incompatible.statusTitle == "Model incompatible")
         #expect(incompatible.statusDetail.contains("current runtime"))
+        expectPass09CapabilityBoundary(incompatible.statusDetail)
 
         let offNotConfirmed = StudioGemmaAssistancePresentation.resolve(
             requestedPolicy: .disabled,
@@ -143,7 +196,48 @@ struct StudioGemmaAssistanceTests {
             failure: "The service rejected the change."
         )
         #expect(offNotConfirmed.statusTitle == "Off not confirmed")
-        #expect(offNotConfirmed.statusDetail.contains("last reported Gemma assistance on"))
+        #expect(offNotConfirmed.statusDetail.contains("last reported advisory ISO and source-evidence classification on"))
+        expectPass09CapabilityBoundary(offNotConfirmed.statusDetail)
+    }
+
+    @Test("Settings copy states the exact Pass 09 capability boundary")
+    func settingsCapabilityCopy() {
+        let copy = [
+            StudioGemmaAssistancePresentation.toggleHelp,
+            StudioGemmaAssistancePresentation.capabilityDetail,
+            StudioGemmaAssistancePresentation.deterministicFallbackDetail,
+        ]
+
+        #expect(StudioGemmaAssistancePresentation.toggleHelp.contains("Gemma model only for advisory ISO"))
+        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains("Gemma runs only for advisory ISO"))
+        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains("never sets readiness"))
+        #expect(StudioGemmaAssistancePresentation.deterministicFallbackDetail.contains("PXE services"))
+        #expect(
+            StudioGemmaAssistancePresentation.sessionFailureUnavailableDetail
+                == "The model does not process client-session evidence. Session-failure inference and advice are unavailable in this build."
+        )
+        for text in copy {
+            expectPass09CapabilityBoundary(text)
+        }
+    }
+
+    private func expectPass09CapabilityBoundary(_ text: String) {
+        #expect(text.localizedCaseInsensitiveContains("ISO"))
+        #expect(text.localizedCaseInsensitiveContains("source-evidence"))
+        #expect(text.contains(StudioGemmaAssistancePresentation.sessionFailureUnavailableDetail))
+
+        let forbiddenClaims = [
+            "boot-failure suggestions",
+            "boot-failure evidence",
+            "failureInsight",
+            "suppliedSuggestion",
+            "modelApplied",
+            "processes client-session evidence",
+            "session-failure suggestions",
+        ]
+        for claim in forbiddenClaims {
+            #expect(!text.localizedCaseInsensitiveContains(claim))
+        }
     }
 
     private func status(

@@ -11,9 +11,39 @@ public enum GemmaClassificationError: Error, Equatable, Sendable {
     case invalidModelOutput(String)
     case generationFailed(String)
     case vocabularyCorrupt(String)
+    /// A bounded execution lane refused this request before physical model
+    /// work started.
+    case inferenceCapacityUnavailable
 }
 
 // MARK: - Facade protocol
+
+/// One atomic snapshot of the dynamic advisory gate and model ABI. Runtime
+/// callers bind work to this value and require exact equality before merge.
+public struct GemmaAdvisoryExecutionBinding: Equatable, Sendable {
+    public let permitsModelInvocation: Bool
+    public let assistanceStatusRevision: UInt64?
+    public let modelIdentitySHA256: String?
+    public let scannerSchemaVersion: Int
+    public let promptVersion: Int
+    public let inferencePolicyVersion: Int
+
+    public init(
+        permitsModelInvocation: Bool,
+        assistanceStatusRevision: UInt64?,
+        modelIdentitySHA256: String?,
+        scannerSchemaVersion: Int = GemmaEnrichmentEnvelope.currentScannerSchemaVersion,
+        promptVersion: Int = GemmaEnrichmentEnvelope.currentPromptVersion,
+        inferencePolicyVersion: Int = GemmaEnrichmentEnvelope.currentPolicyVersion
+    ) {
+        self.permitsModelInvocation = permitsModelInvocation
+        self.assistanceStatusRevision = assistanceStatusRevision
+        self.modelIdentitySHA256 = modelIdentitySHA256
+        self.scannerSchemaVersion = scannerSchemaVersion
+        self.promptVersion = promptVersion
+        self.inferencePolicyVersion = inferencePolicyVersion
+    }
+}
 
 /// The on-device evidence tier (design 13c/13d). The deterministic classifier
 /// stays the authority; this protocol only refines edge cases from the
@@ -40,10 +70,20 @@ public protocol GemmaEvidenceClassifying: Sendable {
     /// Enrichment caches key on it so any executable payload change invalidates
     /// cached verdicts. Nil disables caching (absent payload or a test double).
     var modelIdentity: String? { get }
+
+    /// Atomic dynamic gate/model/ABI binding for one advisory invocation.
+    var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding { get }
 }
 
 public extension GemmaEvidenceClassifying {
     var modelIdentity: String? { nil }
+    var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding {
+        GemmaAdvisoryExecutionBinding(
+            permitsModelInvocation: true,
+            assistanceStatusRevision: nil,
+            modelIdentitySHA256: modelIdentity
+        )
+    }
 
     func interpretSessionFailure(
         stageReached: String?,
@@ -975,6 +1015,551 @@ public protocol GemmaGenerationEngine: Sendable {
     func unload() async
 }
 
+enum GemmaPhysicalNonInvocationReason: Equatable, Sendable {
+    case payloadUnavailable
+    case preflightFailed
+    case invalidDeadline
+    case capacityUnavailable
+    case cancelledBeforeStart
+    case timedOutBeforeStart
+}
+
+/// Production execution truth from the exact physical Core ML boundary. The
+/// associated error preserves compatibility for the public throwing facade;
+/// callers that authorize audit truth switch on the typed disposition instead
+/// of inferring invocation from an exception category.
+enum GemmaPhysicalExecutionOutcome<Output: Sendable>: @unchecked Sendable {
+    case notInvoked(GemmaPhysicalNonInvocationReason, error: (any Error)?)
+    case invokedAbstained
+    case invokedSuccess(Output)
+    case invokedFailure(any Error)
+    case invokedCancelled
+    case invokedTimedOut
+
+    var modelWasInvoked: Bool {
+        switch self {
+        case .notInvoked:
+            false
+        case .invokedAbstained, .invokedSuccess, .invokedFailure,
+             .invokedCancelled, .invokedTimedOut:
+            true
+        }
+    }
+
+    func mapInvokedSuccess<Mapped: Sendable>(
+        _ transform: (Output) throws -> Mapped
+    ) -> GemmaPhysicalExecutionOutcome<Mapped> {
+        switch self {
+        case .notInvoked(let reason, let error):
+            return .notInvoked(reason, error: error)
+        case .invokedAbstained:
+            return .invokedAbstained
+        case .invokedSuccess(let output):
+            do {
+                return .invokedSuccess(try transform(output))
+            } catch is CancellationError {
+                return .invokedCancelled
+            } catch {
+                return .invokedFailure(error)
+            }
+        case .invokedFailure(let error):
+            return .invokedFailure(error)
+        case .invokedCancelled:
+            return .invokedCancelled
+        case .invokedTimedOut:
+            return .invokedTimedOut
+        }
+    }
+
+    func compatibilityValue() throws -> Output? {
+        switch self {
+        case .notInvoked(_, let error):
+            if let error { throw error }
+            return nil
+        case .invokedAbstained:
+            return nil
+        case .invokedSuccess(let output):
+            return output
+        case .invokedFailure(let error):
+            throw error
+        case .invokedCancelled:
+            throw CancellationError()
+        case .invokedTimedOut:
+            throw GemmaClassificationError.generationFailed(
+                gemmaExecutionDeadlineMessage
+            )
+        }
+    }
+}
+
+protocol GemmaPhysicalExecutionGenerating: GemmaGenerationEngine {
+    func generateWithPhysicalExecution(
+        prompt: String,
+        maxNewTokens: Int
+    ) async -> GemmaPhysicalExecutionOutcome<String>
+}
+
+protocol GemmaPhysicalExecutionClassifying: GemmaEvidenceClassifying {
+    func classifyWithPhysicalExecution(
+        _ bundle: ISOEvidenceBundle
+    ) async -> GemmaPhysicalExecutionOutcome<GemmaEvidenceVerdict>
+
+    func interpretSessionFailureWithPhysicalExecution(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async -> GemmaPhysicalExecutionOutcome<GemmaFailureVerdict>
+}
+
+private let gemmaExecutionDeadlineMessage =
+    "The Gemma generation exceeded its bounded execution deadline."
+private let gemmaInvalidExecutionDeadlineMessage =
+    "The Gemma execution deadline must be positive."
+
+private func gemmaPreflightOutcome<Output: Sendable>(
+    for error: any Error
+) -> GemmaPhysicalExecutionOutcome<Output> {
+    if error is CancellationError {
+        return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+    }
+    if let classificationError = error as? GemmaClassificationError {
+        if classificationError == .inferenceCapacityUnavailable {
+            return .notInvoked(.capacityUnavailable, error: classificationError)
+        }
+        if case .generationFailed(let detail) = classificationError,
+           detail == gemmaInvalidExecutionDeadlineMessage {
+            return .notInvoked(.invalidDeadline, error: classificationError)
+        }
+    }
+    return .notInvoked(.preflightFailed, error: error)
+}
+
+protocol GemmaExecutionDeadlineCancellation: Sendable {
+    func cancel()
+}
+
+protocol GemmaExecutionDeadlineClock: Sendable {
+    func schedule(
+        after delay: Duration,
+        _ action: @escaping @Sendable () -> Void
+    ) -> any GemmaExecutionDeadlineCancellation
+}
+
+private final class DispatchGemmaExecutionDeadlineCancellation:
+    GemmaExecutionDeadlineCancellation,
+    @unchecked Sendable
+{
+    private let lock = NSLock()
+    private var timer: DispatchSourceTimer?
+
+    init(
+        delay: Duration,
+        queue: DispatchQueue,
+        action: @escaping @Sendable () -> Void
+    ) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        self.timer = timer
+        timer.schedule(deadline: .now() + Self.seconds(for: delay))
+        timer.setEventHandler { [weak self] in
+            action()
+            self?.cancel()
+        }
+        timer.resume()
+    }
+
+    func cancel() {
+        let timer = lock.withLock { () -> DispatchSourceTimer? in
+            defer { self.timer = nil }
+            return self.timer
+        }
+        timer?.setEventHandler {}
+        timer?.cancel()
+    }
+
+    private static func seconds(for duration: Duration) -> Double {
+        let components = duration.components
+        return max(
+            0,
+            Double(components.seconds)
+                + Double(components.attoseconds) / 1_000_000_000_000_000_000
+        )
+    }
+}
+
+private struct DispatchGemmaExecutionDeadlineClock: GemmaExecutionDeadlineClock {
+    private static let queue = DispatchQueue(
+        label: "dev.pxestudio.gemma.deadline",
+        qos: .utility
+    )
+
+    func schedule(
+        after delay: Duration,
+        _ action: @escaping @Sendable () -> Void
+    ) -> any GemmaExecutionDeadlineCancellation {
+        DispatchGemmaExecutionDeadlineCancellation(
+            delay: delay,
+            queue: Self.queue,
+            action: action
+        )
+    }
+}
+
+private enum GemmaQuarantinedExecutionAbandonment: Sendable {
+    case deadline
+    case cancellation
+
+    var error: any Error {
+        switch self {
+        case .deadline:
+            GemmaClassificationError.generationFailed(gemmaExecutionDeadlineMessage)
+        case .cancellation:
+            CancellationError()
+        }
+    }
+}
+
+/// Cancellation and deadline state that remains observable by the physical
+/// worker after the async caller has returned. Blocking framework calls cannot
+/// be interrupted, so they check this authority immediately after returning
+/// and stop before beginning another physical operation.
+final class GemmaQuarantinedExecutionAuthority: @unchecked Sendable {
+    private let lock = NSLock()
+    private var abandonment: GemmaQuarantinedExecutionAbandonment?
+    private var didBeginPhysicalInvocation = false
+
+    fileprivate func abandon(_ reason: GemmaQuarantinedExecutionAbandonment) {
+        lock.withLock {
+            if abandonment == nil { abandonment = reason }
+        }
+    }
+
+    /// Linearizes the first real Core ML model operation against cancellation
+    /// and deadline abandonment. If abandonment wins this lock, no later model
+    /// operation may begin. If invocation wins it, every resulting disposition
+    /// truthfully records that this request crossed the physical boundary.
+    func beginPhysicalInvocation() throws {
+        try lock.withLock {
+            if let abandonment { throw abandonment.error }
+            didBeginPhysicalInvocation = true
+        }
+    }
+
+    func check() throws {
+        let abandonment = lock.withLock { self.abandonment }
+        if let abandonment { throw abandonment.error }
+    }
+
+    var modelWasInvoked: Bool {
+        lock.withLock { didBeginPhysicalInvocation }
+    }
+}
+
+private final class GemmaQuarantinedExecutionRequest<Value: Sendable>:
+    @unchecked Sendable
+{
+    struct ResultDelivery {
+        let continuation: CheckedContinuation<Value, any Error>
+        let result: Result<Value, any Error>
+        let deadlineCancellation: (any GemmaExecutionDeadlineCancellation)?
+
+        func cancelDeadline() {
+            deadlineCancellation?.cancel()
+        }
+
+        func resumeCaller() {
+            continuation.resume(with: result)
+        }
+    }
+
+    enum PhysicalStartDisposition {
+        case start
+        case abandon(ResultDelivery)
+    }
+
+    let authority: GemmaQuarantinedExecutionAuthority
+
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, any Error>?
+    private var deadlineCancellation: (any GemmaExecutionDeadlineCancellation)?
+    private var resolvedResult: Result<Value, any Error>?
+    private var didResolve = false
+    private var physicalWorkStarted = false
+
+    init(authority: GemmaQuarantinedExecutionAuthority) {
+        self.authority = authority
+    }
+
+    func install(_ continuation: CheckedContinuation<Value, any Error>) {
+        lock.withLock {
+            precondition(self.continuation == nil)
+            self.continuation = continuation
+        }
+    }
+
+    func installDeadlineCancellation(
+        _ cancellation: any GemmaExecutionDeadlineCancellation
+    ) {
+        let shouldCancel = lock.withLock { () -> Bool in
+            guard !didResolve else { return true }
+            deadlineCancellation = cancellation
+            return false
+        }
+        if shouldCancel { cancellation.cancel() }
+    }
+
+    func abandon(_ reason: GemmaQuarantinedExecutionAbandonment) {
+        let result: Result<Value, any Error> = .failure(reason.error)
+        let resolved = lock.withLock {
+            () -> (
+                delivery: ResultDelivery?,
+                deadlineCancellation: (any GemmaExecutionDeadlineCancellation)?
+            ) in
+            guard !didResolve else { return (nil, nil) }
+            authority.abandon(reason)
+            didResolve = true
+            let deadlineCancellation = self.deadlineCancellation
+            self.deadlineCancellation = nil
+            guard physicalWorkStarted else {
+                resolvedResult = result
+                return (nil, deadlineCancellation)
+            }
+            guard let continuation else {
+                preconditionFailure(
+                    "Started physical Gemma work has no installed continuation."
+                )
+            }
+            self.continuation = nil
+            return (
+                ResultDelivery(
+                    continuation: continuation,
+                    result: result,
+                    deadlineCancellation: nil
+                ),
+                deadlineCancellation
+            )
+        }
+        resolved.deadlineCancellation?.cancel()
+        resolved.delivery?.resumeCaller()
+    }
+
+    /// Commits the transition from reserved to physically started. A
+    /// cancellation that won before this point is returned for delivery only
+    /// after the lane releases its unused reservation.
+    func beginPhysicalWork() -> PhysicalStartDisposition {
+        lock.withLock {
+            if didResolve {
+                guard let continuation, let resolvedResult else {
+                    preconditionFailure(
+                        "Pre-start Gemma abandonment is missing its delivery state."
+                    )
+                }
+                self.continuation = nil
+                self.resolvedResult = nil
+                return .abandon(
+                    ResultDelivery(
+                        continuation: continuation,
+                        result: resolvedResult,
+                        deadlineCancellation: nil
+                    )
+                )
+            }
+            physicalWorkStarted = true
+            return .start
+        }
+    }
+
+    /// Atomically claims a physical result and removes its deadline without
+    /// waking the caller. The lane releases its physical reservation before
+    /// invoking `resumeCaller()`, so an immediate follow-up observes reusable
+    /// capacity. Nil means timeout/cancellation already won and the late result
+    /// must be discarded.
+    func claimPhysicalResult(
+        _ result: Result<Value, any Error>
+    ) -> ResultDelivery? {
+        let delivery = lock.withLock { () -> ResultDelivery? in
+            guard !didResolve else { return nil }
+            didResolve = true
+            guard let continuation = self.continuation else {
+                preconditionFailure(
+                    "Physical Gemma work started before continuation installation."
+                )
+            }
+            self.continuation = nil
+            let deadlineCancellation = self.deadlineCancellation
+            self.deadlineCancellation = nil
+            return ResultDelivery(
+                continuation: continuation,
+                result: result,
+                deadlineCancellation: deadlineCancellation
+            )
+        }
+        delivery?.cancelDeadline()
+        return delivery
+    }
+}
+
+/// One process-wide, non-queueing physical inference lane. A deadline or task
+/// cancellation releases the async caller but not this physical reservation:
+/// the reservation remains occupied until the synchronous framework call
+/// actually exits. This bounds a permanently wedged Core ML call to one worker
+/// and prevents follow-up requests from accumulating behind it.
+final class GemmaQuarantinedExecutionLane: @unchecked Sendable {
+    private let physicalQueue: DispatchQueue
+    private let deadlineClock: any GemmaExecutionDeadlineClock
+    private let admissionLock = NSLock()
+    private var isOccupied = false
+
+    init(
+        label: String = "dev.pxestudio.gemma.physical-inference",
+        deadlineClock: any GemmaExecutionDeadlineClock =
+            DispatchGemmaExecutionDeadlineClock()
+    ) {
+        self.physicalQueue = DispatchQueue(
+            label: label,
+            qos: .utility,
+            autoreleaseFrequency: .workItem
+        )
+        self.deadlineClock = deadlineClock
+    }
+
+    func perform<Value: Sendable>(
+        timeout: Duration,
+        executionAuthority: GemmaQuarantinedExecutionAuthority =
+            GemmaQuarantinedExecutionAuthority(),
+        onLateCompletion: @escaping @Sendable () -> Void = {},
+        onBeforeResultDelivery: @escaping @Sendable () -> Void = {},
+        onAfterEntryCancellationCheck: @escaping @Sendable () -> Void = {},
+        onAfterReservation: @escaping @Sendable () -> Void = {},
+        onBeforeContinuationInstall: @escaping @Sendable () -> Void = {},
+        _ operation: @escaping @Sendable (GemmaQuarantinedExecutionAuthority) throws -> Value
+    ) async throws -> Value {
+        let request = GemmaQuarantinedExecutionRequest<Value>(
+            authority: executionAuthority
+        )
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            onAfterEntryCancellationCheck()
+            guard timeout > .zero else {
+                try Task.checkCancellation()
+                throw GemmaClassificationError.generationFailed(
+                    gemmaExecutionDeadlineMessage
+                )
+            }
+            guard reserve() else {
+                try Task.checkCancellation()
+                throw GemmaClassificationError.inferenceCapacityUnavailable
+            }
+            onAfterReservation()
+            do {
+                try Task.checkCancellation()
+            } catch {
+                release()
+                throw error
+            }
+            onBeforeContinuationInstall()
+            return try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Value, any Error>) in
+                request.install(continuation)
+                let deadlineCancellation = deadlineClock.schedule(after: timeout) {
+                    request.abandon(.deadline)
+                }
+                request.installDeadlineCancellation(deadlineCancellation)
+                physicalQueue.async { [self] in
+                    switch request.beginPhysicalWork() {
+                    case .abandon(let delivery):
+                        release()
+                        onBeforeResultDelivery()
+                        delivery.resumeCaller()
+                        return
+                    case .start:
+                        break
+                    }
+                    let result: Result<Value, any Error> = Result {
+                        try request.authority.check()
+                        return try operation(request.authority)
+                    }
+                    let delivery = request.claimPhysicalResult(result)
+                    release()
+                    if let delivery {
+                        onBeforeResultDelivery()
+                        delivery.resumeCaller()
+                    } else {
+                        onLateCompletion()
+                    }
+                }
+            }
+        } onCancel: {
+            request.abandon(.cancellation)
+        }
+    }
+
+    func performWithPhysicalExecution<Value: Sendable>(
+        timeout: Duration,
+        onLateCompletion: @escaping @Sendable () -> Void = {},
+        _ operation: @escaping @Sendable (GemmaQuarantinedExecutionAuthority) throws -> Value
+    ) async -> GemmaPhysicalExecutionOutcome<Value> {
+        let authority = GemmaQuarantinedExecutionAuthority()
+        do {
+            let value = try await perform(
+                timeout: timeout,
+                executionAuthority: authority,
+                onLateCompletion: onLateCompletion,
+                operation
+            )
+            guard authority.modelWasInvoked else {
+                return .notInvoked(
+                    .preflightFailed,
+                    error: GemmaClassificationError.generationFailed(
+                        "The Gemma physical operation completed without invoking the model."
+                    )
+                )
+            }
+            return .invokedSuccess(value)
+        } catch is CancellationError {
+            if authority.modelWasInvoked { return .invokedCancelled }
+            return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+        } catch let error as GemmaClassificationError {
+            if error == .inferenceCapacityUnavailable {
+                return .notInvoked(.capacityUnavailable, error: error)
+            }
+            if case .generationFailed(let detail) = error,
+               detail == gemmaExecutionDeadlineMessage {
+                if authority.modelWasInvoked { return .invokedTimedOut }
+                let reason: GemmaPhysicalNonInvocationReason = timeout > .zero
+                    ? .timedOutBeforeStart
+                    : .invalidDeadline
+                return .notInvoked(reason, error: error)
+            }
+            if authority.modelWasInvoked { return .invokedFailure(error) }
+            return .notInvoked(.preflightFailed, error: error)
+        } catch {
+            if authority.modelWasInvoked { return .invokedFailure(error) }
+            return .notInvoked(.preflightFailed, error: error)
+        }
+    }
+
+    private func reserve() -> Bool {
+        admissionLock.withLock {
+            guard !isOccupied else { return false }
+            isOccupied = true
+            return true
+        }
+    }
+
+    private func release() {
+        admissionLock.withLock {
+            precondition(isOccupied)
+            isOccupied = false
+        }
+    }
+
+    var isOccupiedForTesting: Bool {
+        admissionLock.withLock { isOccupied }
+    }
+}
+
 // MARK: - Tokenizer
 
 /// First-party SentencePiece unigram tokenizer for the Gemma vocabulary
@@ -1254,26 +1839,84 @@ public struct GemmaTokenizer: Sendable {
 
 // MARK: - Core ML engine
 
+/// Core ML objects are not Sendable. This box exposes only lock-guarded model
+/// reference transitions; model loading and prediction remain confined to the
+/// process-wide physical inference lane.
+private final class CoreMLGemmaPhysicalState: @unchecked Sendable {
+    private let lock = NSLock()
+    private let configuration: MLModelConfiguration
+    private var model: MLModel?
+    private var unloadRevision: UInt64 = 0
+
+    init(configuration: MLModelConfiguration) {
+        self.configuration = configuration
+    }
+
+    func snapshot() -> (model: MLModel?, unloadRevision: UInt64) {
+        lock.withLock { (model, unloadRevision) }
+    }
+
+    func loadModel(contentsOf modelDirectory: URL) throws -> MLModel {
+        try MLModel(contentsOf: modelDirectory, configuration: configuration)
+    }
+
+    func install(_ model: MLModel, ifUnloadRevisionIs expectedRevision: UInt64) {
+        lock.withLock {
+            guard unloadRevision == expectedRevision else { return }
+            self.model = model
+        }
+    }
+
+    func unload() {
+        lock.withLock {
+            unloadRevision &+= 1
+            model = nil
+        }
+    }
+
+    var isLoaded: Bool {
+        lock.withLock { model != nil }
+    }
+}
+
 /// Production generation engine: loads the bundled `.mlmodelc` on demand,
 /// verifies its description against the hash-bound converter ABI, runs
-/// stateless full-prefix greedy generation, and releases all engine-held Core
-/// ML references when `unload()` is called. Actor isolation serializes model
-/// load/generation/unload without an unchecked Sendable escape hatch.
-public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
+/// stateless full-prefix greedy generation on one process-wide quarantined
+/// physical lane, and releases all engine-held Core ML references when
+/// `unload()` is called. A wedged synchronous Core ML call can retain only that
+/// one physical slot; async callers still return at their deadline.
+public actor CoreMLGemmaGenerationEngine:
+    GemmaGenerationEngine,
+    GemmaPhysicalExecutionGenerating
+{
+    private struct PreparedGeneration: Sendable {
+        let contextIDs: [Int]
+        let budget: Int
+    }
+
+    private static let physicalInferenceLane = GemmaQuarantinedExecutionLane()
+
     private let modelDirectory: URL
     private let tokenizer: GemmaTokenizer
     private let runtimeContract: GemmaRuntimeContract
-    private let configuration: MLModelConfiguration
-    private var model: MLModel?
+    private let physicalState: CoreMLGemmaPhysicalState
+    private let maximumGenerationDuration: Duration
 
     public init(
         payload: GemmaModelPayload,
-        configuration: MLModelConfiguration = MLModelConfiguration()
+        configuration: MLModelConfiguration = MLModelConfiguration(),
+        maximumGenerationDuration: Duration = .seconds(30)
     ) throws {
+        guard maximumGenerationDuration > .zero else {
+            throw GemmaClassificationError.generationFailed(
+                gemmaInvalidExecutionDeadlineMessage
+            )
+        }
         self.modelDirectory = payload.modelDirectory
         self.tokenizer = try GemmaTokenizer(contentsOf: payload.vocabURL)
         self.runtimeContract = payload.runtimeContract
-        self.configuration = configuration
+        self.physicalState = CoreMLGemmaPhysicalState(configuration: configuration)
+        self.maximumGenerationDuration = maximumGenerationDuration
         guard tokenizer.vocabularySize == payload.runtimeContract.logitsVocabularySize else {
             throw GemmaClassificationError.integrityFailed(
                 "The Gemma vocabulary size does not match the manifest-declared logits contract."
@@ -1286,16 +1929,75 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
     }
 
     public func generate(prompt: String, maxNewTokens: Int) async throws -> String {
-        try Task.checkCancellation()
+        let outcome = await generateWithPhysicalExecution(
+            prompt: prompt,
+            maxNewTokens: maxNewTokens
+        )
+        guard let response = try outcome.compatibilityValue() else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma generation abstained without producing output."
+            )
+        }
+        return response
+    }
+
+    func generateWithPhysicalExecution(
+        prompt: String,
+        maxNewTokens: Int
+    ) async -> GemmaPhysicalExecutionOutcome<String> {
+        let prepared: PreparedGeneration
+        do {
+            try Task.checkCancellation()
+            prepared = try prepareGeneration(
+                prompt: prompt,
+                maxNewTokens: maxNewTokens
+            )
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            physicalState.unload()
+            return .notInvoked(.cancelledBeforeStart, error: CancellationError())
+        } catch {
+            return .notInvoked(.preflightFailed, error: error)
+        }
+
+        var outcome = await Self.physicalInferenceLane.performWithPhysicalExecution(
+            timeout: maximumGenerationDuration
+        ) { [self] authority in
+            try generateSynchronously(
+                prepared,
+                authority: authority
+            )
+        }
+        if case .invokedSuccess = outcome, Task.isCancelled {
+            outcome = .invokedCancelled
+        }
+        switch outcome {
+        case .notInvoked(.cancelledBeforeStart, _),
+             .notInvoked(.timedOutBeforeStart, _),
+             .invokedCancelled,
+             .invokedTimedOut:
+            // A blocking call may still hold its own local model reference,
+            // but the engine retains none and a late load cannot reinstall it.
+            physicalState.unload()
+        default:
+            break
+        }
+        return outcome
+    }
+
+    private nonisolated func prepareGeneration(
+        prompt: String,
+        maxNewTokens: Int
+    ) throws -> PreparedGeneration {
+        guard maxNewTokens > 0 else {
+            throw GemmaClassificationError.generationFailed(
+                "The Gemma generation budget must be positive."
+            )
+        }
         let contentIDs = tokenizer.encode(prompt)
         guard !contentIDs.isEmpty else {
             throw GemmaClassificationError.generationFailed(
                 "The evidence prompt produced no tokens."
-            )
-        }
-        guard maxNewTokens > 0 else {
-            throw GemmaClassificationError.generationFailed(
-                "The Gemma generation budget must be positive."
             )
         }
         var contextIDs = runtimeContract.promptFraming.prefixTokenIDs
@@ -1307,41 +2009,63 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
                 "The framed Gemma prompt exceeds the verified model sequence range."
             )
         }
-        try Task.checkCancellation()
-        try loadIfNeeded()
-        try Task.checkCancellation()
-
-        var generated: [Int] = []
         let availableTokenCount = runtimeContract.maximumSequenceLength - contextIDs.count
-        let budget = min(maxNewTokens, availableTokenCount)
-        for _ in 0..<budget {
-            try Task.checkCancellation()
-            let nextID = try predictNext(inputIDs: contextIDs)
-            try Task.checkCancellation()
+        return PreparedGeneration(
+            contextIDs: contextIDs,
+            budget: min(maxNewTokens, availableTokenCount)
+        )
+    }
+
+    private nonisolated func generateSynchronously(
+        _ prepared: PreparedGeneration,
+        authority: GemmaQuarantinedExecutionAuthority
+    ) throws -> String {
+        try authority.check()
+        let model = try loadIfNeeded(authority: authority)
+        try authority.check()
+
+        var contextIDs = prepared.contextIDs
+        var generated: [Int] = []
+        for _ in 0..<prepared.budget {
+            try authority.check()
+            let nextID = try predictNext(
+                inputIDs: contextIDs,
+                model: model,
+                authority: authority
+            )
+            try authority.check()
             if runtimeContract.promptFraming.stopTokenIDs.contains(nextID) { break }
             generated.append(nextID)
             contextIDs.append(nextID)
         }
-        return tokenizer.decode(generated)
+        let response = tokenizer.decode(generated)
+        try authority.check()
+        return response
     }
 
     public func unload() async {
-        model = nil
+        physicalState.unload()
     }
 
-    var isLoadedForTesting: Bool { model != nil }
+    var isLoadedForTesting: Bool { physicalState.isLoaded }
 
-    private func loadIfNeeded() throws {
-        guard model == nil else { return }
-        try Task.checkCancellation()
+    private nonisolated func loadIfNeeded(
+        authority: GemmaQuarantinedExecutionAuthority
+    ) throws -> MLModel {
+        let snapshot = physicalState.snapshot()
+        if let model = snapshot.model { return model }
+        try authority.check()
         do {
-            let loaded = try MLModel(
-                contentsOf: modelDirectory,
-                configuration: configuration
-            )
-            try Task.checkCancellation()
+            try authority.beginPhysicalInvocation()
+            let loaded = try physicalState.loadModel(contentsOf: modelDirectory)
+            try authority.check()
             try validateModelContract(loaded)
-            model = loaded
+            try authority.check()
+            physicalState.install(
+                loaded,
+                ifUnloadRevisionIs: snapshot.unloadRevision
+            )
+            return loaded
         } catch let error as GemmaClassificationError {
             throw error
         } catch is CancellationError {
@@ -1353,11 +2077,21 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
         }
     }
 
-    private func predictNext(inputIDs: [Int]) throws -> Int {
+    private nonisolated func predictNext(
+        inputIDs: [Int],
+        model: MLModel,
+        authority: GemmaQuarantinedExecutionAuthority
+    ) throws -> Int {
         do {
-            return try predictNextVerified(inputIDs: inputIDs)
+            return try predictNextVerified(
+                inputIDs: inputIDs,
+                model: model,
+                authority: authority
+            )
         } catch let error as GemmaClassificationError {
             throw error
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw GemmaClassificationError.generationFailed(
                 "The Gemma classifier prediction failed (Core ML prediction failure)."
@@ -1365,12 +2099,11 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
         }
     }
 
-    private func predictNextVerified(inputIDs: [Int]) throws -> Int {
-        guard let model else {
-            throw GemmaClassificationError.generationFailed(
-                "The Gemma classifier model is not loaded."
-            )
-        }
+    private nonisolated func predictNextVerified(
+        inputIDs: [Int],
+        model: MLModel,
+        authority: GemmaQuarantinedExecutionAuthority
+    ) throws -> Int {
         guard inputIDs.count >= runtimeContract.minimumSequenceLength,
               inputIDs.count <= runtimeContract.maximumSequenceLength else {
             throw GemmaClassificationError.generationFailed(
@@ -1417,8 +2150,8 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
             runtimeContract.inputFeatureName: inputValue,
         ])
         let options = MLPredictionOptions()
+        try authority.beginPhysicalInvocation()
         let output = try model.prediction(from: provider, options: options)
-        try Task.checkCancellation()
         guard let logits = output.featureValue(
             for: runtimeContract.outputFeatureName
         )?.multiArrayValue else {
@@ -1429,7 +2162,7 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
         return try argmax(logits, expectedSequenceLength: inputIDs.count)
     }
 
-    private func validateModelContract(_ loaded: MLModel) throws {
+    private nonisolated func validateModelContract(_ loaded: MLModel) throws {
         let description = loaded.modelDescription
         guard description.stateDescriptionsByName.isEmpty,
               Set(description.inputDescriptionsByName.keys) == [runtimeContract.inputFeatureName],
@@ -1487,7 +2220,10 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
         }
     }
 
-    private func argmax(_ logits: MLMultiArray, expectedSequenceLength: Int) throws -> Int {
+    private nonisolated func argmax(
+        _ logits: MLMultiArray,
+        expectedSequenceLength: Int
+    ) throws -> Int {
         let shape = logits.shape.map { $0.intValue }
         guard shape.count == 3,
               shape[0] == 1,
@@ -1581,7 +2317,7 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
     /// through `Float16` — the stdlib's Float16 conversion initializers are
     /// unavailable on the x86_64 slice of this toolchain, which silently
     /// broke universal builds of the classifier.
-    private func halfPrecisionBitsToDouble(_ bits: UInt16) -> Double {
+    private nonisolated func halfPrecisionBitsToDouble(_ bits: UInt16) -> Double {
         let sign = bits & 0x8000 == 0 ? 1.0 : -1.0
         let exponent = Int((bits >> 10) & 0x1F)
         let mantissa = Int(bits & 0x03FF)
@@ -1601,7 +2337,10 @@ public actor CoreMLGemmaGenerationEngine: GemmaGenerationEngine {
 /// The on-device evidence classifier (design 13d). The model maps in for one
 /// classify call and unmaps afterwards (~180-300MB resident only while
 /// active). Absent payload -> nil (deterministic-only tier).
-public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
+public actor CoreMLGemmaEvidenceClassifier:
+    GemmaEvidenceClassifying,
+    GemmaPhysicalExecutionClassifying
+{
     public static let defaultMaximumNewTokens = 96
 
     private let locator: GemmaModelLocator
@@ -1622,12 +2361,40 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
     }
 
     public func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
-        guard let payload = try locator.locate() else { return nil }
-        let engine = try engineFactory(payload)
-        let prompt = GemmaEvidencePrompt.makePrompt(for: bundle)
-        let response = try await generateAndUnload(engine, prompt: prompt)
-        let verdict = try GemmaEvidenceVerdictDecoder.decode(from: response)
-        return GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
+        let outcome = await classifyWithPhysicalExecution(bundle)
+        return try outcome.compatibilityValue()
+    }
+
+    func classifyWithPhysicalExecution(
+        _ bundle: ISOEvidenceBundle
+    ) async -> GemmaPhysicalExecutionOutcome<GemmaEvidenceVerdict> {
+        var engineToUnload: (any GemmaGenerationEngine)?
+        do {
+            try Task.checkCancellation()
+            guard let payload = try locator.locate() else {
+                try Task.checkCancellation()
+                return .notInvoked(.payloadUnavailable, error: nil)
+            }
+            try Task.checkCancellation()
+            let engine = try engineFactory(payload)
+            engineToUnload = engine
+            try Task.checkCancellation()
+            let prompt = GemmaEvidencePrompt.makePrompt(for: bundle)
+            try Task.checkCancellation()
+            engineToUnload = nil
+            let generation = await generateAndUnloadWithPhysicalExecution(
+                engine,
+                prompt: prompt
+            )
+            return generation.mapInvokedSuccess { response in
+                try Task.checkCancellation()
+                let verdict = try GemmaEvidenceVerdictDecoder.decode(from: response)
+                return GemmaEvidenceVerdictValidator.validate(verdict, against: bundle)
+            }
+        } catch {
+            if let engineToUnload { await engineToUnload.unload() }
+            return gemmaPreflightOutcome(for: error)
+        }
     }
 
     public func interpretSessionFailure(
@@ -1637,34 +2404,100 @@ public actor CoreMLGemmaEvidenceClassifier: GemmaEvidenceClassifying {
         initrdOutputExcerpt: String?,
         profileDisplayName: String?
     ) async throws -> GemmaFailureVerdict? {
-        guard let payload = try locator.locate() else { return nil }
-        let engine = try engineFactory(payload)
-        let prompt = GemmaFailureInterpreter.makePrompt(
+        let outcome = await interpretSessionFailureWithPhysicalExecution(
             stageReached: stageReached,
             errorDescriptions: errorDescriptions,
             kernelOutputExcerpt: kernelOutputExcerpt,
             initrdOutputExcerpt: initrdOutputExcerpt,
             profileDisplayName: profileDisplayName
         )
-        let response = try await generateAndUnload(engine, prompt: prompt)
-        return try GemmaFailureInterpreter.decode(from: response)
+        return try outcome.compatibilityValue()
     }
 
-    private func generateAndUnload(
+    func interpretSessionFailureWithPhysicalExecution(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?
+    ) async -> GemmaPhysicalExecutionOutcome<GemmaFailureVerdict> {
+        var engineToUnload: (any GemmaGenerationEngine)?
+        do {
+            try Task.checkCancellation()
+            guard let payload = try locator.locate() else {
+                try Task.checkCancellation()
+                return .notInvoked(.payloadUnavailable, error: nil)
+            }
+            try Task.checkCancellation()
+            let engine = try engineFactory(payload)
+            engineToUnload = engine
+            try Task.checkCancellation()
+            let prompt = GemmaFailureInterpreter.makePrompt(
+                stageReached: stageReached,
+                errorDescriptions: errorDescriptions,
+                kernelOutputExcerpt: kernelOutputExcerpt,
+                initrdOutputExcerpt: initrdOutputExcerpt,
+                profileDisplayName: profileDisplayName
+            )
+            try Task.checkCancellation()
+            engineToUnload = nil
+            let generation = await generateAndUnloadWithPhysicalExecution(
+                engine,
+                prompt: prompt
+            )
+            return generation.mapInvokedSuccess { response in
+                try Task.checkCancellation()
+                return try GemmaFailureInterpreter.decode(from: response)
+            }
+        } catch {
+            if let engineToUnload { await engineToUnload.unload() }
+            return gemmaPreflightOutcome(for: error)
+        }
+    }
+
+    /// Non-reporting injected engines retain compatibility by treating entry
+    /// into their generation seam as invocation. The production Core ML engine
+    /// uses `GemmaPhysicalExecutionGenerating`, whose marker is at the exact
+    /// `MLModel` load/prediction call instead.
+    private func generateAndUnloadWithPhysicalExecution(
         _ engine: any GemmaGenerationEngine,
         prompt: String
-    ) async throws -> String {
-        do {
-            let response = try await engine.generate(
+    ) async -> GemmaPhysicalExecutionOutcome<String> {
+        let outcome: GemmaPhysicalExecutionOutcome<String>
+        if let reportingEngine = engine as? any GemmaPhysicalExecutionGenerating {
+            outcome = await reportingEngine.generateWithPhysicalExecution(
                 prompt: prompt,
                 maxNewTokens: maximumNewTokens
             )
-            await engine.unload()
-            return response
-        } catch {
-            await engine.unload()
-            throw error
+        } else if Task.isCancelled {
+            outcome = .notInvoked(.cancelledBeforeStart, error: CancellationError())
+        } else {
+            do {
+                let response = try await engine.generate(
+                    prompt: prompt,
+                    maxNewTokens: maximumNewTokens
+                )
+                outcome = Task.isCancelled
+                    ? .invokedCancelled
+                    : .invokedSuccess(response)
+            } catch is CancellationError {
+                outcome = .invokedCancelled
+            } catch let error as GemmaClassificationError
+                where error == .inferenceCapacityUnavailable {
+                outcome = .notInvoked(.capacityUnavailable, error: error)
+            } catch let error as GemmaClassificationError {
+                if case .generationFailed(let detail) = error,
+                   detail == gemmaExecutionDeadlineMessage {
+                    outcome = .invokedTimedOut
+                } else {
+                    outcome = .invokedFailure(error)
+                }
+            } catch {
+                outcome = .invokedFailure(error)
+            }
         }
+        await engine.unload()
+        return outcome
     }
 
     public nonisolated var modelIdentity: String? {

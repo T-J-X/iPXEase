@@ -949,7 +949,7 @@ struct DataRootMigrationTests {
         return process.terminationStatus != 0 && message.contains("locked")
     }
 
-    private func processFileDescriptorCount() throws -> Int {
+    private func processOpenVnodePaths() throws -> Set<String> {
         let requiredBytes = proc_pidinfo(
             getpid(),
             PROC_PIDLISTFDS,
@@ -977,7 +977,35 @@ struct DataRootMigrationTests {
         guard loadedBytes >= 0, loadedBytes % Int32(stride) == 0 else {
             throw MigrationFixtureError(description: "could not read process descriptor inventory")
         }
-        return Int(loadedBytes) / stride
+        let descriptors = bytes.withUnsafeBytes { buffer in
+            Array(buffer.bindMemory(to: proc_fdinfo.self).prefix(Int(loadedBytes) / stride))
+        }
+        var paths = Set<String>()
+        for descriptor in descriptors where descriptor.proc_fdtype == PROX_FDTYPE_VNODE {
+            var information = vnode_fdinfowithpath()
+            let expectedBytes = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+            let result = proc_pidfdinfo(
+                getpid(),
+                descriptor.proc_fd,
+                PROC_PIDFDVNODEPATHINFO,
+                &information,
+                expectedBytes
+            )
+            // Another parallel test may close an unrelated descriptor between
+            // inventory and inspection. A leaked migration descriptor remains
+            // open and therefore cannot hide behind this benign race.
+            guard result == expectedBytes else { continue }
+            var pathBuffer = information.pvip.vip_path
+            let capacity = MemoryLayout.size(ofValue: pathBuffer)
+            let path = withUnsafePointer(to: &pathBuffer) { pointer in
+                pointer.withMemoryRebound(to: CChar.self, capacity: capacity) {
+                    String(cString: $0)
+                }
+            }
+            guard !path.isEmpty else { continue }
+            paths.insert(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
+        return paths
     }
 
     private func expectUnexpectedSchemaObjectRejected(
@@ -1413,7 +1441,7 @@ struct DataRootMigrationTests {
             "State/service-events.sqlite3"
         )
         #expect(result.copiedFiles == ["State/service-events.sqlite3"])
-        #expect(try scalarText("PRAGMA user_version", at: migrated) == "1")
+        #expect(try scalarText("PRAGMA user_version", at: migrated) == "2")
         #expect(try scalarText("SELECT count(*) FROM service_event", at: migrated) == "1")
         #expect(try scalarText(
             "SELECT seq FROM sqlite_sequence WHERE name = 'service_event'",
@@ -2262,7 +2290,15 @@ struct DataRootMigrationTests {
             try? FileManager.default.removeItem(at: destination.home)
         }
         let runtime = DaemonServiceRuntime(baseRoot: source)
-        let descriptorCountBefore = try processFileDescriptorCount()
+        let exactSourcePath = source.standardizedFileURL.path
+
+        func hasOpenSourceDescriptor() throws -> Bool {
+            try processOpenVnodePaths().contains {
+                $0 == exactSourcePath || $0.hasPrefix(exactSourcePath + "/")
+            }
+        }
+
+        #expect(try !hasOpenSourceDescriptor())
 
         for _ in 0..<32 {
             await #expect(throws: ServiceError.self) {
@@ -2270,7 +2306,7 @@ struct DataRootMigrationTests {
             }
         }
 
-        #expect(try processFileDescriptorCount() == descriptorCountBefore)
+        #expect(try !hasOpenSourceDescriptor())
         #expect(!FileManager.default.fileExists(atPath: destination.target.path))
         #expect(try hiddenStagingEntries(for: destination).isEmpty)
     }

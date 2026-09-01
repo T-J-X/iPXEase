@@ -639,6 +639,12 @@ public struct DiskImageMountLedger: Sendable {
 }
 
 public actor SystemDiskImageMounter: DiskImageMounting {
+    private enum PostEjectConfirmationBudget {
+        static let maximumObservations = 50
+        static let observationWindow: Duration = .seconds(5)
+        static let pollInterval: Duration = .milliseconds(100)
+    }
+
     private enum FilesystemHint: Sendable, Equatable {
         case cd9660
         case udf
@@ -1111,12 +1117,12 @@ public actor SystemDiskImageMounter: DiskImageMounting {
         }
     }
 
-    private func exactAssociations(for imageURL: URL) async throws -> [DiskImageAttachmentAssociation] {
+    private func hdiutilAssociationSample(timeout: Duration) async throws -> Data {
         let result = try await runCancellationResistantCommand(
             runner: runner,
             executable: hdiutilURL,
             arguments: ["info", "-plist"],
-            timeout: .seconds(15)
+            timeout: timeout
         )
         guard result.status == 0 else {
             throw ServiceError.commandFailed(
@@ -1125,8 +1131,36 @@ public actor SystemDiskImageMounter: DiskImageMounting {
                 message: result.errorString
             )
         }
+        return result.standardOutput
+    }
+
+    private func exactAssociations(for imageURL: URL) async throws -> [DiskImageAttachmentAssociation] {
         let expectedPath = imageURL.standardizedFileURL.resolvingSymlinksInPath().path
-        return try parseHDIUtilAssociations(result.standardOutput, matching: expectedPath)
+        var lastParseError: Error?
+        // `hdiutil info -plist` is process-global and can briefly expose an
+        // incomplete image row while another trusted mount transaction is
+        // attaching or detaching. Retry only malformed snapshots, then apply
+        // the same exact canonical-image/device parser. Persistent ambiguity
+        // still fails closed and command failures are never hidden.
+        for attempt in 1...20 {
+            let sample = try await hdiutilAssociationSample(timeout: .seconds(15))
+            do {
+                return try parseHDIUtilAssociations(
+                    sample,
+                    matching: expectedPath
+                )
+            } catch {
+                lastParseError = error
+                if attempt < 20 {
+                    await Task.detached(priority: .utility) {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }.value
+                }
+            }
+        }
+        throw lastParseError ?? ServiceError.importFailed(
+            "hdiutil did not return a stable exact attachment snapshot."
+        )
     }
 
     private func validateExactAssociation(imageURL: URL, wholeDevice: String) async throws {
@@ -1153,13 +1187,16 @@ public actor SystemDiskImageMounter: DiskImageMounting {
         )
     }
 
-    private func deviceIsAbsent(_ wholeDevice: String) async -> Bool {
+    private func deviceIsAbsent(
+        _ wholeDevice: String,
+        timeout: Duration = .seconds(15)
+    ) async -> Bool {
         do {
             let result = try await runCancellationResistantCommand(
                 runner: runner,
                 executable: diskutilURL,
                 arguments: ["info", "-plist", wholeDevice],
-                timeout: .seconds(15)
+                timeout: timeout
             )
             return result.status != 0
         } catch {
@@ -1167,14 +1204,60 @@ public actor SystemDiskImageMounter: DiskImageMounting {
         }
     }
 
-    private func attachmentIsAbsent(_ wholeDevice: String, imageURL: URL?) async -> Bool {
-        guard let imageURL else { return await deviceIsAbsent(wholeDevice) }
+    private func attachmentIsAbsent(
+        _ wholeDevice: String,
+        imageURL: URL?,
+        timeout: Duration
+    ) async -> Bool {
+        guard let imageURL else {
+            return await deviceIsAbsent(wholeDevice, timeout: timeout)
+        }
         do {
-            return try await exactAssociations(for: imageURL)
+            let expectedPath = imageURL.standardizedFileURL.resolvingSymlinksInPath().path
+            let sample = try await hdiutilAssociationSample(timeout: timeout)
+            return try parseHDIUtilAssociations(sample, matching: expectedPath)
                 .allSatisfy { $0.wholeDevice != wholeDevice }
         } catch {
             return false
         }
+    }
+
+    private func confirmAttachmentIsAbsent(
+        _ wholeDevice: String,
+        imageURL: URL?
+    ) async -> Bool {
+        // Disk Arbitration can acknowledge `diskutil eject` before hdiutil's
+        // exact image association disappears. Every exact sample, including a
+        // malformed or ambiguous snapshot, consumes this single bounded
+        // confirmation budget. Persistent uncertainty therefore fails closed
+        // without multiplying the ordinary malformed-snapshot retry budget.
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(
+            by: PostEjectConfirmationBudget.observationWindow
+        )
+        for attempt in 1...PostEjectConfirmationBudget.maximumObservations {
+            let observedAt = clock.now
+            guard observedAt < deadline else { break }
+            let remaining = observedAt.duration(to: deadline)
+            if await attachmentIsAbsent(
+                wholeDevice,
+                imageURL: imageURL,
+                timeout: min(.seconds(15), remaining)
+            ) {
+                return true
+            }
+            guard attempt < PostEjectConfirmationBudget.maximumObservations else { break }
+            let nextPollAt = clock.now
+            guard nextPollAt < deadline else { break }
+            let delay = min(
+                PostEjectConfirmationBudget.pollInterval,
+                nextPollAt.duration(to: deadline)
+            )
+            await Task.detached(priority: .utility) {
+                try? await Task.sleep(for: delay)
+            }.value
+        }
+        return false
     }
 
     private func cleanAttachment(
@@ -1227,7 +1310,7 @@ public actor SystemDiskImageMounter: DiskImageMounting {
             return (false, details.filter { !$0.isEmpty }.joined(separator: " "))
         }
 
-        let absent = await attachmentIsAbsent(wholeDevice, imageURL: imageURL)
+        let absent = await confirmAttachmentIsAbsent(wholeDevice, imageURL: imageURL)
         if !absent {
             details.append("The whole-image device remains present after eject.")
         }

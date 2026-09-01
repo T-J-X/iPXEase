@@ -23,6 +23,7 @@ public struct BackendStartConfiguration: Sendable {
 /// Coordinates explicit service starts. Initializing this type never opens a socket or modifies host networking.
 public actor PXEServiceCoordinator {
     private struct HelperOwnedWindowsSMBHealthRecord: Sendable {
+        var ownership: WindowsInstallSessionOwnershipIdentity
         var shareName: String
         var serverAddress: String
         var brokerPort: UInt16
@@ -271,6 +272,7 @@ public actor PXEServiceCoordinator {
                 continue
             }
             records[context.shareName] = HelperOwnedWindowsSMBHealthRecord(
+                ownership: WindowsInstallSessionOwnershipIdentity(context: context),
                 shareName: context.shareName,
                 serverAddress: context.serverAddress.rawValue,
                 brokerPort: context.credentialHandoff.brokerPort
@@ -281,6 +283,14 @@ public actor PXEServiceCoordinator {
         components[.smb]?.bindEndpoints = helperOwnedSMBBindEndpoints(
             interfaceName: interfaceName
         )
+    }
+
+    func helperOwnedWindowsSMBSessionIdentities() -> [UUID: WindowsInstallSessionOwnershipIdentity] {
+        var identities: [UUID: WindowsInstallSessionOwnershipIdentity] = [:]
+        for record in helperOwnedWindowsSMB.values {
+            identities[record.ownership.imageID] = record.ownership
+        }
+        return identities
     }
 
     /// Updates the immutable generation currently served by the running

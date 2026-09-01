@@ -48,10 +48,66 @@ public struct LazyPublicationControlResponse: Codable, Hashable, Sendable {
 
 public enum LazyPublicationPreparationResult: Sendable, Equatable {
     case loaded(
+        generationID: UUID,
         identity: PXECore.BootCataloguePayloadIdentity,
         bootScriptPath: PXECore.ManagedRelativePath
     )
     case unavailable(reason: String)
+}
+
+public struct LazyPublicationSelectionRetirement: Sendable, Equatable {
+    public let catalogueGenerationID: UUID
+    public let capabilityToken: String
+    public let clientBinding: String
+    public let preparedGenerationID: UUID?
+    public let removesSelectionState: Bool
+
+    fileprivate init(
+        catalogueGenerationID: UUID,
+        capabilityToken: String,
+        clientBinding: String,
+        preparedGenerationID: UUID?,
+        removesSelectionState: Bool
+    ) {
+        self.catalogueGenerationID = catalogueGenerationID
+        self.capabilityToken = capabilityToken
+        self.clientBinding = clientBinding
+        self.preparedGenerationID = preparedGenerationID
+        self.removesSelectionState = removesSelectionState
+    }
+}
+
+/// Exact counted ownership for prepared-generation pins held by lazy
+/// selections. One prepared generation may be reused by several client-bound
+/// selections, so a Set cannot represent the release authority safely.
+struct LazyPublicationPreparedGenerationOwnership: Sendable, Equatable {
+    private var pinCounts: [UUID: Int] = [:]
+
+    var isEmpty: Bool { pinCounts.isEmpty }
+
+    mutating func recordRetain(_ generationID: UUID) {
+        pinCounts[generationID, default: 0] += 1
+    }
+
+    /// Consumes exactly one locally owned pin. A false result means stop or a
+    /// previous retirement already drained that receipt, so the publisher
+    /// must not be decremented again.
+    mutating func consumeRetirement(_ generationID: UUID) -> Bool {
+        guard let count = pinCounts[generationID], count > 0 else { return false }
+        if count == 1 {
+            pinCounts.removeValue(forKey: generationID)
+        } else {
+            pinCounts[generationID] = count - 1
+        }
+        return true
+    }
+
+    mutating func drain() -> [(generationID: UUID, count: Int)] {
+        let drained = pinCounts.map { (generationID: $0.key, count: $0.value) }
+            .sorted { $0.generationID.uuidString < $1.generationID.uuidString }
+        pinCounts.removeAll(keepingCapacity: true)
+        return drained
+    }
 }
 
 public struct LazyPublicationCoordinatorSnapshot: Sendable, Equatable {
@@ -84,6 +140,9 @@ public actor LazyPublicationSelectionCoordinator {
         LazyPublicationControlRequest,
         String
     ) async throws -> LazyPublicationPreparationResult
+    public typealias Retirement = @Sendable (
+        LazyPublicationSelectionRetirement
+    ) async -> Void
 
     private struct Key: Hashable, Sendable {
         let catalogueGenerationID: UUID
@@ -94,6 +153,7 @@ public actor LazyPublicationSelectionCoordinator {
     private enum State: Sendable {
         case preparing
         case loaded(
+            generationID: UUID,
             identity: PXECore.BootCataloguePayloadIdentity,
             bootScriptPath: PXECore.ManagedRelativePath
         )
@@ -108,6 +168,11 @@ public actor LazyPublicationSelectionCoordinator {
         var task: Task<LazyPublicationPreparationResult, Never>?
     }
 
+    private enum TrackingCapacityReservation: Sendable {
+        case available
+        case retiring(key: Key, state: State)
+    }
+
     public static let defaultMaximumConcurrentPreparations = 4
     public static let defaultMaximumStartsPerMinutePerClient = 8
     public static let defaultMaximumTrackedSelections = 128
@@ -119,8 +184,10 @@ public actor LazyPublicationSelectionCoordinator {
     private let terminalLifetime: TimeInterval
     private let now: @Sendable () -> Date
     private let preparation: Preparation
+    private let retirement: Retirement
     private var records: [Key: Record] = [:]
     private var startsByClient: [String: [Date]] = [:]
+    private var retiringKeys: Set<Key> = []
 
     public init(
         maximumConcurrentPreparations: Int = defaultMaximumConcurrentPreparations,
@@ -128,7 +195,8 @@ public actor LazyPublicationSelectionCoordinator {
         maximumTrackedSelections: Int = defaultMaximumTrackedSelections,
         terminalLifetime: TimeInterval = defaultTerminalLifetime,
         now: @escaping @Sendable () -> Date = Date.init,
-        preparation: @escaping Preparation
+        preparation: @escaping Preparation,
+        retirement: @escaping Retirement = { _ in }
     ) throws {
         guard (1...16).contains(maximumConcurrentPreparations),
               (1...60).contains(maximumStartsPerMinutePerClient),
@@ -145,12 +213,13 @@ public actor LazyPublicationSelectionCoordinator {
         self.terminalLifetime = terminalLifetime
         self.now = now
         self.preparation = preparation
+        self.retirement = retirement
     }
 
     public func outcome(
         for request: LazyPublicationControlRequest,
         clientBinding: String
-    ) -> PXECore.BootCatalogueSelectionOutcome {
+    ) async -> PXECore.BootCatalogueSelectionOutcome {
         do {
             try request.validate()
         } catch {
@@ -162,12 +231,15 @@ public actor LazyPublicationSelectionCoordinator {
             )
         }
         let observedAt = now()
-        prune(at: observedAt)
+        await prune(at: observedAt)
         let key = Key(
             catalogueGenerationID: request.catalogueGenerationID,
             capabilityToken: request.capabilityToken,
             clientBinding: clientBinding
         )
+        if retiringKeys.contains(key) {
+            return .preparing(retryAfterSeconds: 1)
+        }
         if var record = records[key] {
             record.lastAccessedAt = observedAt
             records[key] = record
@@ -191,15 +263,34 @@ public actor LazyPublicationSelectionCoordinator {
                 reason: "Too many preparations were requested for this client. Retry shortly."
             )
         }
-        guard makeTrackingCapacity() else {
+        guard let trackingReservation = reserveTrackingCapacity() else {
             return .unavailable(
                 reason: "The bounded preparation cache is busy. Retry shortly."
             )
         }
 
+        // Reserve rate, concurrent-preparation, and tracking authority before
+        // an evicted selection's retirement can suspend and reenter the actor.
         starts.append(observedAt)
         startsByClient[clientBinding] = starts
         let attemptID = UUID()
+        records[key] = Record(
+            attemptID: attemptID,
+            startedAt: observedAt,
+            lastAccessedAt: observedAt,
+            state: .preparing,
+            task: nil
+        )
+        if case .retiring(let retiredKey, let retiredState) = trackingReservation {
+            await retireRemoved(key: retiredKey, state: retiredState)
+        }
+
+        guard var record = records[key], record.attemptID == attemptID else {
+            if let replacement = records[key] {
+                return Self.outcome(for: replacement.state)
+            }
+            return .preparing(retryAfterSeconds: 1)
+        }
         let preparation = self.preparation
         let task = Task<LazyPublicationPreparationResult, Never> {
             do {
@@ -213,16 +304,15 @@ public actor LazyPublicationSelectionCoordinator {
                 )
             }
         }
-        records[key] = Record(
-            attemptID: attemptID,
-            startedAt: observedAt,
-            lastAccessedAt: observedAt,
-            state: .preparing,
-            task: task
-        )
-        Task { [weak self] in
+        record.task = task
+        records[key] = record
+        // Retain the coordinator until this attempt has reached its terminal
+        // result. `Task.cancel()` is cooperative, so a preparation may still
+        // publish and pin a generation after the daemon invalidates the key.
+        // The completion path must remain alive to retire that late receipt.
+        Task {
             let result = await task.value
-            await self?.complete(
+            await self.complete(
                 key: key,
                 attemptID: attemptID,
                 result: result
@@ -231,13 +321,17 @@ public actor LazyPublicationSelectionCoordinator {
         return .preparing(retryAfterSeconds: 2)
     }
 
-    public func invalidateSelections(except generationID: UUID? = nil) {
+    public func invalidateSelections(except generationID: UUID? = nil) async {
         let removed = records.filter { key, _ in
             key.catalogueGenerationID != generationID
         }
-        for record in removed.values { record.task?.cancel() }
         records = records.filter { key, _ in
             key.catalogueGenerationID == generationID
+        }
+        retiringKeys.formUnion(removed.keys)
+        for record in removed.values { record.task?.cancel() }
+        for (key, record) in removed {
+            await retireRemoved(key: key, state: record.state)
         }
         if generationID == nil { startsByClient.removeAll(keepingCapacity: true) }
     }
@@ -265,13 +359,28 @@ public actor LazyPublicationSelectionCoordinator {
         key: Key,
         attemptID: UUID,
         result: LazyPublicationPreparationResult
-    ) {
-        guard var record = records[key], record.attemptID == attemptID else { return }
+    ) async {
+        guard var record = records[key], record.attemptID == attemptID else {
+            if case .loaded(let generationID, _, _) = result {
+                let removesSelectionState = records[key] == nil
+                if removesSelectionState { retiringKeys.insert(key) }
+                await retirement(LazyPublicationSelectionRetirement(
+                    catalogueGenerationID: key.catalogueGenerationID,
+                    capabilityToken: key.capabilityToken,
+                    clientBinding: key.clientBinding,
+                    preparedGenerationID: generationID,
+                    removesSelectionState: removesSelectionState
+                ))
+                if removesSelectionState { retiringKeys.remove(key) }
+            }
+            return
+        }
         record.task = nil
         record.lastAccessedAt = now()
         switch result {
-        case .loaded(let identity, let bootScriptPath):
+        case .loaded(let generationID, let identity, let bootScriptPath):
             record.state = .loaded(
+                generationID: generationID,
                 identity: identity,
                 bootScriptPath: bootScriptPath
             )
@@ -283,13 +392,19 @@ public actor LazyPublicationSelectionCoordinator {
         records[key] = record
     }
 
-    private func prune(at observedAt: Date) {
+    private func prune(at observedAt: Date) async {
         let cutoff = observedAt.addingTimeInterval(-terminalLifetime)
-        for (key, record) in records where record.lastAccessedAt <= cutoff {
-            guard case .preparing = record.state else {
-                records.removeValue(forKey: key)
-                continue
-            }
+        let expired = records.filter { _, record in
+            guard record.lastAccessedAt <= cutoff else { return false }
+            if case .preparing = record.state { return false }
+            return true
+        }
+        for key in expired.keys {
+            records.removeValue(forKey: key)
+        }
+        retiringKeys.formUnion(expired.keys)
+        for (key, record) in expired {
+            await retireRemoved(key: key, state: record.state)
         }
         let rateCutoff = observedAt.addingTimeInterval(-60)
         startsByClient = startsByClient.compactMapValues { values in
@@ -298,8 +413,8 @@ public actor LazyPublicationSelectionCoordinator {
         }
     }
 
-    private func makeTrackingCapacity() -> Bool {
-        guard records.count >= maximumTrackedSelections else { return true }
+    private func reserveTrackingCapacity() -> TrackingCapacityReservation? {
+        guard records.count >= maximumTrackedSelections else { return .available }
         let terminal = records
             .filter { _, record in
                 if case .preparing = record.state { return false }
@@ -310,17 +425,33 @@ public actor LazyPublicationSelectionCoordinator {
                     return lhs.key.capabilityToken < rhs.key.capabilityToken
                 }
                 return lhs.value.lastAccessedAt < rhs.value.lastAccessedAt
-            }
-        guard let terminal else { return false }
+        }
+        guard let terminal else { return nil }
         records.removeValue(forKey: terminal.key)
-        return true
+        retiringKeys.insert(terminal.key)
+        return .retiring(key: terminal.key, state: terminal.value.state)
+    }
+
+    private func retireRemoved(key: Key, state: State) async {
+        let preparedGenerationID: UUID? = switch state {
+        case .loaded(let generationID, _, _): generationID
+        case .preparing, .unavailable: nil
+        }
+        await retirement(LazyPublicationSelectionRetirement(
+            catalogueGenerationID: key.catalogueGenerationID,
+            capabilityToken: key.capabilityToken,
+            clientBinding: key.clientBinding,
+            preparedGenerationID: preparedGenerationID,
+            removesSelectionState: true
+        ))
+        retiringKeys.remove(key)
     }
 
     private static func outcome(for state: State) -> PXECore.BootCatalogueSelectionOutcome {
         switch state {
         case .preparing:
             .preparing(retryAfterSeconds: 2)
-        case .loaded(let identity, let bootScriptPath):
+        case .loaded(_, let identity, let bootScriptPath):
             .loaded(identity: identity, bootScriptPath: bootScriptPath)
         case .unavailable(let reason):
             .unavailable(reason: reason)
@@ -368,7 +499,7 @@ public final class LazyPublicationControlClient: @unchecked Sendable {
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw Self.controlUnavailable() }
         defer { close(descriptor) }
-        Self.configureTimeouts(descriptor)
+        try Self.configureConnectedSocket(descriptor)
         var address = try Self.unixAddress(path: socketPath)
         let connected = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -406,7 +537,21 @@ public final class LazyPublicationControlClient: @unchecked Sendable {
         return address
     }
 
-    fileprivate static func configureTimeouts(_ descriptor: Int32) {
+    static func configureConnectedSocket(_ descriptor: Int32) throws {
+        var suppressSIGPIPE: Int32 = 1
+        guard setsockopt(
+            descriptor,
+            SOL_SOCKET,
+            SO_NOSIGPIPE,
+            &suppressSIGPIPE,
+            socklen_t(MemoryLayout<Int32>.size)
+        ) == 0 else {
+            throw controlUnavailable()
+        }
+        configureTimeouts(descriptor)
+    }
+
+    private static func configureTimeouts(_ descriptor: Int32) {
         var timeout = timeval(tv_sec: 3, tv_usec: 0)
         withUnsafePointer(to: &timeout) { pointer in
             _ = setsockopt(
@@ -438,7 +583,7 @@ public final class LazyPublicationControlClient: @unchecked Sendable {
         return try readExactly(descriptor: descriptor, byteCount: Int(length))
     }
 
-    fileprivate static func writeFrame(_ data: Data, descriptor: Int32) throws {
+    static func writeFrame(_ data: Data, descriptor: Int32) throws {
         var length = UInt32(data.count).bigEndian
         let header = withUnsafeBytes(of: &length) { Data($0) }
         try writeAll(header, descriptor: descriptor)
@@ -465,7 +610,7 @@ public final class LazyPublicationControlClient: @unchecked Sendable {
         return result
     }
 
-    private static func writeAll(_ data: Data, descriptor: Int32) throws {
+    static func writeAll(_ data: Data, descriptor: Int32) throws {
         var offset = 0
         while offset < data.count {
             let count = data.withUnsafeBytes { bytes in
@@ -595,9 +740,18 @@ public final class LazyPublicationControlServer: @unchecked Sendable {
                 if errno == EINTR { continue }
                 return
             }
-            LazyPublicationControlClient.configureTimeouts(client)
+            do {
+                try Self.configureAcceptedSocket(client)
+            } catch {
+                close(client)
+                continue
+            }
             queue.async { [weak self] in self?.handleClient(client) }
         }
+    }
+
+    static func configureAcceptedSocket(_ descriptor: Int32) throws {
+        try LazyPublicationControlClient.configureConnectedSocket(descriptor)
     }
 
     private func handleClient(_ descriptor: Int32) {

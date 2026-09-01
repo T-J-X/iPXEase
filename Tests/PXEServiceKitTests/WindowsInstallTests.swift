@@ -239,7 +239,7 @@ struct WindowsInstallTests {
         let fixture = try WindowsPublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let prepared = try await makeWindowsManager(fixture: fixture)
-        let results = await withTaskGroup(of: Result<WindowsBootPublicationContext, Error>.self, returning: [Result<WindowsBootPublicationContext, Error>].self) { group in
+        let results = await withTaskGroup(of: Result<WindowsInstallSessionPreparationReceipt, Error>.self, returning: [Result<WindowsInstallSessionPreparationReceipt, Error>].self) { group in
             for _ in 0..<2 {
                 group.addTask {
                     do {
@@ -253,7 +253,7 @@ struct WindowsInstallTests {
                     }
                 }
             }
-            var results: [Result<WindowsBootPublicationContext, Error>] = []
+            var results: [Result<WindowsInstallSessionPreparationReceipt, Error>] = []
             for await result in group { results.append(result) }
             return results
         }
@@ -275,7 +275,7 @@ struct WindowsInstallTests {
         )
         let preparation = Task {
             do {
-                return Result<WindowsBootPublicationContext, Error>.success(
+                return Result<WindowsInstallSessionPreparationReceipt, Error>.success(
                     try await prepared.manager.prepareAdditional(
                         image: prepared.image,
                         serverAddress: "192.168.50.2",
@@ -283,7 +283,7 @@ struct WindowsInstallTests {
                     )
                 )
             } catch {
-                return Result<WindowsBootPublicationContext, Error>.failure(error)
+                return Result<WindowsInstallSessionPreparationReceipt, Error>.failure(error)
             }
         }
         await prepared.provider.waitUntilAdmissionStarted()
@@ -302,6 +302,146 @@ struct WindowsInstallTests {
         #expect(await prepared.provider.admitted.count == 1)
         #expect(await prepared.provider.revoked.count == 1)
         #expect(await prepared.mounter.unmountedDevices.count == 1)
+    }
+
+    @Test("failed selection rollback preserves an unrelated client session")
+    func failedSelectionRollbackPreservesUnrelatedClient() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+        let imageB = try makeAdditionalWindowsImage(
+            basedOn: prepared.image,
+            fixtureRoot: fixture.root
+        )
+
+        let receiptA = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        let receiptB = try await prepared.manager.prepareAdditional(
+            image: imageB,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-02"
+        )
+        #expect(receiptA.newlyCreated)
+        #expect(receiptB.newlyCreated)
+
+        #expect(try await prepared.manager.rollback(receiptB))
+
+        #expect(await prepared.manager.activeContexts() == [receiptA.context])
+        #expect(await prepared.provider.revoked == [receiptB.context.admission])
+        #expect(await prepared.smb.activeShares().map(\.name) == [receiptA.context.shareName])
+
+        try await prepared.manager.stopAll()
+    }
+
+    @Test("reused session receipt never grants rollback authority")
+    func reusedSessionReceiptNeverRevokesSession() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+
+        let created = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        let reused = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        #expect(created.newlyCreated)
+        #expect(!reused.newlyCreated)
+        #expect(reused.context == created.context)
+        #expect(reused.ownership == created.ownership)
+
+        let didRollback = try await prepared.manager.rollback(reused)
+        #expect(!didRollback)
+        #expect(await prepared.manager.activeContexts() == [created.context])
+        #expect(await prepared.provider.revoked.isEmpty)
+
+        try await prepared.manager.stopAll()
+    }
+
+    @Test("stale receipt cannot revoke a replacement session")
+    func staleReceiptCannotRevokeReplacement() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+
+        let stale = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        _ = try await prepared.manager.rollback(stale)
+        let replacement = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        #expect(replacement.newlyCreated)
+        #expect(replacement.ownership != stale.ownership)
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.rollback(stale)
+        }
+        #expect(await prepared.manager.activeContexts() == [replacement.context])
+        #expect(await prepared.provider.revoked == [stale.context.admission])
+
+        try await prepared.manager.stopAll()
+    }
+
+    @Test("rollback reconciliation makes publisher and helper match active sessions")
+    func rollbackReconcilesWindowsContextProjections() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+        let imageB = try makeAdditionalWindowsImage(
+            basedOn: prepared.image,
+            fixtureRoot: fixture.root
+        )
+        let receiptA = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        let receiptB = try await prepared.manager.prepareAdditional(
+            image: imageB,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-02"
+        )
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root,
+            windowsPublicationContexts: [
+                receiptA.context.imageID: receiptA.context,
+                receiptB.context.imageID: receiptB.context,
+            ]
+        )
+        let coordinator = PXEServiceCoordinator(
+            dnsmasq: nil,
+            http: nil,
+            smb: prepared.smb,
+            windowsSessions: prepared.manager
+        )
+        await coordinator.updateHelperOwnedSMBContexts([receiptA.context, receiptB.context])
+
+        _ = try await prepared.manager.rollback(receiptB)
+        let authoritative = try await DaemonServiceRuntime.reconcileWindowsPublicationContexts(
+            manager: prepared.manager,
+            publisher: publisher,
+            coordinator: coordinator
+        )
+
+        #expect(authoritative == [receiptA.context.imageID: receiptA.context])
+        #expect(await publisher.windowsPublicationContextsSnapshot() == authoritative)
+        #expect(await coordinator.helperOwnedWindowsSMBSessionIdentities() == [
+            receiptA.ownership.imageID: receiptA.ownership,
+        ])
+
+        try await prepared.manager.stopAll()
     }
 
     @Test("existing session rejects a different client binding")
@@ -324,7 +464,68 @@ struct WindowsInstallTests {
         try await prepared.manager.stopAll()
     }
 
-    @Test("revoke failure does not prevent share and mount cleanup, then retries")
+    @Test("teardown is unpublishable before the first cleanup await resumes")
+    func teardownImmediatelyStopsPublicationAndReuse() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let provider = WindowsAdmissionProvider(suspendRevocation: true)
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: provider
+        )
+        let imageB = try makeAdditionalWindowsImage(
+            basedOn: prepared.image,
+            fixtureRoot: fixture.root
+        )
+        let receiptA = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        let receiptB = try await prepared.manager.prepareAdditional(
+            image: imageB,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-02"
+        )
+
+        let teardown = Task {
+            try await prepared.manager.rollback(receiptB)
+        }
+        await provider.waitUntilRevocationStarted()
+
+        #expect(await prepared.manager.activeContexts() == [receiptA.context])
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.prepareAdditional(
+                image: imageB,
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-02"
+            )
+        }
+        let unrelatedReuse: Result<WindowsInstallSessionPreparationReceipt, Error>
+        do {
+            unrelatedReuse = .success(try await prepared.manager.prepareAdditional(
+                image: prepared.image,
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-01"
+            ))
+        } catch {
+            unrelatedReuse = .failure(error)
+        }
+        if case let .success(receipt) = unrelatedReuse {
+            #expect(!receipt.newlyCreated)
+            #expect(receipt.context == receiptA.context)
+        } else {
+            Issue.record("An unrelated active Windows session became unavailable during teardown.")
+        }
+
+        await provider.releaseRevocation()
+        #expect(try await teardown.value)
+        #expect(await prepared.manager.activeContexts() == [receiptA.context])
+
+        try await prepared.manager.stopAll()
+    }
+
+    @Test("failed partial teardown stays unpublishable until exact retry completes")
     func revokeFailureStillTeardownAndRetry() async throws {
         let fixture = try WindowsPublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -332,19 +533,66 @@ struct WindowsInstallTests {
             fixture: fixture,
             provider: WindowsAdmissionProvider(revokeFailuresRemaining: 1)
         )
-        _ = try await prepared.manager.prepareAdditional(
+        let imageB = try makeAdditionalWindowsImage(
+            basedOn: prepared.image,
+            fixtureRoot: fixture.root
+        )
+        let receiptA = try await prepared.manager.prepareAdditional(
             image: prepared.image,
             serverAddress: "192.168.50.2",
             clientBinding: "windows-client-01"
         )
+        let receiptB = try await prepared.manager.prepareAdditional(
+            image: imageB,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-02"
+        )
+
         await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
-            try await prepared.manager.stopAll()
+            try await prepared.manager.rollback(receiptB)
         }
-        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.manager.activeContexts() == [receiptA.context])
+        #expect(await prepared.smb.activeShares().map(\.name) == [receiptA.context.shareName])
         #expect(await prepared.mounter.unmountedDevices.count == 1)
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.prepareAdditional(
+                image: imageB,
+                serverAddress: "192.168.50.2",
+                clientBinding: "windows-client-02"
+            )
+        }
+
+        #expect(try await prepared.manager.rollback(receiptB))
+        #expect(await prepared.manager.activeContexts() == [receiptA.context])
+        #expect(await prepared.provider.revoked == [receiptB.context.admission])
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+
         try await prepared.manager.stopAll()
+    }
+
+    @Test("expired retained sessions are excluded from publishable contexts")
+    func expiredSessionsAreNotPublishable() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let clock = LockedWindowsSessionClock(
+            Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            now: clock.now
+        )
+        let receipt = try await prepared.manager.prepareAdditional(
+            image: prepared.image,
+            serverAddress: "192.168.50.2",
+            clientBinding: "windows-client-01"
+        )
+        #expect(await prepared.manager.activeContexts() == [receipt.context])
+
+        clock.advance(by: 61)
+
         #expect(await prepared.manager.activeContexts().isEmpty)
-        #expect(await prepared.mounter.unmountedDevices.count == 1)
+        try await prepared.manager.stopAll()
+        #expect(await prepared.provider.revoked == [receipt.context.admission])
     }
 
     @Test("mounted Windows metadata wins over a misleading Windows 10 filename")
@@ -1464,16 +1712,29 @@ private actor WindowsAdmissionProvider:
     private(set) var revoked: [WindowsSMBSessionAdmission] = []
     private var revokeFailuresRemaining: Int
     private let mode: Mode
+    private let suspendRevocation: Bool
     private var admissionStarted = false
     private var releaseAdmissionFlag = false
+    private var revocationStarted = false
+    private var releaseRevocationFlag = false
     private var serverAddresses: [UUID: IPv4Address] = [:]
 
-    init(mode: Mode = .normal, revokeFailuresRemaining: Int = 0) {
+    init(
+        mode: Mode = .normal,
+        revokeFailuresRemaining: Int = 0,
+        suspendRevocation: Bool = false
+    ) {
         self.mode = mode
         self.revokeFailuresRemaining = revokeFailuresRemaining
+        self.suspendRevocation = suspendRevocation
     }
 
     func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        revocationStarted = true
+        while suspendRevocation, !releaseRevocationFlag {
+            try await Task.sleep(for: .milliseconds(5))
+            try Task.checkCancellation()
+        }
         if revokeFailuresRemaining > 0 {
             revokeFailuresRemaining -= 1
             throw ServiceError.commandFailed(executable: "test", status: 1, message: "injected")
@@ -1494,6 +1755,17 @@ private actor WindowsAdmissionProvider:
 
     func releaseAdmission() {
         releaseAdmissionFlag = true
+    }
+
+    func waitUntilRevocationStarted() async {
+        for _ in 0..<200 {
+            if revocationStarted { return }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func releaseRevocation() {
+        releaseRevocationFlag = true
     }
 
     func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
@@ -1601,7 +1873,8 @@ private struct FullPreparedWindowsManager {
 private func makeWindowsManager(
     fixture: WindowsPublicationFixture,
     provider: WindowsAdmissionProvider = WindowsAdmissionProvider(),
-    admissionTimeout: Duration = .seconds(15)
+    admissionTimeout: Duration = .seconds(15),
+    now: @escaping @Sendable () -> Date = Date.init
 ) async throws -> PreparedWindowsManager {
     let library = fixture.root.appendingPathComponent("Library", isDirectory: true)
     let images = library.appendingPathComponent("Images", isDirectory: true)
@@ -1639,12 +1912,62 @@ private func makeWindowsManager(
         admissionProvider: provider,
         timeToLive: 60,
         admissionTimeout: admissionTimeout,
+        now: now,
         qualifications: [qualification],
         mediaBindingBuilder: WindowsFakeMediaBindingBuilder(
             root: state.appendingPathComponent("TestMediaBindings", isDirectory: true)
         )
     )
     return PreparedWindowsManager(manager: manager, provider: provider, smb: smb, mounter: mounter, image: image)
+}
+
+private final class LockedWindowsSessionClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ current: Date) {
+        self.current = current
+    }
+
+    func now() -> Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    func advance(by interval: TimeInterval) {
+        lock.lock()
+        defer { lock.unlock() }
+        current.addTimeInterval(interval)
+    }
+}
+
+private func makeAdditionalWindowsImage(
+    basedOn image: ManagedBootImage,
+    fixtureRoot: URL
+) throws -> ManagedBootImage {
+    let imageID = UUID()
+    let sourceData = Data("qualified-test-iso".utf8)
+    let storedFilename = "\(imageID.uuidString).iso"
+    let source = fixtureRoot
+        .appendingPathComponent("Library/Images", isDirectory: true)
+        .appendingPathComponent(storedFilename)
+    try sourceData.write(to: source)
+    return ManagedBootImage(
+        id: imageID,
+        originalFilename: "additional-test-windows.iso",
+        storedFilename: storedFilename,
+        byteCount: Int64(sourceData.count),
+        sha256: windowsDigest(sourceData),
+        importedAt: image.importedAt,
+        classification: image.classification,
+        state: image.state,
+        statusMessage: image.statusMessage,
+        sourceIntegrityState: image.sourceIntegrityState,
+        sourceIntegrity: image.sourceIntegrity,
+        extractedAssetIntegrityState: image.extractedAssetIntegrityState,
+        extractedAssetIntegrity: image.extractedAssetIntegrity
+    )
 }
 
 private func makeFullPreparationWindowsManager(

@@ -309,7 +309,9 @@ final class InProcessStudioService: StudioServiceFacade {
             httpExecutableURL: FileManager.default.isExecutableFile(
                 atPath: bundledHTTPHelper.path
             ) ? bundledHTTPHelper : nil,
-            // One controller gates both ISO enrichment and failure advice.
+            // One controller gates ISO/source-evidence enrichment. The legacy
+            // failureInsightSource parameter is only a model-not-invoked audit
+            // signal; Pass 09 never sends client-session evidence to Gemma.
             // The runner/daemon composition receives neither authority.
             failureInsightSource: assistanceController,
             gemmaClassifier: assistanceController,
@@ -762,13 +764,37 @@ final class InProcessStudioService: StudioServiceFacade {
     // MARK: - StudioServiceFacade
 
     func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus {
-        try await gemmaAssistanceController.status()
+        let admittedBinding = gemmaAssistanceController.advisoryExecutionBinding
+        do {
+            let status = try await gemmaAssistanceController.status()
+            if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
+                await runtime.notifyGemmaAssistanceAuthorityChanged()
+            }
+            return status
+        } catch {
+            if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
+                await runtime.notifyGemmaAssistanceAuthorityChanged()
+            }
+            throw error
+        }
     }
 
     func setGemmaAssistancePolicy(
         _ request: PXECore.GemmaAssistancePolicyRequest
     ) async throws -> PXECore.GemmaAssistanceStatus {
-        try await gemmaAssistanceController.setPolicy(request)
+        let admittedBinding = gemmaAssistanceController.advisoryExecutionBinding
+        do {
+            let status = try await gemmaAssistanceController.setPolicy(request)
+            if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
+                await runtime.notifyGemmaAssistanceAuthorityChanged()
+            }
+            return status
+        } catch {
+            if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
+                await runtime.notifyGemmaAssistanceAuthorityChanged()
+            }
+            throw error
+        }
     }
 
     var gemmaAssistanceControllerForTesting: GemmaAssistanceController {

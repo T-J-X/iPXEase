@@ -42,17 +42,79 @@ public struct GemmaAssistanceModelProbeResult: Equatable, Sendable {
     }
 }
 
-/// The single dynamic gate for both ISO enrichment and boot-failure advice.
+/// Controller-confirmed execution truth for one advisory entry point. The
+/// invoked cases are derived only from the classifier's exact physical-boundary
+/// outcome; controller admission and capacity refusals remain pre-invocation.
+enum GemmaAdvisoryControllerExecution<Output: Equatable & Sendable>: Equatable, Sendable {
+    case notAdmitted
+    case notInvoked
+    case capacityBeforeInvocation
+    case invokedAbstained
+    case invokedResultInvalidated
+    case invokedFailure
+    case invokedSuccess(Output)
+
+    var modelWasInvoked: Bool {
+        switch self {
+        case .notAdmitted, .notInvoked, .capacityBeforeInvocation:
+            false
+        case .invokedAbstained, .invokedResultInvalidated, .invokedFailure, .invokedSuccess:
+            true
+        }
+    }
+}
+
+/// Stronger module-internal boundary used where audit authority must derive
+/// from controller-confirmed execution rather than caller-side prediction.
+protocol GemmaAdvisoryExecutionControlling: GemmaEvidenceClassifying {
+    func classify(
+        _ bundle: ISOEvidenceBundle,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) async -> GemmaAdvisoryControllerExecution<GemmaEvidenceVerdict>
+
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) async -> GemmaAdvisoryControllerExecution<GemmaFailureVerdict>
+}
+
+extension GemmaAdvisoryExecutionControlling {
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) async -> GemmaAdvisoryControllerExecution<GemmaFailureVerdict> {
+        .notAdmitted
+    }
+}
+
+/// A bounded dynamic gate with generic evidence and failure-advice entry
+/// points. Pass 09 runtime composition uses it only for ISO/source evidence.
 /// It starts disabled, so model work cannot begin before the service applies
 /// the persisted requested preference through the typed policy contract.
-public actor GemmaAssistanceController: GemmaEvidenceClassifying {
+public actor GemmaAssistanceController: GemmaAdvisoryExecutionControlling {
     public typealias ModelProbe = @Sendable () async -> GemmaAssistanceModelProbeResult
 
     private let classifier: any GemmaEvidenceClassifying
     private let modelProbe: ModelProbe
     private nonisolated let state: GemmaAssistanceAtomicState
-    private var evidenceTasks: [UUID: Task<GemmaEvidenceVerdict?, Error>] = [:]
-    private var failureTasks: [UUID: Task<GemmaFailureVerdict?, Error>] = [:]
+    private var activeInferenceCancellation: (@Sendable () -> Void)?
+
+    private enum LegacyInvocationCompletion<Output: Equatable & Sendable>: Sendable {
+        case notAdmitted
+        case capacityBeforeInvocation
+        case invokedAbstained
+        case invokedResultInvalidated
+        case invokedSuccess(Output)
+
+    }
 
     public init(
         classifier: any GemmaEvidenceClassifying,
@@ -162,35 +224,46 @@ public actor GemmaAssistanceController: GemmaEvidenceClassifying {
     }
 
     public func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
-        let admittedStatus = state.snapshot()
-        guard admittedStatus.permitsModelInvocation else { return nil }
-        let taskID = UUID()
-        let classifier = self.classifier
-        let task = Task {
-            try await classifier.classify(bundle)
-        }
-        evidenceTasks[taskID] = task
-        defer { evidenceTasks.removeValue(forKey: taskID) }
-        do {
-            let verdict = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                task.cancel()
-            }
-            let completedStatus = state.snapshot()
-            guard completedStatus.permitsModelInvocation,
-                  completedStatus.revision == admittedStatus.revision else {
-                return nil
-            }
+        let entryMarker = GemmaLegacyInvocationEntryMarker()
+        switch try await executeLegacyClassification(
+            bundle,
+            boundTo: advisoryExecutionBinding,
+            entryMarker: entryMarker
+        ) {
+        case .notAdmitted, .invokedAbstained, .invokedResultInvalidated:
+            return nil
+        case .capacityBeforeInvocation:
+            throw GemmaClassificationError.inferenceCapacityUnavailable
+        case .invokedSuccess(let verdict):
             return verdict
-        } catch {
-            let completedStatus = state.snapshot()
-            guard completedStatus.permitsModelInvocation,
-                  completedStatus.revision == admittedStatus.revision else {
-                return nil
-            }
-            throw error
         }
+    }
+
+    func classify(
+        _ bundle: ISOEvidenceBundle,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) async -> GemmaAdvisoryControllerExecution<GemmaEvidenceVerdict> {
+        guard !Task.isCancelled else { return .notInvoked }
+        guard bindingIsCurrentAndPermitted(executionBinding) else {
+            return .notAdmitted
+        }
+        guard let classifier = classifier as? any GemmaPhysicalExecutionClassifying else {
+            return .notInvoked
+        }
+        guard activeInferenceCancellation == nil else {
+            return .capacityBeforeInvocation
+        }
+        let task = Task {
+            await classifier.classifyWithPhysicalExecution(bundle)
+        }
+        activeInferenceCancellation = { task.cancel() }
+        defer { activeInferenceCancellation = nil }
+        let outcome = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        return controllerExecution(for: outcome, boundTo: executionBinding)
     }
 
     public func interpretSessionFailure(
@@ -200,12 +273,45 @@ public actor GemmaAssistanceController: GemmaEvidenceClassifying {
         initrdOutputExcerpt: String?,
         profileDisplayName: String?
     ) async throws -> GemmaFailureVerdict? {
-        let admittedStatus = state.snapshot()
-        guard admittedStatus.permitsModelInvocation else { return nil }
-        let taskID = UUID()
-        let classifier = self.classifier
+        let entryMarker = GemmaLegacyInvocationEntryMarker()
+        switch try await executeLegacyFailureInterpretation(
+            stageReached: stageReached,
+            errorDescriptions: errorDescriptions,
+            kernelOutputExcerpt: kernelOutputExcerpt,
+            initrdOutputExcerpt: initrdOutputExcerpt,
+            profileDisplayName: profileDisplayName,
+            boundTo: advisoryExecutionBinding,
+            entryMarker: entryMarker
+        ) {
+        case .notAdmitted, .invokedAbstained, .invokedResultInvalidated:
+            return nil
+        case .capacityBeforeInvocation:
+            throw GemmaClassificationError.inferenceCapacityUnavailable
+        case .invokedSuccess(let verdict):
+            return verdict
+        }
+    }
+
+    func interpretSessionFailure(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) async -> GemmaAdvisoryControllerExecution<GemmaFailureVerdict> {
+        guard !Task.isCancelled else { return .notInvoked }
+        guard bindingIsCurrentAndPermitted(executionBinding) else {
+            return .notAdmitted
+        }
+        guard let classifier = classifier as? any GemmaPhysicalExecutionClassifying else {
+            return .notInvoked
+        }
+        guard activeInferenceCancellation == nil else {
+            return .capacityBeforeInvocation
+        }
         let task = Task {
-            try await classifier.interpretSessionFailure(
+            await classifier.interpretSessionFailureWithPhysicalExecution(
                 stageReached: stageReached,
                 errorDescriptions: errorDescriptions,
                 kernelOutputExcerpt: kernelOutputExcerpt,
@@ -213,28 +319,14 @@ public actor GemmaAssistanceController: GemmaEvidenceClassifying {
                 profileDisplayName: profileDisplayName
             )
         }
-        failureTasks[taskID] = task
-        defer { failureTasks.removeValue(forKey: taskID) }
-        do {
-            let verdict = try await withTaskCancellationHandler {
-                try await task.value
-            } onCancel: {
-                task.cancel()
-            }
-            let completedStatus = state.snapshot()
-            guard completedStatus.permitsModelInvocation,
-                  completedStatus.revision == admittedStatus.revision else {
-                return nil
-            }
-            return verdict
-        } catch {
-            let completedStatus = state.snapshot()
-            guard completedStatus.permitsModelInvocation,
-                  completedStatus.revision == admittedStatus.revision else {
-                return nil
-            }
-            throw error
+        activeInferenceCancellation = { task.cancel() }
+        defer { activeInferenceCancellation = nil }
+        let outcome = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
+        return controllerExecution(for: outcome, boundTo: executionBinding)
     }
 
     /// Disabled and non-available states hide the identity as well as the
@@ -243,6 +335,15 @@ public actor GemmaAssistanceController: GemmaEvidenceClassifying {
     public nonisolated var modelIdentity: String? {
         let status = state.snapshot()
         return status.permitsModelInvocation ? status.modelIdentity : nil
+    }
+
+    public nonisolated var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding {
+        let status = state.snapshot()
+        return GemmaAdvisoryExecutionBinding(
+            permitsModelInvocation: status.permitsModelInvocation,
+            assistanceStatusRevision: status.revision,
+            modelIdentitySHA256: status.permitsModelInvocation ? status.modelIdentity : nil
+        )
     }
 
     private static let unconfirmedStatus = GemmaAssistanceStatus(
@@ -291,9 +392,149 @@ public actor GemmaAssistanceController: GemmaEvidenceClassifying {
         }
     }
 
+    private func executeLegacyClassification(
+        _ bundle: ISOEvidenceBundle,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding,
+        entryMarker: GemmaLegacyInvocationEntryMarker
+    ) async throws -> LegacyInvocationCompletion<GemmaEvidenceVerdict> {
+        guard bindingIsCurrentAndPermitted(executionBinding) else {
+            return .notAdmitted
+        }
+        guard activeInferenceCancellation == nil else {
+            return .capacityBeforeInvocation
+        }
+        let classifier = self.classifier
+        let task = Task {
+            try Task.checkCancellation()
+            entryMarker.markEntered()
+            return try await classifier.classify(bundle)
+        }
+        activeInferenceCancellation = { task.cancel() }
+        defer { activeInferenceCancellation = nil }
+        do {
+            let verdict = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard bindingIsCurrentAndPermitted(executionBinding) else {
+                return .invokedResultInvalidated
+            }
+            guard let verdict else { return .invokedAbstained }
+            return .invokedSuccess(verdict)
+        } catch {
+            if let classificationError = error as? GemmaClassificationError,
+               classificationError == .inferenceCapacityUnavailable {
+                throw error
+            }
+            guard entryMarker.wasEntered else { throw error }
+            guard bindingIsCurrentAndPermitted(executionBinding) else {
+                return .invokedResultInvalidated
+            }
+            throw error
+        }
+    }
+
+    private func executeLegacyFailureInterpretation(
+        stageReached: String?,
+        errorDescriptions: [String],
+        kernelOutputExcerpt: String?,
+        initrdOutputExcerpt: String?,
+        profileDisplayName: String?,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding,
+        entryMarker: GemmaLegacyInvocationEntryMarker
+    ) async throws -> LegacyInvocationCompletion<GemmaFailureVerdict> {
+        guard bindingIsCurrentAndPermitted(executionBinding) else {
+            return .notAdmitted
+        }
+        guard activeInferenceCancellation == nil else {
+            return .capacityBeforeInvocation
+        }
+        let classifier = self.classifier
+        let task = Task {
+            try Task.checkCancellation()
+            entryMarker.markEntered()
+            return try await classifier.interpretSessionFailure(
+                stageReached: stageReached,
+                errorDescriptions: errorDescriptions,
+                kernelOutputExcerpt: kernelOutputExcerpt,
+                initrdOutputExcerpt: initrdOutputExcerpt,
+                profileDisplayName: profileDisplayName
+            )
+        }
+        activeInferenceCancellation = { task.cancel() }
+        defer { activeInferenceCancellation = nil }
+        do {
+            let verdict = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+            guard bindingIsCurrentAndPermitted(executionBinding) else {
+                return .invokedResultInvalidated
+            }
+            guard let verdict else { return .invokedAbstained }
+            return .invokedSuccess(verdict)
+        } catch {
+            if let classificationError = error as? GemmaClassificationError,
+               classificationError == .inferenceCapacityUnavailable {
+                throw error
+            }
+            guard entryMarker.wasEntered else { throw error }
+            guard bindingIsCurrentAndPermitted(executionBinding) else {
+                return .invokedResultInvalidated
+            }
+            throw error
+        }
+    }
+
+    private nonisolated func bindingIsCurrentAndPermitted(
+        _ executionBinding: GemmaAdvisoryExecutionBinding
+    ) -> Bool {
+        executionBinding.permitsModelInvocation
+            && advisoryExecutionBinding == executionBinding
+    }
+
+    private nonisolated func controllerExecution<Output: Equatable & Sendable>(
+        for outcome: GemmaPhysicalExecutionOutcome<Output>,
+        boundTo executionBinding: GemmaAdvisoryExecutionBinding
+    ) -> GemmaAdvisoryControllerExecution<Output> {
+        switch outcome {
+        case .notInvoked(let reason, _):
+            return reason == .capacityUnavailable
+                ? .capacityBeforeInvocation
+                : .notInvoked
+        case .invokedAbstained:
+            return bindingIsCurrentAndPermitted(executionBinding)
+                ? .invokedAbstained
+                : .invokedResultInvalidated
+        case .invokedSuccess(let output):
+            return bindingIsCurrentAndPermitted(executionBinding)
+                ? .invokedSuccess(output)
+                : .invokedResultInvalidated
+        case .invokedFailure, .invokedCancelled, .invokedTimedOut:
+            return bindingIsCurrentAndPermitted(executionBinding)
+                ? .invokedFailure
+                : .invokedResultInvalidated
+        }
+    }
+
     private func cancelActiveInference() {
-        for task in evidenceTasks.values { task.cancel() }
-        for task in failureTasks.values { task.cancel() }
+        activeInferenceCancellation?()
+    }
+}
+
+/// Compatibility-only entry tracking for the legacy public throwing methods.
+/// Audited execution never consults this marker; it consumes the classifier's
+/// exact `GemmaPhysicalExecutionOutcome` instead.
+private final class GemmaLegacyInvocationEntryMarker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entered = false
+
+    var wasEntered: Bool { lock.withLock { entered } }
+
+    func markEntered() {
+        lock.withLock { entered = true }
     }
 }
 
