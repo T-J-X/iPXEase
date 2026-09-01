@@ -56,6 +56,11 @@ struct PXEStudioDaemonMain {
                 try runWindowsSMBVerificationMount(encodedRequest: arguments[1])
                 return
             }
+            if arguments.count == 2,
+               arguments[0] == "--windows-smb-verification-unmount" {
+                try runWindowsSMBVerificationUnmount(encodedRequest: arguments[1])
+                return
+            }
             // The privileged daemon is permanently a data-plane runner. The
             // embedded SMAppService form has no arguments; the local package
             // uses the explicit --runner-only spelling. Both expose exactly
@@ -335,6 +340,25 @@ struct PXEStudioDaemonMain {
         let result = try WindowsSMBVerificationMountProcess.mount(
             request: request,
             passwordData: &passwordData
+        )
+        FileHandle.standardOutput.write(try JSONEncoder().encode(result))
+    }
+
+    private static func runWindowsSMBVerificationUnmount(
+        encodedRequest: String
+    ) throws {
+        guard let requestData = Data(base64Encoded: encodedRequest),
+              requestData.count <= 16 * 1_024 else {
+            throw ServiceError.invalidConfiguration(
+                "The Windows SMB verification unmount request encoding is invalid."
+            )
+        }
+        let request = try JSONDecoder().decode(
+            WindowsSMBVerificationUnmountRequest.self,
+            from: requestData
+        )
+        let result = try WindowsSMBVerificationUnmountProcess.unmount(
+            request: request
         )
         FileHandle.standardOutput.write(try JSONEncoder().encode(result))
     }

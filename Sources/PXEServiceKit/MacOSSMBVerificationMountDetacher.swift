@@ -3,12 +3,12 @@ import Foundation
 import OSLog
 import PXECore
 
-/// `diskutil unmount <path>` opens a network mount through StorageKit before
-/// asking Disk Arbitration to detach it. macOS 27 can block that path open
-/// indefinitely even when no process retains a descriptor. Use only the normal
-/// `umount` interface with the exact kernel-reported SMB source identity.
+/// `diskutil unmount <path>` opens a network mount through StorageKit and
+/// `/sbin/umount <source>` attempts to resolve the SMB source string as a path.
+/// Both can block on macOS 27. The signed owner-session worker instead issues
+/// one normal `unmount(2)` call against the exact validated mountpoint.
 enum MacOSSMBVerificationCommandBudget {
-    static let sourceDetach: Duration = .seconds(90)
+    static let directDetach: Duration = .seconds(15)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
@@ -79,10 +79,8 @@ struct MacOSSMBVerificationMountSourceExpectation: Equatable, Sendable {
     }
 }
 
-/// Runs a fixed tool either directly or in the login/audit session that owns
-/// a user-mounted network volume. A root helper has a different audit session
-/// from the GUI user; macOS 27 can otherwise stall teardown for that user's
-/// SMB mount even when the command selects it by kernel source identity.
+/// Runs the signed verification worker either directly or in the login/audit
+/// session that owns a user-mounted network volume.
 struct MacOSUserAuditSessionCommand: Equatable, Sendable {
     let executable: URL
     let arguments: [String]
@@ -117,10 +115,10 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
 
 /// Detaches only the helper-owned SMB loopback verification mount.
 ///
-/// The primary command never force-unmounts and selects the mount by the exact
-/// source identity returned by `statfs`, avoiding StorageKit's blocking path
-/// open. For a user-owned mount, the source command inherits that owner's audit
-/// session. Every observation is revalidated before success is accepted.
+/// The worker never force-unmounts. It receives the exact source identity
+/// returned by `statfs`, repeats that check in the mount owner's audit session,
+/// and calls `unmount(2)` on the fixed UUID mountpoint with flags zero. Every
+/// observation is revalidated before success is accepted.
 struct MacOSSMBVerificationMountDetacher: Sendable {
     typealias MountInspector = @Sendable (String) -> MacOSSMBVerificationMountObservation
 
@@ -134,20 +132,20 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     )
 
     private let runner: any CommandRunning
-    private let unmountURL: URL
+    private let unmountExecutableURL: URL
     private let mountInspector: MountInspector
     private let confirmationAttempts: Int
     private let confirmationDelay: Duration
 
     init(
         runner: any CommandRunning,
-        unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
+        unmountExecutableURL: URL,
         mountInspector: @escaping MountInspector = Self.inspectExactMountPoint,
         confirmationAttempts: Int = 50,
         confirmationDelay: Duration = .milliseconds(100)
     ) {
         self.runner = runner
-        self.unmountURL = unmountURL
+        self.unmountExecutableURL = unmountExecutableURL.standardizedFileURL
         self.mountInspector = mountInspector
         self.confirmationAttempts = max(1, confirmationAttempts)
         self.confirmationDelay = confirmationDelay
@@ -175,21 +173,39 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             source = observedSource
         }
 
-        var sourceStatus: Int32?
+        var directStatus: Int32?
         do {
+            guard let sessionID = UUID(uuidString: mountPoint.lastPathComponent) else {
+                throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+            }
+            let request = try WindowsSMBVerificationUnmountRequest(
+                sessionID: sessionID,
+                mountPoint: mountPoint,
+                expectedSource: source,
+                expectedEffectiveUserID: ownerUserID ?? UInt32(geteuid())
+            )
+            let encodedRequest = try JSONEncoder().encode(request).base64EncodedString()
             let command = try MacOSUserAuditSessionCommand(
-                executable: unmountURL,
-                arguments: [source],
+                executable: unmountExecutableURL,
+                arguments: ["--windows-smb-verification-unmount", encodedRequest],
                 ownerUserID: ownerUserID
             )
             let result = try await runner.run(
                 executable: command.executable,
                 arguments: command.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.sourceDetach
+                timeout: MacOSSMBVerificationCommandBudget.directDetach
             )
-            sourceStatus = result.status
+            directStatus = result.status
+            guard result.status == 0 else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            let decoded = try JSONDecoder().decode(
+                WindowsSMBVerificationUnmountResult.self,
+                from: result.standardOutput
+            )
+            try decoded.validate(for: request)
         } catch {
-            Self.logger.error("source-identity SMB verification unmount did not complete")
+            Self.logger.error("direct SMB verification unmount did not complete")
         }
         if let confirmationAttempt = try await confirmDetached(
             exactPath,
@@ -197,12 +213,12 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             sourceExpectation: sourceExpectation
         ) {
             Self.logger.notice(
-                "authenticated SMB verification mount detached by source commandStatus=\(sourceStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+                "authenticated SMB verification mount detached by direct commandStatus=\(directStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
             )
             return
         }
         Self.logger.error(
-            "authenticated SMB verification detach was not confirmed sourceStatus=\(sourceStatus ?? -1, privacy: .public)"
+            "authenticated SMB verification detach was not confirmed directStatus=\(directStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
     }

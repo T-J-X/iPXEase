@@ -12,6 +12,31 @@ private func testMbrUIDToUUID(
 
 @Suite("Native Windows SMB preparation")
 struct WindowsSMBNativePreparationTests {
+    private let verificationWorkerExecutable = URL(
+        fileURLWithPath: "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon"
+    )
+
+    private func unmountRequest(
+        from invocation: SMBVerificationCommandInvocation
+    ) throws -> WindowsSMBVerificationUnmountRequest {
+        #expect(invocation.executablePath == "/bin/launchctl")
+        #expect(invocation.arguments.count == 11)
+        #expect(Array(invocation.arguments.prefix(10)) == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            verificationWorkerExecutable.path,
+            "--windows-smb-verification-unmount",
+        ])
+        guard invocation.arguments.count == 11,
+              let data = Data(base64Encoded: invocation.arguments[10]) else {
+            throw ServiceError.invalidConfiguration("Invalid test unmount invocation")
+        }
+        return try JSONDecoder().decode(
+            WindowsSMBVerificationUnmountRequest.self,
+            from: data
+        )
+    }
+
     @Test("ARP client binding restores macOS-suppressed zeroes")
     func arpClientBindingRestoresSuppressedZeroes() {
         let output = "? (192.168.68.114) at 52:54:0:60:7:54 on en7 ifscope [ethernet]"
@@ -384,11 +409,166 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
-    @Test("SMB source detach inherits the mount owner's audit session")
+    @Test("signed SMB unmount worker validates identity and uses normal unmount flags")
+    func verificationUnmountWorkerUsesExactNormalSyscall() throws {
+        let sessionID = UUID()
+        let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(sessionID.uuidString, isDirectory: true)
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let request = try WindowsSMBVerificationUnmountRequest(
+            sessionID: sessionID,
+            mountPoint: mountPoint,
+            expectedSource: source,
+            expectedEffectiveUserID: UInt32(geteuid())
+        )
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .absent,
+        ])
+        let recorder = SMBUnmountOperationRecorder(status: 0)
+
+        let result = try WindowsSMBVerificationUnmountProcess.unmount(
+            request: request,
+            mountInspector: { _ in inspection.next() },
+            unmountOperation: { path, flags in recorder.call(path: path, flags: flags) }
+        )
+
+        try result.validate(for: request)
+        #expect(recorder.invocations == [
+            SMBUnmountOperationInvocation(path: mountPoint.path, flags: 0),
+        ])
+    }
+
+    @Test("signed SMB unmount worker refuses a changed mount before syscall")
+    func verificationUnmountWorkerRejectsIdentityRaceBeforeSyscall() throws {
+        let sessionID = UUID()
+        let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(sessionID.uuidString, isDirectory: true)
+        let source = "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef"
+        let request = try WindowsSMBVerificationUnmountRequest(
+            sessionID: sessionID,
+            mountPoint: mountPoint,
+            expectedSource: source,
+            expectedEffectiveUserID: UInt32(geteuid())
+        )
+        let inspection = SMBMountInspectionSequence([
+            .mounted(
+                fileSystemType: "smbfs",
+                source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
+            ),
+        ])
+        let recorder = SMBUnmountOperationRecorder(status: 0)
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try WindowsSMBVerificationUnmountProcess.unmount(
+                request: request,
+                mountInspector: { _ in inspection.next() },
+                unmountOperation: { path, flags in recorder.call(path: path, flags: flags) }
+            )
+        }
+        #expect(recorder.invocations.isEmpty)
+    }
+
+    @Test("signed SMB unmount worker propagates a failed normal syscall")
+    func verificationUnmountWorkerRejectsFailedSyscall() throws {
+        let sessionID = UUID()
+        let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(sessionID.uuidString, isDirectory: true)
+        let source = "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef"
+        let request = try WindowsSMBVerificationUnmountRequest(
+            sessionID: sessionID,
+            mountPoint: mountPoint,
+            expectedSource: source,
+            expectedEffectiveUserID: UInt32(geteuid())
+        )
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+        ])
+        let recorder = SMBUnmountOperationRecorder(status: -1)
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try WindowsSMBVerificationUnmountProcess.unmount(
+                request: request,
+                mountInspector: { _ in inspection.next() },
+                unmountOperation: { path, flags in recorder.call(path: path, flags: flags) }
+            )
+        }
+        #expect(recorder.invocations == [
+            SMBUnmountOperationInvocation(path: mountPoint.path, flags: 0),
+        ])
+    }
+
+    @Test("signed SMB unmount worker requires the exact mount to disappear")
+    func verificationUnmountWorkerRejectsMountedPostcondition() throws {
+        let sessionID = UUID()
+        let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(sessionID.uuidString, isDirectory: true)
+        let source = "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef"
+        let request = try WindowsSMBVerificationUnmountRequest(
+            sessionID: sessionID,
+            mountPoint: mountPoint,
+            expectedSource: source,
+            expectedEffectiveUserID: UInt32(geteuid())
+        )
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+        ])
+        let recorder = SMBUnmountOperationRecorder(status: 0)
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try WindowsSMBVerificationUnmountProcess.unmount(
+                request: request,
+                mountInspector: { _ in inspection.next() },
+                unmountOperation: { path, flags in recorder.call(path: path, flags: flags) }
+            )
+        }
+        #expect(recorder.invocations == [
+            SMBUnmountOperationInvocation(path: mountPoint.path, flags: 0),
+        ])
+    }
+
+    @Test("signed SMB unmount worker is bound to its effective user")
+    func verificationUnmountWorkerRejectsWrongEffectiveUser() throws {
+        let sessionID = UUID()
+        let mountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(sessionID.uuidString, isDirectory: true)
+        let request = try WindowsSMBVerificationUnmountRequest(
+            sessionID: sessionID,
+            mountPoint: mountPoint,
+            expectedSource: "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef",
+            expectedEffectiveUserID: UInt32(geteuid()) &+ 1
+        )
+        let recorder = SMBUnmountOperationRecorder(status: 0)
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.requirementsRejected) {
+            _ = try WindowsSMBVerificationUnmountProcess.unmount(
+                request: request,
+                mountInspector: { _ in .unavailable },
+                unmountOperation: { path, flags in recorder.call(path: path, flags: flags) }
+            )
+        }
+        #expect(recorder.invocations.isEmpty)
+    }
+
+    @Test("SMB unmount request cannot target outside the fixed verification root")
+    func verificationUnmountRequestRejectsExternalPath() {
+        #expect(throws: ServiceError.self) {
+            _ = try WindowsSMBVerificationUnmountRequest(
+                sessionID: UUID(),
+                mountPoint: URL(fileURLWithPath: "/Volumes/Other", isDirectory: true),
+                expectedSource: "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef",
+                expectedEffectiveUserID: 501
+            )
+        }
+    }
+
+    @Test("SMB direct-unmount worker inherits the mount owner's audit session")
     func verificationCommandsUseMountOwnerAuditSession() throws {
-        let target = URL(fileURLWithPath: "/sbin/umount")
+        let target = verificationWorkerExecutable
         let targetArguments = [
-            "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef",
+            "--windows-smb-verification-unmount", "encoded-request",
         ]
 
         let direct = try MacOSUserAuditSessionCommand(
@@ -408,7 +588,7 @@ struct WindowsSMBNativePreparationTests {
         #expect(attributed.arguments == [
             "asuser", "501",
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/sbin/umount",
+            verificationWorkerExecutable.path,
         ] + targetArguments)
 
         #expect(throws: WindowsSMBSessionAdmissionFailure.self) {
@@ -440,6 +620,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -453,13 +634,14 @@ struct WindowsSMBNativePreparationTests {
 
         let invocations = await runner.invocations
         #expect(invocations.count == 1)
-        #expect(invocations.first?.executablePath == "/bin/launchctl")
-        #expect(invocations.first?.arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/sbin/umount", source,
-        ])
-        #expect(invocations.first?.timeout == .seconds(90))
+        let invocation = try #require(invocations.first)
+        let request = try unmountRequest(from: invocation)
+        #expect(request.mountPoint == mountPoint)
+        #expect(request.expectedSource == source)
+        #expect(request.expectedEffectiveUserID == 501)
+        #expect(invocation.timeout == .seconds(15))
+        #expect(!invocation.arguments.contains("/sbin/umount"))
+        #expect(!invocation.arguments.contains("/usr/sbin/diskutil"))
     }
 
     @Test("SMB verification detach never falls back to path-based Disk Arbitration")
@@ -484,6 +666,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -499,13 +682,12 @@ struct WindowsSMBNativePreparationTests {
 
         let invocations = await runner.invocations
         #expect(invocations.count == 1)
-        #expect(invocations[0].executablePath == "/bin/launchctl")
-        #expect(invocations[0].arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/sbin/umount", source,
-        ])
-        #expect(invocations[0].timeout == .seconds(90))
+        let request = try unmountRequest(from: invocations[0])
+        #expect(request.mountPoint == mountPoint)
+        #expect(request.expectedSource == source)
+        #expect(invocations[0].timeout == .seconds(15))
+        #expect(!invocations[0].arguments.contains("/sbin/umount"))
+        #expect(!invocations[0].arguments.contains("/usr/sbin/diskutil"))
     }
 
     @Test("SMB verification detach refuses a mismatched kernel source")
@@ -529,6 +711,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -571,6 +754,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -609,6 +793,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -623,12 +808,9 @@ struct WindowsSMBNativePreparationTests {
         }
         let invocations = await runner.invocations
         #expect(invocations.count == 1)
-        #expect(invocations.first?.executablePath == "/bin/launchctl")
-        #expect(invocations.first?.arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/sbin/umount", source,
-        ])
+        let request = try unmountRequest(from: try #require(invocations.first))
+        #expect(request.mountPoint == mountPoint)
+        #expect(request.expectedSource == source)
     }
 
     @Test("SMB recovery detach accepts only the exact durable share identity")
@@ -649,6 +831,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -659,11 +842,10 @@ struct WindowsSMBNativePreparationTests {
             sourceExpectation: expectation,
             ownerUserID: 501
         )
-        #expect(await runner.invocations.first?.arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/sbin/umount", source,
-        ])
+        let invocation = try #require(await runner.invocations.first)
+        let request = try unmountRequest(from: invocation)
+        #expect(request.mountPoint == mountPoint)
+        #expect(request.expectedSource == source)
     }
 
     @Test("SMB recovery accepts an unmounted verification directory without issuing a command")
@@ -676,6 +858,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -707,6 +890,7 @@ struct WindowsSMBNativePreparationTests {
         )
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
             mountInspector: { _ in inspection.next() },
             confirmationAttempts: 1,
             confirmationDelay: .zero
@@ -718,10 +902,10 @@ struct WindowsSMBNativePreparationTests {
         #expect(await runner.invocations.isEmpty)
     }
 
-    @Test("SMB source detach budget stays inside session completion")
+    @Test("SMB direct detach budget stays inside session completion")
     func verificationDetachCommandBudgetsAreBounded() {
-        #expect(MacOSSMBVerificationCommandBudget.sourceDetach == .seconds(90))
-        #expect(MacOSSMBVerificationCommandBudget.sourceDetach < .seconds(120))
+        #expect(MacOSSMBVerificationCommandBudget.directDetach == .seconds(15))
+        #expect(MacOSSMBVerificationCommandBudget.directDetach < .seconds(45))
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")
@@ -866,6 +1050,34 @@ private struct SMBVerificationCommandInvocation: Equatable, Sendable {
     let timeout: Duration
 }
 
+private struct SMBUnmountOperationInvocation: Equatable, Sendable {
+    let path: String
+    let flags: Int32
+}
+
+private final class SMBUnmountOperationRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private let status: Int32
+    private var recordedInvocations: [SMBUnmountOperationInvocation] = []
+
+    init(status: Int32) {
+        self.status = status
+    }
+
+    func call(path: String, flags: Int32) -> Int32 {
+        lock.withLock {
+            recordedInvocations.append(
+                SMBUnmountOperationInvocation(path: path, flags: flags)
+            )
+            return status
+        }
+    }
+
+    var invocations: [SMBUnmountOperationInvocation] {
+        lock.withLock { recordedInvocations }
+    }
+}
+
 private actor SMBVerificationCommandRunner: CommandRunning {
     private(set) var invocations: [SMBVerificationCommandInvocation] = []
 
@@ -879,7 +1091,28 @@ private actor SMBVerificationCommandRunner: CommandRunning {
             arguments: arguments,
             timeout: timeout
         ))
-        return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
+        guard let modeIndex = arguments.firstIndex(
+            of: "--windows-smb-verification-unmount"
+        ), arguments.indices.contains(modeIndex + 1),
+              let requestData = Data(base64Encoded: arguments[modeIndex + 1]) else {
+            throw ServiceError.invalidConfiguration(
+                "Expected a signed SMB verification unmount invocation"
+            )
+        }
+        let request = try JSONDecoder().decode(
+            WindowsSMBVerificationUnmountRequest.self,
+            from: requestData
+        )
+        let result = WindowsSMBVerificationUnmountResult(
+            sessionID: request.sessionID,
+            mountPoint: request.mountPoint,
+            detachedSource: request.expectedSource
+        )
+        return CommandResult(
+            status: 0,
+            standardOutput: try JSONEncoder().encode(result),
+            standardError: Data()
+        )
     }
 }
 

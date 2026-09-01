@@ -1449,6 +1449,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     private let runner: any CommandRunning
     private let credentials: WindowsSMBCredentialVault
     private let brokerConfiguration: WindowsSMBCredentialBrokerConfiguration?
+    private let verificationWorkerExecutable: URL?
     private let roleAccounts: MacOSWindowsSMBRoleAccountStore
     private let sessionACL = MacOSWindowsSMBSessionACL()
     private static let logger = Logger(
@@ -1461,26 +1462,33 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         let sourceExpectation: MacOSSMBVerificationMountSourceExpectation
         let ownerUserID: UInt32
         let mountDirectory: PrivilegedWindowsSMBDirectoryHandle
+        let unmountExecutable: URL
     }
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
     private var roleAccountGrants: [UUID: [MacOSWindowsSMBACLGrant]] = [:]
     private var pendingAppVerifications: [UUID: PendingAppVerification] = [:]
 
-    public init(runner: any CommandRunning = FoundationCommandRunner()) {
+    public init(
+        runner: any CommandRunning = FoundationCommandRunner(),
+        verificationWorkerExecutable: URL? = nil
+    ) {
         self.runner = runner
         self.credentials = WindowsSMBCredentialVault()
         self.brokerConfiguration = nil
+        self.verificationWorkerExecutable = verificationWorkerExecutable?.standardizedFileURL
         self.roleAccounts = MacOSWindowsSMBRoleAccountStore(runner: runner)
     }
 
     public init(
         configuration: WindowsSMBCredentialBrokerConfiguration,
-        runner: any CommandRunning = FoundationCommandRunner()
+        runner: any CommandRunning = FoundationCommandRunner(),
+        verificationWorkerExecutable: URL? = nil
     ) {
         self.runner = runner
         self.credentials = WindowsSMBCredentialVault()
         self.brokerConfiguration = configuration
+        self.verificationWorkerExecutable = verificationWorkerExecutable?.standardizedFileURL
         self.roleAccounts = MacOSWindowsSMBRoleAccountStore(runner: runner)
     }
 
@@ -1797,7 +1805,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 expectedDigests: expectedDigests,
                 sourceExpectation: sourceExpectation,
                 ownerUserID: ownerUserID,
-                mountDirectory: preparedMountDirectory
+                mountDirectory: preparedMountDirectory,
+                unmountExecutable: mounterExecutable.standardizedFileURL
             )
             Self.logger.notice(
                 "authenticated SMB app verification challenge issued probes=\(challenge.readProbes.count, privacy: .public)"
@@ -1810,7 +1819,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                     try await detachVerificationMount(
                         at: mountPoint,
                         sourceExpectation: sourceExpectation,
-                        ownerUserID: ownerUserID
+                        ownerUserID: ownerUserID,
+                        unmountExecutable: mounterExecutable
                     )
                 }
                 catch { cleanupComplete = false }
@@ -1862,7 +1872,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             try await detachVerificationMount(
                 at: pending.challenge.mountPoint,
                 sourceExpectation: pending.sourceExpectation,
-                ownerUserID: pending.ownerUserID
+                ownerUserID: pending.ownerUserID,
+                unmountExecutable: pending.unmountExecutable
             )
             try pending.mountDirectory.removeEmptyDirectory()
             pendingAppVerifications.removeValue(forKey: admission.sessionID)
@@ -1894,7 +1905,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         try await detachVerificationMount(
             at: pending.challenge.mountPoint,
             sourceExpectation: pending.sourceExpectation,
-            ownerUserID: pending.ownerUserID
+            ownerUserID: pending.ownerUserID,
+            unmountExecutable: pending.unmountExecutable
         )
         try pending.mountDirectory.removeEmptyDirectory()
         pendingAppVerifications.removeValue(forKey: admission.sessionID)
@@ -1902,6 +1914,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
 
     public func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {
         guard let record = await credentials.record(for: admission.sessionID),
+              let verificationWorkerExecutable,
               record.principal == admission.principal,
               record.shareName == admission.shareName else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
@@ -1985,7 +1998,8 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             do {
                 try await detachVerificationMount(
                     at: mountPoint,
-                    sourceExpectation: sourceExpectation
+                    sourceExpectation: sourceExpectation,
+                    unmountExecutable: verificationWorkerExecutable
                 )
                 detached = true
             } catch where failure == nil {
@@ -2005,16 +2019,20 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
     }
 
-    /// Route the exact helper-owned verification mount through source-identity
-    /// normal unmount in its owner's audit session. The detacher never uses
-    /// path-based Disk Arbitration or force-unmounts, and confirms namespace
-    /// removal before this provider can publish the source.
+    /// Route the exact helper-owned verification mount through the signed
+    /// worker in its owner's audit session. The child repeats the kernel mount
+    /// identity check, calls normal `unmount(2)` with flags zero, and the
+    /// parent confirms namespace removal before publishing the source.
     private func detachVerificationMount(
         at mountPoint: URL,
         sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
-        ownerUserID: UInt32? = nil
+        ownerUserID: UInt32? = nil,
+        unmountExecutable: URL
     ) async throws {
-        try await MacOSSMBVerificationMountDetacher(runner: runner).detach(
+        try await MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            unmountExecutableURL: unmountExecutable
+        ).detach(
             mountPoint,
             sourceExpectation: sourceExpectation,
             ownerUserID: ownerUserID

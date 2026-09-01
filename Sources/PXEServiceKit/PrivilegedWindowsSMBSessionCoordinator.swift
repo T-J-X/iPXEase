@@ -252,14 +252,16 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         thirdPartyRoot: URL,
         verificationMounterExecutable: URL
     ) {
+        let verificationWorkerExecutable = verificationMounterExecutable.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
-        self.verificationMounterExecutable = verificationMounterExecutable.standardizedFileURL
+        self.verificationMounterExecutable = verificationWorkerExecutable
         self.smbServiceController = MacOSSMBServiceController()
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
         self.verificationMountReconciler = { mountPoint, ownerUserID, action in
             let detacher = MacOSSMBVerificationMountDetacher(
-                runner: FoundationCommandRunner()
+                runner: FoundationCommandRunner(),
+                unmountExecutableURL: verificationWorkerExecutable
             )
             switch action {
             case .detach(let expectedShareName):
@@ -297,14 +299,16 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         verificationMounterExecutable: URL,
         smbServiceController: any WindowsSMBServiceControlling
     ) {
+        let verificationWorkerExecutable = verificationMounterExecutable.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
-        self.verificationMounterExecutable = verificationMounterExecutable.standardizedFileURL
+        self.verificationMounterExecutable = verificationWorkerExecutable
         self.smbServiceController = smbServiceController
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
         self.verificationMountReconciler = { mountPoint, ownerUserID, action in
             let detacher = MacOSSMBVerificationMountDetacher(
-                runner: FoundationCommandRunner()
+                runner: FoundationCommandRunner(),
+                unmountExecutableURL: verificationWorkerExecutable
             )
             switch action {
             case .detach(let expectedShareName):
@@ -584,7 +588,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 directory: publicationSource
             )
             let localProvider = MacOSLocalWindowsSMBSessionAdmissionProvider(
-                configuration: configuration
+                configuration: configuration,
+                verificationWorkerExecutable: verificationMounterExecutable
             )
             provider = localProvider
             let admitted = try await localProvider.admit(request)

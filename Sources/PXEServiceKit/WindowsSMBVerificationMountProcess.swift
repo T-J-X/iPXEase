@@ -123,6 +123,79 @@ public struct WindowsSMBVerificationMountResult: Codable, Sendable, Equatable {
     }
 }
 
+/// Non-secret input for the signed helper's exact verification-unmount mode.
+/// The privileged parent first binds this request to the kernel-reported SMB
+/// source. The child then repeats that identity check in the mount owner's
+/// audit session before issuing one normal `unmount(2)` call with flags zero.
+public struct WindowsSMBVerificationUnmountRequest: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let mountPoint: URL
+    public let expectedSource: String
+    public let expectedEffectiveUserID: UInt32
+
+    public init(
+        sessionID: UUID,
+        mountPoint: URL,
+        expectedSource: String,
+        expectedEffectiveUserID: UInt32
+    ) throws {
+        self.sessionID = sessionID
+        self.mountPoint = mountPoint
+        self.expectedSource = expectedSource
+        self.expectedEffectiveUserID = expectedEffectiveUserID
+        try validate()
+    }
+
+    public func validate() throws {
+        let expectedMountPoint = WindowsSMBAppVerificationContract.verificationRoot
+            .appendingPathComponent(sessionID.uuidString, isDirectory: true)
+            .standardizedFileURL
+        let prefix = "//\(MacOSWindowsSMBRoleAccountStore.stablePrincipal)@"
+        guard sessionID != PXECoreContractIdentifiers.zeroUUID,
+              mountPoint.isFileURL,
+              mountPoint.standardizedFileURL.path == expectedMountPoint.path,
+              expectedSource.hasPrefix(prefix) else {
+            throw ServiceError.invalidConfiguration(
+                "The Windows SMB verification unmount request is invalid."
+            )
+        }
+        let endpoint = expectedSource.dropFirst(prefix.count)
+            .split(separator: "/", omittingEmptySubsequences: false)
+        guard endpoint.count == 2,
+              let expectation = try? MacOSSMBVerificationMountSourceExpectation.recovery(
+                  shareName: String(endpoint[1])
+              ),
+              expectation.accepts(expectedSource) else {
+            throw ServiceError.invalidConfiguration(
+                "The Windows SMB verification unmount source is invalid."
+            )
+        }
+    }
+}
+
+public struct WindowsSMBVerificationUnmountResult: Codable, Sendable, Equatable {
+    public let sessionID: UUID
+    public let mountPoint: URL
+    public let detachedSource: String
+
+    public init(sessionID: UUID, mountPoint: URL, detachedSource: String) {
+        self.sessionID = sessionID
+        self.mountPoint = mountPoint
+        self.detachedSource = detachedSource
+    }
+
+    public func validate(for request: WindowsSMBVerificationUnmountRequest) throws {
+        guard sessionID == request.sessionID,
+              mountPoint.standardizedFileURL.path
+                == request.mountPoint.standardizedFileURL.path,
+              detachedSource == request.expectedSource else {
+            throw ServiceError.invalidConfiguration(
+                "The Windows SMB verification unmount result is not bound to its request."
+            )
+        }
+    }
+}
+
 /// Installs a deterministic policy in a process-private temporary HOME. The
 /// production caller is a signed, single-purpose mount subprocess; the legacy
 /// provider invokes this synchronously without an actor suspension. The policy
@@ -429,6 +502,99 @@ public enum WindowsSMBVerificationMountProcess {
                 == mountPoint.standardizedFileURL.path,
               filesystem.f_flags & UInt32(MNT_RDONLY) != 0 else {
             throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
+        }
+    }
+}
+
+public enum WindowsSMBVerificationUnmountProcess {
+    typealias MountInspector = @Sendable (String) -> MacOSSMBVerificationMountObservation
+    typealias UnmountOperation = @Sendable (String, Int32) -> Int32
+
+    /// Runs only in the signed helper's explicit user-session subprocess mode.
+    /// It accepts no credential, performs no force-unmount, and cannot target
+    /// anything outside the fixed per-session verification root.
+    public static func unmount(
+        request: WindowsSMBVerificationUnmountRequest
+    ) throws -> WindowsSMBVerificationUnmountResult {
+        try unmount(
+            request: request,
+            mountInspector: inspectExactMountPoint,
+            unmountOperation: { path, flags in
+                path.withCString { Darwin.unmount($0, flags) }
+            }
+        )
+    }
+
+    static func unmount(
+        request: WindowsSMBVerificationUnmountRequest,
+        mountInspector: @escaping MountInspector,
+        unmountOperation: @escaping UnmountOperation
+    ) throws -> WindowsSMBVerificationUnmountResult {
+        try request.validate()
+        guard getuid() == uid_t(request.expectedEffectiveUserID),
+              geteuid() == uid_t(request.expectedEffectiveUserID) else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        let exactPath = request.mountPoint.standardizedFileURL.path
+        switch mountInspector(exactPath) {
+        case .mounted(let fileSystemType, let source):
+            guard fileSystemType == "smbfs",
+                  source == request.expectedSource else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+        case .absent, .unavailable:
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+
+        errno = 0
+        guard unmountOperation(exactPath, 0) == 0 else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        guard mountInspector(exactPath) == .absent else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        return WindowsSMBVerificationUnmountResult(
+            sessionID: request.sessionID,
+            mountPoint: request.mountPoint,
+            detachedSource: request.expectedSource
+        )
+    }
+
+    private static func inspectExactMountPoint(
+        _ path: String
+    ) -> MacOSSMBVerificationMountObservation {
+        var filesystem = statfs()
+        guard statfs(path, &filesystem) == 0 else {
+            return errno == ENOENT ? .absent : .unavailable
+        }
+        var mountPointBuffer = filesystem.f_mntonname
+        var sourceBuffer = filesystem.f_mntfromname
+        var fileSystemTypeBuffer = filesystem.f_fstypename
+        guard let observedMountPoint = fixedCString(&mountPointBuffer),
+              let source = fixedCString(&sourceBuffer),
+              let fileSystemType = fixedCString(&fileSystemTypeBuffer) else {
+            return .unavailable
+        }
+        guard URL(fileURLWithPath: observedMountPoint).standardizedFileURL.path == path else {
+            return .absent
+        }
+        guard !source.isEmpty, !fileSystemType.isEmpty else { return .unavailable }
+        return .mounted(fileSystemType: fileSystemType, source: source)
+    }
+
+    private static func fixedCString<T>(_ value: inout T) -> String? {
+        let capacity = MemoryLayout<T>.size
+        return withUnsafePointer(to: &value) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) { characters in
+                let length = strnlen(characters, capacity)
+                guard length < capacity else { return nil }
+                let bytes = UnsafeRawPointer(characters)
+                    .assumingMemoryBound(to: UInt8.self)
+                return String(
+                    decoding: UnsafeBufferPointer(start: bytes, count: length),
+                    as: UTF8.self
+                )
+            }
         }
     }
 }
