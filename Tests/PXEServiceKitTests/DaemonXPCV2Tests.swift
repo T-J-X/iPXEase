@@ -42,6 +42,38 @@ struct DaemonXPCV2Tests {
         #expect(decodedPayload == .heartbeatAccepted(snapshot))
     }
 
+    @Test("qualification Start retains the protected SMB preparation envelope")
+    func qualificationStartDeadline() throws {
+        let issuedAt = Date(timeIntervalSince1970: 2_000_000_050)
+        let ordinary = DaemonXPCRequest(
+            issuedAt: issuedAt,
+            payload: .start(DaemonStartPayload(
+                interfaceName: "en7",
+                address: "192.168.68.107"
+            ))
+        )
+        let qualification = DaemonXPCRequest(
+            issuedAt: issuedAt,
+            payload: .start(DaemonStartPayload(
+                interfaceName: "en7",
+                address: "192.168.68.107",
+                qualificationCapture: DaemonQualificationCapturePayload(
+                    imageID: UUID(uuidString: "B6F0B93D-374A-4E28-B4AF-5C02B5B1B49B")!,
+                    firmware: .uefiX64,
+                    durationSeconds: 14_400,
+                    profileID: UUID(uuidString: "C3C96D96-E455-43FD-B45C-B6351AD553FD")!,
+                    windowsSMBMode: .authenticatedSession,
+                    clientBinding: "525400600a55"
+                )
+            ))
+        )
+
+        #expect(ordinary.deadline == issuedAt.addingTimeInterval(300))
+        #expect(qualification.deadline == issuedAt.addingTimeInterval(600))
+        try ordinary.validate(at: issuedAt)
+        try qualification.validate(at: issuedAt)
+    }
+
     @Test("catalog metadata mutation envelopes preserve their typed payload")
     func catalogMetadataMutationRoundTrip() throws {
         let timestamp = Date(timeIntervalSince1970: 2_000_000_100)

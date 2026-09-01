@@ -462,7 +462,6 @@ final class InProcessStudioService: StudioServiceFacade {
             commandID: UUID(),
             correlationID: UUID(),
             issuedAt: Date(),
-            deadline: Date().addingTimeInterval(60),
             payload: payload
         )
         let response = try await runtime.executeInProcess(request)

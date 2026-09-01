@@ -359,7 +359,9 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         switch self {
         case .importImage, .attachImageLocation, .reconcileLibrarySourceObservation,
              .prepareReferencedImage: 7_200
-        case .start, .stop: 300
+        case .start(let payload):
+            payload.qualificationCapture == nil ? 300 : 600
+        case .stop: 300
         case .launchTestClient: 300
         case .installRecipePack: 120
         case .installMiniTFTPPayload: 120
