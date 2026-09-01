@@ -2051,6 +2051,47 @@ func commandTimeoutCleanup() async {
     }
 }
 
+@Test("command timeout reaps stubborn wrapper descendants")
+func commandTimeoutReapsWrapperDescendants() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let descendantPIDURL = root.appendingPathComponent("descendant.pid")
+    let wrapperURL = root.appendingPathComponent("stubborn-wrapper.sh")
+    try Data(
+        """
+        #!/bin/sh
+        trap '' TERM INT
+        (
+          trap '' TERM INT
+          exec /bin/sleep 30
+        ) &
+        descendant_pid=$!
+        printf '%s\\n' "$descendant_pid" > "$1"
+        wait "$descendant_pid"
+        """.utf8
+    ).write(to: wrapperURL)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapperURL.path)
+
+    let runner = FoundationCommandRunner()
+    await #expect(throws: ServiceError.self) {
+        try await runner.run(
+            executable: wrapperURL,
+            arguments: [descendantPIDURL.path],
+            timeout: .seconds(1)
+        )
+    }
+
+    let descendantPID = try #require(
+        Int32(String(decoding: Data(contentsOf: descendantPIDURL), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines))
+    )
+    defer { _ = kill(descendantPID, SIGKILL) }
+    for _ in 0..<40 where kill(descendantPID, 0) == 0 {
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    #expect(kill(descendantPID, 0) != 0 && errno == ESRCH)
+}
+
 @Test("command runner writes standard input and closes it")
 func commandStandardInputIsDeliveredWithoutShell() async throws {
     let runner = FoundationCommandRunner()

@@ -89,7 +89,7 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
         }
 
         let captureLimit = maximumCapturedBytes
-        let cancellation = CommandCancellationBox()
+        let cancellation = CommandProcessTreeTracker()
         return try await withTaskCancellationHandler {
             let temporaryDirectory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("PXEStudio-Command-\(UUID().uuidString)", isDirectory: true)
@@ -138,7 +138,11 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
                     try inputPipe.fileHandleForWriting.write(contentsOf: input)
                     try inputPipe.fileHandleForWriting.close()
                 } catch {
-                    try Self.terminateAndReap(process, executable: executable)
+                    try Self.terminateAndReap(
+                        process,
+                        executable: executable,
+                        processTree: cancellation
+                    )
                     throw error
                 }
             }
@@ -153,11 +157,19 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
                 )
                 try Task.checkCancellation()
                 if !didTerminate, !termination.hasTerminated {
-                    try Self.terminateAndReap(process, executable: executable)
+                    try Self.terminateAndReap(
+                        process,
+                        executable: executable,
+                        processTree: cancellation
+                    )
                     throw ServiceError.commandTimedOut(executable: executable.path)
                 }
             } catch {
-                try Self.terminateAndReap(process, executable: executable)
+                try Self.terminateAndReap(
+                    process,
+                    executable: executable,
+                    processTree: cancellation
+                )
                 throw error
             }
             cancellation.clear()
@@ -180,38 +192,51 @@ public actor FoundationCommandRunner: CommandRunning, CommandRunningWithStandard
         return try handle.read(upToCount: maximumBytes) ?? Data()
     }
 
-    private nonisolated static func terminateAndReap(_ process: Process, executable: URL) throws {
-        guard process.isRunning else {
-            return
-        }
+    private nonisolated static func terminateAndReap(
+        _ process: Process,
+        executable: URL,
+        processTree: CommandProcessTreeTracker
+    ) throws {
         let pid = process.processIdentifier
         guard pid > 1 else {
             throw ServiceError.commandFailed(executable: executable.path, status: -1, message: "Invalid child PID.")
         }
-        if kill(pid, SIGTERM) != 0, errno != ESRCH {
-            throw ServiceError.commandFailed(executable: executable.path, status: -1, message: "Could not terminate child PID \(pid).")
+        processTree.register(pid)
+        processTree.captureDescendants()
+        guard process.isRunning || !processTree.livingProcesses().isEmpty else { return }
+
+        for (signal, seconds) in [(SIGTERM, 1.0), (SIGINT, 1.0), (SIGKILL, 2.0)] {
+            processTree.captureDescendants()
+            processTree.signalLivingProcesses(signal)
+            wait(process, processTree: processTree, seconds: seconds)
+            if !process.isRunning, processTree.livingProcesses().isEmpty { return }
         }
-        wait(process, seconds: 1)
-        if process.isRunning {
-            if kill(pid, SIGINT) != 0, errno != ESRCH {
-                throw ServiceError.commandFailed(executable: executable.path, status: -1, message: "Could not interrupt child PID \(pid).")
-            }
-            wait(process, seconds: 1)
-        }
-        if process.isRunning {
-            if kill(pid, SIGKILL) != 0, errno != ESRCH {
-                throw ServiceError.commandFailed(executable: executable.path, status: -1, message: "Could not kill child PID \(pid).")
-            }
-            wait(process, seconds: 2)
-        }
-        guard !process.isRunning else {
-            throw ServiceError.commandFailed(executable: executable.path, status: -1, message: "Child PID \(pid) survived SIGKILL.")
+
+        let survivors = processTree.livingProcesses()
+            .map(\.processIdentifier)
+            .sorted()
+            .map(String.init)
+            .joined(separator: ",")
+        guard !process.isRunning, survivors.isEmpty else {
+            let detail = survivors.isEmpty ? String(pid) : survivors
+            throw ServiceError.commandFailed(
+                executable: executable.path,
+                status: -1,
+                message: "Command process tree survived SIGKILL (PIDs: \(detail))."
+            )
         }
     }
 
-    private nonisolated static func wait(_ process: Process, seconds: TimeInterval) {
+    private nonisolated static func wait(
+        _ process: Process,
+        processTree: CommandProcessTreeTracker,
+        seconds: TimeInterval
+    ) {
         let deadline = Date().addingTimeInterval(seconds)
-        while process.isRunning && Date() < deadline { usleep(25_000) }
+        while Date() < deadline {
+            if !process.isRunning, processTree.livingProcesses().isEmpty { return }
+            usleep(25_000)
+        }
     }
 }
 
@@ -281,29 +306,155 @@ final class ProcessTerminationLatch: @unchecked Sendable {
     }
 }
 
-private final class CommandCancellationBox: @unchecked Sendable {
+/// Retains kernel start identities for the direct child and every observed
+/// descendant. Wrapper processes can exit before their work does; retaining
+/// these identities lets timeout and cancellation cleanup finish the exact
+/// launched tree without ever signalling a reused PID.
+private final class CommandProcessTreeTracker: @unchecked Sendable {
     private let lock = NSLock()
-    private var processIdentifier: Int32?
+    private var rootProcess: CommandProcessIdentity?
+    private var trackedProcesses: [Int32: CommandProcessIdentity] = [:]
     private var isCancelled = false
 
     func register(_ processIdentifier: Int32) {
+        guard processIdentifier > 1,
+              let identity = CommandProcessTree.identity(of: processIdentifier, depth: 0) else { return }
         let shouldTerminate = lock.withLock { () -> Bool in
-            self.processIdentifier = processIdentifier
+            if rootProcess == nil {
+                rootProcess = identity
+                trackedProcesses[processIdentifier] = identity
+            }
             return isCancelled
         }
-        if shouldTerminate, processIdentifier > 1 { _ = kill(processIdentifier, SIGTERM) }
+        captureDescendants()
+        if shouldTerminate { signalLivingProcesses(SIGTERM) }
     }
 
     func cancel() {
-        let processIdentifier = lock.withLock { () -> Int32? in
+        let hasRootProcess = lock.withLock { () -> Bool in
             isCancelled = true
-            return self.processIdentifier
+            return rootProcess != nil
         }
-        if let processIdentifier, processIdentifier > 1 { _ = kill(processIdentifier, SIGTERM) }
+        guard hasRootProcess else { return }
+        captureDescendants()
+        signalLivingProcesses(SIGTERM)
     }
 
     func clear() {
-        lock.withLock { processIdentifier = nil }
+        lock.withLock {
+            rootProcess = nil
+            trackedProcesses.removeAll(keepingCapacity: false)
+        }
+    }
+
+    func captureDescendants() {
+        guard let root = lock.withLock({ rootProcess }) else { return }
+        let snapshot = CommandProcessTree.snapshot(root: root)
+        guard !snapshot.isEmpty else { return }
+        lock.withLock {
+            guard rootProcess?.matchesIdentity(of: root) == true else { return }
+            for process in snapshot {
+                if let existing = trackedProcesses[process.processIdentifier],
+                   existing.matchesIdentity(of: process) {
+                    trackedProcesses[process.processIdentifier] = process.depth > existing.depth
+                        ? process
+                        : existing
+                } else {
+                    trackedProcesses[process.processIdentifier] = process
+                }
+            }
+        }
+    }
+
+    func livingProcesses() -> [CommandProcessIdentity] {
+        let tracked = lock.withLock { Array(trackedProcesses.values) }
+        return tracked.filter(CommandProcessTree.matches)
+    }
+
+    func signalLivingProcesses(_ signal: Int32) {
+        let living = livingProcesses().sorted {
+            if $0.depth != $1.depth { return $0.depth > $1.depth }
+            return $0.processIdentifier > $1.processIdentifier
+        }
+        for process in living {
+            guard CommandProcessTree.matches(process) else { continue }
+            _ = kill(process.processIdentifier, signal)
+        }
+    }
+}
+
+private struct CommandProcessIdentity: Sendable, Equatable {
+    let processIdentifier: Int32
+    let parentProcessIdentifier: Int32
+    let startTimeSeconds: UInt64
+    let startTimeMicroseconds: UInt64
+    let depth: Int
+
+    func matchesIdentity(of other: Self) -> Bool {
+        processIdentifier == other.processIdentifier
+            && startTimeSeconds == other.startTimeSeconds
+            && startTimeMicroseconds == other.startTimeMicroseconds
+    }
+}
+
+private enum CommandProcessTree {
+    static func identity(of processIdentifier: Int32, depth: Int) -> CommandProcessIdentity? {
+        guard processIdentifier > 1 else { return nil }
+        var info = proc_bsdinfo()
+        let infoSize = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(
+            processIdentifier,
+            PROC_PIDTBSDINFO,
+            0,
+            &info,
+            infoSize
+        ) == infoSize else { return nil }
+        return CommandProcessIdentity(
+            processIdentifier: processIdentifier,
+            parentProcessIdentifier: Int32(bitPattern: info.pbi_ppid),
+            startTimeSeconds: info.pbi_start_tvsec,
+            startTimeMicroseconds: info.pbi_start_tvusec,
+            depth: depth
+        )
+    }
+
+    static func matches(_ expected: CommandProcessIdentity) -> Bool {
+        guard let current = identity(of: expected.processIdentifier, depth: expected.depth) else { return false }
+        return current.matchesIdentity(of: expected)
+    }
+
+    static func snapshot(root: CommandProcessIdentity) -> [CommandProcessIdentity] {
+        guard matches(root) else { return [] }
+        var snapshot = [root]
+        var visited = Set([root.processIdentifier])
+        var pending = [root]
+        while let parent = pending.popLast() {
+            for childPID in childProcessIdentifiers(of: parent.processIdentifier) {
+                guard visited.insert(childPID).inserted,
+                      let child = identity(of: childPID, depth: parent.depth + 1),
+                      child.parentProcessIdentifier == parent.processIdentifier else { continue }
+                snapshot.append(child)
+                pending.append(child)
+            }
+        }
+        return snapshot
+    }
+
+    private static func childProcessIdentifiers(of parentPID: Int32) -> [Int32] {
+        let processIdentifierSize = MemoryLayout<pid_t>.stride
+        let requiredBytes = proc_listchildpids(parentPID, nil, 0)
+        guard requiredBytes > 0 else { return [] }
+        let capacity = Int(requiredBytes) / processIdentifierSize + 16
+        var processIdentifiers = [pid_t](repeating: 0, count: capacity)
+        let populatedCount = processIdentifiers.withUnsafeMutableBytes { buffer in
+            proc_listchildpids(parentPID, buffer.baseAddress, Int32(buffer.count))
+        }
+        guard populatedCount > 0 else { return [] }
+        // With a nil buffer libproc reports required bytes; with a populated
+        // buffer it reports the number of PIDs written.
+        return processIdentifiers
+            .prefix(min(Int(populatedCount), processIdentifiers.count))
+            .filter { $0 > 1 }
     }
 }
 
