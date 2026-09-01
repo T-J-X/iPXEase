@@ -34,6 +34,11 @@ struct LocalHelperPackagingTests {
             let result = try runZsh(arguments: ["-n", script])
             #expect(result == 0, Comment(rawValue: script))
         }
+        #expect(
+            try runZsh(arguments: [
+                "Scripts/build-local-helper-installer.sh", "unexpected-output-path",
+            ]) == 64
+        )
 
         #expect(localBuild.contains("CODE_SIGN_IDENTITY=-"))
         #expect(localBuild.contains("AD_HOC_CODE_SIGNING_ALLOWED=YES"))
@@ -48,6 +53,10 @@ struct LocalHelperPackagingTests {
         #expect(localBuild.contains("archived_marketing_version="))
         #expect(localBuild.contains("archived_build_number="))
         #expect(localBuild.contains("The local app identity does not match the requested package version."))
+        #expect(localBuild.contains("This lane accepts no positional arguments"))
+        #expect(localBuild.contains("set OUTPUT_ROOT for a custom destination"))
+        #expect(localBuild.contains("git -C \"$project_root\" diff --quiet HEAD"))
+        #expect(localBuild.contains("xcodegen changed the tracked project"))
         #expect(localBuild.contains("/usr/bin/xcode-select -p"))
         #expect(!localBuild.contains("DEVELOPER_DIR:-/Applications/Xcode-beta.app"))
         #expect(!releaseBuild.contains("PXEStudioLocalAdHoc"))

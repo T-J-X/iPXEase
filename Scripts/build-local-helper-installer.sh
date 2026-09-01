@@ -3,6 +3,10 @@ set -euo pipefail
 
 # Private universal local-helper lane. Developer ID signing and notarization must
 # never silently fall back to this exact-pair ad-hoc path.
+if (( $# != 0 )); then
+  echo "This lane accepts no positional arguments; set OUTPUT_ROOT for a custom destination." >&2
+  exit 64
+fi
 project_root="${0:A:h:h}"
 output_root="${OUTPUT_ROOT:-$project_root/dist/local-helper}"
 configuration="${CONFIGURATION:-Release}"
@@ -120,6 +124,11 @@ archived_app="$temporary_archive/Products/Applications/PXE Studio.app"
 cd "$project_root"
 env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   xcodegen generate --spec "$project_root/project.yml"
+if ! /usr/bin/git -C "$project_root" diff --quiet HEAD -- \
+  PXEStudio.xcodeproj/project.pbxproj; then
+  echo "xcodegen changed the tracked project; review and commit the generated project before packaging." >&2
+  exit 65
+fi
 env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   "$xcodebuild_bin" archive \
   -project "$project_root/PXEStudio.xcodeproj" -scheme "PXE Studio" \
