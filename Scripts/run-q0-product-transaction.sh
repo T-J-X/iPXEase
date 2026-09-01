@@ -1459,10 +1459,11 @@ markers = [
 ]
 if source_mode == "authenticated-smb":
     markers.append("qualification-capture: smb-profile-token-consumed")
+server_start_marker = "qualification-capture: server-start-complete phase="
 markers.extend([
     "qualification-capture: preflight-approved server-start-begin",
-    "qualification-capture: server-start-complete phase=online",
-    "qualification-capture: service-started phase=online",
+    server_start_marker,
+    "qualification-capture: service-started phase=online status=none",
 ])
 observations = []
 for marker in markers:
@@ -1473,11 +1474,31 @@ for marker in markers:
     uptime_match = re.search(r"(?:^| )uptime-ns=([0-9]+)(?: |$)", line)
     if not uptime_match:
         raise SystemExit("app marker has no monotonic uptime: " + marker)
-    observations.append({
+    observation = {
         "marker": marker,
         "line": matches[0] + 1,
         "uptime_ns": int(uptime_match.group(1)),
-    })
+    }
+    if marker == server_start_marker:
+        server_start_match = re.fullmatch(
+            r"qualification-capture: server-start-complete "
+            r"phase=([a-z]+) status=(.+) event-utc=([^ ]+) uptime-ns=([0-9]+)",
+            line,
+        )
+        if not server_start_match:
+            raise SystemExit("server-start-complete marker has an unsupported shape")
+        server_start_phase = server_start_match.group(1)
+        if server_start_phase not in {"starting", "degraded", "online"}:
+            raise SystemExit(
+                "server-start-complete marker has an unsupported interim phase: "
+                + server_start_phase
+            )
+        observation["marker"] = (
+            "qualification-capture: server-start-complete phase=" + server_start_phase
+        )
+        observation["phase"] = server_start_phase
+        observation["status"] = server_start_match.group(2)
+    observations.append(observation)
 indices = [item["line"] for item in observations]
 if indices != sorted(indices) or len(indices) != len(set(indices)):
     raise SystemExit("qualification app markers are out of order")

@@ -749,6 +749,102 @@ struct ReleaseToolingTests {
         #expect(retainedResult.contains(#""result": "PASS""#))
     }
 
+    @Test("app order verifier retains an asynchronous terminal Online transition")
+    func appOrderVerifierExecutes() throws {
+        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+        let blockStartMarker =
+            #""$windows_source_mode" "$capture_startup_stabilization_seconds" <<'PYEOF'"#
+        let blockStart = try #require(source.range(of: blockStartMarker)?.upperBound)
+        let blockEnd = try #require(
+            source.range(
+                of: "\nPYEOF\ntransaction_event \"in-app-order-verified state=passed\"",
+                range: blockStart..<source.endIndex
+            )?.lowerBound
+        )
+        let verifier = String(source[blockStart..<blockEnd])
+        #expect(verifier.contains(#"{"starting", "degraded", "online"}"#))
+        #expect(verifier.contains(
+            #"qualification-capture: service-started phase=online status=none"#
+        ))
+        #expect(!verifier.contains(
+            #"qualification-capture: server-start-complete phase=online","#
+        ))
+
+        let fixtureRoot = try temporaryDirectory(named: "app-order-verifier")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let verifierURL = fixtureRoot.appendingPathComponent("verify.py")
+        let logURL = fixtureRoot.appendingPathComponent("capture-app.log")
+        let outputURL = fixtureRoot.appendingPathComponent("result.json")
+        try verifier.write(to: verifierURL, atomically: true, encoding: .utf8)
+
+        let fixedMarkers = [
+            "qualification-capture: launch-request",
+            "qualification-capture: catalog-ready",
+            "qualification-capture: startup-stabilization-begin seconds=90",
+            "qualification-capture: startup-stabilization-complete seconds=90",
+            "qualification-capture: outer-preflight-wait-begin",
+            "qualification-capture: outer-preflight-approved",
+            "qualification-capture: preflight-begin phase=offline",
+            "qualification-capture: preflight-complete state=passed checks=10",
+            "qualification-capture: smb-profile-token-consumed",
+            "qualification-capture: preflight-approved server-start-begin",
+        ]
+
+        func execute(
+            phase: String,
+            status: String,
+            terminalMarker: String =
+                "qualification-capture: service-started phase=online status=none"
+        ) throws -> (status: Int32, output: String) {
+            var markers = fixedMarkers
+            markers.append(
+                "qualification-capture: server-start-complete phase=\(phase) status=\(status)"
+            )
+            markers.append(terminalMarker)
+            let log = markers.enumerated().map { index, marker in
+                "\(marker) event-utc=2026-09-01T21:18:\(String(format: "%02d", index))Z uptime-ns=\(1_000_000 + index)"
+            }.joined(separator: "\n") + "\n"
+            try log.write(to: logURL, atomically: true, encoding: .utf8)
+            try? FileManager.default.removeItem(at: outputURL)
+            return try run(
+                executable: URL(fileURLWithPath: "/usr/bin/python3"),
+                arguments: [
+                    verifierURL.path,
+                    logURL.path,
+                    outputURL.path,
+                    "authenticated-smb",
+                    "90",
+                ],
+                environment: [:]
+            )
+        }
+
+        for phase in ["starting", "degraded", "online"] {
+            let result = try execute(
+                phase: phase,
+                status: phase == "online" ? "none" : "runner observation pending"
+            )
+            #expect(result.status == 0, Comment(rawValue: result.output))
+            let retained = try String(contentsOf: outputURL, encoding: .utf8)
+            #expect(retained.contains(#""result": "PASS""#))
+            #expect(retained.contains(#""phase": "\#(phase)""#))
+        }
+
+        let offline = try execute(phase: "offline", status: "not ready")
+        #expect(offline.status != 0)
+        #expect(offline.output.contains("unsupported interim phase: offline"))
+
+        let nonterminal = try execute(
+            phase: "degraded",
+            status: "runner observation pending",
+            terminalMarker: "qualification-capture: service-started phase=degraded status=not-ready"
+        )
+        #expect(nonterminal.status != 0)
+        #expect(nonterminal.output.contains(
+            "service-started phase=online status=none', found 0"
+        ))
+    }
+
     @Test("pre-QEMU publication verifier accepts only the current isolated capture manifest")
     func preQEMUPublicationVerifierExecutes() throws {
         let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
