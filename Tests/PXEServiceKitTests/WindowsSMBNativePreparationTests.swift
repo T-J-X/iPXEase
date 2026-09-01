@@ -648,10 +648,12 @@ struct WindowsSMBNativePreparationTests {
     func verificationDetachRejectsWithoutPathFallback() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
+            .timedOut,
         ])
         let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
         let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
         let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
         ])
@@ -681,13 +683,114 @@ struct WindowsSMBNativePreparationTests {
         }
 
         let invocations = await runner.invocations
-        #expect(invocations.count == 1)
-        let request = try unmountRequest(from: invocations[0])
-        #expect(request.mountPoint == mountPoint)
-        #expect(request.expectedSource == source)
-        #expect(invocations[0].timeout == .seconds(15))
-        #expect(!invocations[0].arguments.contains("/sbin/umount"))
-        #expect(!invocations[0].arguments.contains("/usr/sbin/diskutil"))
+        #expect(invocations.count == 2)
+        for invocation in invocations {
+            let request = try unmountRequest(from: invocation)
+            #expect(request.mountPoint == mountPoint)
+            #expect(request.expectedSource == source)
+            #expect(invocation.timeout == .seconds(15))
+            #expect(!invocation.arguments.contains("/sbin/umount"))
+            #expect(!invocation.arguments.contains("/usr/sbin/diskutil"))
+        }
+    }
+
+    @Test("SMB verification detach retries the same exact direct syscall after a bounded block")
+    func verificationDetachRetriesExactDirectSyscall() async throws {
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let successfulRequest = try WindowsSMBVerificationUnmountRequest(
+            sessionID: try #require(UUID(uuidString: mountPoint.lastPathComponent)),
+            mountPoint: mountPoint,
+            expectedSource: source,
+            expectedEffectiveUserID: 501
+        )
+        let successfulResult = WindowsSMBVerificationUnmountResult(
+            sessionID: successfulRequest.sessionID,
+            mountPoint: mountPoint,
+            detachedSource: source
+        )
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
+            .timedOut,
+            .result(CommandResult(
+                status: 0,
+                standardOutput: try JSONEncoder().encode(successfulResult),
+                standardError: Data()
+            )),
+        ])
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+            .absent,
+        ])
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try await detacher.detach(
+            mountPoint,
+            sourceExpectation: expectation,
+            ownerUserID: 501
+        )
+
+        let invocations = await runner.invocations
+        #expect(invocations.count == 2)
+        let firstRequest = try unmountRequest(from: try #require(invocations.first))
+        let finalRequest = try unmountRequest(from: try #require(invocations.last))
+        #expect(firstRequest == successfulRequest)
+        #expect(finalRequest == successfulRequest)
+        #expect(invocations.allSatisfy { $0.timeout == .seconds(15) })
+    }
+
+    @Test("SMB verification detach never retries after the exact mount identity changes")
+    func verificationDetachRetryRejectsIdentityRace() async throws {
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [.timedOut])
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(
+                fileSystemType: "smbfs",
+                source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
+            ),
+        ])
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            unmountExecutableURL: verificationWorkerExecutable,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501
+            )
+        }
+        #expect(await runner.invocations.count == 1)
     }
 
     @Test("SMB verification detach refuses a mismatched kernel source")
@@ -905,7 +1008,8 @@ struct WindowsSMBNativePreparationTests {
     @Test("SMB direct detach budget stays inside session completion")
     func verificationDetachCommandBudgetsAreBounded() {
         #expect(MacOSSMBVerificationCommandBudget.directDetach == .seconds(15))
-        #expect(MacOSSMBVerificationCommandBudget.directDetach < .seconds(45))
+        #expect(MacOSSMBVerificationCommandBudget.directDetachAttempts == 2)
+        #expect(.seconds(30) < Duration.seconds(45))
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")

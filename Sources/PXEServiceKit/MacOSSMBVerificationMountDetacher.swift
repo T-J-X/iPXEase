@@ -9,6 +9,7 @@ import PXECore
 /// one normal `unmount(2)` call against the exact validated mountpoint.
 enum MacOSSMBVerificationCommandBudget {
     static let directDetach: Duration = .seconds(15)
+    static let directDetachAttempts = 2
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
@@ -173,52 +174,71 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             source = observedSource
         }
 
-        var directStatus: Int32?
-        do {
-            guard let sessionID = UUID(uuidString: mountPoint.lastPathComponent) else {
-                throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-            }
-            let request = try WindowsSMBVerificationUnmountRequest(
-                sessionID: sessionID,
-                mountPoint: mountPoint,
-                expectedSource: source,
-                expectedEffectiveUserID: ownerUserID ?? UInt32(geteuid())
-            )
-            let encodedRequest = try JSONEncoder().encode(request).base64EncodedString()
-            let command = try MacOSUserAuditSessionCommand(
-                executable: unmountExecutableURL,
-                arguments: ["--windows-smb-verification-unmount", encodedRequest],
-                ownerUserID: ownerUserID
-            )
-            let result = try await runner.run(
-                executable: command.executable,
-                arguments: command.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.directDetach
-            )
-            directStatus = result.status
-            guard result.status == 0 else {
-                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-            }
-            let decoded = try JSONDecoder().decode(
-                WindowsSMBVerificationUnmountResult.self,
-                from: result.standardOutput
-            )
-            try decoded.validate(for: request)
-        } catch {
-            Self.logger.error("direct SMB verification unmount did not complete")
+        guard let sessionID = UUID(uuidString: mountPoint.lastPathComponent) else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
         }
-        if let confirmationAttempt = try await confirmDetached(
-            exactPath,
+        let request = try WindowsSMBVerificationUnmountRequest(
+            sessionID: sessionID,
+            mountPoint: mountPoint,
             expectedSource: source,
-            sourceExpectation: sourceExpectation
-        ) {
-            Self.logger.notice(
-                "authenticated SMB verification mount detached by direct commandStatus=\(directStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
-            )
-            return
+            expectedEffectiveUserID: ownerUserID ?? UInt32(geteuid())
+        )
+        let encodedRequest = try JSONEncoder().encode(request).base64EncodedString()
+        let command = try MacOSUserAuditSessionCommand(
+            executable: unmountExecutableURL,
+            arguments: ["--windows-smb-verification-unmount", encodedRequest],
+            ownerUserID: ownerUserID
+        )
+
+        var directStatuses: [Int32?] = []
+        for directAttempt in 1...MacOSSMBVerificationCommandBudget.directDetachAttempts {
+            var directStatus: Int32?
+            do {
+                let result = try await runner.run(
+                    executable: command.executable,
+                    arguments: command.arguments,
+                    timeout: MacOSSMBVerificationCommandBudget.directDetach
+                )
+                directStatus = result.status
+                guard result.status == 0 else {
+                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+                }
+                let decoded = try JSONDecoder().decode(
+                    WindowsSMBVerificationUnmountResult.self,
+                    from: result.standardOutput
+                )
+                try decoded.validate(for: request)
+            } catch {
+                Self.logger.error(
+                    "direct SMB verification unmount did not complete attempt=\(directAttempt, privacy: .public)"
+                )
+            }
+            directStatuses.append(directStatus)
+            if let confirmationAttempt = try await confirmDetached(
+                exactPath,
+                expectedSource: source,
+                sourceExpectation: sourceExpectation
+            ) {
+                Self.logger.notice(
+                    "authenticated SMB verification mount detached by direct attempt=\(directAttempt, privacy: .public) commandStatus=\(directStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+                )
+                return
+            }
+            if directAttempt < MacOSSMBVerificationCommandBudget.directDetachAttempts {
+                // A freshly accessed macOS SMB mount can leave the first normal
+                // unmount syscall blocked until that worker is reaped. The
+                // confirmation loop above proves the same exact mount/source
+                // remained throughout the bounded wait before one retry of the
+                // identical signed, never-forced syscall.
+                Self.logger.notice(
+                    "authenticated SMB verification mount remained exact; retrying direct unmount"
+                )
+            }
         }
+        let firstStatus = directStatuses.first ?? nil
+        let finalStatus = directStatuses.last ?? nil
         Self.logger.error(
-            "authenticated SMB verification detach was not confirmed directStatus=\(directStatus ?? -1, privacy: .public)"
+            "authenticated SMB verification detach was not confirmed attempts=\(directStatuses.count, privacy: .public) firstStatus=\(firstStatus ?? -1, privacy: .public) finalStatus=\(finalStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
     }
