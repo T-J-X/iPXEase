@@ -41,8 +41,8 @@ expected_swtpm_sha256="${PXE_Q0_PRODUCT_SWTPM_SHA256:-538a2dbbadcf907fb3910aa69e
 nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
 seabios_code="${PXE_Q0_PRODUCT_SEABIOS_CODE:-/opt/homebrew/share/qemu/bios-256k.bin}"
 mini_tftp_root_override="${PXE_Q0_PRODUCT_MINI_TFTP_ROOT:-}"
-dnsmasq_config_live="${PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-/Library/Application Support/PXE Studio/State/dnsmasq.conf}"
 dnsmasq_runner_root="/Library/Application Support/PXE Studio/Runner"
+dnsmasq_config_live="${PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-$dnsmasq_runner_root/dnsmasq.conf}"
 dnsmasq_executable_installation_root="$dnsmasq_runner_root/Executables"
 dnsmasq_process_ledger_live="$dnsmasq_runner_root/dnsmasq-process.json"
 # The Homebrew OVMF pair on this host is firmware-path valid but has no UEFI

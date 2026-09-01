@@ -973,6 +973,15 @@ struct ReleaseToolingTests {
             #"dnsmasq_runner_root="/Library/Application Support/PXE Studio/Runner""#
         ))
         #expect(source.contains(
+            #"dnsmasq_config_live="${PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-$dnsmasq_runner_root/dnsmasq.conf}""#
+        ))
+        #expect(!source.contains(
+            #"PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-/Library/Application Support/PXE Studio/State/dnsmasq.conf"#
+        ))
+        #expect(source.contains(
+            #"if "--conf-file=" + live_dnsmasq_config not in proxy["command"]:"#
+        ))
+        #expect(source.contains(
             #"/bin/cp -p "$dnsmasq_process_ledger_live" "$dnsmasq_process_ledger_evidence""#
         ))
         #expect(source.contains("root-owned-digest-named-runner-copy"))
