@@ -42,6 +42,9 @@ nic_rom_override="${PXE_Q0_PRODUCT_NIC_ROM:-}"
 seabios_code="${PXE_Q0_PRODUCT_SEABIOS_CODE:-/opt/homebrew/share/qemu/bios-256k.bin}"
 mini_tftp_root_override="${PXE_Q0_PRODUCT_MINI_TFTP_ROOT:-}"
 dnsmasq_config_live="${PXE_Q0_PRODUCT_DNSMASQ_CONFIG:-/Library/Application Support/PXE Studio/State/dnsmasq.conf}"
+dnsmasq_runner_root="/Library/Application Support/PXE Studio/Runner"
+dnsmasq_executable_installation_root="$dnsmasq_runner_root/Executables"
+dnsmasq_process_ledger_live="$dnsmasq_runner_root/dnsmasq-process.json"
 # The Homebrew OVMF pair on this host is firmware-path valid but has no UEFI
 # network stack. The accepted Pass 04 Ubuntu Noble pair is the default for
 # this PXE launcher; explicit --ovmf-code/--ovmf-vars overrides remain
@@ -314,6 +317,7 @@ cleanup_log="$evidence_root/cleanup.txt"
 topology_file="$evidence_root/data-plane-topology.txt"
 topology_json="$evidence_root/data-plane-topology.json"
 dnsmasq_config_evidence="$evidence_root/dnsmasq.conf"
+dnsmasq_process_ledger_evidence="$evidence_root/dnsmasq-process.json"
 mini_tftp_evidence_root="$evidence_root/mini-tftp-live"
 installed_identity_file="$evidence_root/installed-identities.txt"
 vars_copy="$evidence_root/OVMF_VARS.fd"
@@ -2056,6 +2060,9 @@ for required_executable in \
   [[ -x "$required_executable" && ! -L "$required_executable" ]] || \
     fail "installed executable is missing or symbolic: $required_executable"
 done
+[[ -f "$dnsmasq_process_ledger_live" && ! -L "$dnsmasq_process_ledger_live" ]] || \
+  fail "live dnsmasq ownership ledger is missing or symbolic: $dnsmasq_process_ledger_live"
+/bin/cp -p "$dnsmasq_process_ledger_live" "$dnsmasq_process_ledger_evidence"
 
 {
   print "captured-utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -2070,6 +2077,8 @@ done
   print "helper-executable-sha256: $(shasum -a 256 "$capture_helper_executable" | awk '{print $1}')"
   print "http-executable-sha256: $(shasum -a 256 "$capture_http_executable" | awk '{print $1}')"
   print "dnsmasq-executable-sha256: $(shasum -a 256 "$capture_dnsmasq_executable" | awk '{print $1}')"
+  print "dnsmasq-runtime-executable-root: $dnsmasq_executable_installation_root"
+  print "dnsmasq-process-ledger-sha256: $(shasum -a 256 "$dnsmasq_process_ledger_evidence" | awk '{print $1}')"
   /usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>&1 | \
     /usr/bin/sed 's/^/package-receipt-/'
 } > "$installed_identity_file"
@@ -2078,15 +2087,21 @@ done
   "$topology_json" "$topology_file" "$interface_name" "$server_address" "$http_port" \
   "$client_mac" "$http_listener_pid" "$proxydhcp_listener_pid" "$tftp_listener_pid" \
   "$capture_app_pid" "$capture_console_uid" \
-  "$capture_http_executable" "$capture_dnsmasq_executable" "$capture_helper_executable" \
+  "$capture_http_executable" "$capture_dnsmasq_executable" \
+  "$dnsmasq_executable_installation_root" \
+  "$dnsmasq_process_ledger_live" "$dnsmasq_process_ledger_evidence" \
+  "$capture_helper_executable" \
   "$dnsmasq_config_live" "$dnsmasq_config_evidence" \
   "$mini_tftp_evidence_root/xpc-install-receipt.json" <<'PYEOF'
 import datetime
 import hashlib
 import json
+import os
 import pathlib
+import stat
 import subprocess
 import sys
+import time
 
 (
     output_path,
@@ -2102,6 +2117,9 @@ import sys
     console_uid,
     http_executable,
     proxy_executable,
+    proxy_installation_root,
+    live_proxy_ledger,
+    retained_proxy_ledger,
     helper_executable,
     live_dnsmasq_config,
     dnsmasq_config,
@@ -2121,7 +2139,99 @@ def digest(path):
     return value.hexdigest()
 
 
-def process(pid, expected_executable, expected_uid):
+def validate_retained_proxy_executable(
+    installed_executable,
+    installation_root,
+    live_ledger_path,
+    retained_ledger_path,
+    expected_pid,
+    expected_owner,
+    expected_group,
+):
+    installed_executable = pathlib.Path(installed_executable)
+    installation_root = pathlib.Path(installation_root)
+    live_ledger_path = pathlib.Path(live_ledger_path)
+    retained_ledger_path = pathlib.Path(retained_ledger_path)
+    expected_ledger_path = installation_root.parent / "dnsmasq-process.json"
+    if live_ledger_path != expected_ledger_path:
+        raise SystemExit("dnsmasq ownership ledger escapes the fixed runner state root")
+
+    for directory in (installation_root.parent, installation_root):
+        try:
+            metadata = os.lstat(directory)
+        except OSError as exc:
+            raise SystemExit("could not inspect the fixed dnsmasq installation root: " + str(exc))
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or metadata.st_uid != expected_owner
+            or metadata.st_gid != expected_group
+            or stat.S_IMODE(metadata.st_mode) != 0o700
+        ):
+            raise SystemExit("dnsmasq installation root is not an exact root-owned 0700 directory")
+
+    for ledger_path in (live_ledger_path, retained_ledger_path):
+        try:
+            metadata = os.lstat(ledger_path)
+        except OSError as exc:
+            raise SystemExit("could not inspect the dnsmasq ownership ledger: " + str(exc))
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_nlink != 1
+            or metadata.st_uid != expected_owner
+            or metadata.st_gid != expected_group
+            or stat.S_IMODE(metadata.st_mode) != 0o600
+        ):
+            raise SystemExit("dnsmasq ownership ledger is not an exact root-owned 0600 file")
+
+    live_ledger_bytes = live_ledger_path.read_bytes()
+    retained_ledger_bytes = retained_ledger_path.read_bytes()
+    if not live_ledger_bytes or len(live_ledger_bytes) > 16 * 1024:
+        raise SystemExit("dnsmasq ownership ledger exceeds its product bound")
+    if live_ledger_bytes != retained_ledger_bytes:
+        raise SystemExit("retained dnsmasq ownership ledger changed during capture")
+    try:
+        ledger = json.loads(live_ledger_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SystemExit("dnsmasq ownership ledger is malformed: " + str(exc))
+    if set(ledger) != {
+        "role", "processIdentifier", "startTimeSeconds", "executablePath"
+    }:
+        raise SystemExit("dnsmasq ownership ledger has an unsupported shape")
+    if (
+        ledger.get("role") != "dnsmasq"
+        or type(ledger.get("processIdentifier")) is not int
+        or ledger.get("processIdentifier") != expected_pid
+        or type(ledger.get("startTimeSeconds")) is not int
+        or ledger.get("startTimeSeconds") <= 0
+    ):
+        raise SystemExit("dnsmasq ownership ledger does not bind the live listener PID")
+
+    source_digest = digest(installed_executable)
+    retained_executable = installation_root / ("dnsmasq-" + source_digest)
+    if ledger.get("executablePath") != str(retained_executable):
+        raise SystemExit("dnsmasq ownership ledger does not bind the digest-named runner copy")
+    try:
+        metadata = os.lstat(retained_executable)
+    except OSError as exc:
+        raise SystemExit("could not inspect the retained dnsmasq executable: " + str(exc))
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_nlink != 1
+        or metadata.st_uid != expected_owner
+        or metadata.st_gid != expected_group
+        or stat.S_IMODE(metadata.st_mode) != 0o500
+    ):
+        raise SystemExit("retained dnsmasq executable is not an exact root-owned 0500 file")
+    if digest(retained_executable) != source_digest:
+        raise SystemExit("retained dnsmasq executable does not match the installed bundle digest")
+    return (
+        retained_executable,
+        ledger,
+        hashlib.sha256(live_ledger_bytes).hexdigest(),
+    )
+
+
+def process(pid, expected_executable, expected_uid, admitted_executable=None):
     output = subprocess.check_output(
         [
             "/bin/ps", "-p", str(pid),
@@ -2144,18 +2254,54 @@ def process(pid, expected_executable, expected_uid):
     }
     if parsed["pid"] != pid or parsed["effective_uid"] != expected_uid:
         raise SystemExit("unexpected credentials for PID %d" % pid)
+    start_time_text = subprocess.check_output(
+        ["/bin/ps", "-p", str(pid), "-o", "lstart="],
+        text=True,
+        env={**os.environ, "LC_ALL": "C"},
+    ).strip()
+    try:
+        parsed["start_time_seconds"] = int(time.mktime(datetime.datetime.strptime(
+            start_time_text,
+            "%a %b %d %H:%M:%S %Y",
+        ).timetuple()))
+    except ValueError:
+        raise SystemExit("could not parse kernel start time for PID %d" % pid)
+    process_executable = admitted_executable or expected_executable
     if not (
-        parsed["command"] == expected_executable
-        or parsed["command"].startswith(expected_executable + " ")
+        parsed["command"] == process_executable
+        or parsed["command"].startswith(process_executable + " ")
     ):
-        raise SystemExit("PID %d does not execute the expected installed binary" % pid)
-    parsed["executable"] = expected_executable
-    parsed["executable_sha256"] = digest(expected_executable)
+        raise SystemExit("PID %d does not execute the expected admitted binary" % pid)
+    parsed["executable"] = process_executable
+    parsed["executable_sha256"] = digest(process_executable)
+    if admitted_executable is not None:
+        parsed["installed_source_executable"] = expected_executable
+        parsed["installed_source_executable_sha256"] = digest(expected_executable)
     return parsed
 
 
 http = process(http_pid, http_executable, console_uid)
-proxy = process(proxy_pid, proxy_executable, console_uid)
+proxy_runtime, proxy_ledger, proxy_ledger_sha = validate_retained_proxy_executable(
+    proxy_executable,
+    proxy_installation_root,
+    live_proxy_ledger,
+    retained_proxy_ledger,
+    proxy_pid,
+    0,
+    0,
+)
+proxy = process(
+    proxy_pid,
+    proxy_executable,
+    console_uid,
+    admitted_executable=str(proxy_runtime),
+)
+proxy["executable_installation"] = "root-owned-digest-named-runner-copy"
+proxy["ownership_ledger_artifact"] = pathlib.Path(retained_proxy_ledger).name
+proxy["ownership_ledger_sha256"] = proxy_ledger_sha
+proxy["ownership_ledger_start_time_seconds"] = proxy_ledger["startTimeSeconds"]
+if proxy["start_time_seconds"] != proxy_ledger["startTimeSeconds"]:
+    raise SystemExit("dnsmasq ownership ledger does not bind the live process start time")
 tftp = process(tftp_pid, helper_executable, 0)
 if http["ppid"] != app_pid:
     raise SystemExit("HTTP service is not a child of the exact capture app")
@@ -2296,6 +2442,8 @@ PYEOF
   print "dnsmasq-config-live-path: $dnsmasq_config_live"
   print "dnsmasq-config-artifact: $dnsmasq_config_evidence"
   print "dnsmasq-config-sha256: $(shasum -a 256 "$dnsmasq_config_evidence" | awk '{print $1}')"
+  print "dnsmasq-process-ledger: $dnsmasq_process_ledger_evidence"
+  print "dnsmasq-process-ledger-sha256: $(shasum -a 256 "$dnsmasq_process_ledger_evidence" | awk '{print $1}')"
   print "mini-tftp-xpc-receipt: $mini_tftp_evidence_root/xpc-install-receipt.json"
   print "mini-tftp-xpc-receipt-sha256: $(shasum -a 256 "$mini_tftp_evidence_root/xpc-install-receipt.json" | awk '{print $1}')"
   print "mini-tftp-verification: $mini_tftp_evidence_root/verification.json"

@@ -956,6 +956,190 @@ struct ReleaseToolingTests {
         #expect(result.status == 0, Comment(rawValue: result.output))
     }
 
+    @Test("pre-QEMU proxy verifier binds the sealed digest-named runner copy")
+    func preQEMUProxyExecutableVerifierExecutes() throws {
+        let source = try scriptSource("Scripts/run-q0-product-transaction.sh")
+        let functionStart = try #require(
+            source.range(of: "def validate_retained_proxy_executable(")?.lowerBound
+        )
+        let functionEnd = try #require(
+            source.range(
+                of: "\n\ndef process(",
+                range: functionStart..<source.endIndex
+            )?.lowerBound
+        )
+        let validator = String(source[functionStart..<functionEnd])
+        #expect(source.contains(
+            #"dnsmasq_runner_root="/Library/Application Support/PXE Studio/Runner""#
+        ))
+        #expect(source.contains(
+            #"/bin/cp -p "$dnsmasq_process_ledger_live" "$dnsmasq_process_ledger_evidence""#
+        ))
+        #expect(source.contains("root-owned-digest-named-runner-copy"))
+        #expect(validator.contains("stat.S_IMODE(metadata.st_mode) != 0o500"))
+        #expect(validator.contains("metadata.st_nlink != 1"))
+
+        let fixtureRoot = try temporaryDirectory(named: "pre-qemu-proxy-verifier")
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        let blockStartMarker = #""$mini_tftp_evidence_root/xpc-install-receipt.json" <<'PYEOF'"#
+        let blockStart = try #require(source.range(of: blockStartMarker)?.upperBound)
+        let blockEnd = try #require(
+            source.range(
+                of: "\nPYEOF\n\n{\n  print \"PXEase Slice J product transaction\"",
+                range: blockStart..<source.endIndex
+            )?.lowerBound
+        )
+        let topologyVerifier = String(source[blockStart..<blockEnd])
+        let topologyVerifierURL = fixtureRoot.appendingPathComponent("topology-verifier.py")
+        try topologyVerifier.write(
+            to: topologyVerifierURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        let compilation = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-m", "py_compile", topologyVerifierURL.path],
+            environment: [:]
+        )
+        #expect(compilation.status == 0, Comment(rawValue: compilation.output))
+
+        let fixtureURL = fixtureRoot.appendingPathComponent("fixture.py")
+        let fixture = #"""
+        import hashlib
+        import json
+        import os
+        import pathlib
+        import stat
+        import sys
+
+
+        def digest(path):
+            value = hashlib.sha256()
+            with pathlib.Path(path).open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    value.update(chunk)
+            return value.hexdigest()
+
+
+        \#(validator)
+
+
+        root = pathlib.Path(sys.argv[1]).resolve()
+        owner = os.getuid()
+        group = os.getgid()
+        pid = 4242
+        source = root / "installed-dnsmasq"
+        source_bytes = b"sealed-installed-dnsmasq-fixture"
+        source.write_bytes(source_bytes)
+        os.chmod(source, 0o500)
+        source_digest = digest(source)
+
+
+        def run_case(name, mutation=None, expected_error=None):
+            case_root = root / name
+            state_root = case_root / "Runner"
+            installation_root = state_root / "Executables"
+            installation_root.mkdir(parents=True)
+            os.chmod(state_root, 0o700)
+            os.chmod(installation_root, 0o700)
+            retained_executable = installation_root / ("dnsmasq-" + source_digest)
+            retained_executable.write_bytes(source_bytes)
+            os.chmod(retained_executable, 0o500)
+            ledger = {
+                "role": "dnsmasq",
+                "processIdentifier": pid,
+                "startTimeSeconds": 1_788_292_815,
+                "executablePath": str(retained_executable),
+            }
+            if mutation == "runtime-bytes":
+                os.chmod(retained_executable, 0o600)
+                retained_executable.write_bytes(b"tampered-runtime")
+                os.chmod(retained_executable, 0o500)
+            elif mutation == "runtime-mode":
+                os.chmod(retained_executable, 0o700)
+            elif mutation == "runtime-symlink":
+                retained_executable.unlink()
+                retained_executable.symlink_to(source)
+            elif mutation == "wrong-pid":
+                ledger["processIdentifier"] = pid + 1
+            elif mutation == "extra-ledger-key":
+                ledger["unexpected"] = True
+
+            encoded = json.dumps(ledger, sort_keys=True, separators=(",", ":")).encode()
+            live_ledger = state_root / "dnsmasq-process.json"
+            retained_ledger = case_root / "retained-dnsmasq-process.json"
+            live_ledger.write_bytes(encoded)
+            retained_ledger.write_bytes(
+                encoded if mutation != "retained-ledger-drift" else encoded + b"\n"
+            )
+            os.chmod(live_ledger, 0o600)
+            os.chmod(retained_ledger, 0o600)
+
+            try:
+                result = validate_retained_proxy_executable(
+                    source,
+                    installation_root,
+                    live_ledger,
+                    retained_ledger,
+                    pid,
+                    owner,
+                    group,
+                )
+            except SystemExit as exc:
+                if expected_error is None or expected_error not in str(exc):
+                    raise AssertionError(name + " failed unexpectedly: " + str(exc))
+            else:
+                if expected_error is not None:
+                    raise AssertionError(name + " did not fail closed")
+                executable, observed_ledger, ledger_sha = result
+                if executable != retained_executable or observed_ledger != ledger:
+                    raise AssertionError(name + " returned the wrong retained identity")
+                if ledger_sha != hashlib.sha256(encoded).hexdigest():
+                    raise AssertionError(name + " returned the wrong ledger digest")
+
+
+        run_case("valid")
+        run_case(
+            "runtime-bytes",
+            "runtime-bytes",
+            "does not match the installed bundle digest",
+        )
+        run_case(
+            "runtime-mode",
+            "runtime-mode",
+            "not an exact root-owned 0500 file",
+        )
+        run_case(
+            "runtime-symlink",
+            "runtime-symlink",
+            "not an exact root-owned 0500 file",
+        )
+        run_case(
+            "wrong-pid",
+            "wrong-pid",
+            "does not bind the live listener PID",
+        )
+        run_case(
+            "extra-ledger-key",
+            "extra-ledger-key",
+            "has an unsupported shape",
+        )
+        run_case(
+            "retained-ledger-drift",
+            "retained-ledger-drift",
+            "changed during capture",
+        )
+        """#
+        try fixture.write(to: fixtureURL, atomically: true, encoding: .utf8)
+
+        let result = try run(
+            executable: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: [fixtureURL.path, fixtureRoot.path],
+            environment: [:]
+        )
+        #expect(result.status == 0, Comment(rawValue: result.output))
+    }
+
     @Test("qualification capture retains the actual mini-TFTP XPC install receipt")
     func qualificationCaptureMiniTFTPReceiptContract() throws {
         let inProcess = try scriptSource("Sources/PXEStudioApp/InProcessStudioService.swift")
