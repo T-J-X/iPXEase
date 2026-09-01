@@ -5,12 +5,10 @@ import PXECore
 
 /// `diskutil unmount <path>` opens a network mount through StorageKit before
 /// asking Disk Arbitration to detach it. macOS 27 can block that path open
-/// indefinitely even when no process retains a descriptor. Prefer the normal
-/// `umount` interface with the exact kernel-reported SMB source identity; keep
-/// the path-based Disk Arbitration request as a bounded compatibility route.
+/// indefinitely even when no process retains a descriptor. Use only the normal
+/// `umount` interface with the exact kernel-reported SMB source identity.
 enum MacOSSMBVerificationCommandBudget {
-    static let sourceDetach: Duration = .seconds(10)
-    static let pathDetachFallback: Duration = .seconds(90)
+    static let sourceDetach: Duration = .seconds(90)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
@@ -83,8 +81,8 @@ struct MacOSSMBVerificationMountSourceExpectation: Equatable, Sendable {
 
 /// Runs a fixed tool either directly or in the login/audit session that owns
 /// a user-mounted network volume. A root helper has a different audit session
-/// from the GUI user; macOS 27 can otherwise stall Disk Arbitration teardown
-/// for that user's SMB mount.
+/// from the GUI user; macOS 27 can otherwise stall teardown for that user's
+/// SMB mount even when the command selects it by kernel source identity.
 struct MacOSUserAuditSessionCommand: Equatable, Sendable {
     let executable: URL
     let arguments: [String]
@@ -121,8 +119,8 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
 ///
 /// The primary command never force-unmounts and selects the mount by the exact
 /// source identity returned by `statfs`, avoiding StorageKit's blocking path
-/// open. The fallback remains exact-path Disk Arbitration in the mount owner's
-/// audit session. Every observation is revalidated before success or fallback.
+/// open. For a user-owned mount, the source command inherits that owner's audit
+/// session. Every observation is revalidated before success is accepted.
 struct MacOSSMBVerificationMountDetacher: Sendable {
     typealias MountInspector = @Sendable (String) -> MacOSSMBVerificationMountObservation
 
@@ -136,7 +134,6 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     )
 
     private let runner: any CommandRunning
-    private let diskutilURL: URL
     private let unmountURL: URL
     private let mountInspector: MountInspector
     private let confirmationAttempts: Int
@@ -144,14 +141,12 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
 
     init(
         runner: any CommandRunning,
-        diskutilURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
         unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
         mountInspector: @escaping MountInspector = Self.inspectExactMountPoint,
         confirmationAttempts: Int = 50,
         confirmationDelay: Duration = .milliseconds(100)
     ) {
         self.runner = runner
-        self.diskutilURL = diskutilURL
         self.unmountURL = unmountURL
         self.mountInspector = mountInspector
         self.confirmationAttempts = max(1, confirmationAttempts)
@@ -188,9 +183,14 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
 
         var sourceStatus: Int32?
         do {
-            let result = try await runner.run(
+            let command = try MacOSUserAuditSessionCommand(
                 executable: unmountURL,
                 arguments: [source],
+                ownerUserID: ownerUserID
+            )
+            let result = try await runner.run(
+                executable: command.executable,
+                arguments: command.arguments,
                 timeout: MacOSSMBVerificationCommandBudget.sourceDetach
             )
             sourceStatus = result.status
@@ -207,35 +207,8 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             )
             return
         }
-
-        var diskutilStatus: Int32?
-        do {
-            let command = try MacOSUserAuditSessionCommand(
-                executable: diskutilURL,
-                arguments: ["unmount", exactPath],
-                ownerUserID: ownerUserID
-            )
-            let result = try await runner.run(
-                executable: command.executable,
-                arguments: command.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.pathDetachFallback
-            )
-            diskutilStatus = result.status
-        } catch {
-            Self.logger.error("diskutil SMB verification detach fallback did not complete")
-        }
-        if let confirmationAttempt = try await confirmDetached(
-            exactPath,
-            expectedSource: source,
-            sourceExpectation: sourceExpectation
-        ) {
-            Self.logger.notice(
-                "authenticated SMB verification mount detached by Disk Arbitration sourceStatus=\(sourceStatus ?? -1, privacy: .public) diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
-            )
-            return
-        }
         Self.logger.error(
-            "authenticated SMB verification detach was not confirmed sourceStatus=\(sourceStatus ?? -1, privacy: .public) diskutilStatus=\(diskutilStatus ?? -1, privacy: .public)"
+            "authenticated SMB verification detach was not confirmed sourceStatus=\(sourceStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
     }

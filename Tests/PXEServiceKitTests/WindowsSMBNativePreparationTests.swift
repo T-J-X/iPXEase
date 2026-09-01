@@ -384,10 +384,12 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
-    @Test("SMB detach tools inherit the mount owner's audit session")
+    @Test("SMB source detach inherits the mount owner's audit session")
     func verificationCommandsUseMountOwnerAuditSession() throws {
-        let target = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        let targetArguments = ["unmount", "/private/tmp/mount"]
+        let target = URL(fileURLWithPath: "/sbin/umount")
+        let targetArguments = [
+            "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef",
+        ]
 
         let direct = try MacOSUserAuditSessionCommand(
             executable: target,
@@ -406,7 +408,7 @@ struct WindowsSMBNativePreparationTests {
         #expect(attributed.arguments == [
             "asuser", "501",
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/usr/sbin/diskutil",
+            "/sbin/umount",
         ] + targetArguments)
 
         #expect(throws: WindowsSMBSessionAdmissionFailure.self) {
@@ -451,27 +453,25 @@ struct WindowsSMBNativePreparationTests {
 
         let invocations = await runner.invocations
         #expect(invocations.count == 1)
-        #expect(invocations.first?.executablePath == "/sbin/umount")
-        #expect(invocations.first?.arguments == [source])
-        #expect(invocations.first?.timeout == .seconds(10))
+        #expect(invocations.first?.executablePath == "/bin/launchctl")
+        #expect(invocations.first?.arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/sbin/umount", source,
+        ])
+        #expect(invocations.first?.timeout == .seconds(90))
     }
 
-    @Test("SMB verification detach falls back to exact-path Disk Arbitration")
-    func verificationDetachUsesDiskArbitrationFallback() async throws {
+    @Test("SMB verification detach never falls back to path-based Disk Arbitration")
+    func verificationDetachRejectsWithoutPathFallback() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
-            .result(CommandResult(
-                status: 0,
-                standardOutput: Data(),
-                standardError: Data()
-            )),
         ])
         let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
         let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
         let inspection = SMBMountInspectionSequence([
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
-            .absent,
         ])
         let mountPoint = URL(
             fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
@@ -489,24 +489,23 @@ struct WindowsSMBNativePreparationTests {
             confirmationDelay: .zero
         )
 
-        try await detacher.detach(
-            mountPoint,
-            sourceExpectation: expectation,
-            ownerUserID: 501
-        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(
+                mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501
+            )
+        }
 
         let invocations = await runner.invocations
-        #expect(invocations.count == 2)
-        #expect(invocations[0].executablePath == "/sbin/umount")
-        #expect(invocations[0].arguments == [source])
-        #expect(invocations[0].timeout == .seconds(10))
-        #expect(invocations[1].executablePath == "/bin/launchctl")
-        #expect(invocations[1].arguments == [
+        #expect(invocations.count == 1)
+        #expect(invocations[0].executablePath == "/bin/launchctl")
+        #expect(invocations[0].arguments == [
             "asuser", "501",
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/usr/sbin/diskutil", "unmount", mountPoint.path,
+            "/sbin/umount", source,
         ])
-        #expect(invocations[1].timeout == .seconds(90))
+        #expect(invocations[0].timeout == .seconds(90))
     }
 
     @Test("SMB verification detach refuses a mismatched kernel source")
@@ -624,8 +623,12 @@ struct WindowsSMBNativePreparationTests {
         }
         let invocations = await runner.invocations
         #expect(invocations.count == 1)
-        #expect(invocations.first?.executablePath == "/sbin/umount")
-        #expect(invocations.first?.arguments == [source])
+        #expect(invocations.first?.executablePath == "/bin/launchctl")
+        #expect(invocations.first?.arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/sbin/umount", source,
+        ])
     }
 
     @Test("SMB recovery detach accepts only the exact durable share identity")
@@ -656,18 +659,17 @@ struct WindowsSMBNativePreparationTests {
             sourceExpectation: expectation,
             ownerUserID: 501
         )
-        #expect(await runner.invocations.first?.arguments == [source])
+        #expect(await runner.invocations.first?.arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/sbin/umount", source,
+        ])
     }
 
-    @Test("SMB detach budgets keep source-first teardown inside session completion")
+    @Test("SMB source detach budget stays inside session completion")
     func verificationDetachCommandBudgetsAreBounded() {
-        #expect(MacOSSMBVerificationCommandBudget.sourceDetach == .seconds(10))
-        #expect(MacOSSMBVerificationCommandBudget.pathDetachFallback == .seconds(90))
-        #expect(
-            MacOSSMBVerificationCommandBudget.sourceDetach
-                + MacOSSMBVerificationCommandBudget.pathDetachFallback
-                < .seconds(120)
-        )
+        #expect(MacOSSMBVerificationCommandBudget.sourceDetach == .seconds(90))
+        #expect(MacOSSMBVerificationCommandBudget.sourceDetach < .seconds(120))
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")

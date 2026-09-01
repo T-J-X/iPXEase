@@ -2006,9 +2006,9 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     }
 
     /// Route the exact helper-owned verification mount through source-identity
-    /// normal unmount, with bounded Disk Arbitration compatibility fallback.
-    /// The detacher never force-unmounts and confirms namespace removal before
-    /// this provider can publish the source.
+    /// normal unmount in its owner's audit session. The detacher never uses
+    /// path-based Disk Arbitration or force-unmounts, and confirms namespace
+    /// removal before this provider can publish the source.
     private func detachVerificationMount(
         at mountPoint: URL,
         sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
