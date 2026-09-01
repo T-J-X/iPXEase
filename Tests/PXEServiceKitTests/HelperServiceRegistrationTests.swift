@@ -77,6 +77,14 @@ struct HelperServiceRegistrationTests {
 
         runnerPlist["ProgramArguments"] = [
             "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            "--runner-only",
+            "--unexpected",
+        ]
+        try writePlist(runnerPlist, to: plistURL)
+        #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+
+        runnerPlist["ProgramArguments"] = [
+            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
             "--unexpected",
         ]
         try writePlist(runnerPlist, to: plistURL)

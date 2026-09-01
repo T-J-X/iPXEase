@@ -115,6 +115,10 @@ if /usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist" >
     exit 65
   fi
 fi
+if /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
+  echo "The local legacy launch daemon plist contains unexpected extra arguments." >&2
+  exit 65
+fi
 escaped_helper_identifier="${expected_helper_identifier//./\\.}"
 legacy_mach_service="$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")"
 if [[ "$legacy_mach_service" != "1" && "$legacy_mach_service" != "true" ]]; then

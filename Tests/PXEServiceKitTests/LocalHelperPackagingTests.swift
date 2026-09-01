@@ -29,6 +29,7 @@ struct LocalHelperPackagingTests {
         for script in [
             "Scripts/build-local-helper-installer.sh",
             "Scripts/LocalInstaller/postinstall",
+            "Scripts/uninstall.sh",
         ] {
             let result = try runZsh(arguments: ["-n", script])
             #expect(result == 0, Comment(rawValue: script))
@@ -89,6 +90,7 @@ struct LocalHelperPackagingTests {
         #expect(localPostinstall.contains("launch_mutation_attempted=true"))
         #expect(localPostinstall.contains("expected_legacy_program"))
         #expect(localPostinstall.contains("escaped_helper_identifier"))
+        #expect(localPostinstall.contains("ProgramArguments.2"))
         #expect(localLegacyPlist["Label"] as? String == "dev.pxestudio.daemon")
         #expect((localLegacyPlist["ProgramArguments"] as? [String]) == [
             "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
@@ -98,6 +100,18 @@ struct LocalHelperPackagingTests {
         #expect(uninstall.contains("local_component_receipt=\"dev.pxestudio.local-helper.component\""))
         #expect(uninstall.contains("legacy_daemon_plist=\"$legacy_daemon_root/dev.pxestudio.daemon.plist\""))
         #expect(uninstall.contains("Removed: $legacy_daemon_plist"))
+
+        let launchArgumentPreflight = try #require(
+            uninstall.range(of: "plutil -extract ProgramArguments.1 raw")
+        )
+        let uninstallMutation = try #require(
+            uninstall.range(of: "/bin/rm -rf -- \"$app_path\"")
+        )
+        let launchArgumentContract = uninstall[
+            launchArgumentPreflight.lowerBound..<uninstallMutation.lowerBound
+        ]
+        #expect(launchArgumentContract.contains("\"--runner-only\""))
+        #expect(launchArgumentContract.contains("ProgramArguments.2"))
 
         let preinstall = try source("Scripts/Installer/preinstall")
         #expect(preinstall.contains("dscl . -search /Groups GroupMembership"))

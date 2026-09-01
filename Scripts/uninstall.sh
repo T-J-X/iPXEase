@@ -226,6 +226,15 @@ if [[ -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
     exit 65
   fi
   if /usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
+    # The embedded SMAppService form has no explicit argument. The local
+    # package form is the same authenticated data-plane runner with the exact
+    # --runner-only spelling.
+    if [[ "$(/usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist")" != "--runner-only" ]]; then
+      echo "Refusing to remove a local launch daemon plist with unexpected extra arguments." >&2
+      exit 65
+    fi
+  fi
+  if /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
     echo "Refusing to remove a local launch daemon plist with unexpected extra arguments." >&2
     exit 65
   fi
