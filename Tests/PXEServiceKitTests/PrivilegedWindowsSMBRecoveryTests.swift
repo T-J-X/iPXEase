@@ -312,6 +312,113 @@ struct PrivilegedWindowsSMBRecoveryTests {
         #expect(try fixture.layout.verificationDirectory.entries(maximumCount: 1).isEmpty)
     }
 
+    @Test("an empty share ledger recovers only after proving the verification path is detached")
+    func recoversDetachedVerificationMarkerAfterShareCleanup() async throws {
+        let fixture = try SMBRecoveryFixture(name: "detached-marker")
+        defer { fixture.cleanUp() }
+        let sessionID = UUID()
+        let paths = try fixture.makeRuntime(sessionID: sessionID)
+        try Data("snapshot".utf8).write(
+            to: paths.sessionRoot.appendingPathComponent("setup.exe")
+        )
+        try fixture.writeShareLedger([], paths: paths)
+        try paths.persistServiceRecovery(PrivilegedWindowsSMBServiceRecoveryRecord(
+            sessionID: sessionID,
+            ownerUserID: fixture.ownerUserID,
+            initialSnapshot: .init(wasLoaded: false, disabledState: .disabled)
+        ))
+        _ = try fixture.layout.verificationDirectory.createExclusiveSecureDirectory(
+            named: sessionID.uuidString,
+            ownerID: uid_t(fixture.ownerUserID),
+            groupID: fixture.ownerGroupID,
+            permissions: mode_t(0o700)
+        )
+        let recorder = SMBRecoveryEventRecorder()
+        let coordinator = PrivilegedWindowsSMBSessionCoordinator(
+            thirdPartyRoot: fixture.containerURL,
+            verificationMounterExecutable: fixture.containerURL.appendingPathComponent("unused"),
+            smbServiceController: SMBRecoveryServiceController(recorder: recorder),
+            requiredEffectiveUserID: geteuid(),
+            recoveryLayoutProvider: { fixture.layout },
+            verificationMountReconciler: { mountPoint, ownerUserID, action in
+                #expect(mountPoint.lastPathComponent == sessionID.uuidString)
+                #expect(ownerUserID == fixture.ownerUserID)
+                #expect(action == .proveAlreadyDetached)
+                await recorder.append(.mount)
+            },
+            shareReconciler: { _, _, _ in
+                await recorder.append(.share)
+            },
+            credentialReconciler: { roots, requiresRoleIdentity in
+                #expect(roots == [paths.sessionRoot])
+                #expect(requiresRoleIdentity)
+                await recorder.append(.credential)
+            }
+        )
+
+        try await coordinator.reconcileOrphanedSessions()
+
+        #expect(await coordinator.reconciliationState() == .ready)
+        #expect(await recorder.values == [.mount, .service, .credential])
+        let remaining = try fixture.layout.scan()
+        #expect(remaining.sessions.isEmpty)
+        #expect(remaining.ownerDirectories.isEmpty)
+        #expect(try fixture.layout.verificationDirectory.entries(maximumCount: 1).isEmpty)
+    }
+
+    @Test("an unproven empty-ledger verification path remains fail-closed")
+    func retainedVerificationMountWithoutShareIdentityBlocksRecovery() async throws {
+        let fixture = try SMBRecoveryFixture(name: "mounted-marker")
+        defer { fixture.cleanUp() }
+        let sessionID = UUID()
+        let paths = try fixture.makeRuntime(sessionID: sessionID)
+        try Data("snapshot".utf8).write(
+            to: paths.sessionRoot.appendingPathComponent("setup.exe")
+        )
+        try fixture.writeShareLedger([], paths: paths)
+        try paths.persistServiceRecovery(PrivilegedWindowsSMBServiceRecoveryRecord(
+            sessionID: sessionID,
+            ownerUserID: fixture.ownerUserID,
+            initialSnapshot: .init(wasLoaded: false, disabledState: .disabled)
+        ))
+        let marker = try fixture.layout.verificationDirectory
+            .createExclusiveSecureDirectory(
+                named: sessionID.uuidString,
+                ownerID: uid_t(fixture.ownerUserID),
+                groupID: fixture.ownerGroupID,
+                permissions: mode_t(0o700)
+            )
+        let recorder = SMBRecoveryEventRecorder()
+        let coordinator = PrivilegedWindowsSMBSessionCoordinator(
+            thirdPartyRoot: fixture.containerURL,
+            verificationMounterExecutable: fixture.containerURL.appendingPathComponent("unused"),
+            smbServiceController: SMBRecoveryServiceController(recorder: recorder),
+            requiredEffectiveUserID: geteuid(),
+            recoveryLayoutProvider: { fixture.layout },
+            verificationMountReconciler: { _, _, action in
+                #expect(action == .proveAlreadyDetached)
+                await recorder.append(.mount)
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            },
+            shareReconciler: { _, _, _ in
+                await recorder.append(.share)
+            },
+            credentialReconciler: { _, _ in
+                await recorder.append(.credential)
+            }
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await coordinator.reconcileOrphanedSessions()
+        }
+
+        #expect(await coordinator.reconciliationState() == .blocked)
+        #expect(await recorder.values == [.mount, .service, .credential])
+        #expect(FileManager.default.fileExists(atPath: marker.url.path))
+        #expect(FileManager.default.fileExists(atPath: paths.ledgerURL.path))
+        #expect(try fixture.layout.scan().sessions.count == 1)
+    }
+
     @Test("an empty recovery scan fsyncs reopened recovery containers before ready")
     func emptyRecoveryScanPersistsContainersBeforeReady() async throws {
         let fixture = try SMBRecoveryFixture(name: "empty-container-sync")
@@ -358,6 +465,7 @@ struct PrivilegedWindowsSMBRecoveryTests {
         defer { fixture.cleanUp() }
         let sessionID = UUID()
         let prepared = try fixture.prepareCrash(sessionID: sessionID, through: .verification)
+        let expectedShareName = try #require(prepared.share?.name)
         let recorder = SMBRecoveryEventRecorder()
         let gate = SMBRecoveryOneShotFailure()
         let service = SMBRecoveryServiceController(recorder: recorder)
@@ -367,8 +475,8 @@ struct PrivilegedWindowsSMBRecoveryTests {
             smbServiceController: service,
             requiredEffectiveUserID: geteuid(),
             recoveryLayoutProvider: { fixture.layout },
-            verificationMountReconciler: { _, _, shareName in
-                #expect(shareName == prepared.share?.name)
+            verificationMountReconciler: { _, _, action in
+                #expect(action == .detach(expectedShareName: expectedShareName))
                 await recorder.append(.mount)
             },
             shareReconciler: { _, _, _ in

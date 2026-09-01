@@ -132,10 +132,14 @@ public enum PrivilegedWindowsSMBStartupReconciliationState: Sendable, Equatable 
 
 typealias PrivilegedWindowsSMBRecoveryLayoutProvider = @Sendable () throws
     -> PrivilegedWindowsSMBRecoveryLayout
+enum PrivilegedWindowsSMBVerificationMountRecoveryAction: Sendable, Equatable {
+    case detach(expectedShareName: String)
+    case proveAlreadyDetached
+}
 typealias PrivilegedWindowsSMBVerificationMountReconciler = @Sendable (
     _ mountPoint: URL,
     _ ownerUserID: UInt32,
-    _ expectedShareName: String
+    _ action: PrivilegedWindowsSMBVerificationMountRecoveryAction
 ) async throws -> Void
 typealias PrivilegedWindowsSMBShareReconciler = @Sendable (
     _ shares: [TemporarySMBShare],
@@ -253,17 +257,23 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.smbServiceController = MacOSSMBServiceController()
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
-        self.verificationMountReconciler = { mountPoint, ownerUserID, expectedShareName in
-            let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
-                shareName: expectedShareName
-            )
-            try await MacOSSMBVerificationMountDetacher(
+        self.verificationMountReconciler = { mountPoint, ownerUserID, action in
+            let detacher = MacOSSMBVerificationMountDetacher(
                 runner: FoundationCommandRunner()
-            ).detach(
-                mountPoint,
-                sourceExpectation: expectation,
-                ownerUserID: ownerUserID
             )
+            switch action {
+            case .detach(let expectedShareName):
+                let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
+                    shareName: expectedShareName
+                )
+                try await detacher.detach(
+                    mountPoint,
+                    sourceExpectation: expectation,
+                    ownerUserID: ownerUserID
+                )
+            case .proveAlreadyDetached:
+                try detacher.requireAlreadyDetached(mountPoint)
+            }
         }
         self.shareReconciler = { shares, publicationRoot, ledgerURL in
             let manager = try TemporarySMBShareManager(
@@ -292,17 +302,23 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.smbServiceController = smbServiceController
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
-        self.verificationMountReconciler = { mountPoint, ownerUserID, expectedShareName in
-            let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
-                shareName: expectedShareName
-            )
-            try await MacOSSMBVerificationMountDetacher(
+        self.verificationMountReconciler = { mountPoint, ownerUserID, action in
+            let detacher = MacOSSMBVerificationMountDetacher(
                 runner: FoundationCommandRunner()
-            ).detach(
-                mountPoint,
-                sourceExpectation: expectation,
-                ownerUserID: ownerUserID
             )
+            switch action {
+            case .detach(let expectedShareName):
+                let expectation = try MacOSSMBVerificationMountSourceExpectation.recovery(
+                    shareName: expectedShareName
+                )
+                try await detacher.detach(
+                    mountPoint,
+                    sourceExpectation: expectation,
+                    ownerUserID: ownerUserID
+                )
+            case .proveAlreadyDetached:
+                try detacher.requireAlreadyDetached(mountPoint)
+            }
         }
         self.shareReconciler = { shares, publicationRoot, ledgerURL in
             let manager = try TemporarySMBShareManager(
@@ -369,9 +385,21 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
 
             for session in snapshot.sessions {
                 guard let mountPoint = session.verificationMountPoint else { continue }
-                guard let ownerUserID = session.ownerUserID,
-                      session.shares.count == 1,
-                      let expectedShareName = session.shares.first?.name else {
+                guard let ownerUserID = session.ownerUserID else {
+                    failedPhases.insert(.verificationMount)
+                    continue
+                }
+                let action: PrivilegedWindowsSMBVerificationMountRecoveryAction
+                if let expectedShareName = session.shares.first?.name,
+                   session.shares.count == 1 {
+                    action = .detach(expectedShareName: expectedShareName)
+                } else if session.shares.isEmpty {
+                    // The share cleanup can durably clear its ledger before a
+                    // later verification-directory cleanup is interrupted.
+                    // With no retained share identity, recovery is authorized
+                    // only to prove absence; it must not guess or unmount.
+                    action = .proveAlreadyDetached
+                } else {
                     failedPhases.insert(.verificationMount)
                     continue
                 }
@@ -380,7 +408,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                     try await verificationMountReconciler(
                         mountPoint,
                         ownerUserID,
-                        expectedShareName
+                        action
                     )
                     try layout.removeVerificationDirectory(
                         sessionID: session.sessionID,

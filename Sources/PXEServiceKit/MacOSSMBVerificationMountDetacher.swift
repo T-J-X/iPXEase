@@ -158,13 +158,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
         ownerUserID: UInt32? = nil
     ) async throws {
-        let exactURL = mountPoint.standardizedFileURL
-        guard exactURL.isFileURL,
-              exactURL.deletingLastPathComponent() == Self.verificationRoot,
-              UUID(uuidString: exactURL.lastPathComponent) != nil else {
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        let exactPath = exactURL.path
+        let exactPath = try validatedVerificationPath(mountPoint)
         let source: String
         switch mountInspector(exactPath) {
         case .absent:
@@ -211,6 +205,40 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             "authenticated SMB verification detach was not confirmed sourceStatus=\(sourceStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+    }
+
+    /// Proves that a retained verification directory is no longer a mount.
+    ///
+    /// A crash can leave the empty, owner-attributed directory after the share
+    /// ledger has already been cleared. Without that ledger there is no source
+    /// identity with which to authorize an unmount, so recovery must never
+    /// issue one. It may only continue when `statfs` proves the exact path is
+    /// an ordinary directory on its parent filesystem. The recovery layout
+    /// then revalidates ownership and removes the empty directory by descriptor;
+    /// a mount raced into the path makes that removal fail closed.
+    func requireAlreadyDetached(_ mountPoint: URL) throws {
+        let exactPath = try validatedVerificationPath(mountPoint)
+        switch mountInspector(exactPath) {
+        case .absent:
+            Self.logger.notice(
+                "retained SMB verification directory is proven detached"
+            )
+        case .unavailable, .mounted:
+            Self.logger.error(
+                "retained SMB verification directory could not be proven detached"
+            )
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+
+    private func validatedVerificationPath(_ mountPoint: URL) throws -> String {
+        let exactURL = mountPoint.standardizedFileURL
+        guard exactURL.isFileURL,
+              exactURL.deletingLastPathComponent() == Self.verificationRoot,
+              UUID(uuidString: exactURL.lastPathComponent) != nil else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+        return exactURL.path
     }
 
     private func confirmDetached(

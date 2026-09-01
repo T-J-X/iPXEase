@@ -666,6 +666,58 @@ struct WindowsSMBNativePreparationTests {
         ])
     }
 
+    @Test("SMB recovery accepts an unmounted verification directory without issuing a command")
+    func verificationRecoveryCanProveAlreadyDetached() async throws {
+        let runner = SMBVerificationCommandRunner()
+        let inspection = SMBMountInspectionSequence([.absent])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try detacher.requireAlreadyDetached(mountPoint)
+        #expect(await runner.invocations.isEmpty)
+    }
+
+    @Test(
+        "SMB recovery without a share identity refuses every exact mount or unavailable observation",
+        arguments: [
+            MacOSSMBVerificationMountObservation.unavailable,
+            .mounted(
+                fileSystemType: "smbfs",
+                source: "//_pxesmbworker@192.168.68.107/PXEStudio-0123456789abcdef0123456789abcdef"
+            ),
+            .mounted(fileSystemType: "apfs", source: "/dev/disk3s1"),
+        ]
+    )
+    func verificationRecoveryWithoutShareIdentityNeverUnmounts(
+        _ observation: MacOSSMBVerificationMountObservation
+    ) async throws {
+        let runner = SMBVerificationCommandRunner()
+        let inspection = SMBMountInspectionSequence([observation])
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try detacher.requireAlreadyDetached(mountPoint)
+        }
+        #expect(await runner.invocations.isEmpty)
+    }
+
     @Test("SMB source detach budget stays inside session completion")
     func verificationDetachCommandBudgetsAreBounded() {
         #expect(MacOSSMBVerificationCommandBudget.sourceDetach == .seconds(90))
