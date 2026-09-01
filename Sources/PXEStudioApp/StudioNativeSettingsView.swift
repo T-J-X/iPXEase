@@ -1019,8 +1019,7 @@ struct StudioSettingsView: View {
                     Label(presentation.statusTitle, systemImage: presentation.symbol)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Gemma model status")
-                .accessibilityValue(presentation.statusTitle)
+                .accessibilityLabel("Gemma model status: \(presentation.statusTitle)")
                 .accessibilityHint(presentation.statusDetail)
                 .accessibilityIdentifier(StudioControlID.Settings.gemmaStatus)
 

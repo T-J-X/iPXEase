@@ -45,6 +45,8 @@ final class ProductionLaunchUITests: XCTestCase {
 
     private static let uiTestWindowCommandTokenArgument = "-PXEaseUITestWindowCommandToken"
     private static let uiTestDisplayIDArgument = "-PXEaseUITestDisplayID"
+    private static let mainWindowIdentifier = "dev.pxestudio.main"
+    private static let mainWorkspaceIdentifier = "workspace.root"
     private static let uiTestWindowCommandNotificationPrefix =
         "dev.pxestudio.ui-test.window-command."
     private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
@@ -625,10 +627,25 @@ final class ProductionLaunchUITests: XCTestCase {
             in: settingsWindow
         )
         XCTAssertEqual(toggle.label, "Use Gemma assistance")
-        let toggleValue = toggle.value as? String
-        XCTAssertTrue(
-            toggleValue == "On" || toggleValue == "Off",
-            "The Gemma preference must expose one stable accessibility value"
+        let initialRawToggleValue = toggle.value
+        guard let initialToggleState = nativeToggleState(from: initialRawToggleValue) else {
+            throw contractViolation(
+                "The Gemma preference exposed a non-native accessibility value: "
+                    + "\(String(describing: initialRawToggleValue))"
+            )
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        let settledRawToggleValue = toggle.value
+        guard let settledToggleState = nativeToggleState(from: settledRawToggleValue) else {
+            throw contractViolation(
+                "The settled Gemma preference exposed a non-native accessibility value: "
+                    + "\(String(describing: settledRawToggleValue))"
+            )
+        }
+        XCTAssertEqual(
+            settledToggleState,
+            initialToggleState,
+            "The Gemma preference accessibility value must remain stable without interaction"
         )
         XCTAssertEqual(
             settingsWindow.descendants(matching: .any)
@@ -641,23 +658,29 @@ final class ProductionLaunchUITests: XCTestCase {
             "settings.aiFeatures.modelStatus",
             in: settingsWindow
         )
-        XCTAssertEqual(status.label, "Gemma model status")
-        XCTAssertTrue(
-            [
-                "Turning on…",
-                "Turning off…",
-                "Available · On-device",
-                "Available · Off",
-                "Model unavailable",
-                "Model incompatible",
-                "Status unavailable",
-                "Service status unavailable",
-                "Preference not confirmed",
-                "Off not confirmed",
-                "On not confirmed",
-            ].contains(status.value as? String ?? ""),
-            "The model status must be explicit rather than implying availability"
-        )
+        let allowedModelStatuses = [
+            "Turning on…",
+            "Turning off…",
+            "Available · On-device",
+            "Available · Off",
+            "Model unavailable",
+            "Model incompatible",
+            "Status unavailable",
+            "Service status unavailable",
+            "Preference not confirmed",
+            "Off not confirmed",
+            "On not confirmed",
+        ]
+        let modelStatusPrefix = "Gemma model status: "
+        guard status.label.hasPrefix(modelStatusPrefix),
+              allowedModelStatuses.contains(String(status.label.dropFirst(modelStatusPrefix.count)))
+        else {
+            attachUIState("ai-features-model-status-ax", app: app, window: settingsWindow)
+            throw contractViolation(
+                "The model status must be explicit rather than implying availability; "
+                    + "observed label \(status.label); element: \(status.debugDescription)"
+            )
+        }
         _ = try requiredUniqueElement(
             "settings.aiFeatures.modelStatusDetail",
             in: settingsWindow
@@ -3090,11 +3113,14 @@ final class ProductionLaunchUITests: XCTestCase {
 
     @MainActor
     private func exactMainWindow(in app: XCUIApplication) throws -> XCUIElement {
-        // Xcode 27 beta 6 does not surface NSWindow.accessibilityIdentifier on
-        // the XCUI window element. Bind through the public app-scoped window
-        // query instead, and fail closed unless exactly one window exists.
+        // Xcode 27 can omit NSWindow.identifier from the initial XCUI snapshot.
+        // Bind through the main window's unique workspace descendant so opening
+        // Settings or another standalone window cannot retarget a boundBy query.
         try requireRunningForeground(app, context: "binding the launched main window")
-        let query = app.windows
+        let query = app.windows.containing(
+            .any,
+            identifier: Self.mainWorkspaceIdentifier
+        )
         let deadline = Date(timeIntervalSinceNow: 10)
         var count = query.count
         while count == 0, Date() < deadline {
@@ -3104,12 +3130,27 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         guard count == 1 else {
             throw contractViolation(
-                "The launched PXEase app must expose exactly one unambiguous main window; found \(count)"
+                "The launched PXEase app must expose exactly one window containing \(Self.mainWorkspaceIdentifier); found \(count)"
             )
         }
         let window = query.element(boundBy: 0)
         guard window.exists else {
             throw contractViolation("The launched PXEase app did not expose its main window")
+        }
+        let identifierQuery = app.windows.matching(identifier: Self.mainWindowIdentifier)
+        let identifierCount = identifierQuery.count
+        guard identifierCount <= 1 else {
+            throw contractViolation(
+                "The launched PXEase app exposed \(identifierCount) \(Self.mainWindowIdentifier) windows"
+            )
+        }
+        if identifierCount == 1 {
+            let identifiedWindow = identifierQuery.element(boundBy: 0)
+            guard identifiedWindow.exists, identifiedWindow.frame == window.frame else {
+                throw contractViolation(
+                    "The NSWindow identifier and workspace marker resolved to different windows"
+                )
+            }
         }
 
         let displayArgumentIndices = app.launchArguments.indices.filter {
@@ -4122,6 +4163,22 @@ final class ProductionLaunchUITests: XCTestCase {
             object: element
         )
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
+    }
+
+    private func nativeToggleState(from rawValue: Any?) -> Bool? {
+        if let numericValue = rawValue as? NSNumber {
+            if numericValue.compare(NSNumber(value: 0)) == .orderedSame { return false }
+            if numericValue.compare(NSNumber(value: 1)) == .orderedSame { return true }
+            return nil
+        }
+        if let textValue = rawValue as? String {
+            switch textValue {
+            case "0", "Off": return false
+            case "1", "On": return true
+            default: return nil
+            }
+        }
+        return nil
     }
 
     @MainActor
