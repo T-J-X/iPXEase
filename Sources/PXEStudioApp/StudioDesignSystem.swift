@@ -1040,6 +1040,7 @@ struct StudioEmptyState: View {
     let symbol: String
     let title: String
     let detail: String
+    var detailColor: Color = .primary
     var actionTitle: String?
     var action: (() -> Void)?
     var actionAccessibilityIdentifier: String? = nil
@@ -1055,7 +1056,7 @@ struct StudioEmptyState: View {
             Text(title).font(StudioTypography.sectionTitle)
             Text(detail)
                 .font(StudioTypography.body)
-                .foregroundStyle(.primary)
+                .foregroundStyle(detailColor)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             if let actionTitle, let action {

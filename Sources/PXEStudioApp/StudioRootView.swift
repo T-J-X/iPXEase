@@ -946,7 +946,7 @@ private struct StudioServerInspector: View {
                 Divider()
                 Text("PXEase uses ProxyDHCP only. Your router remains the sole DHCP address authority.")
                     .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(StudioSpacing.xLarge)

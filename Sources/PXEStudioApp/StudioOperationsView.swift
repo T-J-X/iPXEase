@@ -4,6 +4,7 @@ import SwiftUI
 struct StudioOperationsView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
 
     private var durableDownloads: [DownloadJob] {
         model.downloadListing.jobs
@@ -138,7 +139,8 @@ struct StudioOperationsView: View {
                     StudioEmptyState(
                         symbol: "clock.arrow.circlepath",
                         title: "No operations yet",
-                        detail: "Durable imports, downloads, catalog operations, and app requests appear here."
+                        detail: "Durable imports, downloads, catalog operations, and app requests appear here.",
+                        detailColor: colorScheme == .dark ? .white : .black
                     )
                 }
             }

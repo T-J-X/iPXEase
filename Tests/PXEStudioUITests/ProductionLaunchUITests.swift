@@ -25,6 +25,24 @@ final class ProductionLaunchUITests: XCTestCase {
         let attachmentName: String
     }
 
+    private struct XcodeUnattributedContrastContract {
+        let text: String
+        let markerIdentifier: String
+        let surface: String
+        let attachmentName: String
+    }
+
+    private struct XcodeUnattributedContrastObservation {
+        let contract: XcodeUnattributedContrastContract
+        let surfaceFrame: CGRect
+        let witnessFrame: CGRect
+        let witnessLabel: String
+        let witnessValue: String
+        let markerFrame: CGRect
+        let surfaceHierarchy: String
+        let screenshot: XCUIScreenshot
+    }
+
     private static let uiTestWindowCommandTokenArgument = "-PXEaseUITestWindowCommandToken"
     private static let uiTestDisplayIDArgument = "-PXEaseUITestDisplayID"
     private static let uiTestWindowCommandNotificationPrefix =
@@ -52,6 +70,13 @@ final class ProductionLaunchUITests: XCTestCase {
             attachmentName: "accessibility-audit-xcode27-profiles-scroll-edge-contrast-open"
         ),
     ]
+    private static let operationsUnattributedContrastContract =
+        XcodeUnattributedContrastContract(
+            text: "Durable imports, downloads, catalog operations, and app requests appear here.",
+            markerIdentifier: "operations.done",
+            surface: "Operations sheet",
+            attachmentName: "accessibility-audit-xcode27-operations-unattributed-contrast-open"
+        )
     private let uiTestWindowCommandToken = UUID().uuidString
     private var uiTestDisplayID: CGDirectDisplayID = 0
 
@@ -211,6 +236,7 @@ final class ProductionLaunchUITests: XCTestCase {
         for (destination, sidebar, screen) in destinations {
             var provenNativeMenuButtonIdentifiers: Set<String> = []
             var provenNativePopUpButtonIdentifiers: Set<String> = []
+            var disabledNativePopUpButtonIdentifiers: Set<String> = []
             try clickSidebarDestination(
                 sidebar,
                 app: app,
@@ -249,27 +275,35 @@ final class ProductionLaunchUITests: XCTestCase {
                 )
             }
             if destination == "network" {
-                try proveNativeMenuControlAction(
+                let interfacePicker = try requiredUniqueElement(
                     "network.interface.picker",
-                    expectedType: .popUpButton,
-                    app: app,
-                    window: window
+                    in: window
                 )
-                provenNativePopUpButtonIdentifiers.insert("network.interface.picker")
+                if interfacePicker.isEnabled {
+                    try proveNativeMenuControlAction(
+                        "network.interface.picker",
+                        expectedType: .popUpButton,
+                        app: app,
+                        window: window
+                    )
+                    provenNativePopUpButtonIdentifiers.insert("network.interface.picker")
+                } else {
+                    disabledNativePopUpButtonIdentifiers.insert("network.interface.picker")
+                }
             }
             try performAudit(
                 on: app,
                 types: sourceActionableAuditTypes,
                 visibleFrame: window.frame,
                 provenNativeMenuButtonIdentifiers: provenNativeMenuButtonIdentifiers,
-                provenNativePopUpButtonIdentifiers: provenNativePopUpButtonIdentifiers
+                provenNativePopUpButtonIdentifiers: provenNativePopUpButtonIdentifiers,
+                disabledNativePopUpButtonIdentifiers: disabledNativePopUpButtonIdentifiers
             )
         }
 
         let operations = try requiredUniqueElement("toolbar.operations", in: window)
         try waitForStableHittableFrame(of: operations)
         operations.click()
-        _ = try requiredUniqueElement("operations.done", in: window)
         let operationsSheets = window.descendants(matching: .sheet)
         guard operationsSheets.count == 1 else {
             throw contractViolation(
@@ -277,11 +311,17 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
         let operationsSheet = operationsSheets.element(boundBy: 0)
+        _ = try requiredUniqueElement("operations.done", in: operationsSheet)
+        let operationsContrastObservation = try observeUnattributedContrastContract(
+            Self.operationsUnattributedContrastContract,
+            in: operationsSheet
+        )
         try performAudit(
             on: app,
             types: sourceActionableAuditTypes,
             visibleFrame: operationsSheet.frame,
-            activeRoot: operationsSheet
+            activeRoot: operationsSheet,
+            unattributedContrastObservation: operationsContrastObservation
         )
         try requiredUniqueElement("operations.done", in: window).click()
         try requireRunningForeground(app, context: "closing Operations after the accessibility audit")
@@ -2199,7 +2239,9 @@ final class ProductionLaunchUITests: XCTestCase {
         visibleFrame: CGRect? = nil,
         activeRoot: XCUIElement? = nil,
         provenNativeMenuButtonIdentifiers: Set<String> = [],
-        provenNativePopUpButtonIdentifiers: Set<String> = []
+        provenNativePopUpButtonIdentifiers: Set<String> = [],
+        disabledNativePopUpButtonIdentifiers: Set<String> = [],
+        unattributedContrastObservation: XcodeUnattributedContrastObservation? = nil
     ) throws {
         let activeElements = activeRoot.map {
             [$0] + $0.descendants(matching: .any).allElementsBoundByIndex
@@ -2219,6 +2261,40 @@ final class ProductionLaunchUITests: XCTestCase {
                     """
                 )
                 attachment.name = "accessibility-audit-inactive-modal-background"
+                attachment.lifetime = .keepAlways
+                self.add(attachment)
+                return true
+            }
+            if let unattributedContrastObservation,
+               let activeRoot,
+               let visibleFrame,
+               self.handleKnownXcodeUnattributedContrastIssue(
+                   issue,
+                   observation: unattributedContrastObservation,
+                   activeRoot: activeRoot,
+                   visibleFrame: visibleFrame
+               ) {
+                return true
+            }
+            if issue.auditType == .action,
+               let element = issue.element,
+               issue.compactDescription == "Action is missing",
+               issue.detailedDescription
+                   == "This element is missing accessibility action support equivalent to click/tap inputs.",
+               element.elementType == .popUpButton,
+               disabledNativePopUpButtonIdentifiers.contains(element.identifier),
+               !element.isEnabled,
+               element.isHittable {
+                let attachment = XCTAttachment(
+                    string: """
+                    Audit type: \(issue.auditType.rawValue)
+                    Summary: \(issue.compactDescription)
+                    Detail: \(issue.detailedDescription)
+                    Disposition: OPEN Xcode 27 native disabled-menu action-audit mismatch for this exact identifier and exact missing-action signature. The product intentionally exposed this native picker as disabled, so the test performed no click. Enabled controls must still pass the separate open-and-close action proof; changed identifiers, signatures, control types, enabled controls and non-hittable controls are not exempted.
+                    Element: \(elementDescription)
+                    """
+                )
+                attachment.name = "accessibility-audit-native-disabled-menu-action-open"
                 attachment.lifetime = .keepAlways
                 self.add(attachment)
                 return true
@@ -2287,6 +2363,137 @@ final class ProductionLaunchUITests: XCTestCase {
             self.add(attachment)
             return false
         }
+    }
+
+    @MainActor
+    private func observeUnattributedContrastContract(
+        _ contract: XcodeUnattributedContrastContract,
+        in activeRoot: XCUIElement
+    ) throws -> XcodeUnattributedContrastObservation {
+        guard activeRoot.elementType == .sheet, activeRoot.exists else {
+            throw contractViolation(
+                "The \(contract.surface) contrast observation requires one existing native sheet"
+            )
+        }
+        let surfaceFrame = activeRoot.frame
+        guard surfaceFrame.width > 0, surfaceFrame.height > 0 else {
+            throw contractViolation(
+                "The \(contract.surface) contrast observation had an empty surface frame"
+            )
+        }
+
+        let witnessQuery = activeRoot.staticTexts.matching(
+            NSPredicate(
+                format: "label == %@ OR value == %@",
+                contract.text,
+                contract.text
+            )
+        )
+        guard witnessQuery.count == 1 else {
+            throw contractViolation(
+                "The \(contract.surface) contrast observation requires one exact static-text witness; found \(witnessQuery.count)"
+            )
+        }
+        let witness = witnessQuery.element(boundBy: 0)
+        let witnessFrame = witness.frame
+        guard witness.exists,
+              witness.elementType == .staticText,
+              witnessFrame.width > 0,
+              witnessFrame.height > 0,
+              surfaceFrame.contains(witnessFrame) else {
+            throw contractViolation(
+                "The \(contract.surface) contrast witness was not fully visible before audit"
+            )
+        }
+
+        let markerQuery = activeRoot.descendants(matching: .any).matching(
+            identifier: contract.markerIdentifier
+        )
+        guard markerQuery.count == 1 else {
+            throw contractViolation(
+                "The \(contract.surface) contrast observation requires one \(contract.markerIdentifier) marker; found \(markerQuery.count)"
+            )
+        }
+        let marker = markerQuery.element(boundBy: 0)
+        guard marker.exists,
+              marker.isHittable,
+              surfaceFrame.contains(marker.frame) else {
+            throw contractViolation(
+                "The \(contract.surface) contrast marker was not fully visible and actionable before audit"
+            )
+        }
+
+        return XcodeUnattributedContrastObservation(
+            contract: contract,
+            surfaceFrame: surfaceFrame,
+            witnessFrame: witnessFrame,
+            witnessLabel: witness.label,
+            witnessValue: String(describing: witness.value),
+            markerFrame: marker.frame,
+            surfaceHierarchy: activeRoot.debugDescription,
+            screenshot: activeRoot.screenshot()
+        )
+    }
+
+    @MainActor
+    private func handleKnownXcodeUnattributedContrastIssue(
+        _ issue: XCUIAccessibilityAuditIssue,
+        observation: XcodeUnattributedContrastObservation,
+        activeRoot: XCUIElement,
+        visibleFrame: CGRect
+    ) -> Bool {
+        let contract = observation.contract
+        guard issue.auditType == .contrast,
+              issue.compactDescription == "Contrast failed",
+              issue.detailedDescription == "Contrast failed for \(contract.text)",
+              issue.element == nil,
+              activeRoot.elementType == .sheet,
+              activeRoot.exists,
+              visibleFrame == activeRoot.frame,
+              visibleFrame == observation.surfaceFrame,
+              observation.witnessFrame.width > 0,
+              observation.witnessFrame.height > 0,
+              visibleFrame.contains(observation.witnessFrame),
+              visibleFrame.contains(observation.markerFrame) else { return false }
+
+        let witnessQuery = activeRoot.staticTexts.matching(
+            NSPredicate(
+                format: "label == %@ OR value == %@",
+                contract.text,
+                contract.text
+            )
+        )
+        guard witnessQuery.count == 1 else { return false }
+
+        let markerQuery = activeRoot.descendants(matching: .any).matching(
+            identifier: contract.markerIdentifier
+        )
+        guard markerQuery.count == 1 else { return false }
+
+        let screenshot = XCTAttachment(screenshot: observation.screenshot)
+        screenshot.name = "\(contract.attachmentName)-screenshot"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let attachment = XCTAttachment(
+            string: """
+            Audit type: \(issue.auditType.rawValue)
+            Summary: \(issue.compactDescription)
+            Detail: \(issue.detailedDescription)
+            Disposition: OPEN — Xcode 27 reported an unattributed contrast failure for one fully visible maximum-contrast text raster. This exclusion is opt-in only for the exact \(contract.surface), exact nil-element signature, exact sentence, one contained static-text witness and one contained, hittable \(contract.markerIdentifier) marker. Any changed text, attributed element, missing or duplicate witness, geometry change, or different surface fails closed.
+            Surface frame: \(visibleFrame)
+            Witness frame: \(observation.witnessFrame)
+            Witness label: \(observation.witnessLabel)
+            Witness value: \(observation.witnessValue)
+            Marker frame: \(observation.markerFrame)
+            Surface hierarchy:
+            \(observation.surfaceHierarchy)
+            """
+        )
+        attachment.name = contract.attachmentName
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return true
     }
 
     @MainActor
@@ -2378,10 +2585,19 @@ final class ProductionLaunchUITests: XCTestCase {
         window: XCUIElement
     ) throws -> Set<String> {
         let prefix = "profiles.menu."
+        let profileList = try requiredUniqueElement("profiles.list", in: window)
+        let detailViewport = try requiredUniqueElement("workspace.detailHost", in: window)
         let menuButtons = window.descendants(matching: .menuButton).matching(
             NSPredicate(format: "identifier BEGINSWITH %@", prefix)
         )
-        let identifiers = menuButtons.allElementsBoundByIndex.map(\.identifier)
+        let identifiers = menuButtons.allElementsBoundByIndex
+            .sorted { lhs, rhs in
+                if lhs.frame.minY == rhs.frame.minY {
+                    return lhs.identifier < rhs.identifier
+                }
+                return lhs.frame.minY < rhs.frame.minY
+            }
+            .map(\.identifier)
         guard !identifiers.isEmpty else {
             throw contractViolation("The Profiles action audit requires at least one native profile menu")
         }
@@ -2394,6 +2610,13 @@ final class ProductionLaunchUITests: XCTestCase {
             guard UUID(uuidString: suffix)?.uuidString.lowercased() == suffix else {
                 throw contractViolation("Native profile menu has a non-canonical identity: \(identifier)")
             }
+            try bringProfileMenuFullyIntoViewport(
+                identifier,
+                profileList: profileList,
+                detailViewport: detailViewport,
+                app: app,
+                window: window
+            )
             try proveNativeMenuControlAction(
                 identifier,
                 expectedType: .menuButton,
@@ -2402,6 +2625,58 @@ final class ProductionLaunchUITests: XCTestCase {
             )
         }
         return uniqueIdentifiers
+    }
+
+    @MainActor
+    private func bringProfileMenuFullyIntoViewport(
+        _ identifier: String,
+        profileList: XCUIElement,
+        detailViewport: XCUIElement,
+        app: XCUIApplication,
+        window: XCUIElement
+    ) throws {
+        for _ in 0..<4 {
+            let control = try requiredUniqueElement(identifier, in: window)
+            let visibleViewport = profileList.frame
+                .intersection(detailViewport.frame)
+                .intersection(window.frame)
+            guard !visibleViewport.isNull, !visibleViewport.isEmpty else {
+                throw contractViolation(
+                    "Profiles viewport was empty while preparing \(identifier)"
+                )
+            }
+            if visibleViewport.contains(control.frame) {
+                return
+            }
+
+            try requireRunningForeground(
+                app,
+                context: "bringing native profile menu \(identifier) fully into view"
+            )
+            if control.frame.maxY > visibleViewport.maxY {
+                profileList.swipeUp()
+            } else if control.frame.minY < visibleViewport.minY {
+                profileList.swipeDown()
+            } else {
+                throw contractViolation(
+                    "Native profile menu \(identifier) was clipped outside the bound viewport; control \(control.frame), viewport \(visibleViewport)"
+                )
+            }
+            try requireRunningForeground(
+                app,
+                context: "after scrolling native profile menu \(identifier) into view"
+            )
+        }
+
+        let control = try requiredUniqueElement(identifier, in: window)
+        let visibleViewport = profileList.frame
+            .intersection(detailViewport.frame)
+            .intersection(window.frame)
+        guard visibleViewport.contains(control.frame) else {
+            throw contractViolation(
+                "Native profile menu \(identifier) did not become fully visible; control \(control.frame), viewport \(visibleViewport)"
+            )
+        }
     }
 
     @MainActor
