@@ -3,13 +3,12 @@ import Foundation
 import OSLog
 import PXECore
 
-/// `diskutil unmount <path>` opens a network mount through StorageKit and
-/// `/sbin/umount <source>` attempts to resolve the SMB source string as a path.
-/// Both can block on macOS 27. The signed owner-session worker instead issues
-/// one normal `unmount(2)` call against the exact validated mountpoint.
+/// Preserve the detach sequence qualified by Build 95: first ask Disk
+/// Arbitration to detach the exact path in the mount owner's audit session,
+/// then use one normal, never-forced exact-path `umount` as the fallback.
 enum MacOSSMBVerificationCommandBudget {
-    static let directDetach: Duration = .seconds(15)
-    static let directDetachAttempts = 2
+    static let ownerSessionDiskArbitration: Duration = .seconds(20)
+    static let exactPathFallback: Duration = .seconds(10)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
@@ -80,8 +79,10 @@ struct MacOSSMBVerificationMountSourceExpectation: Equatable, Sendable {
     }
 }
 
-/// Runs the signed verification worker either directly or in the login/audit
-/// session that owns a user-mounted network volume.
+/// Runs a fixed tool either directly or in the login/audit session that owns
+/// a user-mounted network volume. A root helper has a different audit session
+/// from the GUI user; Build 95 proved that macOS Disk Arbitration must inherit
+/// the mount owner's session to detach this SMB verification volume reliably.
 struct MacOSUserAuditSessionCommand: Equatable, Sendable {
     let executable: URL
     let arguments: [String]
@@ -116,10 +117,10 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
 
 /// Detaches only the helper-owned SMB loopback verification mount.
 ///
-/// The worker never force-unmounts. It receives the exact source identity
-/// returned by `statfs`, repeats that check in the mount owner's audit session,
-/// and calls `unmount(2)` on the fixed UUID mountpoint with flags zero. Every
-/// observation is revalidated before success is accepted.
+/// The Build 95 command order is retained exactly. The current implementation
+/// adds fail-closed checks around it: `statfs` must identify the fixed UUID
+/// mountpoint as the expected `smbfs` source before either command, and every
+/// later observation must remain the same source until detach is confirmed.
 struct MacOSSMBVerificationMountDetacher: Sendable {
     typealias MountInspector = @Sendable (String) -> MacOSSMBVerificationMountObservation
 
@@ -133,20 +134,23 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     )
 
     private let runner: any CommandRunning
-    private let unmountExecutableURL: URL
+    private let diskutilURL: URL
+    private let unmountURL: URL
     private let mountInspector: MountInspector
     private let confirmationAttempts: Int
     private let confirmationDelay: Duration
 
     init(
         runner: any CommandRunning,
-        unmountExecutableURL: URL,
+        diskutilURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
         mountInspector: @escaping MountInspector = Self.inspectExactMountPoint,
         confirmationAttempts: Int = 50,
         confirmationDelay: Duration = .milliseconds(100)
     ) {
         self.runner = runner
-        self.unmountExecutableURL = unmountExecutableURL.standardizedFileURL
+        self.diskutilURL = diskutilURL.standardizedFileURL
+        self.unmountURL = unmountURL.standardizedFileURL
         self.mountInspector = mountInspector
         self.confirmationAttempts = max(1, confirmationAttempts)
         self.confirmationDelay = confirmationDelay
@@ -174,73 +178,95 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             source = observedSource
         }
 
-        guard let sessionID = UUID(uuidString: mountPoint.lastPathComponent) else {
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        let request = try WindowsSMBVerificationUnmountRequest(
-            sessionID: sessionID,
-            mountPoint: mountPoint,
-            expectedSource: source,
-            expectedEffectiveUserID: ownerUserID ?? UInt32(geteuid())
-        )
-        let encodedRequest = try JSONEncoder().encode(request).base64EncodedString()
-        let command = try MacOSUserAuditSessionCommand(
-            executable: unmountExecutableURL,
-            arguments: ["--windows-smb-verification-unmount", encodedRequest],
+        let diskutilCommand = try MacOSUserAuditSessionCommand(
+            executable: diskutilURL,
+            arguments: ["unmount", exactPath],
             ownerUserID: ownerUserID
         )
+        var diskutilStatus: Int32?
+        var diskutilCompletedSuccessfully = false
+        do {
+            let result = try await runner.run(
+                executable: diskutilCommand.executable,
+                arguments: diskutilCommand.arguments,
+                timeout: MacOSSMBVerificationCommandBudget.ownerSessionDiskArbitration
+            )
+            diskutilStatus = result.status
+            diskutilCompletedSuccessfully = result.status == 0
+        } catch {
+            Self.logger.error("owner-session diskutil SMB verification detach did not complete")
+        }
 
-        var directStatuses: [Int32?] = []
-        for directAttempt in 1...MacOSSMBVerificationCommandBudget.directDetachAttempts {
-            var directStatus: Int32?
-            do {
-                let result = try await runner.run(
-                    executable: command.executable,
-                    arguments: command.arguments,
-                    timeout: MacOSSMBVerificationCommandBudget.directDetach
-                )
-                directStatus = result.status
-                guard result.status == 0 else {
-                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-                }
-                let decoded = try JSONDecoder().decode(
-                    WindowsSMBVerificationUnmountResult.self,
-                    from: result.standardOutput
-                )
-                try decoded.validate(for: request)
-            } catch {
-                Self.logger.error(
-                    "direct SMB verification unmount did not complete attempt=\(directAttempt, privacy: .public)"
-                )
-            }
-            directStatuses.append(directStatus)
+        if diskutilCompletedSuccessfully {
             if let confirmationAttempt = try await confirmDetached(
                 exactPath,
                 expectedSource: source,
                 sourceExpectation: sourceExpectation
             ) {
                 Self.logger.notice(
-                    "authenticated SMB verification mount detached by direct attempt=\(directAttempt, privacy: .public) commandStatus=\(directStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+                    "authenticated SMB verification mount detached by Build 95 owner-session diskutil commandStatus=\(diskutilStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
                 )
                 return
             }
-            if directAttempt < MacOSSMBVerificationCommandBudget.directDetachAttempts {
-                // A freshly accessed macOS SMB mount can leave the first normal
-                // unmount syscall blocked until that worker is reaped. The
-                // confirmation loop above proves the same exact mount/source
-                // remained throughout the bounded wait before one retry of the
-                // identical signed, never-forced syscall.
-                Self.logger.notice(
-                    "authenticated SMB verification mount remained exact; retrying direct unmount"
-                )
-            }
+        } else if try isDetachedOrValidateExactMount(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
+            Self.logger.notice(
+                "authenticated SMB verification mount detached despite diskutil command status=\(diskutilStatus ?? -1, privacy: .public)"
+            )
+            return
         }
-        let firstStatus = directStatuses.first ?? nil
-        let finalStatus = directStatuses.last ?? nil
+
+        // Build 95's secondary route is deliberately plain `/sbin/umount` of
+        // this exact, UUID-shaped path. It is never forced and runs only after
+        // the source identity has remained unchanged through the primary route.
+        var fallbackStatus: Int32?
+        do {
+            let result = try await runner.run(
+                executable: unmountURL,
+                arguments: [exactPath],
+                timeout: MacOSSMBVerificationCommandBudget.exactPathFallback
+            )
+            fallbackStatus = result.status
+        } catch {
+            Self.logger.error("normal exact-path SMB verification unmount fallback did not complete")
+        }
+        if let confirmationAttempt = try await confirmDetached(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
+            Self.logger.notice(
+                "authenticated SMB verification mount detached by Build 95 normal fallback diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+            )
+            return
+        }
         Self.logger.error(
-            "authenticated SMB verification detach was not confirmed attempts=\(directStatuses.count, privacy: .public) firstStatus=\(firstStatus ?? -1, privacy: .public) finalStatus=\(finalStatus ?? -1, privacy: .public)"
+            "authenticated SMB verification detach was not confirmed diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+    }
+
+    private func isDetachedOrValidateExactMount(
+        _ exactPath: String,
+        expectedSource: String,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+    ) throws -> Bool {
+        switch mountInspector(exactPath) {
+        case .absent:
+            return true
+        case .unavailable:
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        case .mounted(let fileSystemType, let source):
+            guard fileSystemType == "smbfs",
+                  source == expectedSource,
+                  sourceExpectation.accepts(source) else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            return false
+        }
     }
 
     /// Proves that a retained verification directory is no longer a mount.
@@ -283,17 +309,12 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         sourceExpectation: MacOSSMBVerificationMountSourceExpectation
     ) async throws -> Int? {
         for attempt in 1...confirmationAttempts {
-            switch mountInspector(exactPath) {
-            case .absent:
+            if try isDetachedOrValidateExactMount(
+                exactPath,
+                expectedSource: expectedSource,
+                sourceExpectation: sourceExpectation
+            ) {
                 return attempt
-            case .unavailable:
-                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-            case .mounted(let fileSystemType, let source):
-                guard fileSystemType == "smbfs",
-                      source == expectedSource,
-                      sourceExpectation.accepts(source) else {
-                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-                }
             }
             if attempt < confirmationAttempts {
                 try await Task.sleep(for: confirmationDelay)

@@ -260,8 +260,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
         self.verificationMountReconciler = { mountPoint, ownerUserID, action in
             let detacher = MacOSSMBVerificationMountDetacher(
-                runner: FoundationCommandRunner(),
-                unmountExecutableURL: verificationWorkerExecutable
+                runner: FoundationCommandRunner()
             )
             switch action {
             case .detach(let expectedShareName):
@@ -307,8 +306,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
         self.verificationMountReconciler = { mountPoint, ownerUserID, action in
             let detacher = MacOSSMBVerificationMountDetacher(
-                runner: FoundationCommandRunner(),
-                unmountExecutableURL: verificationWorkerExecutable
+                runner: FoundationCommandRunner()
             )
             switch action {
             case .detach(let expectedShareName):

@@ -1462,7 +1462,6 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         let sourceExpectation: MacOSSMBVerificationMountSourceExpectation
         let ownerUserID: UInt32
         let mountDirectory: PrivilegedWindowsSMBDirectoryHandle
-        let unmountExecutable: URL
     }
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
@@ -1805,8 +1804,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 expectedDigests: expectedDigests,
                 sourceExpectation: sourceExpectation,
                 ownerUserID: ownerUserID,
-                mountDirectory: preparedMountDirectory,
-                unmountExecutable: mounterExecutable.standardizedFileURL
+                mountDirectory: preparedMountDirectory
             )
             Self.logger.notice(
                 "authenticated SMB app verification challenge issued probes=\(challenge.readProbes.count, privacy: .public)"
@@ -1819,8 +1817,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                     try await detachVerificationMount(
                         at: mountPoint,
                         sourceExpectation: sourceExpectation,
-                        ownerUserID: ownerUserID,
-                        unmountExecutable: mounterExecutable
+                        ownerUserID: ownerUserID
                     )
                 }
                 catch { cleanupComplete = false }
@@ -1872,8 +1869,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             try await detachVerificationMount(
                 at: pending.challenge.mountPoint,
                 sourceExpectation: pending.sourceExpectation,
-                ownerUserID: pending.ownerUserID,
-                unmountExecutable: pending.unmountExecutable
+                ownerUserID: pending.ownerUserID
             )
             try pending.mountDirectory.removeEmptyDirectory()
             pendingAppVerifications.removeValue(forKey: admission.sessionID)
@@ -1905,8 +1901,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         try await detachVerificationMount(
             at: pending.challenge.mountPoint,
             sourceExpectation: pending.sourceExpectation,
-            ownerUserID: pending.ownerUserID,
-            unmountExecutable: pending.unmountExecutable
+            ownerUserID: pending.ownerUserID
         )
         try pending.mountDirectory.removeEmptyDirectory()
         pendingAppVerifications.removeValue(forKey: admission.sessionID)
@@ -1914,7 +1909,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
 
     public func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {
         guard let record = await credentials.record(for: admission.sessionID),
-              let verificationWorkerExecutable,
+              verificationWorkerExecutable != nil,
               record.principal == admission.principal,
               record.shareName == admission.shareName else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
@@ -1998,8 +1993,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             do {
                 try await detachVerificationMount(
                     at: mountPoint,
-                    sourceExpectation: sourceExpectation,
-                    unmountExecutable: verificationWorkerExecutable
+                    sourceExpectation: sourceExpectation
                 )
                 detached = true
             } catch where failure == nil {
@@ -2019,19 +2013,16 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
     }
 
-    /// Route the exact helper-owned verification mount through the signed
-    /// worker in its owner's audit session. The child repeats the kernel mount
-    /// identity check, calls normal `unmount(2)` with flags zero, and the
-    /// parent confirms namespace removal before publishing the source.
+    /// Preserve Build 95's owner-session Disk Arbitration route and exact-path
+    /// normal fallback, with current kernel source checks before either route
+    /// and before publication can continue.
     private func detachVerificationMount(
         at mountPoint: URL,
         sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
-        ownerUserID: UInt32? = nil,
-        unmountExecutable: URL
+        ownerUserID: UInt32? = nil
     ) async throws {
         try await MacOSSMBVerificationMountDetacher(
-            runner: runner,
-            unmountExecutableURL: unmountExecutable
+            runner: runner
         ).detach(
             mountPoint,
             sourceExpectation: sourceExpectation,
