@@ -61,9 +61,9 @@ else
   verify_sha256 "$installed_http" 'c9f43b37fe73000ed885a3632568cd34dbdb14222f14838bd6b52c9bc01a555a'
   verify_sha256 "$installed_core" 'e27e7cfc410d7889166b147ff0b55c192cb4ca32ac7bb9b702cd402edc11d268'
   verify_sha256 "$installed_service_kit" 'b31ac73b125ecaa1ed2d5a3792a42a446812968a87187db7fb129c25eb06a515'
+  verify_sha256 "$transaction_runner" '42571631809bae370cf8650d92b5a3cee37c98f827663db61b13c81b692911cf'
 fi
 verify_sha256 "$installed_bootstrap" '7c4131a63260ffa33bad86c621e8735cec0068887deb49e2a6221df7968f4d1c'
-verify_sha256 "$transaction_runner" '42571631809bae370cf8650d92b5a3cee37c98f827663db61b13c81b692911cf'
 verify_sha256 "$ovmf_root/OVMF_CODE_4M.fd" 'b44425a582c7ca4f92662942c63d4ed94cbb365d04f62b7428e048cc88cfc22d'
 verify_sha256 "$ovmf_root/OVMF_VARS_4M.fd" '5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e'
 
