@@ -153,6 +153,8 @@ targets:
             run-pass07-windows-unattended-smb-build95.sh \
             run-pass10-windows-attended-smb-build115.sh \
             run-pass10-windows-unattended-smb-build115.sh \
+            run-pass10-windows-attended-smb-build116.sh \
+            run-pass10-windows-unattended-smb-build116.sh \
             validate-runtime-manifest.swift; do
             ditto "$SRCROOT/Scripts/$qualification_script" "$qualification_root/Scripts/$qualification_script"
           done

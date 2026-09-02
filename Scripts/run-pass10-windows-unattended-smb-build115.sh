@@ -3,8 +3,14 @@ set -euo pipefail
 
 # Current Build 115 unattended protected-SMB launcher. The immutable Build 95
 # launchers remain in place as historical qualification evidence.
+qualification_build="${PXE_PASS10_BUILD:-115}"
+[[ "$qualification_build" == 115 || "$qualification_build" == 116 ]] || {
+  print -u2 -- "pass10-unattended-smb-build115: unsupported qualification build: $qualification_build"
+  exit 64
+}
+qualification_label="pass10-unattended-smb-build$qualification_build"
 (( EUID == 0 )) || {
-  print -u2 -- 'pass10-unattended-smb-build115: run with sudo'
+  print -u2 -- "$qualification_label: run with sudo"
   exit 64
 }
 
@@ -14,7 +20,7 @@ bundled_qualification_root="$installed_bundle/Contents/Resources/QualificationBu
 bundled_qualification=0
 if [[ -f "$project_root/SOURCE_IDENTITY" && -f "$project_root/SHA256SUMS" ]]; then
   [[ "$project_root" == "$bundled_qualification_root" ]] || {
-    print -u2 -- 'pass10-unattended-smb-build115: bundled qualification root is not the installed app root'
+    print -u2 -- "$qualification_label: bundled qualification root is not the installed app root"
     exit 64
   }
   bundled_qualification=1
@@ -33,25 +39,25 @@ unattended_profile='C3C96D96-E455-43FD-B45C-B6351AD553FD'
 unattended_bundle='/Users/terry/Library/Application Support/PXEase/Library/Support/Packs/org.pxestudio.core/1.3.0/Assets/automation/windows/unattend-qualification.xml'
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
-[[ "$receipt_version" == 115 ]] || {
-  print -u2 -- "pass10-unattended-smb-build115: installed receipt is '${receipt_version:-none}', expected 115"
-  print -u2 -- 'Run the hash-bound Build 115 package installer first.'
+[[ "$receipt_version" == "$qualification_build" ]] || {
+  print -u2 -- "$qualification_label: installed receipt is '${receipt_version:-none}', expected $qualification_build"
+  print -u2 -- "Run the hash-bound Build $qualification_build package installer first."
   exit 64
 }
 
 installed_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$installed_bundle/Contents/Info.plist" 2>/dev/null || true)"
-[[ "$installed_build" == 115 ]] || {
-  print -u2 -- "pass10-unattended-smb-build115: installed app is Build '${installed_build:-none}', expected 115"
+[[ "$installed_build" == "$qualification_build" ]] || {
+  print -u2 -- "$qualification_label: installed app is '${installed_build:-none}', expected $qualification_build"
   exit 64
 }
 
 verify_sha256() {
   local path="$1" expected="$2" observed
-  [[ -f "$path" ]] || { print -u2 -- "pass10-unattended-smb-build115: missing $path"; exit 64; }
+  [[ -f "$path" ]] || { print -u2 -- "$qualification_label: missing $path"; exit 64; }
   observed="$(/usr/bin/shasum -a 256 "$path" | /usr/bin/awk '{print $1}')"
   [[ "$observed" == "$expected" ]] || {
-    print -u2 -- "pass10-unattended-smb-build115: SHA-256 mismatch for $path"
-    print -u2 -- "pass10-unattended-smb-build115: expected=$expected observed=$observed"
+    print -u2 -- "$qualification_label: SHA-256 mismatch for $path"
+    print -u2 -- "$qualification_label: expected=$expected observed=$observed"
     exit 64
   }
 }
@@ -71,19 +77,19 @@ verify_sha256 "$ovmf_root/OVMF_CODE_4M.fd" 'b44425a582c7ca4f92662942c63d4ed94cbb
 verify_sha256 "$ovmf_root/OVMF_VARS_4M.fd" '5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e'
 
 [[ -f "$catalog" && ! -L "$catalog" ]] || {
-  print -u2 -- 'pass10-unattended-smb-build115: the exact live catalog is unavailable or symbolic'
+  print -u2 -- "$qualification_label: the exact live catalog is unavailable or symbolic"
   exit 64
 }
 [[ -f "$unattended_bundle" && ! -L "$unattended_bundle" ]] || {
-  print -u2 -- 'pass10-unattended-smb-build115: the exact unattended bundle is unavailable or symbolic'
+  print -u2 -- "$qualification_label: the exact unattended bundle is unavailable or symbolic"
   exit 64
 }
 [[ "$(/usr/bin/stat -f '%Lp|%Su|%Sg|%HT|%l' "$catalog")" == '600|terry|staff|Regular File|1' ]] || {
-  print -u2 -- 'pass10-unattended-smb-build115: the live catalog identity or permissions changed'
+  print -u2 -- "$qualification_label: the live catalog identity or permissions changed"
   exit 64
 }
 [[ "$(/usr/bin/stat -f '%z|%Lp|%Su|%Sg|%HT' "$unattended_bundle")" == '2371|600|terry|staff|Regular File' ]] || {
-  print -u2 -- 'pass10-unattended-smb-build115: the unattended bundle identity or permissions changed'
+  print -u2 -- "$qualification_label: the unattended bundle identity or permissions changed"
   exit 64
 }
 verify_sha256 "$unattended_bundle" '63461968272636030457a18d519b689372d65134aeeb504d28229b1183a43b7a'
@@ -91,7 +97,7 @@ verify_sha256 "$unattended_bundle" '63461968272636030457a18d519b689372d65134aeeb
 expected_profile='C3C96D96-E455-43FD-B45C-B6351AD553FD|UNATTENDED_SMB|B6F0B93D-374A-4E28-B4AF-5C02B5B1B49B|1|0|automated|authenticatedSession|windowsUnattend|org.pxestudio.core|1.3.0|8a340963d929f8422546b71d537b8948cb488a7cec2cad68fae3ff7a239d4d36|automation/windows/unattend-qualification.xml|2371|63461968272636030457a18d519b689372d65134aeeb504d28229b1183a43b7a|0'
 observed_profile="$(/usr/bin/sqlite3 -readonly -batch -noheader -separator '|' "$catalog" "SELECT id,name,canonical_image_id,enabled,is_default,install_mode,windows_smb_mode,automation_adapter,automation_pack_id,automation_pack_version,automation_pack_manifest_sha256,automation_bundle_path,automation_bundle_byte_count,automation_bundle_sha256,coalesce(length(unattended_payload_json),0) FROM boot_profile WHERE id='$unattended_profile';")"
 [[ "$observed_profile" == "$expected_profile" ]] || {
-  print -u2 -- 'pass10-unattended-smb-build115: the exact qualified unattended profile binding changed'
+  print -u2 -- "$qualification_label: the exact qualified unattended profile binding changed"
   exit 64
 }
 
@@ -99,7 +105,7 @@ observed_profile="$(/usr/bin/sqlite3 -readonly -batch -noheader -separator '|' "
 /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" --check --root "$installed_third_party"
 evidence_day="$(/bin/date -u +%Y-%m-%d)"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
-evidence_root="/Users/terry/Documents/PXE-Evidence/$evidence_day/pass10-windows-unattended-smb-build115-${timestamp}"
+evidence_root="/Users/terry/Documents/PXE-Evidence/$evidence_day/pass10-windows-unattended-smb-build$qualification_build-${timestamp}"
 
 exec "$transaction_runner" \
   --interface en7 --server 192.168.68.107 --http-port 9090 \

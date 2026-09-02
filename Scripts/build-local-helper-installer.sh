@@ -189,6 +189,8 @@ for qualification_file in \
   Scripts/run-pass07-windows-unattended-smb-build95.sh \
   Scripts/run-pass10-windows-attended-smb-build115.sh \
   Scripts/run-pass10-windows-unattended-smb-build115.sh \
+  Scripts/run-pass10-windows-attended-smb-build116.sh \
+  Scripts/run-pass10-windows-unattended-smb-build116.sh \
   Scripts/validate-runtime-manifest.swift \
   Sources/PXECore/MiniTFTPPayloadManifest.swift \
   Sources/PXEServiceKit/MiniTFTP.swift \

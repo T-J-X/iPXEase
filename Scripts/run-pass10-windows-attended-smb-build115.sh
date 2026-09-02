@@ -3,8 +3,14 @@ set -euo pipefail
 
 # Current Build 115 attended regression launcher. Build 115's retained Pass 10
 # acceptance proof is the unattended lane; this launcher creates fresh evidence.
+qualification_build="${PXE_PASS10_BUILD:-115}"
+[[ "$qualification_build" == 115 || "$qualification_build" == 116 ]] || {
+  print -u2 -- "pass10-attended-smb-build115: unsupported qualification build: $qualification_build"
+  exit 64
+}
+qualification_label="pass10-attended-smb-build$qualification_build"
 (( EUID == 0 )) || {
-  print -u2 -- 'pass10-attended-smb-build115: run with sudo'
+  print -u2 -- "$qualification_label: run with sudo"
   exit 64
 }
 
@@ -14,7 +20,7 @@ bundled_qualification_root="$installed_bundle/Contents/Resources/QualificationBu
 bundled_qualification=0
 if [[ -f "$project_root/SOURCE_IDENTITY" && -f "$project_root/SHA256SUMS" ]]; then
   [[ "$project_root" == "$bundled_qualification_root" ]] || {
-    print -u2 -- 'pass10-attended-smb-build115: bundled qualification root is not the installed app root'
+    print -u2 -- "$qualification_label: bundled qualification root is not the installed app root"
     exit 64
   }
   bundled_qualification=1
@@ -30,25 +36,25 @@ transaction_runner="$project_root/Scripts/run-q0-product-transaction.sh"
 ovmf_root='/Users/terry/Documents/PXE-Evidence/2026-08-15/pass04-q0-uefi-q1-linux-manual-20260815T170430Z/firmware/qemu-v11.1.0-pc-bios/ubuntu-noble-ovmf/extract/data/usr/share/OVMF'
 
 receipt_version="$(/usr/sbin/pkgutil --pkg-info dev.pxestudio.local-helper.component 2>/dev/null | /usr/bin/awk '$1 == "version:" { print $2 }' || true)"
-[[ "$receipt_version" == 115 ]] || {
-  print -u2 -- "pass10-attended-smb-build115: installed receipt is '${receipt_version:-none}', expected 115"
-  print -u2 -- 'Run the hash-bound Build 115 package installer first.'
+[[ "$receipt_version" == "$qualification_build" ]] || {
+  print -u2 -- "$qualification_label: installed receipt is '${receipt_version:-none}', expected $qualification_build"
+  print -u2 -- "Run the hash-bound Build $qualification_build package installer first."
   exit 64
 }
 
 installed_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$installed_bundle/Contents/Info.plist" 2>/dev/null || true)"
-[[ "$installed_build" == 115 ]] || {
-  print -u2 -- "pass10-attended-smb-build115: installed app is Build '${installed_build:-none}', expected 115"
+[[ "$installed_build" == "$qualification_build" ]] || {
+  print -u2 -- "$qualification_label: installed app is Build '${installed_build:-none}', expected $qualification_build"
   exit 64
 }
 
 verify_sha256() {
   local path="$1" expected="$2" observed
-  [[ -f "$path" ]] || { print -u2 -- "pass10-attended-smb-build115: missing $path"; exit 64; }
+  [[ -f "$path" ]] || { print -u2 -- "$qualification_label: missing $path"; exit 64; }
   observed="$(/usr/bin/shasum -a 256 "$path" | /usr/bin/awk '{print $1}')"
   [[ "$observed" == "$expected" ]] || {
-    print -u2 -- "pass10-attended-smb-build115: SHA-256 mismatch for $path"
-    print -u2 -- "pass10-attended-smb-build115: expected=$expected observed=$observed"
+    print -u2 -- "$qualification_label: SHA-256 mismatch for $path"
+    print -u2 -- "$qualification_label: expected=$expected observed=$observed"
     exit 64
   }
 }
@@ -71,7 +77,7 @@ verify_sha256 "$ovmf_root/OVMF_VARS_4M.fd" '5d2ac383371b408398accee7ec27c8c09ea5
 /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" --check --root "$installed_third_party"
 evidence_day="$(/bin/date -u +%Y-%m-%d)"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
-evidence_root="/Users/terry/Documents/PXE-Evidence/$evidence_day/pass10-windows-attended-smb-build115-${timestamp}"
+evidence_root="/Users/terry/Documents/PXE-Evidence/$evidence_day/pass10-windows-attended-smb-build$qualification_build-${timestamp}"
 
 exec "$transaction_runner" \
   --interface en7 --server 192.168.68.107 --http-port 9090 \

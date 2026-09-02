@@ -80,6 +80,8 @@ struct ReleaseToolingTests {
             "Scripts/run-pass07-windows-unattended-smb-build95.sh",
             "Scripts/run-pass10-windows-attended-smb-build115.sh",
             "Scripts/run-pass10-windows-unattended-smb-build115.sh",
+            "Scripts/run-pass10-windows-attended-smb-build116.sh",
+            "Scripts/run-pass10-windows-unattended-smb-build116.sh",
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
@@ -168,7 +170,7 @@ struct ReleaseToolingTests {
         #expect(source.contains("SOURCE_IDENTITY"))
     }
 
-    @Test("installed app retains self-contained Build 95 and Build 115 qualification tooling")
+    @Test("installed app retains self-contained Build 95, Build 115, and Build 116 qualification tooling")
     func installedQualificationBundleContract() throws {
         let project = try scriptSource("project.yml")
         let readme = try scriptSource("Resources/App/QualificationBundle/README.md")
@@ -179,6 +181,8 @@ struct ReleaseToolingTests {
             "run-pass07-windows-unattended-smb-build95.sh",
             "run-pass10-windows-attended-smb-build115.sh",
             "run-pass10-windows-unattended-smb-build115.sh",
+            "run-pass10-windows-attended-smb-build116.sh",
+            "run-pass10-windows-unattended-smb-build116.sh",
             "run-q0-product-transaction.sh",
             "run-phase0-evidence.sh",
             "cleanup-stale-q0-transactions.sh",
@@ -193,7 +197,7 @@ struct ReleaseToolingTests {
         #expect(project.contains("Resources/QualificationBundle"))
         #expect(project.contains("SOURCE_IDENTITY"))
         #expect(project.contains("SHA256SUMS"))
-        #expect(readme.contains("Build 115 contains the"))
+        #expect(readme.contains("Build 116 carries that same qualification bundle"))
         #expect(readme.contains("do not execute or source a Build 95 launcher"))
         let localInstaller = try scriptSource("Scripts/build-local-helper-installer.sh")
         #expect(localInstaller.contains("QualificationBundle"))
@@ -246,6 +250,10 @@ struct ReleaseToolingTests {
         #expect(!source.contains(#"sleep "$timeout_seconds""#))
         #expect(source.contains("udp_listener_ready"))
         #expect(source.contains("attempt <= 3"))
+        #expect(source.contains("/usr/sbin/netstat"))
+        #expect(source.contains("capture_dnsmasq_pid_for_readiness"))
+        #expect(source.contains("orphan-scan"))
+        #expect(source.contains("exact orphaned helper survived bounded cleanup"))
         #expect(source.contains("/usr/bin/sudo -n -u"))
         #expect(source.contains("-PXEaseQualificationCapture"))
         #expect(source.contains("stabilization=$capture_startup_stabilization_seconds"))
@@ -303,6 +311,8 @@ struct ReleaseToolingTests {
         let build95Unattended = try scriptSource("Scripts/run-pass07-windows-unattended-smb-build95.sh")
         let build115Attended = try scriptSource("Scripts/run-pass10-windows-attended-smb-build115.sh")
         let build115Unattended = try scriptSource("Scripts/run-pass10-windows-unattended-smb-build115.sh")
+        let build116Attended = try scriptSource("Scripts/run-pass10-windows-attended-smb-build116.sh")
+        let build116Unattended = try scriptSource("Scripts/run-pass10-windows-unattended-smb-build116.sh")
         let wholePackageInstaller = try scriptSource("Scripts/install-everything.sh")
         let convenienceRunner = try scriptSource("Scripts/run.sh")
         let unattendedConvenienceRunner = try scriptSource("Scripts/run-unattended.sh")
@@ -560,7 +570,7 @@ struct ReleaseToolingTests {
             #expect(build115.contains("--capture-startup-stabilization 90"))
             #expect(build115.contains("--server-stabilization 240"))
             #expect(build115.contains("--memory 20480 --smp 4 --disk 102400"))
-            #expect(build115.contains("expected 115"))
+            #expect(build115.contains(#"qualification_build="${PXE_PASS10_BUILD:-115}""#))
             #expect(build115.contains("--restart-helper-before-launch"))
             #expect(build115.contains("--swtpm /opt/homebrew/bin/swtpm"))
             #expect(build115.contains("4f4f0b2232a695045086c7817c804f8772f330e31dcaea57ebcd0a316b322272"))
@@ -572,6 +582,10 @@ struct ReleaseToolingTests {
         #expect(build115Unattended.contains("C3C96D96-E455-43FD-B45C-B6351AD553FD"))
         #expect(build115Unattended.contains("UNATTENDED_SMB"))
         #expect(build115Unattended.contains("sqlite3 -readonly -batch"))
+        #expect(build116Attended.contains("export PXE_PASS10_BUILD=116"))
+        #expect(build116Unattended.contains("export PXE_PASS10_BUILD=116"))
+        #expect(build116Attended.contains("run-pass10-windows-attended-smb-build115.sh"))
+        #expect(build116Unattended.contains("run-pass10-windows-unattended-smb-build115.sh"))
         #expect(wholePackageInstaller.contains("PXEStudio-local-helper-0.1.0-115-20260902T044234Z.pkg"))
         #expect(wholePackageInstaller.contains("99b99e41d0ce09ff0c2d1979213d948c9378c79ac7b9e87407ae636cb0d1ac3f"))
         #expect(wholePackageInstaller.contains("receipt_version\" == 115 && \"$installed_build\" == 115"))

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 enum StudioWindowIdentity {
@@ -313,9 +314,21 @@ enum StudioUITestPresentationPolicy {
 struct PXEaseApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
     @State private var model: StudioAppModel
+    private let instanceLock: StudioAppInstanceLock
     private let uiTestPresentationConfiguration: StudioUITestPresentationConfiguration
 
     init() {
+        let acquiredInstanceLock: StudioAppInstanceLock
+        do {
+            acquiredInstanceLock = try StudioAppInstanceLock()
+        } catch StudioAppInstanceLockError.alreadyRunning {
+            NSLog("PXEase refused a second GUI instance while another instance is active.")
+            Darwin.exit(0)
+        } catch {
+            NSLog("PXEase could not acquire its GUI instance lock: \(error)")
+            Darwin.exit(1)
+        }
+        instanceLock = acquiredInstanceLock
         NSWindow.allowsAutomaticWindowTabbing = false
         PXEaseLegacyIdentity.migrateUserDefaults()
         let presentationConfiguration = StudioUITestPresentationPolicy.configuration(

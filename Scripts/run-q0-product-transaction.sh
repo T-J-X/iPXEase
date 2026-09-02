@@ -153,17 +153,54 @@ fail() {
   exit 64
 }
 
-# lsof is an observation of the kernel socket table, not the service's
-# lifecycle authority. On macOS it can briefly return no rows while a socket
-# is being rebound or while the interface event queue settles. Confirm a
-# missing listener with a short bounded retry before fail-closing QEMU. A real
-# outage still fails within three seconds and remains visible in the retained
-# runtime-health log.
+# lsof and netstat are observations of the kernel socket table, not the
+# service's lifecycle authority. On macOS lsof can briefly return no rows while
+# a socket is being rebound or while the interface event queue settles. Use
+# netstat as an independent kernel-table observation, and when this is a
+# capture transaction bind the observation to the exact process that owns the
+# listener. Confirm a missing listener with a short bounded retry before
+# fail-closing QEMU. A real outage still fails within three seconds and remains
+# visible in the retained runtime-health log.
+udp_socket_visible() {
+  local port="$1"
+  local expected_pid="${2:-}"
+  if [[ -n "$expected_pid" ]]; then
+    [[ "$expected_pid" =~ '^[0-9]+$' ]] || return 1
+    if kill -0 "$expected_pid" >/dev/null 2>&1 && \
+       /usr/sbin/lsof -nP -a -p "$expected_pid" -iUDP:"$port" >/dev/null 2>&1; then
+      return 0
+    fi
+    [[ -x /usr/sbin/netstat ]] || return 1
+    /usr/sbin/netstat -anv -p udp 2>/dev/null | /usr/bin/awk \
+      -v expected_port="$port" -v expected_pid="$expected_pid" '
+      $1 ~ /^udp/ &&
+      $4 ~ ("\\." expected_port "$") &&
+      $0 ~ ("(^|[[:space:]])[^[:space:]]+:" expected_pid "([[:space:]]|$)") {
+        found = 1
+        exit
+      }
+      END { exit(found ? 0 : 1) }'
+    return $?
+  fi
+  if /usr/sbin/lsof -nP -iUDP:"$port" >/dev/null 2>&1; then
+    return 0
+  fi
+  [[ -x /usr/sbin/netstat ]] || return 1
+  /usr/sbin/netstat -anv -p udp 2>/dev/null | /usr/bin/awk \
+    -v expected_port="$port" '
+    $1 ~ /^udp/ && $4 ~ ("\\." expected_port "$") {
+      found = 1
+      exit
+    }
+    END { exit(found ? 0 : 1) }'
+}
+
 udp_listener_ready() {
   local port="$1"
+  local expected_pid="${2:-}"
   local attempt
   for (( attempt = 1; attempt <= 3; attempt++ )); do
-    if /usr/sbin/lsof -nP -iUDP:"$port" >/dev/null 2>&1; then
+    if udp_socket_visible "$port" "$expected_pid"; then
       return 0
     fi
     (( attempt < 3 )) && sleep 1
@@ -456,6 +493,9 @@ capture_console_uid=""
 capture_console_gid=""
 capture_started=0
 capture_owned_pids=""
+helper_restart_pid=""
+capture_dnsmasq_source_sha256=""
+capture_dnsmasq_listener_pid=""
 # The in-process lane spawns PXEHTTPServer as a child of the capture app; the
 # launcher reaps any survivor of that executable as part of the owned set.
 capture_http_child_executable="$capture_app/Contents/Library/LaunchServices/PXEHTTPServer"
@@ -601,10 +641,95 @@ capture_app_process_pids() {
     "$capture_executable" "$capture_console_uid"
 }
 
+capture_app_identity_ready() {
+  local app_only_pids app_only_count
+  app_only_pids="$(capture_app_process_pids || true)"
+  app_only_count="$(print -r -- "$app_only_pids" | /usr/bin/awk 'NF { count++ } END { print count + 0 }')"
+  (( app_only_count == 1 )) && [[ "$app_only_pids" == "$capture_app_pid" ]]
+}
+
+capture_dnsmasq_pid_for_readiness() {
+  [[ -n "${capture_image_id:-}" && -n "${capture_dnsmasq_source_sha256:-}" ]] || return 1
+  [[ -f "$dnsmasq_process_ledger_live" && ! -L "$dnsmasq_process_ledger_live" ]] || return 1
+  [[ "$(/usr/bin/stat -f '%u|%g|%Lp|%HT|%l' "$dnsmasq_process_ledger_live" 2>/dev/null || true)" == \
+    "0|0|600|Regular File|1" ]] || return 1
+
+  local expected_executable="$dnsmasq_executable_installation_root/dnsmasq-$capture_dnsmasq_source_sha256"
+  local ledger_pid
+  ledger_pid="$(/usr/bin/python3 - "$dnsmasq_process_ledger_live" "$expected_executable" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+try:
+    path = pathlib.Path(sys.argv[1])
+    expected = sys.argv[2]
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if set(record) != {"role", "processIdentifier", "startTimeSeconds", "executablePath"}:
+        raise ValueError
+    pid = record["processIdentifier"]
+    if (
+        record["role"] != "dnsmasq"
+        or type(pid) is not int
+        or pid <= 1
+        or type(record["startTimeSeconds"]) is not int
+        or record["startTimeSeconds"] <= 0
+        or record["executablePath"] != expected
+    ):
+        raise ValueError
+except (OSError, UnicodeError, ValueError, TypeError, json.JSONDecodeError):
+    raise SystemExit(1)
+
+print(pid)
+PYEOF
+  )" || return 1
+  [[ "$ledger_pid" =~ '^[0-9]+$' ]] || return 1
+
+  local process_identity process_command
+  process_identity="$(/bin/ps -ww -p "$ledger_pid" -o ruid= -o uid= -o ppid= 2>/dev/null | \
+    /usr/bin/awk '{$1=$1; print; exit}')"
+  if [[ "$helper_restart_pid" =~ '^[0-9]+$' ]]; then
+    [[ "$process_identity" == "$capture_console_uid $capture_console_uid $helper_restart_pid" ]] || return 1
+  else
+    [[ "$process_identity" == "$capture_console_uid $capture_console_uid "* ]] || return 1
+  fi
+  process_command="$(/bin/ps -ww -p "$ledger_pid" -o command= 2>/dev/null | \
+    /usr/bin/awk '{$1=$1; print; exit}')"
+  [[ "$process_command" == "$expected_executable" || "$process_command" == "$expected_executable "* ]] || return 1
+  print -r -- "$ledger_pid"
+}
+
+proxydhcp_listener_ready() {
+  if [[ -n "${capture_image_id:-}" ]]; then
+    capture_dnsmasq_listener_pid="$(capture_dnsmasq_pid_for_readiness || true)"
+    [[ "$capture_dnsmasq_listener_pid" =~ '^[0-9]+$' ]] || return 1
+    udp_listener_ready 4011 "$capture_dnsmasq_listener_pid"
+  else
+    udp_listener_ready 4011
+  fi
+}
+
+tftp_listener_ready() {
+  if [[ -n "${capture_image_id:-}" && "$helper_restart_pid" =~ '^[0-9]+$' ]]; then
+    udp_listener_ready 69 "$helper_restart_pid"
+  else
+    udp_listener_ready 69
+  fi
+}
+
 capture_pid_is_owned() {
-  local pid="$1" executable="$2" uid="$3"
+  local pid="$1" executable="$2" uid="$3" extra_executable="${4:-}"
   [[ "$pid" =~ '^[0-9]+$' ]] || return 1
-  "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid" "$capture_http_child_executable" |
+  # The app/HTTP pair is a single owned set for capture cleanup. Other exact
+  # identities, especially the root helper, must not inherit that extra path.
+  if [[ -z "$extra_executable" && "$executable" == "${capture_executable:-}" ]]; then
+    extra_executable="$capture_http_child_executable"
+  fi
+  if [[ -n "$extra_executable" ]]; then
+    "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid" "$extra_executable"
+  else
+    "$project_root/Scripts/q0-capture-process-pids.sh" "$executable" "$uid"
+  fi |
     /usr/bin/awk -v expected_pid="$pid" '$1 == expected_pid { found = 1 } END { exit(found ? 0 : 1) }'
 }
 
@@ -617,14 +742,14 @@ swtpm_pid_is_owned() {
 }
 
 terminate_owned_process_pid() {
-  local pid="$1" executable="$2" uid="$3"
+  local pid="$1" executable="$2" uid="$3" extra_executable="${4:-}"
   [[ "$pid" =~ '^[0-9]+$' ]] || return 0
   if kill -0 "$pid" >/dev/null 2>&1; then
-    capture_pid_is_owned "$pid" "$executable" "$uid" || return 0
+    capture_pid_is_owned "$pid" "$executable" "$uid" "$extra_executable" || return 0
     kill -TERM "$pid" >/dev/null 2>&1 || true
     sleep 2
     if kill -0 "$pid" >/dev/null 2>&1; then
-      capture_pid_is_owned "$pid" "$executable" "$uid" || return 0
+      capture_pid_is_owned "$pid" "$executable" "$uid" "$extra_executable" || return 0
       kill -KILL "$pid" >/dev/null 2>&1 || true
     fi
   fi
@@ -648,6 +773,8 @@ restart_installed_helper() {
   local helper_snapshot=""
   local helper_pid=""
   local helper_identity=""
+  local orphan_helper_pids=""
+  local remaining_orphan_helper_pids=""
   local helper_bootstrapped=0
   local helper_ready=0
 
@@ -668,6 +795,27 @@ restart_installed_helper() {
     /bin/sleep 0.25
   done
   print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=old-job-absent" >> "$helper_restart_log"
+
+  # A prior helper can survive launchd bootout as an orphaned process (the
+  # previous run proved this on the installed macOS host). launchctl no longer
+  # exposes that process, so remove only exact root-owned instances of the
+  # installed helper before bootstrapping the new job. The matcher verifies
+  # both credentials and the helper's open text path before every signal.
+  orphan_helper_pids="$("$project_root/Scripts/q0-capture-process-pids.sh" \
+    "$helper_executable" 0 || true)"
+  print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=orphan-scan pids=$orphan_helper_pids" >> "$helper_restart_log"
+  for orphan_helper_pid in $(print -r -- "$orphan_helper_pids"); do
+    [[ "$orphan_helper_pid" =~ '^[0-9]+$' ]] || continue
+    print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=orphan-terminate pid=$orphan_helper_pid" >> "$helper_restart_log"
+    terminate_owned_process_pid "$orphan_helper_pid" "$helper_executable" 0
+  done
+  remaining_orphan_helper_pids="$("$project_root/Scripts/q0-capture-process-pids.sh" \
+    "$helper_executable" 0 || true)"
+  [[ -z "$remaining_orphan_helper_pids" ]] || {
+    print -u2 -- "q0-product-transaction: exact orphaned helper survived bounded cleanup: $remaining_orphan_helper_pids"
+    return 1
+  }
+  print "helper-restart: utc=$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ) context=$context phase=orphan-clean" >> "$helper_restart_log"
 
   /bin/launchctl enable "$helper_domain" || {
     print -u2 -- "q0-product-transaction: could not enable helper before bootstrap: $helper_domain"
@@ -1029,6 +1177,12 @@ if [[ -n "$capture_image_id" ]]; then
   [[ "$firmware" == uefi ]] && capture_firmware="uefi"
   capture_executable="$capture_app/Contents/MacOS/PXE Studio"
   [[ -x "$capture_executable" ]] || fail "capture app executable not found: $capture_executable"
+  capture_helper_executable="$capture_app/Contents/Library/LaunchServices/PXEStudioDaemon"
+  capture_http_executable="$capture_app/Contents/Library/LaunchServices/PXEHTTPServer"
+  capture_dnsmasq_executable="$capture_app/Contents/Resources/ThirdParty/dnsmasq"
+  [[ -x "$capture_dnsmasq_executable" && ! -L "$capture_dnsmasq_executable" ]] || \
+    fail "capture dnsmasq executable is missing or symbolic: $capture_dnsmasq_executable"
+  capture_dnsmasq_source_sha256="$(shasum -a 256 "$capture_dnsmasq_executable" | awk '{print $1}')"
 
   capture_console_user="$(stat -f '%Su' /dev/console)"
   [[ -n "$capture_console_user" && "$capture_console_user" != root && "$capture_console_user" != loginwindow ]] || \
@@ -1423,9 +1577,9 @@ require_online_boundary() {
     fail "PXEase menu disappeared during $stage"
   menu_contains_required_boot_entry || \
     fail "exact profile disappeared during $stage"
-  udp_listener_ready 4011 || \
+  proxydhcp_listener_ready || \
     fail "ProxyDHCP disappeared during $stage"
-  udp_listener_ready 69 || \
+  tftp_listener_ready || \
     fail "TFTP disappeared during $stage"
   authenticated_smb_boundary_ready || \
     fail "authenticated SMB or its protected credential broker disappeared during $stage"
@@ -1449,13 +1603,23 @@ for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); d
     print -u2 -- "q0-product-transaction: closing the transaction-owned capture app after startup failure; this is bounded cleanup, not an application crash"
     fail "$terminal_capture_failure"
   fi
+  if [[ -n "$capture_image_id" ]]; then
+    server_readiness_app_pids="$(capture_app_process_pids || true)"
+    server_readiness_app_count="$(print -r -- "$server_readiness_app_pids" | \
+      /usr/bin/awk 'NF { count++ } END { print count + 0 }')"
+    if (( server_readiness_app_count > 1 )) || \
+       (( server_readiness_app_count == 1 && server_readiness_app_pids != "$capture_app_pid" )); then
+      fail "transaction-owned app identity changed during server startup (count=$server_readiness_app_count pids=$server_readiness_app_pids)"
+    fi
+  fi
   if [[ -z "$capture_image_id" || -f "$capture_app_log" ]] \
     && grep -q "qualification-capture: service-started phase=online" "$capture_app_log" 2>/dev/null \
+    && capture_app_identity_ready \
     && curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
     && menu_contains_required_boot_entry \
-    && udp_listener_ready 4011 \
-    && udp_listener_ready 69 \
+    && proxydhcp_listener_ready \
+    && tftp_listener_ready \
     && authenticated_smb_boundary_ready \
     && protected_smb_app_health_ready "$protected_smb_app_health_file"; then
     ready=1
@@ -2101,12 +2265,19 @@ PYEOF
 http_listener_pid="$(/usr/sbin/lsof -nP -t -iTCP:"$http_port" -sTCP:LISTEN 2>/dev/null | \
   /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
   fail "HTTP listener did not resolve to exactly one live PID"
-proxydhcp_listener_pid="$(/usr/sbin/lsof -nP -t -iUDP:4011 2>/dev/null | \
-  /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
-  fail "ProxyDHCP listener did not resolve to exactly one live PID"
-tftp_listener_pid="$(/usr/sbin/lsof -nP -t -iUDP:69 2>/dev/null | \
-  /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
-  fail "mini-TFTP listener did not resolve to exactly one live PID"
+proxydhcp_listener_ready || fail "ProxyDHCP listener did not resolve to the transaction-owned live PID"
+tftp_listener_ready || fail "mini-TFTP listener did not resolve to the transaction-owned live PID"
+if [[ -n "$capture_image_id" ]]; then
+  proxydhcp_listener_pid="$capture_dnsmasq_listener_pid"
+  tftp_listener_pid="$helper_restart_pid"
+else
+  proxydhcp_listener_pid="$(/usr/sbin/lsof -nP -t -iUDP:4011 2>/dev/null | \
+    /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
+    fail "ProxyDHCP listener did not resolve to exactly one live PID"
+  tftp_listener_pid="$(/usr/sbin/lsof -nP -t -iUDP:69 2>/dev/null | \
+    /usr/bin/sort -u | /usr/bin/awk 'NF { value=$1; count++ } END { if (count == 1) print value; else exit 1 }')" || \
+    fail "mini-TFTP listener did not resolve to exactly one live PID"
+fi
 
 capture_helper_executable="$capture_app/Contents/Library/LaunchServices/PXEStudioDaemon"
 capture_http_executable="$capture_app/Contents/Library/LaunchServices/PXEHTTPServer"
@@ -2878,10 +3049,10 @@ while (( qemu_wait_elapsed < timeout_seconds )); do
     elif ! curl --fail --silent --max-time 5 "$health_url" >/dev/null 2>&1; then
       runtime_health_state="FAIL"
       runtime_health_reason="http-health-unavailable"
-    elif ! udp_listener_ready 4011; then
+    elif ! proxydhcp_listener_ready; then
       runtime_health_state="FAIL"
       runtime_health_reason="proxydhcp-unavailable"
-    elif ! udp_listener_ready 69; then
+    elif ! tftp_listener_ready; then
       runtime_health_state="FAIL"
       runtime_health_reason="tftp-unavailable"
     elif ! /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1; then

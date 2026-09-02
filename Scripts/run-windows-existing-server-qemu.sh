@@ -39,13 +39,21 @@ fail() {
 }
 
 # lsof can momentarily miss a live UDP socket during a macOS interface or
-# socket-table transition. Confirm absence for a bounded three-second window;
-# a confirmed outage still fails closed before or during the owned QEMU run.
+# socket-table transition. Use netstat as an independent kernel-table
+# observation, then confirm absence for a bounded three-second window; a
+# confirmed outage still fails closed before or during the owned QEMU run.
 udp_listener_ready() {
   local port="$1"
   local attempt
   for (( attempt = 1; attempt <= 3; attempt++ )); do
     if /usr/sbin/lsof -nP -iUDP:"$port" >/dev/null 2>&1; then
+      return 0
+    fi
+    if [[ -x /usr/sbin/netstat ]] && \
+       /usr/sbin/netstat -anv -p udp 2>/dev/null | /usr/bin/awk \
+         -v expected_port="$port" \
+         '$1 ~ /^udp/ && $4 ~ ("\\." expected_port "$") { found = 1; exit }
+          END { exit(found ? 0 : 1) }'; then
       return 0
     fi
     (( attempt < 3 )) && sleep 1
