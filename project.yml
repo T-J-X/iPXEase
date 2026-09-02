@@ -136,6 +136,53 @@ targets:
           ditto "$BUILT_PRODUCTS_DIR/PXEStudioDaemon" "$helper_dir/PXEStudioDaemon"
           ditto "$BUILT_PRODUCTS_DIR/PXEHTTPServer" "$helper_dir/PXEHTTPServer"
           ditto "$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist" "$daemon_plist_dir/dev.pxestudio.daemon.plist"
+          qualification_root="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Resources/QualificationBundle"
+          rm -rf "$qualification_root"
+          mkdir -p \
+            "$qualification_root/Scripts" \
+            "$qualification_root/Sources/PXECore" \
+            "$qualification_root/Sources/PXEServiceKit" \
+            "$qualification_root/Sources/PXEStudioApp"
+          for qualification_script in \
+            cleanup-stale-q0-transactions.sh \
+            q0-capture-process-pids.sh \
+            run-phase0-evidence.sh \
+            run-q0-product-transaction.sh \
+            run-pass07-windows-diagnostic-smb-build95.sh \
+            run-pass07-windows-attended-smb-build95.sh \
+            run-pass07-windows-unattended-smb-build95.sh \
+            run-pass10-windows-attended-smb-build115.sh \
+            run-pass10-windows-unattended-smb-build115.sh \
+            validate-runtime-manifest.swift; do
+            ditto "$SRCROOT/Scripts/$qualification_script" "$qualification_root/Scripts/$qualification_script"
+          done
+          ditto "$SRCROOT/Sources/PXECore/MiniTFTPPayloadManifest.swift" \
+            "$qualification_root/Sources/PXECore/MiniTFTPPayloadManifest.swift"
+          ditto "$SRCROOT/Sources/PXEServiceKit/MiniTFTP.swift" \
+            "$qualification_root/Sources/PXEServiceKit/MiniTFTP.swift"
+          ditto "$SRCROOT/Sources/PXEStudioApp/InProcessStudioService.swift" \
+            "$qualification_root/Sources/PXEStudioApp/InProcessStudioService.swift"
+          ditto "$SRCROOT/Resources/App/QualificationBundle/README.md" \
+            "$qualification_root/README.md"
+          source_commit="$(git -C "$SRCROOT" rev-parse HEAD)"
+          source_tree="$(git -C "$SRCROOT" rev-parse HEAD^{tree})"
+          printf 'schema=1\ncommit=%s\ntree=%s\n' "$source_commit" "$source_tree" \
+            > "$qualification_root/SOURCE_IDENTITY"
+          (
+            cd "$qualification_root"
+            find . -type f ! -name SHA256SUMS -print | LC_ALL=C sort | while IFS= read -r qualification_file; do
+              shasum -a 256 "$qualification_file"
+            done > SHA256SUMS
+          )
+          chmod 0555 "$qualification_root/Scripts"/*.sh
+          chmod 0444 \
+            "$qualification_root/Scripts/validate-runtime-manifest.swift" \
+            "$qualification_root/Sources/PXECore/MiniTFTPPayloadManifest.swift" \
+            "$qualification_root/Sources/PXEServiceKit/MiniTFTP.swift" \
+            "$qualification_root/Sources/PXEStudioApp/InProcessStudioService.swift" \
+            "$qualification_root/README.md" \
+            "$qualification_root/SOURCE_IDENTITY" \
+            "$qualification_root/SHA256SUMS"
           # Xcode can make archived tool products non-writable before this
           # phase. Re-signing the copied helpers writes their CodeResources
           # seal, so make only these new local staging files owner-writable

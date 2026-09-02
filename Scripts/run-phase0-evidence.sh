@@ -2,6 +2,24 @@
 set -euo pipefail
 
 project_root="${0:A:h:h}"
+source_identity_file="$project_root/SOURCE_IDENTITY"
+
+resolved_source_head() {
+  local observed
+  if observed="$(/usr/bin/git -C "$project_root" rev-parse HEAD 2>/dev/null)" &&
+     [[ "$observed" =~ '^[0-9a-f]{40}$' ]]; then
+    print -r -- "$observed"
+    return 0
+  fi
+  if [[ -f "$source_identity_file" && ! -L "$source_identity_file" ]]; then
+    observed="$(/usr/bin/awk -F= '$1 == "commit" { print $2; exit }' "$source_identity_file")"
+    if [[ "$observed" =~ '^[0-9a-f]{40}$' ]]; then
+      print -r -- "$observed"
+      return 0
+    fi
+  fi
+  print -r -- 'unknown'
+}
 evidence_base="${PXE_PHASE0_EVIDENCE_BASE:-/Users/terry/Documents/PXE-Evidence}"
 explicit_root=""
 phase0_interface="${PXE_PHASE0_INTERFACE:-en7}"
@@ -216,7 +234,7 @@ run_snapshot() {
     echo "date-utc: $(date -u)"
     echo "host: $(hostname)"
     echo "project-root: $project_root"
-    echo "git-head: $(git -C "$project_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "git-head: $(resolved_source_head)"
     echo "interface: $phase0_interface"
   } > "$manifest_file"
 
@@ -240,7 +258,7 @@ run_preflight() {
     echo "date-utc: $(date -u)"
     echo "host: $(hostname)"
     echo "project-root: $project_root"
-    echo "git-head: $(git -C "$project_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "git-head: $(resolved_source_head)"
     echo "interface: $phase0_interface"
     echo "capture-name: $capture_file_base"
     echo "capture-filter: $pcap_filter"
@@ -435,7 +453,7 @@ run_privileged_snapshot() {
     echo "date-utc: $(date -u)"
     echo "host: $(hostname)"
     echo "project-root: $project_root"
-    echo "git-head: $(git -C "$project_root" rev-parse HEAD 2>/dev/null || echo unknown)"
+    echo "git-head: $(resolved_source_head)"
     echo "scope: installed-state/schema/listener paths only"
     echo "redaction: plist values redacted; no secrets copied"
     echo "mutation: none"

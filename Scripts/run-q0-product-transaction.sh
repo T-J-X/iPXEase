@@ -6,6 +6,24 @@ set -euo pipefail
 # qualification publication, waits for the full data plane, and only then
 # starts one firmware PXE client.
 project_root="${0:A:h:h}"
+source_identity_file="$project_root/SOURCE_IDENTITY"
+
+resolved_source_head() {
+  local observed
+  if observed="$(/usr/bin/git -C "$project_root" rev-parse HEAD 2>/dev/null)" &&
+     [[ "$observed" =~ '^[0-9a-f]{40}$' ]]; then
+    print -r -- "$observed"
+    return 0
+  fi
+  if [[ -f "$source_identity_file" && ! -L "$source_identity_file" ]]; then
+    observed="$(/usr/bin/awk -F= '$1 == "commit" { print $2; exit }' "$source_identity_file")"
+    if [[ "$observed" =~ '^[0-9a-f]{40}$' ]]; then
+      print -r -- "$observed"
+      return 0
+    fi
+  fi
+  print -r -- 'unknown'
+}
 evidence_base="${PXE_Q0_PRODUCT_EVIDENCE_BASE:-/Users/terry/Documents/PXE-Evidence}"
 interface_name="${PXE_Q0_PRODUCT_INTERFACE:-en7}"
 server_address="${PXE_Q0_PRODUCT_SERVER:-192.168.68.107}"
@@ -2087,7 +2105,7 @@ done
 
 {
   print "captured-utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  print "source-head: $(git -C "$project_root" rev-parse HEAD)"
+  print "source-head: $(resolved_source_head)"
   /usr/bin/codesign -dv --verbose=4 "$capture_app" 2>&1 | \
     /usr/bin/grep -E '^(Identifier|CDHash|TeamIdentifier)=' | \
     /usr/bin/sed 's/^/app-/'
@@ -2388,7 +2406,7 @@ PYEOF
   print "PXEase Slice J product transaction"
   print "started-utc: $(date -u)"
   print "project-root: $project_root"
-  print "git-head: $(git -C "$project_root" rev-parse HEAD)"
+  print "git-head: $(resolved_source_head)"
   print "interface: $interface_name"
   print "server: $server_address"
   print "http-port: $http_port"

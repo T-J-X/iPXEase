@@ -165,6 +165,40 @@ verify_required_architecture \
   "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
 require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+qualification_root="$archived_app/Contents/Resources/QualificationBundle"
+for qualification_file in \
+  README.md \
+  SOURCE_IDENTITY \
+  SHA256SUMS \
+  Scripts/cleanup-stale-q0-transactions.sh \
+  Scripts/q0-capture-process-pids.sh \
+  Scripts/run-phase0-evidence.sh \
+  Scripts/run-q0-product-transaction.sh \
+  Scripts/run-pass07-windows-diagnostic-smb-build95.sh \
+  Scripts/run-pass07-windows-attended-smb-build95.sh \
+  Scripts/run-pass07-windows-unattended-smb-build95.sh \
+  Scripts/run-pass10-windows-attended-smb-build115.sh \
+  Scripts/run-pass10-windows-unattended-smb-build115.sh \
+  Scripts/validate-runtime-manifest.swift \
+  Sources/PXECore/MiniTFTPPayloadManifest.swift \
+  Sources/PXEServiceKit/MiniTFTP.swift \
+  Sources/PXEStudioApp/InProcessStudioService.swift; do
+  require_file "$qualification_root/$qualification_file"
+done
+(
+  cd "$qualification_root"
+  /usr/bin/shasum -a 256 --check SHA256SUMS
+)
+qualification_source_commit="$(/usr/bin/awk -F= '$1 == "commit" { print $2; exit }' "$qualification_root/SOURCE_IDENTITY")"
+qualification_source_tree="$(/usr/bin/awk -F= '$1 == "tree" { print $2; exit }' "$qualification_root/SOURCE_IDENTITY")"
+[[ "$qualification_source_commit" == "$(/usr/bin/git -C "$project_root" rev-parse HEAD)" ]] || {
+  echo "The bundled qualification source commit does not match the package source." >&2
+  exit 65
+}
+[[ "$qualification_source_tree" == "$(/usr/bin/git -C "$project_root" rev-parse HEAD^{tree})" ]] || {
+  echo "The bundled qualification source tree does not match the package source." >&2
+  exit 65
+}
 archived_marketing_version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$archived_app/Contents/Info.plist")"
 archived_build_number="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$archived_app/Contents/Info.plist")"
 if [[ "$archived_marketing_version" != "$marketing_version" ||
