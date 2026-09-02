@@ -673,8 +673,8 @@ struct WindowsSMBNativePreparationTests {
         #expect(!invocations[1].arguments.contains("-f"))
     }
 
-    @Test("SMB verification detach uses an exact owner-session eject after both Build 95 routes stall")
-    func verificationDetachUsesExactOwnerSessionEjectFallback() async throws {
+    @Test("SMB verification detach retries Build 95 after unpublished credential rotation")
+    func verificationDetachRetriesBuild95AfterCredentialRotation() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
             .timedOut,
@@ -690,8 +690,11 @@ struct WindowsSMBNativePreparationTests {
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
             .absent,
         ])
+        let rotation = SMBVerificationCredentialRotationProbe()
         let mountPoint = URL(
             fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
             isDirectory: true
@@ -708,10 +711,13 @@ struct WindowsSMBNativePreparationTests {
             confirmationDelay: .zero
         )
 
-        try await detacher.detach(
-            mountPoint,
+        try await MacOSSMBVerificationCredentialRotationRetry.detach(
+            using: detacher,
+            mountPoint: mountPoint,
             sourceExpectation: expectation,
-            ownerUserID: 501
+            ownerUserID: 501,
+            settlementDelay: .zero,
+            rotateUnpublishedCredential: { await rotation.rotate() }
         )
 
         let invocations = await runner.invocations
@@ -725,15 +731,19 @@ struct WindowsSMBNativePreparationTests {
         #expect(invocations[2].arguments == [
             "asuser", "501",
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/usr/sbin/diskutil", "eject", mountPoint.path,
+            "/usr/sbin/diskutil", "unmount", mountPoint.path,
         ])
-        #expect(invocations[2].timeout == .seconds(5))
-        #expect(!invocations[2].arguments.contains("force"))
-        #expect(!invocations[2].arguments.contains("-f"))
+        #expect(invocations[2].timeout == .seconds(20))
+        #expect(await rotation.count == 1)
+        #expect(!invocations.contains { invocation in
+            invocation.arguments.contains("force")
+                || invocation.arguments.contains("-f")
+                || invocation.arguments.contains("eject")
+        })
     }
 
-    @Test("SMB verification eject fallback refuses an identity race")
-    func verificationDetachEjectFallbackRejectsIdentityRace() async throws {
+    @Test("SMB verification credential rotation retry refuses an identity race")
+    func verificationDetachCredentialRotationRejectsIdentityRace() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
             .timedOut,
@@ -747,11 +757,13 @@ struct WindowsSMBNativePreparationTests {
         let inspection = SMBMountInspectionSequence([
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
             .mounted(
                 fileSystemType: "smbfs",
                 source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
             ),
         ])
+        let rotation = SMBVerificationCredentialRotationProbe()
         let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
             principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
             serverAddress: IPv4Address("192.168.68.107"),
@@ -765,16 +777,19 @@ struct WindowsSMBNativePreparationTests {
         )
 
         await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
-            try await detacher.detach(
-                mountPoint,
+            try await MacOSSMBVerificationCredentialRotationRetry.detach(
+                using: detacher,
+                mountPoint: mountPoint,
                 sourceExpectation: expectation,
-                ownerUserID: 501
+                ownerUserID: 501,
+                settlementDelay: .zero,
+                rotateUnpublishedCredential: { await rotation.rotate() }
             )
         }
 
         let invocations = await runner.invocations
         #expect(invocations.count == 2)
-        #expect(!invocations.contains { $0.arguments.contains("eject") })
+        #expect(await rotation.count == 0)
     }
 
     @Test("SMB verification detach accepts a detach completed at the diskutil timeout")
@@ -1067,10 +1082,48 @@ struct WindowsSMBNativePreparationTests {
         )
         #expect(MacOSSMBVerificationCommandBudget.exactPathFallback == .seconds(10))
         #expect(
-            MacOSSMBVerificationCommandBudget.ownerSessionDiskArbitrationEject
-                == .seconds(5)
+            MacOSSMBVerificationCommandBudget.credentialRotationSettlement
+                == .seconds(2)
         )
-        #expect(.seconds(35) < Duration.seconds(45))
+        #expect(.seconds(62) < Duration.seconds(300))
+    }
+
+    @Test("SMB vault rotates only an undisclosed credential")
+    func credentialVaultRotationRequiresUnissuedCredential() async throws {
+        let vault = WindowsSMBCredentialVault()
+        let sessionID = UUID()
+        let principal = MacOSWindowsSMBRoleAccountStore.stablePrincipal
+        let original = String(repeating: "a", count: 64)
+        let replacement = String(repeating: "b", count: 64)
+        await vault.insert(
+            WindowsSMBCredentialVault.Record(
+                principal: principal,
+                password: original,
+                serverAddress: "192.168.68.107",
+                shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+                clientBinding: "525400600a55",
+                expiresAt: Date().addingTimeInterval(300),
+                token: nil,
+                claimedClientPublicKey: nil
+            ),
+            for: sessionID
+        )
+
+        try await vault.replaceUnissuedPassword(
+            replacement,
+            for: sessionID,
+            principal: principal
+        )
+        #expect(await vault.record(for: sessionID)?.password == replacement)
+
+        _ = try await vault.issueToken(for: sessionID)
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
+            try await vault.replaceUnissuedPassword(
+                original,
+                for: sessionID,
+                principal: principal
+            )
+        }
     }
 
     @Test("role-account lifecycle accepts only the fixed helper-owned identity")
@@ -1296,6 +1349,14 @@ private actor SMBVerificationScriptedCommandRunner: CommandRunning {
         case .timedOut:
             throw ServiceError.commandTimedOut(executable: executable.path)
         }
+    }
+}
+
+private actor SMBVerificationCredentialRotationProbe {
+    private(set) var count = 0
+
+    func rotate() {
+        count += 1
     }
 }
 

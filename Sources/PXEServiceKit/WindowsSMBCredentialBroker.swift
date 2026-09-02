@@ -165,6 +165,30 @@ actor WindowsSMBCredentialVault {
         records[sessionID]
     }
 
+    /// Replaces only a credential that has not yet had a handoff token issued.
+    /// This lets the provider invalidate a stalled local verification session
+    /// and retain a fresh, undisclosed credential for the Windows client.
+    func replaceUnissuedPassword(
+        _ password: String,
+        for sessionID: UUID,
+        principal: String
+    ) throws {
+        guard password.utf8.count == 64,
+              password.allSatisfy({
+                  ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+              }),
+              var record = records[sessionID],
+              record.principal == principal,
+              record.expiresAt > Date(),
+              record.token == nil,
+              record.claimedClientPublicKey == nil,
+              !record.password.isEmpty else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        record.password = password
+        records[sessionID] = record
+    }
+
     func remove(for sessionID: UUID) -> Record? {
         guard var record = records.removeValue(forKey: sessionID) else { return nil }
         record.password = ""

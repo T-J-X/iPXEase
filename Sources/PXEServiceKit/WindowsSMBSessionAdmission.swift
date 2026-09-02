@@ -1866,13 +1866,20 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
 
         do {
-            try await detachVerificationMount(
-                at: pending.challenge.mountPoint,
+            try await MacOSSMBVerificationCredentialRotationRetry.detach(
+                using: MacOSSMBVerificationMountDetacher(runner: runner),
+                mountPoint: pending.challenge.mountPoint,
                 sourceExpectation: pending.sourceExpectation,
-                ownerUserID: pending.ownerUserID
+                ownerUserID: pending.ownerUserID,
+                rotateUnpublishedCredential: {
+                    try await self.rotateUnpublishedCredentialForMountRelease(admission)
+                }
             )
             try pending.mountDirectory.removeEmptyDirectory()
             pendingAppVerifications.removeValue(forKey: admission.sessionID)
+            Self.logger.notice(
+                "authenticated SMB verification mount detached before credential publication"
+            )
         } catch {
             Self.logger.error("app-attributed SMB verification mount cleanup failed")
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
@@ -1890,6 +1897,44 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         for marker in WindowsSMBAppVerificationContract.completedVerificationEvidenceMarkers {
             Self.logger.notice("\(marker, privacy: .public)")
         }
+    }
+
+    /// The local macOS proof credential has never been published at this
+    /// point. Rotating it invalidates only that stalled loopback session; the
+    /// fresh replacement remains in memory for the later one-time Windows
+    /// handoff and keeps the same hidden identity, ACL, share, and SMB policy.
+    private func rotateUnpublishedCredentialForMountRelease(
+        _ admission: WindowsSMBSessionAdmission
+    ) async throws {
+        guard let current = await credentials.record(for: admission.sessionID),
+              current.principal == admission.principal,
+              current.shareName == admission.shareName,
+              current.token == nil,
+              current.claimedClientPublicKey == nil,
+              !current.password.isEmpty,
+              let expectedIdentity = roleAccountIdentities[admission.sessionID] else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        let replacement = try Self.randomPassword()
+        let observedIdentity = try await roleAccounts.activate(
+            principal: admission.principal,
+            password: replacement
+        )
+        guard observedIdentity == expectedIdentity else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        do {
+            try await credentials.replaceUnissuedPassword(
+                replacement,
+                for: admission.sessionID,
+                principal: admission.principal
+            )
+        } catch {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        Self.logger.notice(
+            "unpublished local SMB verification credential rotated for bounded mount release"
+        )
     }
 
     /// Idempotently removes a pending app-verification mount before the share,

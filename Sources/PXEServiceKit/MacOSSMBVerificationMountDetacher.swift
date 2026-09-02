@@ -9,7 +9,7 @@ import PXECore
 enum MacOSSMBVerificationCommandBudget {
     static let ownerSessionDiskArbitration: Duration = .seconds(20)
     static let exactPathFallback: Duration = .seconds(10)
-    static let ownerSessionDiskArbitrationEject: Duration = .seconds(5)
+    static let credentialRotationSettlement: Duration = .seconds(2)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
@@ -245,58 +245,33 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             return
         }
 
-        // macOS 27 StorageKit can occasionally stall while resolving an SMB
-        // path for `diskutil unmount`, even after the normal exact-path
-        // fallback. A network volume is represented as a disposable
-        // third-party pseudo-disk, and the non-forced Disk Arbitration
-        // `eject` operation removes only that exact volume. Preserve the
-        // Build 95 command order above, then use this owner-session route only
-        // after every intervening statfs observation has retained the exact
-        // UUID path, smbfs type, and authenticated share source.
-        let ejectCommand = try MacOSUserAuditSessionCommand(
-            executable: diskutilURL,
-            arguments: ["eject", exactPath],
-            ownerUserID: ownerUserID
-        )
-        var ejectStatus: Int32?
-        var ejectCompletedSuccessfully = false
-        do {
-            let result = try await runner.run(
-                executable: ejectCommand.executable,
-                arguments: ejectCommand.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.ownerSessionDiskArbitrationEject
-            )
-            ejectStatus = result.status
-            ejectCompletedSuccessfully = result.status == 0
-        } catch {
-            Self.logger.error("owner-session diskutil SMB verification eject did not complete")
-        }
-
-        if ejectCompletedSuccessfully {
-            if let confirmationAttempt = try await confirmDetached(
-                exactPath,
-                expectedSource: source,
-                sourceExpectation: sourceExpectation
-            ) {
-                Self.logger.notice(
-                    "authenticated SMB verification mount detached by Build 115 owner-session diskutil eject fallback diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public) ejectStatus=\(ejectStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
-                )
-                return
-            }
-        } else if try isDetachedOrValidateExactMount(
-            exactPath,
-            expectedSource: source,
-            sourceExpectation: sourceExpectation
-        ) {
-            Self.logger.notice(
-                "authenticated SMB verification mount detached despite diskutil eject command status=\(ejectStatus ?? -1, privacy: .public)"
-            )
-            return
-        }
         Self.logger.error(
-            "authenticated SMB verification detach was not confirmed diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public) ejectStatus=\(ejectStatus ?? -1, privacy: .public)"
+            "authenticated SMB verification detach was not confirmed diskutilStatus=\(diskutilStatus ?? -1, privacy: .public) fallbackStatus=\(fallbackStatus ?? -1, privacy: .public)"
         )
         throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+    }
+
+    /// Revalidates the fixed mount before the provider changes any credential
+    /// state to release a stalled local SMB session. Returning `false` means a
+    /// late normal detach already won the race; a different source, filesystem,
+    /// or unavailable observation remains fail-closed.
+    func requireValidatedMountForCredentialRotation(
+        _ mountPoint: URL,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+    ) throws -> Bool {
+        let exactPath = try validatedVerificationPath(mountPoint)
+        switch mountInspector(exactPath) {
+        case .absent:
+            return false
+        case .unavailable:
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        case .mounted(let fileSystemType, let source):
+            guard fileSystemType == "smbfs",
+                  sourceExpectation.accepts(source) else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            return true
+        }
     }
 
     private func isDetachedOrValidateExactMount(
@@ -413,5 +388,48 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
                 )
             }
         }
+    }
+}
+
+/// Keeps the Build 95 command order as the primary path. Only when both normal
+/// detach commands time out, and a fresh statfs check still proves the exact
+/// authenticated mount, may the provider rotate its still-unpublished local
+/// credential and retry that same Build 95 path once.
+enum MacOSSMBVerificationCredentialRotationRetry {
+    static func detach(
+        using detacher: MacOSSMBVerificationMountDetacher,
+        mountPoint: URL,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
+        ownerUserID: UInt32,
+        settlementDelay: Duration = MacOSSMBVerificationCommandBudget
+            .credentialRotationSettlement,
+        rotateUnpublishedCredential: @escaping @Sendable () async throws -> Void
+    ) async throws {
+        do {
+            try await detacher.detach(
+                mountPoint,
+                sourceExpectation: sourceExpectation,
+                ownerUserID: ownerUserID
+            )
+            return
+        } catch let failure as WindowsSMBSessionAdmissionFailure
+            where failure == .cleanupIncomplete {
+            guard try detacher.requireValidatedMountForCredentialRotation(
+                mountPoint,
+                sourceExpectation: sourceExpectation
+            ) else {
+                return
+            }
+        }
+
+        try await rotateUnpublishedCredential()
+        if settlementDelay > .zero {
+            try await Task.sleep(for: settlementDelay)
+        }
+        try await detacher.detach(
+            mountPoint,
+            sourceExpectation: sourceExpectation,
+            ownerUserID: ownerUserID
+        )
     }
 }
