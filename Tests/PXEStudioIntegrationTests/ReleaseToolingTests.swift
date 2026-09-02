@@ -244,6 +244,8 @@ struct ReleaseToolingTests {
         #expect(!source.contains("for _ in range(60):"))
         #expect(source.contains("qemu_wait_elapsed"))
         #expect(!source.contains(#"sleep "$timeout_seconds""#))
+        #expect(source.contains("udp_listener_ready"))
+        #expect(source.contains("attempt <= 3"))
         #expect(source.contains("/usr/bin/sudo -n -u"))
         #expect(source.contains("-PXEaseQualificationCapture"))
         #expect(source.contains("stabilization=$capture_startup_stabilization_seconds"))
@@ -1318,6 +1320,8 @@ struct ReleaseToolingTests {
         #expect(appModel.contains("if snapshot.phase == .online { break }"))
         #expect(appModel.contains("serviceReadinessTimedOut"))
         #expect(appModel.contains("service-started phase="))
+        #expect(appModel.contains("isQualificationCaptureRunning"))
+        #expect(appModel.contains("server-toggle-refused=qualification-capture-active"))
         #expect(!appModel.contains("if self.qualificationCaptureActive {"))
         #expect(appModel.contains("it still needs the ordinary observation heartbeat"))
     }

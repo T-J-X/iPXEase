@@ -38,6 +38,21 @@ fail() {
   exit 64
 }
 
+# lsof can momentarily miss a live UDP socket during a macOS interface or
+# socket-table transition. Confirm absence for a bounded three-second window;
+# a confirmed outage still fails closed before or during the owned QEMU run.
+udp_listener_ready() {
+  local port="$1"
+  local attempt
+  for (( attempt = 1; attempt <= 3; attempt++ )); do
+    if /usr/sbin/lsof -nP -iUDP:"$port" >/dev/null 2>&1; then
+      return 0
+    fi
+    (( attempt < 3 )) && sleep 1
+  done
+  return 1
+}
+
 while (($#)); do
   case "$1" in
     --profile) profile_id="${2:?missing profile UUID}"; shift 2 ;;
@@ -84,8 +99,8 @@ live_boundary_ready() {
   menu_body="$(curl --fail --silent --show-error --max-time 8 "$menu_url")" || return 1
   print -r -- "$menu_body" | grep -F "/boot/profile/${profile_id}.ipxe" >/dev/null || return 1
   curl --fail --silent --show-error --max-time 8 "$profile_url" >/dev/null 2>&1 || return 1
-  /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || return 1
-  /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || return 1
+  udp_listener_ready 4011 || return 1
+  udp_listener_ready 69 || return 1
   /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1 || return 1
   /usr/bin/nc -G 3 -z "$server_address" "$broker_port" >/dev/null 2>&1 || return 1
 }

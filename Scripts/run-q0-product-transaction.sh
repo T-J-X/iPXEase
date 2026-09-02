@@ -153,6 +153,24 @@ fail() {
   exit 64
 }
 
+# lsof is an observation of the kernel socket table, not the service's
+# lifecycle authority. On macOS it can briefly return no rows while a socket
+# is being rebound or while the interface event queue settles. Confirm a
+# missing listener with a short bounded retry before fail-closing QEMU. A real
+# outage still fails within three seconds and remains visible in the retained
+# runtime-health log.
+udp_listener_ready() {
+  local port="$1"
+  local attempt
+  for (( attempt = 1; attempt <= 3; attempt++ )); do
+    if /usr/sbin/lsof -nP -iUDP:"$port" >/dev/null 2>&1; then
+      return 0
+    fi
+    (( attempt < 3 )) && sleep 1
+  done
+  return 1
+}
+
 monotonic_now_ns() {
   # Xcode 27 beta's process-relative time.monotonic_ns() resets for each
   # /usr/bin/python3 invocation on macOS 27. CLOCK_UPTIME_RAW is Darwin's
@@ -1405,9 +1423,9 @@ require_online_boundary() {
     fail "PXEase menu disappeared during $stage"
   menu_contains_required_boot_entry || \
     fail "exact profile disappeared during $stage"
-  /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 || \
+  udp_listener_ready 4011 || \
     fail "ProxyDHCP disappeared during $stage"
-  /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 || \
+  udp_listener_ready 69 || \
     fail "TFTP disappeared during $stage"
   authenticated_smb_boundary_ready || \
     fail "authenticated SMB or its protected credential broker disappeared during $stage"
@@ -1436,8 +1454,8 @@ for (( attempt = 1; attempt <= server_readiness_timeout_seconds; attempt++ )); d
     && curl --fail --silent --show-error --max-time 8 "$health_url" > "$health_file" \
     && curl --fail --silent --show-error --max-time 8 "$menu_url" > "$menu_file" \
     && menu_contains_required_boot_entry \
-    && /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1 \
-    && /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1 \
+    && udp_listener_ready 4011 \
+    && udp_listener_ready 69 \
     && authenticated_smb_boundary_ready \
     && protected_smb_app_health_ready "$protected_smb_app_health_file"; then
     ready=1
@@ -2860,10 +2878,10 @@ while (( qemu_wait_elapsed < timeout_seconds )); do
     elif ! curl --fail --silent --max-time 5 "$health_url" >/dev/null 2>&1; then
       runtime_health_state="FAIL"
       runtime_health_reason="http-health-unavailable"
-    elif ! /usr/sbin/lsof -nP -iUDP:4011 >/dev/null 2>&1; then
+    elif ! udp_listener_ready 4011; then
       runtime_health_state="FAIL"
       runtime_health_reason="proxydhcp-unavailable"
-    elif ! /usr/sbin/lsof -nP -iUDP:69 >/dev/null 2>&1; then
+    elif ! udp_listener_ready 69; then
       runtime_health_state="FAIL"
       runtime_health_reason="tftp-unavailable"
     elif ! /usr/bin/nc -G 3 -z "$server_address" 445 >/dev/null 2>&1; then

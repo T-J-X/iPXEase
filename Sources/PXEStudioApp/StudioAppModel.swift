@@ -328,6 +328,7 @@ final class StudioAppModel {
     @ObservationIgnored private var didProcessQualificationCaptureArguments = false
     @ObservationIgnored private var didProcessImportArguments = false
     @ObservationIgnored private var qualificationCaptureActive = false
+    @ObservationIgnored private var qualificationCaptureServerStarted = false
     private static let updateAdmissionLifetime: TimeInterval = 30
     private static let maximumRetiredServiceInstances = 16
     private static let heartbeatWarmupGrace: TimeInterval = 15
@@ -393,6 +394,15 @@ final class StudioAppModel {
     var suppressesOnboarding: Bool {
         qualificationCaptureActive
             || (Self.isLocalAdHocLane && !uiTestAllowsOnboardingInLocalAdHocLane)
+    }
+    /// The bounded qualification launcher owns the server lifecycle for the
+    /// whole time its data plane is exposed. A normal Stop action would tear
+    /// down ProxyDHCP before HTTP, leaving an external QEMU transaction with
+    /// a misleading half-alive server.
+    var isQualificationCaptureRunning: Bool {
+        qualificationCaptureActive
+            && qualificationCaptureServerStarted
+            && snapshot.phase != .offline
     }
     var isShowingOperations = false
     var isScanningLibrarySource: Bool {
@@ -766,6 +776,9 @@ final class StudioAppModel {
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
     var serverToggleHelp: String {
+        if isQualificationCaptureRunning {
+            return "Qualification capture owns the PXE server lifecycle until the transaction ends"
+        }
         if isImporting { return "Wait for the current image import to finish" }
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish" }
         if isServerCommandRunning { return lastCommandLabel ?? "PXEase is completing a server command" }
@@ -801,6 +814,7 @@ final class StudioAppModel {
         return "Run read-only preflight checks for the selected network configuration"
     }
     var canToggleServer: Bool {
+        guard !isQualificationCaptureRunning else { return false }
         guard !isServerCommandRunning,
               !isImporting,
               !isPreparingReferencedImage,
@@ -1549,6 +1563,12 @@ final class StudioAppModel {
     }
 
     func toggleServer() {
+        guard !isQualificationCaptureRunning else {
+            qualificationCaptureLog(
+                "server-toggle-refused=qualification-capture-active phase=\(String(describing: snapshot.phase))"
+            )
+            return
+        }
         let shouldStop = shouldOfferServerStop
         if !shouldStop { refreshNetworkInterfaces() }
         guard canToggleServer else { return }
@@ -1772,6 +1792,7 @@ final class StudioAppModel {
                     windowsSMBMode: request.windowsSMBMode,
                     clientBinding: request.clientBinding
                 ))
+                qualificationCaptureServerStarted = true
                 qualificationCaptureLog(
                     "server-start-complete phase=\(String(describing: snapshot.phase)) " +
                     "status=\(snapshot.statusMessage ?? "none")"
@@ -4809,6 +4830,16 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateCancel }
         if terminationInProgress { return .terminateLater }
+
+        if model.isQualificationCaptureRunning {
+            let alert = NSAlert()
+            alert.messageText = "Qualification capture is still running"
+            alert.informativeText = "Keep PXEase open until the bounded transaction ends. Quitting now would remove ProxyDHCP while the QEMU client is still using it."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Keep PXEase Open")
+            alert.runModal()
+            return .terminateCancel
+        }
 
         if model.isImporting {
             let alert = NSAlert()
