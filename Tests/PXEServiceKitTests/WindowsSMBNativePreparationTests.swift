@@ -573,6 +573,32 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
+    @Test("SMB force-detach enters the mount owner's session without dropping root")
+    func verificationForceDetachCommandPreservesRootIdentity() throws {
+        let target = URL(fileURLWithPath: "/sbin/umount")
+        let targetArguments = ["-f", "/private/tmp/mount"]
+
+        let command = try MacOSRootUserAuditSessionCommand(
+            executable: target,
+            arguments: targetArguments,
+            ownerUserID: 501
+        )
+        #expect(command.executable.path == "/bin/launchctl")
+        #expect(command.arguments == [
+            "asuser", "501", "/sbin/umount", "-f", "/private/tmp/mount",
+        ])
+        #expect(!command.arguments.contains("/usr/bin/sudo"))
+        #expect(!command.arguments.contains("#501"))
+
+        #expect(throws: WindowsSMBSessionAdmissionFailure.self) {
+            _ = try MacOSRootUserAuditSessionCommand(
+                executable: target,
+                arguments: targetArguments,
+                ownerUserID: 0
+            )
+        }
+    }
+
     @Test("SMB verification detach uses the exact kernel-reported SMB source")
     func verificationDetachUsesExactSourceIdentity() async throws {
         let runner = SMBVerificationCommandRunner()
@@ -730,11 +756,11 @@ struct WindowsSMBNativePreparationTests {
         #expect(invocations[1].arguments == [mountPoint.path])
         #expect(invocations[2].executablePath == "/bin/launchctl")
         #expect(invocations[2].arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/sbin/umount", "-f", mountPoint.path,
+            "asuser", "501", "/sbin/umount", "-f", mountPoint.path,
         ])
         #expect(invocations[2].timeout == .seconds(10))
+        #expect(!invocations[2].arguments.contains("/usr/bin/sudo"))
+        #expect(!invocations[2].arguments.contains("#501"))
         #expect(await rotation.count == 1)
         #expect(invocations.filter { $0.arguments.contains("-f") }.count == 1)
         #expect(!invocations.contains { $0.arguments.contains("eject") })
