@@ -106,19 +106,29 @@ done
 [[ "$build_number" =~ '^[1-9][0-9]*$' ]] || { echo "BUILD_NUMBER must be a positive integer." >&2; exit 64; }
 
 /bin/mkdir -p "$output_root/archives" "$output_root/backups"
-requested_staging_root="${STAGING_ROOT:-}"
-if [[ -n "$requested_staging_root" ]]; then
-  case "$requested_staging_root" in
-    "$output_root"/.local-helper-build.*) staging_root="$requested_staging_root";;
-    *) echo "STAGING_ROOT must be a private child of OUTPUT_ROOT with the .local-helper-build. prefix." >&2; exit 64;;
-  esac
-  /bin/mkdir -p "$staging_root"
-else
-  staging_root="$(/usr/bin/mktemp -d "$output_root/.local-helper-build.XXXXXX")"
-fi
+# macOS 27's pkgbuild can reject an otherwise valid bundle component when its
+# disposable payload is below a TCC-protected Documents directory. Keep every
+# unsealed intermediate in one private, non-configurable system temporary root;
+# OUTPUT_ROOT receives only completed artifacts and retained tool diagnostics.
+staging_root="$(/usr/bin/mktemp -d /private/tmp/pxease-local-helper.XXXXXX)"
+/bin/chmod 0700 "$staging_root"
+staging_identity="$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$staging_root")"
+staging_owner_uid="$(/usr/bin/stat -f '%u' "$staging_root")"
+staging_mode="$(/usr/bin/stat -f '%Lp' "$staging_root")"
+[[ "$staging_owner_uid" == "$(/usr/bin/id -u)" && "$staging_mode" == 700 ]] || {
+  echo "The private local-helper staging root has an unexpected identity." >&2
+  exit 65
+}
 cleanup() {
   case "$staging_root" in
-    "$output_root"/.local-helper-build.*) /bin/rm -rf -- "$staging_root";;
+    /private/tmp/pxease-local-helper.*)
+      if [[ -d "$staging_root" && ! -L "$staging_root" &&
+            "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$staging_root" 2>/dev/null || true)" == "$staging_identity" ]]; then
+        /bin/rm -rf -- "$staging_root"
+      else
+        echo "Refusing to remove replaced local-helper staging path: $staging_root" >&2
+      fi
+      ;;
     *) echo "Refusing to remove unexpected staging path: $staging_root" >&2;;
   esac
 }
