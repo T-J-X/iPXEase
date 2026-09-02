@@ -292,11 +292,13 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     /// still-unpublished credential has been rotated. This is the documented
     /// stale-network-filesystem escape hatch for macOS metadata services that
     /// retain a directory handle after the SMB session itself is invalidated.
-    /// It is never part of the Build 95 primary path and cannot target a
-    /// different source, a writable mount, or a path outside the UUID root.
+    /// Like Build 95's primary command, it inherits the mount owner's login
+    /// audit session. It cannot target a different source, a writable mount,
+    /// or a path outside the UUID root.
     func forceDetachInvalidatedReadOnlyMount(
         _ mountPoint: URL,
-        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation,
+        ownerUserID: UInt32
     ) async throws {
         let exactPath = try validatedVerificationPath(mountPoint)
         let source: String
@@ -320,11 +322,16 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             source = observedSource
         }
 
+        let forceCommand = try MacOSUserAuditSessionCommand(
+            executable: unmountURL,
+            arguments: ["-f", exactPath],
+            ownerUserID: ownerUserID
+        )
         var forceStatus: Int32?
         do {
             let result = try await runner.run(
-                executable: unmountURL,
-                arguments: ["-f", exactPath],
+                executable: forceCommand.executable,
+                arguments: forceCommand.arguments,
                 timeout: MacOSSMBVerificationCommandBudget.staleReadOnlyNetworkForce
             )
             forceStatus = result.status
@@ -524,7 +531,8 @@ enum MacOSSMBVerificationCredentialRotationFallback {
         }
         try await detacher.forceDetachInvalidatedReadOnlyMount(
             mountPoint,
-            sourceExpectation: sourceExpectation
+            sourceExpectation: sourceExpectation,
+            ownerUserID: ownerUserID
         )
     }
 }

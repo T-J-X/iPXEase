@@ -728,8 +728,12 @@ struct WindowsSMBNativePreparationTests {
         ])
         #expect(invocations[1].executablePath == "/sbin/umount")
         #expect(invocations[1].arguments == [mountPoint.path])
-        #expect(invocations[2].executablePath == "/sbin/umount")
-        #expect(invocations[2].arguments == ["-f", mountPoint.path])
+        #expect(invocations[2].executablePath == "/bin/launchctl")
+        #expect(invocations[2].arguments == [
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/sbin/umount", "-f", mountPoint.path,
+        ])
         #expect(invocations[2].timeout == .seconds(10))
         #expect(await rotation.count == 1)
         #expect(invocations.filter { $0.arguments.contains("-f") }.count == 1)
