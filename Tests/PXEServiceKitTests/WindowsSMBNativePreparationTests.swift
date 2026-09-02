@@ -753,7 +753,7 @@ struct WindowsSMBNativePreparationTests {
             "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
             "/usr/sbin/diskutil", "unmount", "force", mountPoint.path,
         ])
-        #expect(invocations[2].timeout == .seconds(20))
+        #expect(invocations[2].timeout == .seconds(60))
         #expect(!invocations[2].arguments.contains("/sbin/umount"))
         #expect(await rotation.count == 1)
         #expect(invocations.filter { $0.arguments.contains("force") }.count == 1)
@@ -1207,9 +1207,9 @@ struct WindowsSMBNativePreparationTests {
         )
         #expect(
             MacOSSMBVerificationCommandBudget
-                .staleReadOnlyNetworkDiskArbitrationForce == .seconds(20)
+                .staleReadOnlyNetworkDiskArbitrationForce == .seconds(60)
         )
-        #expect(.seconds(72) < Duration.seconds(300))
+        #expect(.seconds(112) < Duration.seconds(300))
     }
 
     @Test("SMB vault rotates only an undisclosed credential")

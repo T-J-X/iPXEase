@@ -10,7 +10,13 @@ enum MacOSSMBVerificationCommandBudget {
     static let ownerSessionDiskArbitration: Duration = .seconds(20)
     static let exactPathFallback: Duration = .seconds(10)
     static let credentialRotationSettlement: Duration = .seconds(2)
-    static let staleReadOnlyNetworkDiskArbitrationForce: Duration = .seconds(20)
+    // The normal Build 95 route keeps its exact 20-second bound. Once the
+    // unpublished proof credential has been rotated, macOS may still spend
+    // more than 20 seconds draining metadata activity before Disk Arbitration
+    // acknowledges a forced network-volume detach. Keep that native operation
+    // bounded, but allow the observed slow path to complete inside the
+    // server-start deadline.
+    static let staleReadOnlyNetworkDiskArbitrationForce: Duration = .seconds(60)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
