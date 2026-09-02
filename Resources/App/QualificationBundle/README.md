@@ -22,12 +22,13 @@ restored Build 95 verification-detach behavior in its compiled helper. If
 macOS stalls both normal Build 95 detach routes, Build 115 revalidates the exact
 UUID-shaped, read-only SMB mount, rotates the still-unpublished local proof
 credential, waits two seconds, and force-detaches only that now-invalidated
-network mount as root in the mount owner's login/audit context. The force path
-enters that context without dropping the helper's root EUID. This narrow
-fallback handles macOS metadata services retaining a directory handle after
-the SMB session dies; it is never used before both normal Build 95 routes fail.
-The fresh replacement credential remains only in memory for the Windows
-handoff; the local proof credential is never published. Build 115's launchers
+network mount through forced Disk Arbitration in the mount owner's login/audit
+session. The native Disk Arbitration service performs the privileged kernel
+detach. This narrow fallback handles macOS metadata services retaining a
+directory handle after the SMB session dies; it is never used before both
+normal Build 95 routes fail. The fresh replacement credential remains only in
+memory for the Windows handoff; the local proof credential is never published.
+Build 115's launchers
 do not execute or source a Build 95 launcher.
 
 These are host qualification tools, not application startup scripts. They run

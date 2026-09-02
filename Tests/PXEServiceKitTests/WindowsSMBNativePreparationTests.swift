@@ -573,30 +573,23 @@ struct WindowsSMBNativePreparationTests {
         }
     }
 
-    @Test("SMB force-detach enters the mount owner's session without dropping root")
-    func verificationForceDetachCommandPreservesRootIdentity() throws {
-        let target = URL(fileURLWithPath: "/sbin/umount")
-        let targetArguments = ["-f", "/private/tmp/mount"]
+    @Test("SMB force-detach uses mount-owner Disk Arbitration")
+    func verificationForceDetachCommandUsesOwnerDiskArbitration() throws {
+        let target = URL(fileURLWithPath: "/usr/sbin/diskutil")
+        let targetArguments = ["unmount", "force", "/private/tmp/mount"]
 
-        let command = try MacOSRootUserAuditSessionCommand(
+        let command = try MacOSUserAuditSessionCommand(
             executable: target,
             arguments: targetArguments,
             ownerUserID: 501
         )
         #expect(command.executable.path == "/bin/launchctl")
         #expect(command.arguments == [
-            "asuser", "501", "/sbin/umount", "-f", "/private/tmp/mount",
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/usr/sbin/diskutil", "unmount", "force", "/private/tmp/mount",
         ])
-        #expect(!command.arguments.contains("/usr/bin/sudo"))
-        #expect(!command.arguments.contains("#501"))
-
-        #expect(throws: WindowsSMBSessionAdmissionFailure.self) {
-            _ = try MacOSRootUserAuditSessionCommand(
-                executable: target,
-                arguments: targetArguments,
-                ownerUserID: 0
-            )
-        }
+        #expect(!command.arguments.contains("/sbin/umount"))
     }
 
     @Test("SMB verification detach uses the exact kernel-reported SMB source")
@@ -756,13 +749,14 @@ struct WindowsSMBNativePreparationTests {
         #expect(invocations[1].arguments == [mountPoint.path])
         #expect(invocations[2].executablePath == "/bin/launchctl")
         #expect(invocations[2].arguments == [
-            "asuser", "501", "/sbin/umount", "-f", mountPoint.path,
+            "asuser", "501",
+            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
+            "/usr/sbin/diskutil", "unmount", "force", mountPoint.path,
         ])
-        #expect(invocations[2].timeout == .seconds(10))
-        #expect(!invocations[2].arguments.contains("/usr/bin/sudo"))
-        #expect(!invocations[2].arguments.contains("#501"))
+        #expect(invocations[2].timeout == .seconds(20))
+        #expect(!invocations[2].arguments.contains("/sbin/umount"))
         #expect(await rotation.count == 1)
-        #expect(invocations.filter { $0.arguments.contains("-f") }.count == 1)
+        #expect(invocations.filter { $0.arguments.contains("force") }.count == 1)
         #expect(!invocations.contains { $0.arguments.contains("eject") })
     }
 
@@ -1212,10 +1206,10 @@ struct WindowsSMBNativePreparationTests {
                 == .seconds(2)
         )
         #expect(
-            MacOSSMBVerificationCommandBudget.staleReadOnlyNetworkForce
-                == .seconds(10)
+            MacOSSMBVerificationCommandBudget
+                .staleReadOnlyNetworkDiskArbitrationForce == .seconds(20)
         )
-        #expect(.seconds(62) < Duration.seconds(300))
+        #expect(.seconds(72) < Duration.seconds(300))
     }
 
     @Test("SMB vault rotates only an undisclosed credential")

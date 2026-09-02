@@ -10,7 +10,7 @@ enum MacOSSMBVerificationCommandBudget {
     static let ownerSessionDiskArbitration: Duration = .seconds(20)
     static let exactPathFallback: Duration = .seconds(10)
     static let credentialRotationSettlement: Duration = .seconds(2)
-    static let staleReadOnlyNetworkForce: Duration = .seconds(10)
+    static let staleReadOnlyNetworkDiskArbitrationForce: Duration = .seconds(20)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
@@ -118,36 +118,6 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
         arguments = [
             "asuser", String(ownerUserID),
             "/usr/bin/sudo", "-n", "-H", "-u", "#\(ownerUserID)", "--",
-            targetExecutable.path,
-        ] + targetArguments
-    }
-}
-
-/// Enters the mount owner's login/audit context without changing the
-/// privileged helper's effective user. Unlike the normal Build 95 Disk
-/// Arbitration route above, a forced kernel unmount requires root. macOS
-/// `launchctl asuser` changes the bootstrap context but executes the command
-/// as-is, so the root helper remains root while matching the user session that
-/// owns the stale network mount.
-struct MacOSRootUserAuditSessionCommand: Equatable, Sendable {
-    let executable: URL
-    let arguments: [String]
-
-    init(
-        executable targetExecutable: URL,
-        arguments targetArguments: [String],
-        ownerUserID: UInt32
-    ) throws {
-        guard targetExecutable.isFileURL,
-              targetExecutable.path.hasPrefix("/"),
-              !targetExecutable.path.contains("\0"),
-              targetArguments.allSatisfy({ !$0.contains("\0") }),
-              ownerUserID > 0 else {
-            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
-        }
-        executable = URL(fileURLWithPath: "/bin/launchctl")
-        arguments = [
-            "asuser", String(ownerUserID),
             targetExecutable.path,
         ] + targetArguments
     }
@@ -322,9 +292,9 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     /// still-unpublished credential has been rotated. This is the documented
     /// stale-network-filesystem escape hatch for macOS metadata services that
     /// retain a directory handle after the SMB session itself is invalidated.
-    /// Like Build 95's primary command, it inherits the mount owner's login
-    /// audit session. Unlike that normal Disk Arbitration route, it preserves
-    /// the helper's root EUID because a forced kernel unmount is privileged.
+    /// Like Build 95's primary command, it invokes Disk Arbitration from the
+    /// mount owner's login/audit session. The explicit `force` verb delegates
+    /// the privileged kernel detach to the native Disk Arbitration service.
     /// It cannot target a different source, a writable mount, or a path
     /// outside the UUID root.
     func forceDetachInvalidatedReadOnlyMount(
@@ -354,9 +324,9 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             source = observedSource
         }
 
-        let forceCommand = try MacOSRootUserAuditSessionCommand(
-            executable: unmountURL,
-            arguments: ["-f", exactPath],
+        let forceCommand = try MacOSUserAuditSessionCommand(
+            executable: diskutilURL,
+            arguments: ["unmount", "force", exactPath],
             ownerUserID: ownerUserID
         )
         var forceStatus: Int32?
@@ -364,7 +334,8 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             let result = try await runner.run(
                 executable: forceCommand.executable,
                 arguments: forceCommand.arguments,
-                timeout: MacOSSMBVerificationCommandBudget.staleReadOnlyNetworkForce
+                timeout: MacOSSMBVerificationCommandBudget
+                    .staleReadOnlyNetworkDiskArbitrationForce
             )
             forceStatus = result.status
         } catch {
