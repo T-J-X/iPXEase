@@ -105,13 +105,26 @@ their own affected live dimensions. Public deprecated compatibility shims
 remain where deleting them would break source compatibility; unused production
 call sites are removed.
 
+## Subsequent Pass 10 checkpoint — 2026-09-02
+
+Build 116 now provides the fresh installed protected-SMB replacement result for
+the exact Pass 10 candidate. The unattended Windows transaction reached first
+logon, serial evidence showed the post-install Windows Boot Manager path, and
+QEMU/TPM/SMB transaction cleanup completed `PASS` with no remaining
+transaction-owned processes, listeners, verification mounts, or new SMB role
+accounts. The complete record is [`PASS10_RESULT_2026-09-02.md`](PASS10_RESULT_2026-09-02.md).
+
+This closes the fresh Q2/SMB replacement lane. It does not claim the separate
+full S35 lifecycle matrix; those rows remain open until exercised and recorded
+against the exact installed candidate.
+
 ## Open gates
 
 | Route | State | Required next evidence |
 | --- | --- | --- |
 | Pass 08 admission/recipe/Secure Boot/Gemma | Open | Exact multi-family/profile qualification authority, signed trust chain, and advisory-vs-authority proof |
 | Pass 09 physical IPv4 | Open | Representative real-PC network boot/install outcome |
-| Pass 10 lifecycle/S35 | Open | Final installed candidate helper/app lifecycle matrix |
+| Pass 10 lifecycle/S35 | SMB replacement `PASS`; S35 `OPEN` | Final installed candidate helper/app lifecycle matrix and any authority-required same-candidate attended regression |
 | Pass 11 UI/accessibility | Open | Complete installed visual, keyboard, VoiceOver, motion and frame matrix |
 | Pass 12 runtime/performance | Open | Condition-based startup refactor and measured safety/performance result |
 | Pass 13 current tip | Open | Clean exact-tip full gate |

@@ -2,7 +2,7 @@
 
 Date: 2026-08-30  
 Predecessor disposition: Pass 09 applicable native UX/UI scope `PASS`  
-Pass 10 disposition: `OPEN`
+Pass 10 disposition: `PROTECTED-SMB PASS; S35 OPEN`
 
 ## Accepted predecessor
 
@@ -163,3 +163,16 @@ Offline cleanup matrix is evidence-bound, and unattended protected SMB passes
 against that exact candidate. Any authority-required attended regression must
 also close after unattended acceptance. Close with limitations,
 rollback/cleanup proof and an exact Pass 11 handover.
+
+## Subsequent checkpoint update — 2026-09-02
+
+The fresh Build 116 protected-SMB replacement lane is now accepted. See
+`Docs/validation/PASS10_RESULT_2026-09-02.md` for the exact package, source,
+installed identities, evidence root, Windows first-logon result, authenticated
+SMB proof, and complete transaction cleanup. The run passed the unattended-first
+replacement requirement and preserved the Build 95 historical authority.
+
+This does not close the full completion boundary above: the remaining Pass 10
+work is the separately retained S35 installed helper/app lifecycle matrix and
+any authority-required attended regression against Build 116. Pass 11 and
+later work must not be described as Pass 10 evidence.

@@ -23,9 +23,9 @@
 
 Instead of replacing your router or asking you to hand-maintain a collection of `dnsmasq`, TFTP, HTTP, iPXE, WinPE, mount and share scripts, PXEase brings those pieces behind a SwiftUI control plane with explicit safety boundaries, a managed image library, boot profiles, client/session visibility, diagnostics, and a privileged helper for the operations that macOS will not allow a sandboxed GUI to perform directly.
 
-> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux and Q2 Windows protected-SMB attended and unattended routes have retained historical end-to-end PASS evidence. The Pass 09 native source/UI refactor is complete with named platform limitations. Fresh Build 98 lifecycle and protected-SMB replacement, installed-candidate confirmation, physical/Secure Boot, soak, and final release remain independent. See [Current qualification status](#current-qualification-status).
+> **Project status:** PXEase is a working product under R0 qualification, not a finished public release. Q1 Linux and Q2 Windows protected-SMB attended and unattended routes have retained historical end-to-end PASS evidence. The fresh installed Build 116 protected-SMB replacement/unattended route is now a retained Pass 10 PASS checkpoint. The separate full installed helper/app S35 lifecycle matrix, physical/Secure Boot, soak, and final release remain independent. See [Current qualification status](#current-qualification-status).
 
-> **Operator route:** Continue R0 with the [V14 runbook](CODEX_LUNA_R0_RUNBOOK_V14/README_FIRST.md), beginning with a fresh Pass 10 task. This repository root is the native macOS PXEase product; [PXEase-Website/](PXEase-Website/README.md) is a separate web product folder that shares the repository and has independent build and qualification evidence.
+> **Operator route:** Continue R0 with the [V14 runbook](CODEX_LUNA_R0_RUNBOOK_V14/README_FIRST.md). The fresh Build 116 protected-SMB replacement is recorded; the remaining Pass 10 boundary is the exact installed S35 lifecycle matrix before Pass 11. This repository root is the native macOS PXEase product; [PXEase-Website/](PXEase-Website/README.md) is a separate web product folder that shares the repository and has independent build and qualification evidence.
 
 ## Quick start for contributors
 
@@ -178,11 +178,12 @@ PXEase intentionally distinguishes **implemented**, **locally validated** and **
 | Area | Current state |
 | --- | --- |
 | Native macOS application and production service composition | Implemented |
-| Privileged helper / authenticated XPC architecture | Implemented; installed lifecycle remains part of R0 acceptance |
+| Privileged helper / authenticated XPC architecture | Implemented; Build 116 installed readiness/Start/Stop/cleanup lane passed; full S35 lifecycle matrix remains part of R0 acceptance |
 | Managed image catalog, safe-path handling and source observation | Implemented |
 | proxyDHCP / TFTP / HTTP serving foundation | Implemented |
 | Ubuntu 24.04.4 Desktop amd64 | Q1 attended and unattended QEMU UEFI routes qualified for the exact retained image/profile identities |
-| Windows 11 IoT Enterprise LTSC 2024 x64 | Q2 protected-SMB attended and unattended QEMU UEFI routes qualified for the exact retained image/profile identities |
+| Windows 11 IoT Enterprise LTSC 2024 x64 | Historical Q2 attended/unattended routes qualified; fresh Build 116 Pass 10 protected-SMB unattended replacement passed for the exact image/profile identities |
+| Pass 10 fresh protected-SMB replacement | PASS for Build 116 installed unattended route; full S35 lifecycle matrix remains OPEN |
 | Debian / Fedora / Arch and selected derivatives | Detection/recipe foundation; not release-qualified |
 | Legacy BIOS iPXE | Staged; full retained PXEase client sequence remains an R0 gate |
 | x86-64 UEFI iPXE | Qualified as part of the exact retained Q1/Q2 routes; broader firmware and physical-client claims remain gated |
@@ -205,6 +206,7 @@ For the exact current records, see:
 - [Current Swift/Xcode test inventory](Docs/validation/TEST_INVENTORY_CURRENT_2026-08-29.md)
 - [Build 97 post-Q2 startup hardening](Docs/validation/BUILD97_POST_Q2_STARTUP_HARDENING_2026-08-29.md)
 - [Pass 09 result](Docs/validation/PASS09_RESULT_2026-08-30.md)
+- [Pass 10 Build 116 result](Docs/validation/PASS10_RESULT_2026-09-02.md)
 - [Current Pass 10 handover](Docs/PXEASE_R0_LIVE_PASS_10_BUILD_98_LIFECYCLE_AND_PROTECTED_SMB_HANDOVER_2026-08-30.md)
 
 ## Supported host / development environment
