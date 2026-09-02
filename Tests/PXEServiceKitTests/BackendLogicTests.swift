@@ -2032,7 +2032,7 @@ func ISOStagingRootMustBePrivate() async throws {
     #expect(permissions?.intValue == 0o755)
 }
 
-@Test("capability negotiation advertises the protected Windows SMB v21 surface")
+@Test("capability negotiation advertises the owner-detached Windows SMB v22 surface")
 func currentCapabilities() {
     let capabilities = BackendCapabilities(negotiatedVersion: BackendCapabilities.protocolVersion)
     #expect(capabilities.supportsProxyDHCP)

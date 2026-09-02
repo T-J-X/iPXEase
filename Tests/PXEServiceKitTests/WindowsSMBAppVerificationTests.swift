@@ -82,6 +82,7 @@ struct WindowsSMBAppVerificationTests {
             _ = try DaemonWindowsSMBVerificationChallenge(
                 challengeID: UUID(),
                 admission: admission,
+                serverAddress: try IPv4Address("192.168.68.107"),
                 mountPoint: URL(fileURLWithPath: "/tmp/\(admission.sessionID.uuidString)"),
                 readProbes: probes,
                 writeProbeRelativePath: ".pxease-read-only-probe-invalid",
@@ -170,12 +171,128 @@ struct WindowsSMBAppVerificationTests {
         )
     }
 
+    @Test("owner app preserves the Build 95 normal Disk Arbitration detach first")
+    func ownerAppUsesBuild95NormalDetachFirst() async throws {
+        let challenge = try makeChallenge()
+        let source = "//_pxesmbworker@192.168.68.107/\(challenge.admission.shareName)"
+        let inspection = AppAttributedMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source, readOnly: true),
+            .absent,
+        ])
+        let runner = AppAttributedDetachCommandRunner(outcomes: [
+            .result(CommandResult(
+                status: 0,
+                standardOutput: Data(),
+                standardError: Data()
+            )),
+        ])
+        let detacher = WindowsSMBAppAttributedMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try await detacher.detach(challenge)
+
+        let invocations = await runner.invocations
+        #expect(invocations == [
+            AppAttributedDetachCommandInvocation(
+                executablePath: "/usr/sbin/diskutil",
+                arguments: ["unmount", challenge.mountPoint.path],
+                timeout: .seconds(20)
+            ),
+        ])
+    }
+
+    @Test("owner app force-detaches only the unchanged read-only proof mount")
+    func ownerAppBoundsExactReadOnlyForceFallback() async throws {
+        let challenge = try makeChallenge()
+        let source = "//_pxesmbworker@192.168.68.107/\(challenge.admission.shareName)"
+        let inspection = AppAttributedMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source, readOnly: true),
+            .mounted(fileSystemType: "smbfs", source: source, readOnly: true),
+            .mounted(fileSystemType: "smbfs", source: source, readOnly: true),
+            .absent,
+        ])
+        let runner = AppAttributedDetachCommandRunner(outcomes: [
+            .timedOut,
+            .result(CommandResult(
+                status: 0,
+                standardOutput: Data(),
+                standardError: Data()
+            )),
+        ])
+        let detacher = WindowsSMBAppAttributedMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        try await detacher.detach(challenge)
+
+        let invocations = await runner.invocations
+        #expect(invocations.count == 2)
+        #expect(invocations[0].arguments == ["unmount", challenge.mountPoint.path])
+        #expect(invocations[0].timeout == .seconds(20))
+        #expect(invocations[1].arguments == [
+            "unmount", "force", challenge.mountPoint.path,
+        ])
+        #expect(invocations[1].timeout == .seconds(60))
+        #expect(invocations.filter { $0.arguments.contains("force") }.count == 1)
+    }
+
+    @Test("owner app refuses a source race before its force fallback")
+    func ownerAppRefusesSourceRaceBeforeForce() async throws {
+        let challenge = try makeChallenge()
+        let source = "//_pxesmbworker@192.168.68.107/\(challenge.admission.shareName)"
+        let changedSource = "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
+        let inspection = AppAttributedMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source, readOnly: true),
+            .mounted(fileSystemType: "smbfs", source: changedSource, readOnly: true),
+        ])
+        let runner = AppAttributedDetachCommandRunner(outcomes: [.timedOut])
+        let detacher = WindowsSMBAppAttributedMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(challenge)
+        }
+        #expect(await runner.invocations.count == 1)
+    }
+
+    @Test("owner app refuses a writable verification mount without a command")
+    func ownerAppRefusesWritableMount() async throws {
+        let challenge = try makeChallenge()
+        let source = "//_pxesmbworker@192.168.68.107/\(challenge.admission.shareName)"
+        let runner = AppAttributedDetachCommandRunner(outcomes: [])
+        let detacher = WindowsSMBAppAttributedMountDetacher(
+            runner: runner,
+            mountInspector: { _ in
+                .mounted(fileSystemType: "smbfs", source: source, readOnly: false)
+            },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await detacher.detach(challenge)
+        }
+        #expect(await runner.invocations.isEmpty)
+    }
+
     private func makeChallenge() throws -> DaemonWindowsSMBVerificationChallenge {
         let admission = try makeAdmission()
         let challengeID = UUID()
         return try DaemonWindowsSMBVerificationChallenge(
             challengeID: challengeID,
             admission: admission,
+            serverAddress: try IPv4Address("192.168.68.107"),
             mountPoint: URL(
                 fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(admission.sessionID.uuidString)",
                 isDirectory: true
@@ -231,5 +348,64 @@ struct WindowsSMBAppVerificationTests {
             setupSourceReadAccessErrno: 0,
             writeProbeErrno: EROFS
         )
+    }
+}
+
+private struct AppAttributedDetachCommandInvocation: Equatable, Sendable {
+    let executablePath: String
+    let arguments: [String]
+    let timeout: Duration
+}
+
+private enum AppAttributedDetachCommandOutcome: Sendable {
+    case result(CommandResult)
+    case timedOut
+}
+
+private actor AppAttributedDetachCommandRunner: CommandRunning {
+    private(set) var invocations: [AppAttributedDetachCommandInvocation] = []
+    private var outcomes: [AppAttributedDetachCommandOutcome]
+
+    init(outcomes: [AppAttributedDetachCommandOutcome]) {
+        self.outcomes = outcomes
+    }
+
+    func run(
+        executable: URL,
+        arguments: [String],
+        timeout: Duration
+    ) async throws -> CommandResult {
+        invocations.append(AppAttributedDetachCommandInvocation(
+            executablePath: executable.path,
+            arguments: arguments,
+            timeout: timeout
+        ))
+        guard !outcomes.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "Unexpected app-attributed detach command"
+            )
+        }
+        switch outcomes.removeFirst() {
+        case .result(let result):
+            return result
+        case .timedOut:
+            throw ServiceError.commandTimedOut(executable: executable.path)
+        }
+    }
+}
+
+private final class AppAttributedMountInspectionSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [WindowsSMBAppAttributedMountObservation]
+
+    init(_ values: [WindowsSMBAppAttributedMountObservation]) {
+        self.values = values
+    }
+
+    func next() -> WindowsSMBAppAttributedMountObservation {
+        lock.withLock {
+            guard !values.isEmpty else { return .unavailable }
+            return values.removeFirst()
+        }
     }
 }

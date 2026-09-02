@@ -600,7 +600,7 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         }
     }
 
-    /// Applies the current v21 capability gate after ordinary envelope and
+    /// Applies the current v22 capability gate after ordinary envelope and
     /// payload decoding. Historical records may decode an absent lease, but a
     /// live descriptor mutation must not execute without one.
     public func validateCurrentSourceLeaseMutation(at now: Date = Date()) throws {
@@ -1071,7 +1071,8 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try challenge.validate()
                 guard challenge.admission.sessionID == preparationRequest.sessionID,
                       challenge.admission.shareName == preparationRequest.shareName,
-                      challenge.admission.clientBinding == preparationRequest.clientBinding else {
+                      challenge.admission.clientBinding == preparationRequest.clientBinding,
+                      challenge.serverAddress == preparationRequest.serverAddress else {
                     throw DaemonXPCContractError.kindMismatch
                 }
             case (

@@ -67,10 +67,12 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
             try challenge.validate()
             guard challengeBelongsToRequest,
                   challenge.admission.shareName == request.shareName,
-                  challenge.admission.clientBinding == request.clientBinding else {
+                  challenge.admission.clientBinding == request.clientBinding,
+                  challenge.serverAddress == request.serverAddress else {
                 throw DaemonXPCContractError.kindMismatch
             }
-            proof = try WindowsSMBAppAttributedVerification.prove(challenge)
+            proof = try await WindowsSMBAppAttributedVerification
+                .proveAndDetach(challenge)
         } catch {
             guard challengeBelongsToRequest else { throw error }
             do { try await revokeExact(challenge.admission) }

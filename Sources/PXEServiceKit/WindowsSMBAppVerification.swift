@@ -2,6 +2,7 @@ import CryptoKit
 import Darwin
 import Foundation
 import OSLog
+import PXECore
 
 /// One bounded file that the signed app must read through the authenticated
 /// SMB loopback mount. Expected content digests remain in the privileged
@@ -35,6 +36,7 @@ public struct DaemonWindowsSMBReadProbeChallenge: Codable, Sendable, Equatable {
 public struct DaemonWindowsSMBVerificationChallenge: Codable, Sendable, Equatable {
     public let challengeID: UUID
     public let admission: WindowsSMBSessionAdmission
+    public let serverAddress: IPv4Address
     public let mountPoint: URL
     public let readProbes: [DaemonWindowsSMBReadProbeChallenge]
     public let writeProbeRelativePath: String
@@ -43,6 +45,7 @@ public struct DaemonWindowsSMBVerificationChallenge: Codable, Sendable, Equatabl
     public init(
         challengeID: UUID,
         admission: WindowsSMBSessionAdmission,
+        serverAddress: IPv4Address,
         mountPoint: URL,
         readProbes: [DaemonWindowsSMBReadProbeChallenge],
         writeProbeRelativePath: String,
@@ -50,6 +53,7 @@ public struct DaemonWindowsSMBVerificationChallenge: Codable, Sendable, Equatabl
     ) throws {
         self.challengeID = challengeID
         self.admission = admission
+        self.serverAddress = serverAddress
         self.mountPoint = mountPoint
         self.readProbes = readProbes
         self.writeProbeRelativePath = writeProbeRelativePath
@@ -231,6 +235,247 @@ enum WindowsSMBAppVerificationContract {
     }
 }
 
+enum WindowsSMBAppAttributedDetachCommandBudget {
+    /// Preserve Build 95's normal Disk Arbitration command and bound first.
+    static let normalDiskArbitration: Duration = .seconds(20)
+    /// A force is permitted only for the exact unchanged read-only proof mount.
+    static let staleReadOnlyDiskArbitrationForce: Duration = .seconds(60)
+}
+
+enum WindowsSMBAppAttributedMountObservation: Equatable, Sendable {
+    case absent
+    case mounted(fileSystemType: String, source: String, readOnly: Bool)
+    case unavailable
+}
+
+/// Detaches the temporary verification mount from the already-running GUI
+/// process that macOS attributes with Network Volumes authority. A child
+/// launched by the root helper can copy the UID and bootstrap namespace, but
+/// it cannot acquire this process's real login/audit context. The helper still
+/// independently proves the mount is absent before publishing a credential.
+struct WindowsSMBAppAttributedMountDetacher: Sendable {
+    typealias MountInspector = @Sendable (String) ->
+        WindowsSMBAppAttributedMountObservation
+
+    private static let logger = Logger(
+        subsystem: "dev.pxestudio.smb",
+        category: "app-attributed-verification"
+    )
+
+    private let runner: any CommandRunning
+    private let diskutilURL: URL
+    private let mountInspector: MountInspector
+    private let confirmationAttempts: Int
+    private let confirmationDelay: Duration
+
+    init(
+        runner: any CommandRunning,
+        diskutilURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
+        mountInspector: @escaping MountInspector = Self.inspectExactMountPoint,
+        confirmationAttempts: Int = 50,
+        confirmationDelay: Duration = .milliseconds(100)
+    ) {
+        self.runner = runner
+        self.diskutilURL = diskutilURL.standardizedFileURL
+        self.mountInspector = mountInspector
+        self.confirmationAttempts = max(1, confirmationAttempts)
+        self.confirmationDelay = confirmationDelay
+    }
+
+    func detach(_ challenge: DaemonWindowsSMBVerificationChallenge) async throws {
+        try challenge.validate()
+        guard geteuid() > 0,
+              challenge.admission.principal
+                == MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+              let sourceExpectation = try? MacOSSMBVerificationMountSourceExpectation
+                .active(
+                    principal: challenge.admission.principal,
+                    serverAddress: challenge.serverAddress,
+                    shareName: challenge.admission.shareName
+                ) else {
+            throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+        }
+
+        let exactPath = challenge.mountPoint.standardizedFileURL.path
+        let source: String
+        switch mountInspector(exactPath) {
+        case .absent:
+            Self.logger.notice(
+                "app-attributed authenticated SMB verification mount was already detached"
+            )
+            return
+        case .unavailable:
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        case .mounted(let fileSystemType, let observedSource, let readOnly):
+            guard fileSystemType == "smbfs",
+                  sourceExpectation.accepts(observedSource),
+                  readOnly else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            source = observedSource
+        }
+
+        var normalStatus: Int32?
+        do {
+            let result = try await runner.run(
+                executable: diskutilURL,
+                arguments: ["unmount", exactPath],
+                timeout: WindowsSMBAppAttributedDetachCommandBudget
+                    .normalDiskArbitration
+            )
+            normalStatus = result.status
+        } catch {
+            Self.logger.error(
+                "owner-app normal Disk Arbitration SMB verification detach did not complete"
+            )
+        }
+        if let attempt = try await confirmDetached(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
+            Self.logger.notice(
+                "authenticated SMB verification mount detached by Build 95 owner-app Disk Arbitration commandStatus=\(normalStatus ?? -1, privacy: .public) confirmationAttempts=\(attempt, privacy: .public)"
+            )
+            return
+        }
+
+        // All app reads and the rejected write probe are complete, and the
+        // credential has not crossed the helper boundary. Revalidate the same
+        // exact read-only SMB source before using Disk Arbitration's native
+        // stale-network-volume escape hatch from the real owner process.
+        guard try requireExactReadOnlyMount(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) else {
+            Self.logger.notice(
+                "app-attributed authenticated SMB verification mount detached before force fallback"
+            )
+            return
+        }
+        var forceStatus: Int32?
+        do {
+            let result = try await runner.run(
+                executable: diskutilURL,
+                arguments: ["unmount", "force", exactPath],
+                timeout: WindowsSMBAppAttributedDetachCommandBudget
+                    .staleReadOnlyDiskArbitrationForce
+            )
+            forceStatus = result.status
+        } catch {
+            Self.logger.error(
+                "owner-app exact read-only SMB verification force-detach did not complete"
+            )
+        }
+        if let attempt = try await confirmDetached(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
+            Self.logger.notice(
+                "authenticated SMB verification mount force-detached by owner-app Disk Arbitration before credential publication commandStatus=\(forceStatus ?? -1, privacy: .public) confirmationAttempts=\(attempt, privacy: .public)"
+            )
+            return
+        }
+
+        Self.logger.error(
+            "owner-app exact SMB verification detach was not confirmed normalStatus=\(normalStatus ?? -1, privacy: .public) forceStatus=\(forceStatus ?? -1, privacy: .public)"
+        )
+        throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+    }
+
+    private func requireExactReadOnlyMount(
+        _ exactPath: String,
+        expectedSource: String,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+    ) throws -> Bool {
+        switch mountInspector(exactPath) {
+        case .absent:
+            return false
+        case .unavailable:
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        case .mounted(let fileSystemType, let source, let readOnly):
+            guard fileSystemType == "smbfs",
+                  source == expectedSource,
+                  sourceExpectation.accepts(source),
+                  readOnly else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            return true
+        }
+    }
+
+    private func confirmDetached(
+        _ exactPath: String,
+        expectedSource: String,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+    ) async throws -> Int? {
+        for attempt in 1...confirmationAttempts {
+            switch mountInspector(exactPath) {
+            case .absent:
+                return attempt
+            case .unavailable:
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            case .mounted(let fileSystemType, let source, let readOnly):
+                guard fileSystemType == "smbfs",
+                      source == expectedSource,
+                      sourceExpectation.accepts(source),
+                      readOnly else {
+                    throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+                }
+            }
+            if attempt < confirmationAttempts {
+                try await Task.sleep(for: confirmationDelay)
+            }
+        }
+        return nil
+    }
+
+    private static func inspectExactMountPoint(
+        _ path: String
+    ) -> WindowsSMBAppAttributedMountObservation {
+        var filesystem = statfs()
+        guard statfs(path, &filesystem) == 0 else {
+            return errno == ENOENT ? .absent : .unavailable
+        }
+        var mountPointBuffer = filesystem.f_mntonname
+        var sourceBuffer = filesystem.f_mntfromname
+        var fileSystemTypeBuffer = filesystem.f_fstypename
+        guard let observedMountPoint = fixedCString(&mountPointBuffer),
+              let source = fixedCString(&sourceBuffer),
+              let fileSystemType = fixedCString(&fileSystemTypeBuffer) else {
+            return .unavailable
+        }
+        guard URL(fileURLWithPath: observedMountPoint).standardizedFileURL.path
+                == path else {
+            return .absent
+        }
+        guard !source.isEmpty, !fileSystemType.isEmpty else { return .unavailable }
+        return .mounted(
+            fileSystemType: fileSystemType,
+            source: source,
+            readOnly: filesystem.f_flags & UInt32(MNT_RDONLY) != 0
+        )
+    }
+
+    private static func fixedCString<T>(_ value: inout T) -> String? {
+        let capacity = MemoryLayout<T>.size
+        return withUnsafePointer(to: &value) { pointer in
+            pointer.withMemoryRebound(to: CChar.self, capacity: capacity) { characters in
+                let length = strnlen(characters, capacity)
+                guard length < capacity else { return nil }
+                let bytes = UnsafeRawPointer(characters)
+                    .assumingMemoryBound(to: UInt8.self)
+                return String(
+                    decoding: UnsafeBufferPointer(start: bytes, count: length),
+                    as: UTF8.self
+                )
+            }
+        }
+    }
+}
+
 /// Executes in the already-running GUI process. On macOS 27 this is the
 /// process attribution required by Files & Folders / Network Volumes TCC;
 /// placing the implementation in ServiceKit does not change that attribution.
@@ -319,6 +564,19 @@ public enum WindowsSMBAppAttributedVerification {
             setupSourceReadAccessErrno: setupSourceReadErrno,
             writeProbeErrno: writeErrno
         )
+    }
+
+    /// Completes all content checks, closes their descriptors, and detaches
+    /// the temporary proof mount in this real app login/audit context before
+    /// the proof is returned to the helper for independent confirmation.
+    public static func proveAndDetach(
+        _ challenge: DaemonWindowsSMBVerificationChallenge
+    ) async throws -> DaemonWindowsSMBVerificationProof {
+        let proof = try prove(challenge)
+        try await WindowsSMBAppAttributedMountDetacher(
+            runner: FoundationCommandRunner()
+        ).detach(challenge)
+        return proof
     }
 
     private static func validateExactMountedNamespace(_ mountPoint: URL) throws {

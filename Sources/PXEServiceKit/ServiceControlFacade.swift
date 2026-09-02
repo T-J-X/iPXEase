@@ -1,13 +1,16 @@
 import Foundation
 
 public struct BackendCapabilities: Codable, Sendable, Equatable {
-    /// v21 adds the app-attributed protected Windows SMB verification phase.
+    /// v22 binds the app-attributed SMB detach to the exact helper-issued
+    /// server address and requires the real GUI owner process to release the
+    /// temporary verification mount before credential publication.
+    /// v21 added the app-attributed protected Windows SMB verification phase.
     /// v20 made the descriptor mutation/publication capability explicit:
     /// current source reconciliation and referenced preparation require a
     /// validated LibrarySourceLease. v19 remains a historical wire value in
     /// persisted envelopes, but is not accepted by the current helper.
-    public static let protocolVersion = 21
-    public static let previousProtocolVersion = 20
+    public static let protocolVersion = 22
+    public static let previousProtocolVersion = 21
     public var negotiatedVersion: Int
     public var supportsProxyDHCP: Bool
     public var supportsWindowsSMB: Bool
@@ -16,7 +19,7 @@ public struct BackendCapabilities: Codable, Sendable, Equatable {
     public init(negotiatedVersion: Int) {
         self.negotiatedVersion = negotiatedVersion
         self.supportsProxyDHCP = true
-        // Protocol v21 carries the complete protected SMB admission,
+        // Protocol v22 carries the complete protected SMB admission,
         // app-attributed verification, WinPE handoff, and revocation surface.
         // Exact images and client routes remain independently qualification-
         // gated; capability negotiation must not preserve the pre-Q2 value.

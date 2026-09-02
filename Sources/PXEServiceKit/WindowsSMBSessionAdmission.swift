@@ -1721,6 +1721,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             challenge = try DaemonWindowsSMBVerificationChallenge(
                 challengeID: challengeID,
                 admission: admission,
+                serverAddress: brokerConfiguration.address,
                 mountPoint: mountPoint,
                 readProbes: expected.map { $0.0 },
                 writeProbeRelativePath: WindowsSMBAppVerificationContract.writeProbePath(
