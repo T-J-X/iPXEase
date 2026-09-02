@@ -18,8 +18,11 @@ sudo "/Applications/PXE Studio.app/Contents/Resources/QualificationBundle/Script
 
 The Build 95 files are retained references and still require the historical
 Build 95 installed identity if executed directly. Build 115 contains the
-restored Build 95 verification-detach behavior in its compiled helper and its
-own launchers do not execute or source a Build 95 launcher.
+restored Build 95 verification-detach behavior in its compiled helper. It also
+retains a bounded, non-forced, owner-session Disk Arbitration eject fallback
+for macOS StorageKit stalls after both Build 95 detach routes. Every route is
+restricted to the same UUID-shaped verification path and authenticated SMB
+source. Build 115's launchers do not execute or source a Build 95 launcher.
 
 These are host qualification tools, not application startup scripts. They run
 only when an operator explicitly invokes them, require root for the controlled
