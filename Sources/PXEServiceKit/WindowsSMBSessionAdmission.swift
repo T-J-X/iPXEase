@@ -1866,7 +1866,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         }
 
         do {
-            try await MacOSSMBVerificationCredentialRotationRetry.detach(
+            try await MacOSSMBVerificationCredentialRotationFallback.detach(
                 using: MacOSSMBVerificationMountDetacher(runner: runner),
                 mountPoint: pending.challenge.mountPoint,
                 sourceExpectation: pending.sourceExpectation,

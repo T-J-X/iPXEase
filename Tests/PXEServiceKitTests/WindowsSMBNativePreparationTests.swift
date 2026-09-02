@@ -673,8 +673,8 @@ struct WindowsSMBNativePreparationTests {
         #expect(!invocations[1].arguments.contains("-f"))
     }
 
-    @Test("SMB verification detach retries Build 95 after unpublished credential rotation")
-    func verificationDetachRetriesBuild95AfterCredentialRotation() async throws {
+    @Test("SMB verification force-detaches only after unpublished credential rotation")
+    func verificationDetachForcesStaleReadOnlyMountAfterCredentialRotation() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
             .timedOut,
@@ -687,8 +687,6 @@ struct WindowsSMBNativePreparationTests {
         let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
         let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
         let inspection = SMBMountInspectionSequence([
-            .mounted(fileSystemType: "smbfs", source: source),
-            .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
@@ -707,11 +705,14 @@ struct WindowsSMBNativePreparationTests {
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
             mountInspector: { _ in inspection.next() },
+            mountSafetyInspector: { _ in
+                .mounted(fileSystemType: "smbfs", source: source, readOnly: true)
+            },
             confirmationAttempts: 1,
             confirmationDelay: .zero
         )
 
-        try await MacOSSMBVerificationCredentialRotationRetry.detach(
+        try await MacOSSMBVerificationCredentialRotationFallback.detach(
             using: detacher,
             mountPoint: mountPoint,
             sourceExpectation: expectation,
@@ -727,22 +728,15 @@ struct WindowsSMBNativePreparationTests {
         ])
         #expect(invocations[1].executablePath == "/sbin/umount")
         #expect(invocations[1].arguments == [mountPoint.path])
-        #expect(invocations[2].executablePath == "/bin/launchctl")
-        #expect(invocations[2].arguments == [
-            "asuser", "501",
-            "/usr/bin/sudo", "-n", "-H", "-u", "#501", "--",
-            "/usr/sbin/diskutil", "unmount", mountPoint.path,
-        ])
-        #expect(invocations[2].timeout == .seconds(20))
+        #expect(invocations[2].executablePath == "/sbin/umount")
+        #expect(invocations[2].arguments == ["-f", mountPoint.path])
+        #expect(invocations[2].timeout == .seconds(10))
         #expect(await rotation.count == 1)
-        #expect(!invocations.contains { invocation in
-            invocation.arguments.contains("force")
-                || invocation.arguments.contains("-f")
-                || invocation.arguments.contains("eject")
-        })
+        #expect(invocations.filter { $0.arguments.contains("-f") }.count == 1)
+        #expect(!invocations.contains { $0.arguments.contains("eject") })
     }
 
-    @Test("SMB verification credential rotation retry refuses an identity race")
+    @Test("SMB verification credential rotation fallback refuses an identity race")
     func verificationDetachCredentialRotationRejectsIdentityRace() async throws {
         let runner = SMBVerificationScriptedCommandRunner(outcomes: [
             .timedOut,
@@ -758,10 +752,6 @@ struct WindowsSMBNativePreparationTests {
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
             .mounted(fileSystemType: "smbfs", source: source),
-            .mounted(
-                fileSystemType: "smbfs",
-                source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
-            ),
         ])
         let rotation = SMBVerificationCredentialRotationProbe()
         let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
@@ -772,12 +762,19 @@ struct WindowsSMBNativePreparationTests {
         let detacher = MacOSSMBVerificationMountDetacher(
             runner: runner,
             mountInspector: { _ in inspection.next() },
+            mountSafetyInspector: { _ in
+                .mounted(
+                    fileSystemType: "smbfs",
+                    source: "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210",
+                    readOnly: true
+                )
+            },
             confirmationAttempts: 1,
             confirmationDelay: .zero
         )
 
         await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
-            try await MacOSSMBVerificationCredentialRotationRetry.detach(
+            try await MacOSSMBVerificationCredentialRotationFallback.detach(
                 using: detacher,
                 mountPoint: mountPoint,
                 sourceExpectation: expectation,
@@ -790,6 +787,105 @@ struct WindowsSMBNativePreparationTests {
         let invocations = await runner.invocations
         #expect(invocations.count == 2)
         #expect(await rotation.count == 0)
+    }
+
+    @Test("SMB verification credential rotation fallback refuses a writable mount")
+    func verificationDetachCredentialRotationRejectsWritableMount() async throws {
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
+            .timedOut,
+            .timedOut,
+        ])
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+        ])
+        let rotation = SMBVerificationCredentialRotationProbe()
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            mountSafetyInspector: { _ in
+                .mounted(fileSystemType: "smbfs", source: source, readOnly: false)
+            },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await MacOSSMBVerificationCredentialRotationFallback.detach(
+                using: detacher,
+                mountPoint: mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501,
+                settlementDelay: .zero,
+                rotateUnpublishedCredential: { await rotation.rotate() }
+            )
+        }
+
+        #expect(await runner.invocations.count == 2)
+        #expect(await rotation.count == 0)
+    }
+
+    @Test("SMB verification force-detach refuses an identity race after rotation")
+    func verificationForceDetachRejectsIdentityRaceAfterRotation() async throws {
+        let runner = SMBVerificationScriptedCommandRunner(outcomes: [
+            .timedOut,
+            .timedOut,
+        ])
+        let shareName = "PXEStudio-0123456789abcdef0123456789abcdef"
+        let source = "//_pxesmbworker@192.168.68.107/\(shareName)"
+        let changedSource = "//_pxesmbworker@192.168.68.107/PXEStudio-fedcba9876543210fedcba9876543210"
+        let inspection = SMBMountInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+            .mounted(fileSystemType: "smbfs", source: source),
+        ])
+        let safetyInspection = SMBMountSafetyInspectionSequence([
+            .mounted(fileSystemType: "smbfs", source: source, readOnly: true),
+            .mounted(fileSystemType: "smbfs", source: changedSource, readOnly: true),
+        ])
+        let rotation = SMBVerificationCredentialRotationProbe()
+        let mountPoint = URL(
+            fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify/\(UUID().uuidString)",
+            isDirectory: true
+        )
+        let expectation = try MacOSSMBVerificationMountSourceExpectation.active(
+            principal: MacOSWindowsSMBRoleAccountStore.stablePrincipal,
+            serverAddress: IPv4Address("192.168.68.107"),
+            shareName: shareName
+        )
+        let detacher = MacOSSMBVerificationMountDetacher(
+            runner: runner,
+            mountInspector: { _ in inspection.next() },
+            mountSafetyInspector: { _ in safetyInspection.next() },
+            confirmationAttempts: 1,
+            confirmationDelay: .zero
+        )
+
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await MacOSSMBVerificationCredentialRotationFallback.detach(
+                using: detacher,
+                mountPoint: mountPoint,
+                sourceExpectation: expectation,
+                ownerUserID: 501,
+                settlementDelay: .zero,
+                rotateUnpublishedCredential: { await rotation.rotate() }
+            )
+        }
+
+        #expect(await runner.invocations.count == 2)
+        #expect(await rotation.count == 1)
     }
 
     @Test("SMB verification detach accepts a detach completed at the diskutil timeout")
@@ -1085,6 +1181,10 @@ struct WindowsSMBNativePreparationTests {
             MacOSSMBVerificationCommandBudget.credentialRotationSettlement
                 == .seconds(2)
         )
+        #expect(
+            MacOSSMBVerificationCommandBudget.staleReadOnlyNetworkForce
+                == .seconds(10)
+        )
         #expect(.seconds(62) < Duration.seconds(300))
     }
 
@@ -1369,6 +1469,22 @@ private final class SMBMountInspectionSequence: @unchecked Sendable {
     }
 
     func next() -> MacOSSMBVerificationMountObservation {
+        lock.withLock {
+            guard !values.isEmpty else { return .absent }
+            return values.removeFirst()
+        }
+    }
+}
+
+private final class SMBMountSafetyInspectionSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [MacOSSMBVerificationMountSafetyObservation]
+
+    init(_ values: [MacOSSMBVerificationMountSafetyObservation]) {
+        self.values = values
+    }
+
+    func next() -> MacOSSMBVerificationMountSafetyObservation {
         lock.withLock {
             guard !values.isEmpty else { return .absent }
             return values.removeFirst()

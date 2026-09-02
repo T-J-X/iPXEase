@@ -10,11 +10,18 @@ enum MacOSSMBVerificationCommandBudget {
     static let ownerSessionDiskArbitration: Duration = .seconds(20)
     static let exactPathFallback: Duration = .seconds(10)
     static let credentialRotationSettlement: Duration = .seconds(2)
+    static let staleReadOnlyNetworkForce: Duration = .seconds(10)
 }
 
 enum MacOSSMBVerificationMountObservation: Equatable, Sendable {
     case absent
     case mounted(fileSystemType: String, source: String)
+    case unavailable
+}
+
+enum MacOSSMBVerificationMountSafetyObservation: Equatable, Sendable {
+    case absent
+    case mounted(fileSystemType: String, source: String, readOnly: Bool)
     case unavailable
 }
 
@@ -124,6 +131,8 @@ struct MacOSUserAuditSessionCommand: Equatable, Sendable {
 /// later observation must remain the same source until detach is confirmed.
 struct MacOSSMBVerificationMountDetacher: Sendable {
     typealias MountInspector = @Sendable (String) -> MacOSSMBVerificationMountObservation
+    typealias MountSafetyInspector = @Sendable (String) ->
+        MacOSSMBVerificationMountSafetyObservation
 
     private static let verificationRoot = URL(
         fileURLWithPath: "/Users/Shared/PXEase/WindowsSMB-Verify",
@@ -138,6 +147,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     private let diskutilURL: URL
     private let unmountURL: URL
     private let mountInspector: MountInspector
+    private let mountSafetyInspector: MountSafetyInspector
     private let confirmationAttempts: Int
     private let confirmationDelay: Duration
 
@@ -146,6 +156,8 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         diskutilURL: URL = URL(fileURLWithPath: "/usr/sbin/diskutil"),
         unmountURL: URL = URL(fileURLWithPath: "/sbin/umount"),
         mountInspector: @escaping MountInspector = Self.inspectExactMountPoint,
+        mountSafetyInspector: @escaping MountSafetyInspector = Self
+            .inspectExactMountSafety,
         confirmationAttempts: Int = 50,
         confirmationDelay: Duration = .milliseconds(100)
     ) {
@@ -153,6 +165,7 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         self.diskutilURL = diskutilURL.standardizedFileURL
         self.unmountURL = unmountURL.standardizedFileURL
         self.mountInspector = mountInspector
+        self.mountSafetyInspector = mountSafetyInspector
         self.confirmationAttempts = max(1, confirmationAttempts)
         self.confirmationDelay = confirmationDelay
     }
@@ -260,18 +273,81 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
         sourceExpectation: MacOSSMBVerificationMountSourceExpectation
     ) throws -> Bool {
         let exactPath = try validatedVerificationPath(mountPoint)
-        switch mountInspector(exactPath) {
+        switch mountSafetyInspector(exactPath) {
         case .absent:
             return false
         case .unavailable:
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-        case .mounted(let fileSystemType, let source):
+        case .mounted(let fileSystemType, let source, let readOnly):
             guard fileSystemType == "smbfs",
-                  sourceExpectation.accepts(source) else {
+                  sourceExpectation.accepts(source),
+                  readOnly else {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
             return true
         }
+    }
+
+    /// Force-detaches only the exact, read-only verification mount after its
+    /// still-unpublished credential has been rotated. This is the documented
+    /// stale-network-filesystem escape hatch for macOS metadata services that
+    /// retain a directory handle after the SMB session itself is invalidated.
+    /// It is never part of the Build 95 primary path and cannot target a
+    /// different source, a writable mount, or a path outside the UUID root.
+    func forceDetachInvalidatedReadOnlyMount(
+        _ mountPoint: URL,
+        sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+    ) async throws {
+        let exactPath = try validatedVerificationPath(mountPoint)
+        let source: String
+        switch mountSafetyInspector(exactPath) {
+        case .absent:
+            Self.logger.notice(
+                "invalidated authenticated SMB verification mount was already detached"
+            )
+            return
+        case .unavailable:
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        case .mounted(let fileSystemType, let observedSource, let readOnly):
+            guard fileSystemType == "smbfs",
+                  sourceExpectation.accepts(observedSource),
+                  readOnly else {
+                Self.logger.error(
+                    "invalidated SMB force-detach target was not the exact read-only verification mount"
+                )
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            source = observedSource
+        }
+
+        var forceStatus: Int32?
+        do {
+            let result = try await runner.run(
+                executable: unmountURL,
+                arguments: ["-f", exactPath],
+                timeout: MacOSSMBVerificationCommandBudget.staleReadOnlyNetworkForce
+            )
+            forceStatus = result.status
+        } catch {
+            Self.logger.error(
+                "exact stale read-only SMB verification force-detach did not complete"
+            )
+        }
+        if let confirmationAttempt = try await confirmDetached(
+            exactPath,
+            expectedSource: source,
+            sourceExpectation: sourceExpectation
+        ) {
+            Self.logger.notice(
+                "authenticated SMB verification mount force-detached after unpublished credential rotation commandStatus=\(forceStatus ?? -1, privacy: .public) confirmationAttempts=\(confirmationAttempt, privacy: .public)"
+            )
+            return
+        }
+
+        Self.logger.error(
+            "exact stale read-only SMB verification force-detach was not confirmed commandStatus=\(forceStatus ?? -1, privacy: .public)"
+        )
+        throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
     }
 
     private func isDetachedOrValidateExactMount(
@@ -355,6 +431,22 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
     private static func inspectExactMountPoint(
         _ path: String
     ) -> MacOSSMBVerificationMountObservation {
+        switch inspectExactMountSafety(path) {
+        case .absent:
+            return .absent
+        case .unavailable:
+            return .unavailable
+        case .mounted(let fileSystemType, let source, _):
+            return .mounted(fileSystemType: fileSystemType, source: source)
+        }
+    }
+
+    /// Captures the exact mount root, filesystem, source, and read-only bit in
+    /// one `statfs` result so a source/flag race cannot authorize a force-
+    /// detach. The caller still confirms that the mount disappears afterward.
+    private static func inspectExactMountSafety(
+        _ path: String
+    ) -> MacOSSMBVerificationMountSafetyObservation {
         var filesystem = statfs()
         guard statfs(path, &filesystem) == 0 else {
             return errno == ENOENT ? .absent : .unavailable
@@ -371,7 +463,11 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
             return .absent
         }
         guard !source.isEmpty, !fileSystemType.isEmpty else { return .unavailable }
-        return .mounted(fileSystemType: fileSystemType, source: source)
+        return .mounted(
+            fileSystemType: fileSystemType,
+            source: source,
+            readOnly: filesystem.f_flags & UInt32(MNT_RDONLY) != 0
+        )
     }
 
     private static func fixedCString<T>(_ value: inout T) -> String? {
@@ -392,10 +488,10 @@ struct MacOSSMBVerificationMountDetacher: Sendable {
 }
 
 /// Keeps the Build 95 command order as the primary path. Only when both normal
-/// detach commands time out, and a fresh statfs check still proves the exact
-/// authenticated mount, may the provider rotate its still-unpublished local
-/// credential and retry that same Build 95 path once.
-enum MacOSSMBVerificationCredentialRotationRetry {
+/// detach commands time out, and fresh statfs checks still prove the exact
+/// read-only authenticated mount, may the provider rotate its unpublished
+/// local credential and force-detach that now-invalidated network mount.
+enum MacOSSMBVerificationCredentialRotationFallback {
     static func detach(
         using detacher: MacOSSMBVerificationMountDetacher,
         mountPoint: URL,
@@ -426,10 +522,9 @@ enum MacOSSMBVerificationCredentialRotationRetry {
         if settlementDelay > .zero {
             try await Task.sleep(for: settlementDelay)
         }
-        try await detacher.detach(
+        try await detacher.forceDetachInvalidatedReadOnlyMount(
             mountPoint,
-            sourceExpectation: sourceExpectation,
-            ownerUserID: ownerUserID
+            sourceExpectation: sourceExpectation
         )
     }
 }
