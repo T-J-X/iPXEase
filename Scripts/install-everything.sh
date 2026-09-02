@@ -8,10 +8,10 @@ set -euo pipefail
 }
 
 project_root="${0:A:h:h}"
-dist_root="$project_root/dist/pass10-build115"
+dist_root="$project_root/dist/pass10-build115-final-owner-app-detach-tmp-staging"
 
-pkg_path="$dist_root/PXEStudio-local-helper-0.1.0-115-20260901T195328Z.pkg"
-expected_pkg_sha256='149b1281b216b0acd81436854251722143cc85cc5c90ae473f7600b70cb7000a'
+pkg_path="$dist_root/PXEStudio-local-helper-0.1.0-115-20260902T044234Z.pkg"
+expected_pkg_sha256='99b99e41d0ce09ff0c2d1979213d948c9378c79ac7b9e87407ae636cb0d1ac3f'
 [[ -f "$pkg_path" && ! -L "$pkg_path" ]] || { print -u2 -- "install-everything: Build 115 package not found or symbolic: $pkg_path"; exit 66; }
 observed_pkg_sha256="$(/usr/bin/shasum -a 256 "$pkg_path" | /usr/bin/awk '{print $1}')"
 [[ "$observed_pkg_sha256" == "$expected_pkg_sha256" ]] || {
