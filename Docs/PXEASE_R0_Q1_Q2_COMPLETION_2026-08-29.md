@@ -209,13 +209,15 @@ soak/freeze remain independent claims. None is implied by Q1 or Q2.
 
 ## Subsequent Pass 10 checkpoint — 2026-09-02
 
-The fresh installed Build 116 replacement route has now passed the Windows
+The fresh installed Build 116 replacement route passed the Windows
 protected-SMB unattended transaction and completed to first logon with normal
 QEMU/TPM/SMB cleanup. This is the finished fresh Pass 10 Q2/SMB confirmation;
-the exact source, package, installed pair, evidence, and remaining S35 rows are
-recorded in [`PASS10_RESULT_2026-09-02.md`](validation/PASS10_RESULT_2026-09-02.md).
+the exact source, package, installed pair and evidence are recorded in
+[`PASS10_RESULT_2026-09-02.md`](validation/PASS10_RESULT_2026-09-02.md).
 
 Build 95 remains the immutable historical attended/unattended Q2 authority.
 Build 116 adds the fresh installed replacement confirmation; it does not alter
-the old evidence. The full installed S35 lifecycle matrix remains the only
-strict Pass 10 boundary not closed by this single successful transaction.
+the old evidence. The subsequently completed installed lifecycle matrix is
+recorded in
+[`PASS10_S35_FINAL_2026-09-04.md`](validation/PASS10_S35_FINAL_2026-09-04.md),
+which closes Pass 10/S35 and hands the same installed candidate to Pass 11.

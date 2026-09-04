@@ -68,9 +68,11 @@ the independent work below.
 - The current personal lane uses an ad-hoc, hash-bound app/helper package.
   Developer ID signing, notarization, Gatekeeper distribution, and public
   updater acceptance remain separate optional/public-release work.
-- Pass 10 still owns the complete privileged helper/app lifecycle and S35
-  matrix, including replacement, rollback, Stop/Quit/relaunch, sleep/wake,
-  failure recovery, and ownership reconciliation against the final candidate.
+- Pass 10/S35 is closed for exact installed Build 116. Destructive package
+  rows are explicitly inherited only where the controlling Build 103→116
+  lifecycle components are byte-for-byte identical. Physical sleep and live
+  network disruption were not forced; exact source tests cover those software
+  transitions without making a physical-network claim.
 - Pass 11 still owns the complete installed UI and accessibility matrix. Focused
   SwiftUI modernization and tests do not by themselves close live visual,
   keyboard, VoiceOver, Reduce Motion, or frame-size acceptance.
@@ -86,7 +88,7 @@ the independent work below.
 - Pass 08: exact qualification-campaign/publication admission, recipe packs,
   Secure Boot, and Gemma trust.
 - Pass 09: representative physical wired-IPv4 client.
-- Pass 10: helper/app lifecycle and S35.
+- Pass 10: helper/app lifecycle and S35 — `PASS / CLOSED` for Build 116.
 - Pass 11: UI/Image Library/accessibility.
 - Pass 12: runtime and server-start performance.
 - Pass 13: clean current-tip qualification.

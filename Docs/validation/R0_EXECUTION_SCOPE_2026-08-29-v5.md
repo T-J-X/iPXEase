@@ -61,7 +61,8 @@ ISO supplies Windows Setup's media layout through read-only VirtDisk APIs.
    Secure Boot, and Gemma trust boundary. There is no additional pass between
    the current Pass 07/Q2 closeout and Pass 08.
 4. Pass 09 — representative physical wired-IPv4 client.
-5. Pass 10 — helper/app lifecycle and S35.
+5. Pass 10 — helper/app lifecycle and S35 (`PASS / CLOSED` for Build 116 on
+   2026-09-04; see `PASS10_S35_FINAL_2026-09-04.md`).
 6. Pass 11 — installed UI, Image Library, and accessibility.
 7. Pass 12 — runtime/performance, including server-start latency.
 8. Pass 13 — clean current-tip qualification.

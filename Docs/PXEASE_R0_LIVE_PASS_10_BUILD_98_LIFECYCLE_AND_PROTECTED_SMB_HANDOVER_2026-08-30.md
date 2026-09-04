@@ -2,7 +2,7 @@
 
 Date: 2026-08-30  
 Predecessor disposition: Pass 09 applicable native UX/UI scope `PASS`  
-Pass 10 disposition: `PROTECTED-SMB PASS; S35 OPEN`
+Pass 10 disposition: `PASS / CLOSED` (final Build 116 closeout 2026-09-04)
 
 ## Accepted predecessor
 
@@ -164,7 +164,7 @@ against that exact candidate. Any authority-required attended regression must
 also close after unattended acceptance. Close with limitations,
 rollback/cleanup proof and an exact Pass 11 handover.
 
-## Subsequent checkpoint update — 2026-09-02
+## Protected-SMB checkpoint — 2026-09-02
 
 The fresh Build 116 protected-SMB replacement lane is now accepted. See
 `Docs/validation/PASS10_RESULT_2026-09-02.md` for the exact package, source,
@@ -172,7 +172,21 @@ installed identities, evidence root, Windows first-logon result, authenticated
 SMB proof, and complete transaction cleanup. The run passed the unattended-first
 replacement requirement and preserved the Build 95 historical authority.
 
-This does not close the full completion boundary above: the remaining Pass 10
-work is the separately retained S35 installed helper/app lifecycle matrix and
-any authority-required attended regression against Build 116. Pass 11 and
-later work must not be described as Pass 10 evidence.
+## Final S35 closeout — 2026-09-04
+
+The exact installed Build 116 candidate has now passed the full applicable S35
+lifecycle boundary. Direct evidence covers package/install equality, non-root
+denial, root installation identity, reboot persistence, cold authenticated
+readiness, two complete preflight/Start/Online/Image Library/Stop cycles, both
+supported Quit paths, clean stopped-state persistence and 238 focused tests.
+Destructive rows are labelled separately and inherit only from Build 103 where
+the controlling lifecycle components are proven byte-for-byte unchanged.
+
+The final result and evidence matrix are
+[`validation/PASS10_S35_FINAL_2026-09-04.md`](validation/PASS10_S35_FINAL_2026-09-04.md).
+Current authority does not require a duplicate attended Build 116 replay;
+Build 95 remains the immutable historical attended/unattended authority.
+
+Pass 10 is closed. Continue with
+[`PXEASE_R0_LIVE_PASS_11_BUILD_116_UI_ACCESSIBILITY_HANDOVER_2026-09-04.md`](PXEASE_R0_LIVE_PASS_11_BUILD_116_UI_ACCESSIBILITY_HANDOVER_2026-09-04.md).
+Pass 11 and later work must not be described as Pass 10 evidence.

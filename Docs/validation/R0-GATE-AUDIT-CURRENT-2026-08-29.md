@@ -2,7 +2,7 @@
 
 **Current scope authority:** `R0_EXECUTION_SCOPE_2026-08-29-v5.md`
 **Detailed Q1/Q2 record:** `../PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md`
-**Status:** Q1 `PASS`; Q2 attended `PASS`; Q2 unattended `PASS`; R0 `OPEN`
+**Status:** Q1 `PASS`; Q2 attended `PASS`; Q2 unattended `PASS`; Pass 10/S35 `PASS`; R0 `OPEN`
 
 This current audit replaces the August 12/13 document as the active status
 entry point. The earlier 1,000-plus-line audit remains historical evidence; its
@@ -114,17 +114,31 @@ QEMU/TPM/SMB transaction cleanup completed `PASS` with no remaining
 transaction-owned processes, listeners, verification mounts, or new SMB role
 accounts. The complete record is [`PASS10_RESULT_2026-09-02.md`](PASS10_RESULT_2026-09-02.md).
 
-This closes the fresh Q2/SMB replacement lane. It does not claim the separate
-full S35 lifecycle matrix; those rows remain open until exercised and recorded
-against the exact installed candidate.
+This closes the fresh Q2/SMB replacement lane.
 
-## Open gates
+## Pass 10 / S35 final closeout — 2026-09-04
+
+The separate installed lifecycle campaign is now also `PASS`, closing CP10 for
+the same exact Build 116 candidate. Direct observations include exact package
+and installed-byte equality, non-root denial, root installation identity,
+post-reboot runner persistence, cold authenticated readiness, two complete
+preflight/Start/Online/Image Library/Stop cycles, both supported Quit paths,
+clean stopped-state persistence and 238 focused tests. Destructive lifecycle
+rows use a separately labelled, byte-for-byte component-equivalence inheritance
+from the retained Build 103 matrix; they are not misreported as direct Build
+116 tamper/uninstall runs.
+
+The complete disposition is
+[`PASS10_S35_FINAL_2026-09-04.md`](PASS10_S35_FINAL_2026-09-04.md). Pass 11 is
+the next active gate for the accepted installed candidate.
+
+## Forward gate ledger
 
 | Route | State | Required next evidence |
 | --- | --- | --- |
 | Pass 08 admission/recipe/Secure Boot/Gemma | Open | Exact multi-family/profile qualification authority, signed trust chain, and advisory-vs-authority proof |
 | Pass 09 physical IPv4 | Open | Representative real-PC network boot/install outcome |
-| Pass 10 lifecycle/S35 | SMB replacement `PASS`; S35 `OPEN` | Final installed candidate helper/app lifecycle matrix and any authority-required same-candidate attended regression |
+| Pass 10 lifecycle/S35 | **PASS / CLOSED** | Exact Build 116 result and final S35 matrix retained; continue with Pass 11 |
 | Pass 11 UI/accessibility | Open | Complete installed visual, keyboard, VoiceOver, motion and frame matrix |
 | Pass 12 runtime/performance | Open | Condition-based startup refactor and measured safety/performance result |
 | Pass 13 current tip | Open | Clean exact-tip full gate |
