@@ -4,7 +4,11 @@ Date: 2026-09-04
 
 Predecessor: Pass 10 / S35 `PASS`
 
-Pass 11 entry: `READY`
+Pass 11 entry: `OPEN` — campaign started; not yet qualified.
+
+Resume from the [2026-09-07 new-chat handover](PXEASE_R0_PASS_11_RESUME_HANDOVER_2026-09-07.md)
+for the retained campaign, verified harness repairs, incomplete results and exact
+next actions. The accepted Pass 10 candidate below has not changed.
 
 ## Accepted predecessor
 
