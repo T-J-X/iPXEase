@@ -3331,19 +3331,29 @@ final class ProductionLaunchUITests: XCTestCase {
             throw contractViolation("The exact launched app has an invalid built-in display identity")
         }
         let placementDeadline = Date(timeIntervalSinceNow: 5)
-        var containingScreens = NSScreen.screens.filter {
-            $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
+        var containingScreens = try NSScreen.screens.filter {
+            try xcuiFrame(for: $0.frame).contains(
+                CGPoint(x: window.frame.midX, y: window.frame.midY)
+            )
+        }
+        var containingVisibleFrame: CGRect?
+        if containingScreens.count == 1 {
+            containingVisibleFrame = try xcuiFrame(for: containingScreens[0].visibleFrame)
         }
         while Date() < placementDeadline,
               containingScreens.count != 1
                 || containingScreens.first.flatMap(displayID(for:)) != expectedDisplayID
-                || !containingScreens[0].visibleFrame
-                    .insetBy(dx: -1, dy: -1)
-                    .contains(window.frame) {
+                || !(containingVisibleFrame?.insetBy(dx: -1, dy: -1).contains(window.frame) ?? false) {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             try requireRunningForeground(app, context: "waiting for exact display placement")
-            containingScreens = NSScreen.screens.filter {
-                $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))
+            containingScreens = try NSScreen.screens.filter {
+                try xcuiFrame(for: $0.frame).contains(
+                    CGPoint(x: window.frame.midX, y: window.frame.midY)
+                )
+            }
+            containingVisibleFrame = nil
+            if containingScreens.count == 1 {
+                containingVisibleFrame = try xcuiFrame(for: containingScreens[0].visibleFrame)
             }
         }
         guard containingScreens.count == 1, let screen = containingScreens.first else {
@@ -3356,10 +3366,11 @@ final class ProductionLaunchUITests: XCTestCase {
                 "The exact PXEase window opened on display \(String(describing: displayID(for: screen))), not the requested built-in display \(expectedDisplayID)"
             )
         }
-        guard window.frame.minX >= screen.visibleFrame.minX - 1,
-              window.frame.maxX <= screen.visibleFrame.maxX + 1,
-              window.frame.minY >= screen.visibleFrame.minY - 1,
-              window.frame.maxY <= screen.visibleFrame.maxY + 1 else {
+        let visibleFrame = try xcuiFrame(for: screen.visibleFrame)
+        guard window.frame.minX >= visibleFrame.minX - 1,
+              window.frame.maxX <= visibleFrame.maxX + 1,
+              window.frame.minY >= visibleFrame.minY - 1,
+              window.frame.maxY <= visibleFrame.maxY + 1 else {
             throw contractViolation("The exact PXEase window is outside its containing display's visible frame")
         }
         return window
@@ -4186,6 +4197,10 @@ final class ProductionLaunchUITests: XCTestCase {
         window: XCUIElement,
         context: String
     ) throws {
+        // macOS 27 requires the UI runner's bounded
+        // `distributed-notification-post` sandbox exception. The app accepts
+        // only the per-launch UUID channel below, so production launches do
+        // not expose this command surface.
         let token = try validatedUITestWindowCommandToken(in: app)
         try requireRunningForeground(app, context: context)
         guard app.windows.count == 1, window.exists else {
