@@ -1701,6 +1701,551 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testImageLibraryNavigationAndPresentationKeepsCurrentLibraryProcess() throws {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+            Self.uiTestInspectorPresentedArgument, "false",
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try imageLibraryRegressionPID(app: app)
+        var transitions: [String] = []
+        defer { attachImageLibraryTransitions(transitions, pid: pid, name: "current-library") }
+
+        try clickSidebarDestination(
+            "sidebar.images", app: app, window: window,
+            context: "cold-launch entry to the current Image Library"
+        )
+        _ = try requiredUniqueElement("screen.images", in: window)
+        guard !element("images.emptyState", in: window).exists else {
+            throw XCTSkip("The current library is empty; populated-library coverage requires retained user images")
+        }
+        try selectImageLibraryGridCard(app: app, window: window)
+        try exerciseImageLibraryTransitions(
+            app: app, window: window, pid: pid, empty: false,
+            inspectorIntent: false, state: "current-populated-intent-off",
+            transitions: &transitions
+        )
+
+        // The accepted hosted-column implementation preserves user intent at
+        // compact width. It supersedes the old native-inspector dismissal latch.
+        try performKeyCommand(
+            "i", modifiers: [.command, .option], app: app, window: window,
+            context: "explicitly presenting the selected image inspector at wide width"
+        )
+        try recordImageLibraryTransition(
+            "explicit-inspector-on", app: app, window: window, pid: pid,
+            destination: "images", empty: false, inspector: true, transitions: &transitions
+        )
+        try resize(app: app, to: CGSize(width: 900, height: 620))
+        try recordImageLibraryTransition(
+            "compact-hides-inspector-retaining-intent", app: app, window: window, pid: pid,
+            destination: "images", empty: false, inspector: false, transitions: &transitions
+        )
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        try recordImageLibraryTransition(
+            "default-restores-inspector-intent", app: app, window: window, pid: pid,
+            destination: "images", empty: false, inspector: true, transitions: &transitions
+        )
+        for (destination, key) in [("overview", "1"), ("images", "2")] {
+            try performKeyCommand(
+                key, modifiers: .command, app: app, window: window,
+                context: "entering \(destination) with inspector intent on"
+            )
+            try recordImageLibraryTransition(
+                "intent-on-route-\(destination)", app: app, window: window, pid: pid,
+                destination: destination, empty: false, inspector: true, transitions: &transitions
+            )
+        }
+        try performKeyCommand(
+            "i", modifiers: [.command, .option], app: app, window: window,
+            context: "explicitly dismissing the selected image inspector"
+        )
+        try recordImageLibraryTransition(
+            "explicit-inspector-off", app: app, window: window, pid: pid,
+            destination: "images", empty: false, inspector: false, transitions: &transitions
+        )
+        XCTAssertEqual(transitions.count, 29)
+        attachUIState("image-library-current-regression-complete", app: app, window: window)
+    }
+
+    @MainActor
+    func testImageLibraryDisposableFastAddVerificationAndRefreshRegression() throws {
+        let fixture = try Self.makeDisposableSourceFolderFixture()
+        let originalISO = try Data(contentsOf: fixture.isoURL)
+        let app = productionApplication()
+        app.launchEnvironment["PXEASE_IN_PROCESS_ROOT"] = fixture.appDataRoot.path
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "1420x880",
+            Self.uiTestInspectorPresentedArgument, "true",
+        ]
+        defer {
+            if app.state != .notRunning { app.terminate() }
+            do {
+                XCTAssertEqual(try Data(contentsOf: fixture.isoURL), originalISO)
+                try Self.cleanupDisposableSourceFolderFixture(fixture)
+            } catch {
+                let attachment = XCTAttachment(string: "Fixture retained at \(fixture.root.path): \(error)")
+                attachment.name = "image-library-regression-cleanup-failure"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                XCTFail("Disposable Image Library cleanup failed; exact fixture retained")
+            }
+        }
+        app.launch()
+        let window = try exactMainWindow(in: app)
+        let pid = try imageLibraryRegressionPID(app: app)
+        var transitions: [String] = []
+        defer { attachImageLibraryTransitions(transitions, pid: pid, name: "disposable-library") }
+        try clickSidebarDestination(
+            "sidebar.images", app: app, window: window,
+            context: "cold-launch entry to the isolated empty Image Library"
+        )
+        _ = try requiredUniqueElement("images.emptyState", in: window)
+        try exerciseImageLibraryTransitions(
+            app: app, window: window, pid: pid, empty: true,
+            inspectorIntent: true, state: "empty", transitions: &transitions
+        )
+
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        let folders = try openISOFoldersFromCurrentImageState(
+            app: app, window: window, context: "isolated Fast Add regression"
+        )
+        try addImageLibraryRegressionSource(fixture, app: app, window: window, folders: folders)
+        let fastAdd = try imageLibraryObservationAction("fastAddReference", in: folders, app: app)
+        try clickImageLibrarySheetAction(fastAdd, in: folders, app: app, context: "Fast Add disposable ISO")
+        try waitForImageLibraryIdentity("Added · verification pending", in: folders, app: app)
+        attachUIState("image-library-fast-add-pending", app: app, window: window)
+        try closeImageLibraryRegressionFolders(folders, app: app)
+        let pendingCard = try selectImageLibraryGridCard(app: app, window: window, expectedCount: 1)
+        let pendingCardIdentifier = pendingCard.identifier
+        guard pendingCard.label.hasSuffix(", Action required") else {
+            throw contractViolation("The actual pending card must announce Action required; label was \(pendingCard.label)")
+        }
+        let pendingEvidence = XCTAttachment(string: "identifier=\(pendingCardIdentifier)\nAX label=\(pendingCard.label)")
+        pendingEvidence.name = "image-library-pending-card-identity-and-readiness"
+        pendingEvidence.lifetime = .keepAlways
+        add(pendingEvidence)
+        try exerciseImageLibraryTransitions(
+            app: app, window: window, pid: pid, empty: false,
+            inspectorIntent: true, state: "pending-after-fast-add", transitions: &transitions
+        )
+
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        let pendingFolders = try openISOFoldersFromCurrentImageState(
+            app: app, window: window, context: "verifying the pending reference"
+        )
+        try waitForImageLibraryIdentity("Added · verification pending", in: pendingFolders, app: app)
+        let verify = try imageLibraryObservationAction("verifyIdentity", in: pendingFolders, app: app)
+        XCTAssertEqual(verify.label, "Verify Again")
+        try clickImageLibrarySheetAction(
+            verify, in: pendingFolders, app: app, context: "Verify Again on the exact pending reference"
+        )
+        try waitForImageLibraryIdentity("Linked to canonical image", in: pendingFolders, app: app)
+        attachUIState("image-library-verified-attached", app: app, window: window)
+        try closeImageLibraryRegressionFolders(pendingFolders, app: app)
+        let attachedCard = try selectImageLibraryGridCard(app: app, window: window, expectedCount: 1)
+        XCTAssertEqual(attachedCard.identifier, pendingCardIdentifier, "Exact-byte verification must upgrade the isolated pending card in place")
+        try exerciseImageLibraryTransitions(
+            app: app, window: window, pid: pid, empty: false,
+            inspectorIntent: true, state: "attached-after-verify", transitions: &transitions
+        )
+
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        let refreshedFolders = try openISOFoldersFromCurrentImageState(
+            app: app, window: window, context: "refreshing the verified source listing"
+        )
+        let scans = refreshedFolders.descendants(matching: .button).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "librarySource.", ".scan")
+        )
+        guard scans.count == 1 else {
+            throw contractViolation("The isolated library must expose exactly one Scan now action")
+        }
+        let scroller = try requiredUniqueElement("images.isoFolders.scroller", in: refreshedFolders)
+        let scan = scans.element(boundBy: 0)
+        let sourceIdentifier = String(scan.identifier.dropFirst("librarySource.".count).dropLast(".scan".count))
+        guard let sourceID = UUID(uuidString: sourceIdentifier) else {
+            throw contractViolation("The exact Scan now action did not contain a valid source UUID")
+        }
+        let lastSuccessfulScan = try Self.imageLibrarySuccessfulScanTime(fixture, sourceID: sourceID)
+        for _ in 0..<4 where !scan.isHittable {
+            scroller.swipeDown()
+            try requireRunningForeground(app, context: "revealing the exact source scan")
+        }
+        try waitForStableHittableFrame(of: scan)
+        try requireRunningForeground(app, context: "starting the exact source refresh")
+        scan.click()
+        try requireRunningForeground(app, context: "after starting the exact source refresh")
+        // Scan completion may be faster than one AX snapshot. Record that
+        // boundary honestly; an observed busy-close warning is handled once.
+        try closeImageLibraryRegressionFolders(refreshedFolders, app: app, allowBusyClose: true)
+        for (destination, key) in [("overview", "1"), ("images", "2")] {
+            try performKeyCommand(
+                key, modifiers: .command, app: app, window: window,
+                context: "navigating after source refresh request to \(destination)"
+            )
+            try recordImageLibraryTransition(
+                "source-refresh-route-\(destination)", app: app, window: window, pid: pid,
+                destination: destination, empty: false, inspector: true, transitions: &transitions
+            )
+        }
+        let completedFolders = try openISOFoldersFromCurrentImageState(
+            app: app, window: window, context: "checking source refresh completion"
+        )
+        let scanDeadline = Date(timeIntervalSinceNow: 20)
+        var completedScan = try Self.imageLibrarySuccessfulScanTime(fixture, sourceID: sourceID)
+        while completedScan <= lastSuccessfulScan, Date() < scanDeadline {
+            try requireRunningForeground(app, context: "waiting for the exact source scan commit")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            completedScan = try Self.imageLibrarySuccessfulScanTime(fixture, sourceID: sourceID)
+        }
+        guard completedScan > lastSuccessfulScan else {
+            throw contractViolation("Scan now did not advance the exact source's durable successful-scan timestamp")
+        }
+        let scanEvidence = XCTAttachment(string: "source=\(sourceID.uuidString.lowercased()) before=\(lastSuccessfulScan) after=\(completedScan); read-only query of the isolated fixture catalog")
+        scanEvidence.name = "image-library-source-refresh-durable-completion"
+        scanEvidence.lifetime = .keepAlways
+        add(scanEvidence)
+        try waitForImageLibraryIdentity("Linked to canonical image", in: completedFolders, app: app)
+        try closeImageLibraryRegressionFolders(completedFolders, app: app)
+        XCTAssertTrue(try Self.diskImageAssociations(for: fixture.isoURL).isEmpty)
+        XCTAssertEqual(transitions.count, 68)
+        attachUIState("image-library-disposable-regression-complete", app: app, window: window)
+    }
+
+    @MainActor
+    private func imageLibraryRegressionPID(app: XCUIApplication) throws -> pid_t {
+        try requireRunningForeground(app, context: "binding the Image Library regression process")
+        let applications = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.pxestudio.app")
+        guard applications.count == 1, let application = applications.first,
+              !application.isTerminated,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier else {
+            throw contractViolation("Image Library regression requires one exact foreground PXEase process")
+        }
+        return application.processIdentifier
+    }
+
+    @MainActor
+    private func attachImageLibraryTransitions(_ transitions: [String], pid: pid_t, name: String) {
+        let attachment = XCTAttachment(string: """
+        initial_pid=\(pid)
+        completed_transition_count=\(transitions.count)
+        count_scope=numbered route/sidebar/resize/grid/presentation stability steps; fixture setup, source-sheet actions and baseline-size resets are outside this count
+        inspector_contract=hosted column; compact width preserves intent; explicit user dismissal clears intent
+        Logs and crash-report queries are separate campaign evidence; this attachment proves observed process/layout continuity only.
+        \(transitions.joined(separator: "\n"))
+        """
+        )
+        attachment.name = "image-library-\(name)-transition-timeline"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func exerciseImageLibraryTransitions(
+        app: XCUIApplication, window: XCUIElement, pid: pid_t,
+        empty: Bool, inspectorIntent: Bool, state: String, transitions: inout [String]
+    ) throws {
+        let startingCount = transitions.count
+        let sizes: [(String, CGSize)] = [
+            ("default", CGSize(width: 1_420, height: 880)),
+            ("narrow", CGSize(width: 900, height: 620)),
+            ("wide", CGSize(width: 1_728, height: 1_117)),
+        ]
+        for (index, size) in sizes.enumerated() {
+            if index > 0 {
+                try resize(app: app, to: size.1)
+                try recordImageLibraryTransition(
+                    "\(state)-resize-\(size.0)", app: app, window: window, pid: pid,
+                    destination: "images", empty: empty,
+                    inspector: inspectorIntent && !empty && size.0 != "narrow", transitions: &transitions
+                )
+            }
+            for usesKeyboard in [true, false] {
+                for (destination, key) in [("overview", "1"), ("images", "2")] {
+                    let context = "\(state)-\(size.0)-\(usesKeyboard ? "keyboard" : "sidebar")-\(destination)"
+                    if usesKeyboard {
+                        try performKeyCommand(key, modifiers: .command, app: app, window: window, context: context)
+                    } else {
+                        try clickSidebarDestination("sidebar.\(destination)", app: app, window: window, context: context)
+                    }
+                    try recordImageLibraryTransition(
+                        context, app: app, window: window, pid: pid, destination: destination,
+                        empty: empty, inspector: inspectorIntent && size.0 != "narrow"
+                            && (destination == "overview" || !empty), transitions: &transitions
+                    )
+                }
+            }
+            if !empty {
+                // Route replacement recreates the Image Library's local Table
+                // layout state. Select Grid here so the following sidebar and
+                // resize transitions actually measure card geometry.
+                try selectImageLibraryGridCard(app: app, window: window)
+                try recordImageLibraryTransition(
+                    "\(state)-\(size.0)-grid-selection", app: app, window: window, pid: pid,
+                    destination: "images", empty: false,
+                    inspector: inspectorIntent && size.0 != "narrow", transitions: &transitions
+                )
+            }
+            for visible in [false, true] {
+                try setMainSidebarVisible(
+                    visible, app: app, window: window,
+                    context: "\(state)-\(size.0)-sidebar-\(visible ? "shown" : "hidden")"
+                )
+                try recordImageLibraryTransition(
+                    "\(state)-\(size.0)-sidebar-\(visible ? "shown" : "hidden")",
+                    app: app, window: window, pid: pid, destination: "images", empty: empty,
+                    inspector: inspectorIntent && !empty && size.0 != "narrow", transitions: &transitions
+                )
+            }
+            attachUIState("image-library-\(state)-\(size.0)", app: app, window: window)
+        }
+        XCTAssertEqual(transitions.count - startingCount, empty ? 20 : 23)
+    }
+
+    @MainActor
+    private func recordImageLibraryTransition(
+        _ name: String, app: XCUIApplication, window: XCUIElement, pid: pid_t,
+        destination: String, empty: Bool, inspector: Bool, transitions: inout [String]
+    ) throws {
+        _ = try requiredUniqueElement("screen.\(destination)", in: window)
+        let inspectorToggle = try requiredUniqueElement("toolbar.inspector", in: window)
+        waitForValue(inspector ? "Expanded" : "Collapsed", of: inspectorToggle)
+        if inspector {
+            let column = try requiredUniqueElement("workspace.inspector", in: window)
+            XCTAssertEqual(column.frame.width, 310, accuracy: 2)
+        } else {
+            try waitForUniqueElementToDisappear(
+                "workspace.inspector", in: window, app: app, context: "settling \(name)"
+            )
+        }
+        if destination == "images" {
+            XCTAssertEqual(element("images.emptyState", in: window).exists, empty)
+        }
+        var previous: [CGRect] = []
+        var stableSamples = 0
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while stableSamples < 3, Date() < deadline {
+            guard try imageLibraryRegressionPID(app: app) == pid else {
+                throw contractViolation("The Image Library app PID changed during \(name); no relaunch is permitted")
+            }
+            var frames = [window.frame, try requiredUniqueElement("workspace.detailHost", in: window).frame]
+            if destination == "images" {
+                frames.append(try requiredUniqueElement("images.collection", in: window).frame)
+                if !empty {
+                    frames.append(try requiredUniqueElement("images.searchControl", in: window).frame)
+                }
+                let cards = window.descendants(matching: .button).matching(
+                    NSPredicate(format: "identifier BEGINSWITH %@", "images.gridCard.")
+                ).allElementsBoundByIndex.sorted { $0.identifier < $1.identifier }
+                frames += cards.map(\.frame)
+            }
+            let currentInspector = element("workspace.inspector", in: window)
+            guard currentInspector.exists == inspector else {
+                throw contractViolation("Inspector presentation oscillated during \(name)")
+            }
+            if inspector { frames.append(currentInspector.frame) }
+            let unchanged = frames.count == previous.count && zip(frames, previous).allSatisfy {
+                abs($0.minX - $1.minX) <= 2 && abs($0.minY - $1.minY) <= 2
+                    && abs($0.width - $1.width) <= 2 && abs($0.height - $1.height) <= 2
+            }
+            stableSamples = unchanged ? stableSamples + 1 : 0
+            previous = frames
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        guard stableSamples == 3 else {
+            throw contractViolation("Image Library geometry did not settle during \(name)")
+        }
+        transitions.append(
+            "\(transitions.count + 1) \(ISO8601DateFormatter().string(from: Date())) \(name) pid=\(pid) inspector=\(inspector) frames=\(previous.map(NSStringFromRect))"
+        )
+    }
+
+    @discardableResult
+    @MainActor
+    private func selectImageLibraryGridCard(
+        app: XCUIApplication, window: XCUIElement, expectedCount: Int? = nil
+    ) throws -> XCUIElement {
+        let cards = window.descendants(matching: .button).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "images.gridCard.")
+        )
+        if cards.count == 0 {
+            let compact = element("images.view.compact", in: window)
+            if compact.exists {
+                try waitForStableHittableFrame(of: compact)
+                try requireRunningForeground(app, context: "opening image layout options")
+                compact.click()
+                try requireRunningForeground(app, context: "after opening image layout options")
+                _ = try requiredUniqueElement("images.view.compact.popover", in: app)
+            }
+            let picker = try requiredUniqueElement("images.layout", in: app)
+            let grid = picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Grid"))
+            guard grid.count == 1 else { throw contractViolation("Expected one exact Image Library Grid choice") }
+            try waitForStableHittableFrame(of: grid.element(boundBy: 0))
+            try requireRunningForeground(app, context: "choosing the Image Library grid")
+            grid.element(boundBy: 0).click()
+            try requireRunningForeground(app, context: "after choosing the Image Library grid")
+            try waitForUniqueElementToDisappear(
+                "images.view.compact.popover", in: app, app: app, context: "closing layout options"
+            )
+        }
+        guard cards.firstMatch.waitForExistence(timeout: 5), cards.count > 0 else {
+            throw contractViolation("The populated Image Library did not expose any grid cards")
+        }
+        if let expectedCount { XCTAssertEqual(cards.count, expectedCount) }
+        guard let identifier = cards.allElementsBoundByIndex.filter(\.isHittable)
+            .map(\.identifier).sorted().first else {
+            throw contractViolation("The Image Library did not expose a visible selectable grid card")
+        }
+        let card = try requiredUniqueElement(identifier, in: window)
+        try waitForStableHittableFrame(of: card)
+        try requireRunningForeground(app, context: "selecting the exact image card")
+        card.click()
+        try requireRunningForeground(app, context: "after selecting the exact image card")
+        return try requiredUniqueElement(identifier, in: window)
+    }
+
+    @MainActor
+    private func addImageLibraryRegressionSource(
+        _ fixture: DisposableSourceFolderFixture, app: XCUIApplication,
+        window: XCUIElement, folders: XCUIElement
+    ) throws {
+        let addFolder = try requiredUniqueElement("images.isoFolders.addFolder", in: folders)
+        try waitForStableHittableFrame(of: addFolder)
+        try requireRunningForeground(app, context: "opening the isolated source picker")
+        addFolder.click()
+        let panel = try requiredUniqueOpenPanel(in: app, window: window)
+        try performKeyCommand(
+            "g", modifiers: [.command, .shift], app: app, window: panel,
+            context: "entering the exact disposable source folder"
+        )
+        let path = try requiredUniqueTextField(in: panel, context: "binding the disposable folder path")
+        try requireRunningForeground(app, context: "typing the exact disposable folder path")
+        path.typeText(fixture.sourceFolder.path)
+        try requireRunningForeground(app, context: "after typing the exact disposable folder path")
+        try requireRunningForeground(app, context: "confirming the exact disposable folder path")
+        path.typeKey(.return, modifierFlags: [])
+        try requireRunningForeground(app, context: "after confirming the exact disposable folder path")
+        let choose = try requiredUniqueOpenPanelAction(in: panel)
+        try waitForStableHittableFrame(of: choose)
+        try requireRunningForeground(app, context: "saving the isolated source folder")
+        choose.click()
+        try requireRunningForeground(app, context: "after saving the isolated source folder")
+        guard panel.waitForNonExistence(timeout: 5) else {
+            throw contractViolation("The exact disposable source picker remained open")
+        }
+    }
+
+    @MainActor
+    private func imageLibraryObservationAction(
+        _ suffix: String, in folders: XCUIElement, app: XCUIApplication
+    ) throws -> XCUIElement {
+        let query = folders.descendants(matching: .button).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "images.discovered.", ".\(suffix)")
+        )
+        let deadline = Date(timeIntervalSinceNow: 20)
+        while query.count == 0, Date() < deadline {
+            try requireRunningForeground(app, context: "waiting for the exact discovered ISO action")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        guard query.count == 1 else {
+            throw contractViolation("The isolated library must expose one \(suffix) action; found \(query.count)")
+        }
+        return query.element(boundBy: 0)
+    }
+
+    @MainActor
+    private func clickImageLibrarySheetAction(
+        _ action: XCUIElement, in folders: XCUIElement, app: XCUIApplication, context: String
+    ) throws {
+        let scroller = try requiredUniqueElement("images.isoFolders.scroller", in: folders)
+        for _ in 0..<4 where !action.isHittable {
+            scroller.swipeUp()
+            try requireRunningForeground(app, context: "revealing \(context)")
+        }
+        try waitForStableHittableFrame(of: action)
+        try requireRunningForeground(app, context: context)
+        action.click()
+        try requireRunningForeground(app, context: "after \(context)")
+    }
+
+    @MainActor
+    private func waitForImageLibraryIdentity(
+        _ label: String, in folders: XCUIElement, app: XCUIApplication
+    ) throws {
+        let query = folders.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR value == %@", label, label)
+        )
+        let deadline = Date(timeIntervalSinceNow: 120)
+        while query.count == 0, Date() < deadline {
+            try requireRunningForeground(app, context: "waiting for ISO identity \(label)")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        }
+        guard query.count == 1 else {
+            throw contractViolation("The exact isolated ISO did not reach one identity state: \(label)")
+        }
+    }
+
+    @MainActor
+    private func closeImageLibraryRegressionFolders(
+        _ folders: XCUIElement, app: XCUIApplication, allowBusyClose: Bool = false
+    ) throws {
+        if !allowBusyClose {
+            let scans = folders.descendants(matching: .button).matching(
+                NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "librarySource.", ".scan")
+            )
+            guard scans.count == 1 else {
+                throw contractViolation("The isolated ISO Folders sheet lost its exact source Scan now control")
+            }
+            waitForEnabled(true, of: scans.element(boundBy: 0))
+        }
+        let close = try requiredUniqueElement("images.isoFolders.close", in: folders)
+        try waitForStableHittableFrame(of: close)
+        try requireRunningForeground(app, context: "closing the isolated ISO Folders sheet")
+        close.click()
+        try requireRunningForeground(app, context: "after requesting ISO Folders close")
+        if allowBusyClose, !folders.waitForNonExistence(timeout: 1) {
+            let closeAnyway = try requiredUniqueElement("isoFolders.closeAnyway", in: app)
+            let observation = XCTAttachment(string: "Source refresh was still busy when Close was requested; Close Anyway preserves the saved scan request.")
+            observation.name = "image-library-source-refresh-busy-close-observed"
+            observation.lifetime = .keepAlways
+            add(observation)
+            try waitForStableHittableFrame(of: closeAnyway)
+            try requireRunningForeground(app, context: "closing while the saved source scan completes")
+            closeAnyway.click()
+        }
+        guard folders.waitForNonExistence(timeout: 5) else {
+            throw contractViolation("The exact isolated ISO Folders sheet did not close")
+        }
+        try requireRunningForeground(app, context: "after closing the isolated ISO Folders sheet")
+    }
+
+    private static func imageLibrarySuccessfulScanTime(
+        _ fixture: DisposableSourceFolderFixture, sourceID: UUID
+    ) throws -> TimeInterval {
+        let database = fixture.appDataRoot.appendingPathComponent("Library/catalog.sqlite3")
+        guard FileManager.default.fileExists(atPath: database.path) else {
+            throw UIAutomationContractViolation(message: "The isolated source catalog is missing")
+        }
+        let query = "SELECT last_scan_succeeded_at FROM library_source WHERE lower(id) = '\(sourceID.uuidString.lowercased())';"
+        let result = try runProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/sqlite3"),
+            arguments: ["-readonly", database.path, query]
+        )
+        guard result.status == 0,
+              let output = String(data: result.standardOutput, encoding: .utf8),
+              let timestamp = TimeInterval(output.trimmingCharacters(in: .whitespacesAndNewlines)),
+              timestamp > 0 else {
+            throw UIAutomationContractViolation(message: "Read-only fixture query did not bind one successful source-scan timestamp")
+        }
+        return timestamp
+    }
+
+    @MainActor
     func testImageLibraryISOFoldersSheetAtMinimumWindow() throws {
         let app = productionApplication()
         app.launch()
@@ -1980,51 +2525,238 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testAppearanceSizeFullscreenAndAccessibilityPresentationMatrix() throws {
-        let appearances = ["system", "light", "dark"]
-        let windowCases = [
-            (name: "minimum", size: "900x620", expectsCompactNetwork: true),
-            (name: "default", size: "1420x880", expectsCompactNetwork: false),
-            (name: "large", size: "1728x1117", expectsCompactNetwork: false),
-        ]
+    func testPresentationMatrixSystemMinimum() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: nil,
+            windowSize: "900x620",
+            caseName: "system-minimum",
+            expectsCompactNetwork: true,
+            entersFullScreen: false
+        )
+    }
 
-        for appearance in appearances {
-            for windowCase in windowCases {
-                try runPresentationMatrixCase(
-                    appearance: appearance,
-                    accessibilityProfile: nil,
-                    windowSize: windowCase.size,
-                    caseName: "\(appearance)-\(windowCase.name)",
-                    expectsCompactNetwork: windowCase.expectsCompactNetwork,
-                    entersFullScreen: false
-                )
-            }
+    @MainActor
+    func testPresentationMatrixSystemDefault() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: nil,
+            windowSize: "1420x880",
+            caseName: "system-default",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
 
-            try runPresentationMatrixCase(
-                appearance: appearance,
-                accessibilityProfile: nil,
-                windowSize: "1420x880",
-                caseName: "\(appearance)-full-screen",
-                expectsCompactNetwork: false,
-                entersFullScreen: true
+    @MainActor
+    func testPresentationMatrixSystemLarge() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: nil,
+            windowSize: "1728x1117",
+            caseName: "system-large",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixSystemFullScreen() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: nil,
+            windowSize: "1420x880",
+            caseName: "system-full-screen",
+            expectsCompactNetwork: false,
+            entersFullScreen: true
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixLightMinimum() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "light",
+            accessibilityProfile: nil,
+            windowSize: "900x620",
+            caseName: "light-minimum",
+            expectsCompactNetwork: true,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixLightDefault() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "light",
+            accessibilityProfile: nil,
+            windowSize: "1420x880",
+            caseName: "light-default",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixLightLarge() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "light",
+            accessibilityProfile: nil,
+            windowSize: "1728x1117",
+            caseName: "light-large",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixLightFullScreen() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "light",
+            accessibilityProfile: nil,
+            windowSize: "1420x880",
+            caseName: "light-full-screen",
+            expectsCompactNetwork: false,
+            entersFullScreen: true
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixDarkMinimum() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "dark",
+            accessibilityProfile: nil,
+            windowSize: "900x620",
+            caseName: "dark-minimum",
+            expectsCompactNetwork: true,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixDarkDefault() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "dark",
+            accessibilityProfile: nil,
+            windowSize: "1420x880",
+            caseName: "dark-default",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixDarkLarge() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "dark",
+            accessibilityProfile: nil,
+            windowSize: "1728x1117",
+            caseName: "dark-large",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixDarkFullScreen() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "dark",
+            accessibilityProfile: nil,
+            windowSize: "1420x880",
+            caseName: "dark-full-screen",
+            expectsCompactNetwork: false,
+            entersFullScreen: true
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixSystemReduceMotion() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: "reduce-motion",
+            windowSize: "1420x880",
+            caseName: "system-reduce-motion",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixSystemReduceTransparency() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: "reduce-transparency",
+            windowSize: "1420x880",
+            caseName: "system-reduce-transparency",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixSystemIncreasedContrast() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: "increased-contrast",
+            windowSize: "1420x880",
+            caseName: "system-increased-contrast",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    func testPresentationMatrixSystemDifferentiateWithoutColor() throws {
+        try runCapturedPresentationMatrixCase(
+            appearance: "system",
+            accessibilityProfile: "differentiate-without-color",
+            windowSize: "1420x880",
+            caseName: "system-differentiate-without-color",
+            expectsCompactNetwork: false,
+            entersFullScreen: false
+        )
+    }
+
+    @MainActor
+    private func runCapturedPresentationMatrixCase(
+        appearance: String,
+        accessibilityProfile: String?,
+        windowSize: String,
+        caseName: String,
+        expectsCompactNetwork: Bool,
+        entersFullScreen: Bool
+    ) throws {
+        let runner = ProcessInfo.processInfo
+        let screenshotSetting = runner.environment["PXE_UI_CAPTURE_SCREENSHOTS"] ?? "<absent>"
+        let environmentEvidence = XCTAttachment(
+            string: """
+            Matrix case: \(caseName)
+            Runner process: \(runner.processName)
+            Runner PID: \(runner.processIdentifier)
+            PXE_UI_CAPTURE_SCREENSHOTS: \(screenshotSetting)
+            Named screenshots required: true
+            """
+        )
+        environmentEvidence.name = "presentation-\(caseName)-runner-environment"
+        environmentEvidence.lifetime = .keepAlways
+        add(environmentEvidence)
+
+        guard capturesXCTestScreenshots else {
+            throw contractViolation(
+                "Presentation matrix case \(caseName) requires named screenshots, but the XCTest "
+                    + "runner received PXE_UI_CAPTURE_SCREENSHOTS=\(screenshotSetting). Set "
+                    + "PXE_UI_CAPTURE_SCREENSHOTS=1 in the test target's .xctestrun "
+                    + "EnvironmentVariables; a shell or app-launch variable alone is insufficient."
             )
         }
 
-        for profile in [
-            "reduce-motion",
-            "reduce-transparency",
-            "increased-contrast",
-            "differentiate-without-color",
-        ] {
-            try runPresentationMatrixCase(
-                appearance: "system",
-                accessibilityProfile: profile,
-                windowSize: "1420x880",
-                caseName: "system-\(profile)",
-                expectsCompactNetwork: false,
-                entersFullScreen: false
-            )
-        }
+        try runPresentationMatrixCase(
+            appearance: appearance,
+            accessibilityProfile: accessibilityProfile,
+            windowSize: windowSize,
+            caseName: caseName,
+            expectsCompactNetwork: expectsCompactNetwork,
+            entersFullScreen: entersFullScreen
+        )
     }
 
     @MainActor
@@ -2245,6 +2977,498 @@ final class ProductionLaunchUITests: XCTestCase {
         throw contractViolation(
             "Full Keyboard Access did not reach \(identifier) within \(maximumMoves) moves while \(context)"
         )
+    }
+
+    @MainActor
+    func testPass11SettingsGemmaToggleRoundTrip() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let main = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        let settings = try pass11OpenSettings(app, main: main, pid: pid)
+        try pass11ControlClick("settings.section.aiFeatures", in: settings, app: app, pid: pid)
+        let toggle = try requiredUniqueElement("settings.aiFeatures.gemmaAssistance", in: settings)
+        guard let initial = nativeToggleState(from: toggle.value) else {
+            throw contractViolation("Gemma toggle did not expose a native Boolean value")
+        }
+        defer {
+            do {
+                try pass11RestoreToggle("settings.aiFeatures.gemmaAssistance", initial: initial,
+                                        in: settings, app: app, pid: pid)
+            } catch { XCTFail("Could not restore the live Gemma preference: \(error)") }
+        }
+        try pass11WaitForGemmaSettlement(in: settings, app: app, pid: pid)
+        attachUIState("pass11-gemma-before", app: app, window: settings)
+        try pass11ControlClick("settings.aiFeatures.gemmaAssistance", in: settings, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "waiting for changed Gemma preference") {
+            self.nativeToggleState(from: toggle.value) == !initial
+        }
+        try pass11WaitForGemmaSettlement(in: settings, app: app, pid: pid)
+        _ = try requiredUniqueElement("settings.aiFeatures.modelStatusDetail", in: settings)
+        attachUIState("pass11-gemma-changed", app: app, window: settings)
+        try pass11RestoreToggle("settings.aiFeatures.gemmaAssistance", initial: initial,
+                                in: settings, app: app, pid: pid)
+        attachUIState("pass11-gemma-restored", app: app, window: settings)
+    }
+
+    @MainActor
+    func testPass11AppearanceControlsRoundTripWithoutChangingDurableBaseline() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let main = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        let settings = try pass11OpenSettings(app, main: main, pid: pid)
+        try pass11ControlClick("settings.section.appearance", in: settings, app: app, pid: pid)
+        let picker = try requiredUniqueElement("settings.appearance.preference", in: settings)
+        let initial = try pass11SelectedAppearance(picker)
+        var restorationNeeded = true
+        defer {
+            if restorationNeeded {
+                do { try pass11SelectAppearance(initial, in: picker, app: app, pid: pid) }
+                catch { XCTFail("Could not restore the live appearance preference: \(error)") }
+            }
+        }
+        for title in ["System", "Light", "Dark"] {
+            try pass11SelectAppearance(title, in: picker, app: app, pid: pid)
+            attachUIState("pass11-appearance-preference-\(title.lowercased())", app: app, window: settings)
+        }
+        try pass11SelectAppearance(initial, in: picker, app: app, pid: pid)
+        restorationNeeded = false
+        // The UUID-gated app uses a volatile preference store seeded from the
+        // durable baseline. Relaunch proves that baseline stayed unchanged;
+        // it does not prove persistence of the in-session picker selections.
+        app.terminate()
+        app.launch()
+        let relaunchedMain = try exactMainWindow(in: app)
+        let relaunchedPID = try pass11ControlPID(app)
+        let reopenedSettings = try pass11OpenSettings(app, main: relaunchedMain, pid: relaunchedPID)
+        try pass11ControlClick("settings.section.appearance", in: reopenedSettings,
+                               app: app, pid: relaunchedPID)
+        let restoredPicker = try requiredUniqueElement("settings.appearance.preference", in: reopenedSettings)
+        XCTAssertEqual(try pass11SelectedAppearance(restoredPicker), initial)
+        attachUIState("pass11-appearance-restored-after-relaunch", app: app, window: reopenedSettings)
+    }
+
+    @MainActor
+    func testPass11AccountAllActionsRemainDisabledAndReadoutsTruthful() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let main = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        let settings = try pass11OpenSettings(app, main: main, pid: pid)
+        try pass11ControlClick("settings.section.account", in: settings, app: app, pid: pid)
+        for (identifier, expected) in [
+            ("settings.account.connection", "Not connected"),
+            ("settings.account.service", "Account services unavailable"),
+            ("settings.account.entitlement", "Not verified"),
+            ("settings.account.plan", "No recognized website entitlement"),
+            ("settings.account.licenceKey", "Unavailable"),
+        ] {
+            let readout = try requiredUniqueElement(identifier, in: settings)
+            let content = ([readout] + readout.descendants(matching: .any).allElementsBoundByIndex)
+                .flatMap { [$0.label, $0.value as? String ?? ""] }.joined(separator: " ")
+            XCTAssertTrue(content.contains(expected), "\(identifier) must report its fail-closed state")
+        }
+        for suffix in ["signIn.google", "signIn.apple", "signIn.email", "purchase.recognize",
+                       "entitlement.refresh", "licence.activate", "plans.view", "plan.change",
+                       "subscription.manage", "subscription.cancel"] {
+            try pass11RequirePID(app, pid: pid, context: "checking Account capability \(suffix)")
+            let action = try requiredUniqueElement("settings.account.\(suffix)", in: settings)
+            XCTAssertFalse(action.isEnabled, "Account action \(suffix) must remain disabled")
+        }
+        attachUIState("pass11-account-all-actions-disabled", app: app, window: settings)
+        // XCTest exposes no public accessibility-hint attribute. The shared
+        // disabled reasons still require AX/VoiceOver or visible tooltip evidence.
+    }
+
+    @MainActor
+    func testPass11ActivitySearchFilterPauseFollowAndCopy() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try pass11ControlClick("sidebar.activity", in: window, app: app, pid: pid)
+        _ = try requiredUniqueElement("screen.activity", in: window)
+        guard element("activity.pause", in: window).exists else {
+            attachUIState("pass11-activity-empty-controls-inapplicable", app: app, window: window)
+            throw XCTSkip("Activity has no events; filter/pause/follow/copy are not applicable to this fixture")
+        }
+        for identifier in ["activity.pause", "activity.followNewest"] {
+            let toggle = try requiredUniqueElement(identifier, in: window)
+            guard let initial = nativeToggleState(from: toggle.value) else {
+                throw contractViolation("\(identifier) did not expose a native Boolean value")
+            }
+            defer {
+                do { try pass11RestoreToggle(identifier, initial: initial, in: window, app: app, pid: pid) }
+                catch { XCTFail("Could not restore \(identifier): \(error)") }
+            }
+            try pass11ControlClick(identifier, in: window, app: app, pid: pid)
+            try pass11Wait(app, pid: pid, context: "waiting for \(identifier) toggle") {
+                self.nativeToggleState(from: toggle.value) == !initial
+            }
+            attachUIState("pass11-\(identifier)-changed", app: app, window: window)
+            try pass11RestoreToggle(identifier, initial: initial, in: window, app: app, pid: pid)
+        }
+        let filter = try requiredUniqueElement("activity.filter.severity", in: window)
+        guard let initialFilter = filter.value as? String, !initialFilter.isEmpty else {
+            throw contractViolation("Activity filter did not expose its selected option")
+        }
+        let options = ["All", "Info", "Success", "Warnings & errors", "Transfers", "On-device assistance"]
+        guard let initialIndex = options.firstIndex(of: initialFilter) else {
+            throw contractViolation("Activity filter exposed an unknown option: \(initialFilter)")
+        }
+        // Native menus have no app-defined immutable option IDs. Exercise their
+        // documented order through keys, including the final-option boundary.
+        let movesUp = initialIndex == options.count - 1
+        let targetFilter = options[initialIndex + (movesUp ? -1 : 1)]
+        var filterNeedsRestoration = false
+        defer {
+            if filterNeedsRestoration {
+                do {
+                    if (filter.value as? String) == targetFilter {
+                        try pass11MoveActivityFilter(up: !movesUp, in: window, app: app, pid: pid)
+                    }
+                    try pass11Wait(app, pid: pid, context: "restoring Activity severity after interruption") {
+                        (filter.value as? String) == initialFilter
+                    }
+                } catch { XCTFail("Could not restore Activity severity: \(error)") }
+            }
+        }
+        filterNeedsRestoration = true
+        try pass11MoveActivityFilter(up: movesUp, in: window, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "waiting for Activity severity selection") {
+            (filter.value as? String) == targetFilter
+        }
+        attachUIState("pass11-activity-filter-changed", app: app, window: window)
+        try pass11MoveActivityFilter(up: !movesUp, in: window, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "restoring Activity severity selection") {
+            (filter.value as? String) == initialFilter
+        }
+        filterNeedsRestoration = false
+        let search = try pass11OnlyVisibleSearchField(window)
+        let initialSearch = search.value as? String ?? ""
+        defer {
+            do { try pass11ReplaceText(initialSearch, field: search, app: app, pid: pid) }
+            catch { XCTFail("Could not restore Activity search: \(error)") }
+        }
+        try pass11ReplaceText("pass11-no-matching-event-\(UUID().uuidString)", field: search, app: app, pid: pid)
+        XCTAssertTrue(window.staticTexts["No matching activity"].waitForExistence(timeout: 5))
+        attachUIState("pass11-activity-no-matching-search", app: app, window: window)
+        try pass11ReplaceText(initialSearch, field: search, app: app, pid: pid)
+        try pass11ExerciseCopy("activity.copyReport", in: window, app: app, pid: pid)
+    }
+
+    @MainActor
+    func testPass11DiagnosticsRunChecksAndCopyReport() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try pass11ControlClick("sidebar.diagnostics", in: window, app: app, pid: pid)
+        let run = try requiredUniqueElement("diagnostics.runAll", in: window)
+        try pass11Wait(app, pid: pid, context: "waiting for diagnostics authority", timeout: 30) { run.isEnabled }
+        let before = run.value as? String
+        try pass11ControlClick("diagnostics.runAll", in: window, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "observing diagnostics start", timeout: 5) {
+            run.label == "Running network checks" || (run.value as? String) != before || !run.isEnabled
+        }
+        attachUIState("pass11-diagnostics-running", app: app, window: window)
+        try pass11Wait(app, pid: pid, context: "waiting for diagnostics completion", timeout: 60) {
+            run.isEnabled && run.label == "Run network checks"
+                && self.element("diagnostics.copyReport", in: window).exists
+        }
+        try pass11ExerciseCopy("diagnostics.copyReport", in: window, app: app, pid: pid)
+        attachUIState("pass11-diagnostics-completed", app: app, window: window)
+        // The resulting Ready/Blocked/Review state is evidence, not a required
+        // success value. This UI test does not upgrade operational gate status.
+    }
+
+    @MainActor
+    func testPass11DownloadsInvalidDraftAndCancelPreserveSources() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try pass11ControlClick("sidebar.downloads", in: window, app: app, pid: pid)
+        let addSource = try requiredUniqueElement("downloads.addSource", in: window)
+        try pass11Wait(app, pid: pid, context: "waiting for custom-source editing authority", timeout: 30) {
+            addSource.isEnabled
+        }
+        let before = pass11Identifiers(prefix: "downloads.source.", in: window)
+        try pass11ControlClick("downloads.addSource", in: window, app: app, pid: pid)
+        let sheet = try pass11Sheet(containing: "downloads.sourceEditor.name", in: window, app: app, pid: pid)
+        let add = try requiredUniqueElement("downloads.sourceEditor.add", in: sheet)
+        XCTAssertFalse(add.isEnabled, "An untrusted draft must not be submitted")
+        let name = try requiredUniqueElement("downloads.sourceEditor.name", in: sheet)
+        try pass11ReplaceText("Pass 11 disposable unsaved draft", field: name, app: app, pid: pid)
+        let size = try requiredUniqueElement("downloads.sourceEditor.byteCount", in: sheet)
+        try pass11ReplaceText("invalid-size", field: size, app: app, pid: pid)
+        // The deliberately nonnumeric size fails locally before request creation;
+        // no source installation or network request can be issued by submit().
+        try pass11RevealInForm("downloads.sourceEditor.confirmTrust", in: sheet, app: app, pid: pid)
+        try pass11ControlClick("downloads.sourceEditor.confirmTrust", in: sheet, app: app, pid: pid)
+        try pass11ControlClick("downloads.sourceEditor.add", in: sheet, app: app, pid: pid)
+        XCTAssertTrue(sheet.staticTexts["Enter valid HTTPS source and provenance URLs plus the ISO's exact byte count."]
+            .waitForExistence(timeout: 5))
+        attachUIState("pass11-download-source-invalid-draft", app: app, window: window)
+        try pass11ControlClick("downloads.sourceEditor.cancel", in: sheet, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "closing invalid download source draft") { !sheet.exists }
+        XCTAssertEqual(pass11Identifiers(prefix: "downloads.source.", in: window), before)
+        attachUIState("pass11-download-source-cancelled", app: app, window: window)
+    }
+
+    @MainActor
+    func testPass11ProfileDraftCancelPreservesExistingProfiles() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try pass11ControlClick("sidebar.profiles", in: window, app: app, pid: pid)
+        let before = pass11Identifiers(prefix: "profiles.select.", in: window)
+        let create = try requiredUniqueElement("profiles.create", in: window)
+        try pass11Wait(app, pid: pid, context: "waiting for profile draft authority", timeout: 30) { create.isEnabled }
+        try pass11ControlClick("profiles.create", in: window, app: app, pid: pid)
+        let sheet = try pass11Sheet(containing: "profiles.editor.name", in: window, app: app, pid: pid)
+        let name = try requiredUniqueElement("profiles.editor.name", in: sheet)
+        try pass11ReplaceText("Pass 11 disposable unsaved draft", field: name, app: app, pid: pid)
+        attachUIState("pass11-profile-unsaved-draft", app: app, window: window)
+        try pass11ControlClick("profiles.editor.cancel", in: sheet, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "closing unsaved profile draft") { !sheet.exists }
+        XCTAssertEqual(pass11Identifiers(prefix: "profiles.select.", in: window), before)
+        attachUIState("pass11-profile-draft-cancelled", app: app, window: window)
+    }
+
+    @MainActor
+    private func pass11ControlApplication() -> XCUIApplication {
+        let app = productionApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES", "-PXEaseUITestWindowSize", "1420x880"]
+        return app
+    }
+
+    @MainActor
+    private func pass11ControlPID(_ app: XCUIApplication) throws -> pid_t {
+        try requireRunningForeground(app, context: "recording the control-action process")
+        guard let running = NSWorkspace.shared.frontmostApplication,
+              running.bundleIdentifier == "dev.pxestudio.app",
+              NSRunningApplication.runningApplications(withBundleIdentifier: "dev.pxestudio.app").count == 1 else {
+            throw contractViolation("Foreground process did not match the test application's bundle identifier")
+        }
+        return running.processIdentifier
+    }
+
+    @MainActor
+    private func pass11RequirePID(_ app: XCUIApplication, pid: pid_t, context: String) throws {
+        try requireRunningForeground(app, context: context)
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              front.processIdentifier == pid, front.bundleIdentifier == "dev.pxestudio.app" else {
+            throw contractViolation("Original PXEase PID \(pid) lost foreground ownership while \(context)")
+        }
+    }
+
+    @MainActor
+    private func pass11Wait(_ app: XCUIApplication, pid: pid_t, context: String,
+                            timeout: TimeInterval = 5, condition: () -> Bool) throws {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        repeat {
+            try pass11RequirePID(app, pid: pid, context: context)
+            if condition() { return }
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        } while Date() < deadline
+        throw contractViolation("Timed out while \(context)")
+    }
+
+    @MainActor
+    private func pass11ControlClick(_ identifier: String, in root: XCUIElement,
+                                    app: XCUIApplication, pid: pid_t,
+                                    afterClick: () -> Void = {}) throws {
+        try pass11RequirePID(app, pid: pid, context: "clicking \(identifier)")
+        let target = try requiredUniqueElement(identifier, in: root)
+        try waitForStableHittableFrame(of: target)
+        try pass11RequirePID(app, pid: pid, context: "sending input to \(identifier)")
+        let settled = try requiredUniqueElement(identifier, in: root)
+        guard settled.isEnabled && settled.isHittable else {
+            throw contractViolation("\(identifier) is not an enabled hittable control")
+        }
+        settled.click()
+        afterClick()
+        try pass11RequirePID(app, pid: pid, context: "after clicking \(identifier)")
+    }
+
+    @MainActor
+    private func pass11OpenSettings(_ app: XCUIApplication, main: XCUIElement, pid: pid_t) throws -> XCUIElement {
+        try pass11ControlClick("sidebar.settings", in: main, app: app, pid: pid)
+        let window = try requiredUniqueWindow("com_apple_SwiftUI_Settings_window", in: app)
+        try pass11RequirePID(app, pid: pid, context: "binding Settings")
+        return window
+    }
+
+    @MainActor
+    private func pass11RestoreToggle(_ identifier: String, initial: Bool, in root: XCUIElement,
+                                     app: XCUIApplication, pid: pid_t) throws {
+        try pass11RequirePID(app, pid: pid, context: "restoring \(identifier)")
+        let toggle = try requiredUniqueElement(identifier, in: root)
+        guard let current = nativeToggleState(from: toggle.value) else {
+            throw contractViolation("\(identifier) lost its native Boolean accessibility value")
+        }
+        if current != initial { try pass11ControlClick(identifier, in: root, app: app, pid: pid) }
+        try pass11Wait(app, pid: pid, context: "verifying restored \(identifier)") {
+            self.nativeToggleState(from: toggle.value) == initial
+        }
+        if identifier == "settings.aiFeatures.gemmaAssistance" {
+            try pass11WaitForGemmaSettlement(in: root, app: app, pid: pid)
+        }
+    }
+
+    @MainActor
+    private func pass11WaitForGemmaSettlement(in root: XCUIElement, app: XCUIApplication, pid: pid_t) throws {
+        let status = try requiredUniqueElement("settings.aiFeatures.modelStatus", in: root)
+        try pass11Wait(app, pid: pid, context: "waiting for Gemma policy confirmation", timeout: 30) {
+            !status.label.contains("Turning on") && !status.label.contains("Turning off")
+        }
+        guard !status.label.contains("not confirmed"),
+              !status.label.contains("Status unavailable"),
+              !status.label.contains("Service status unavailable") else {
+            throw contractViolation("Gemma policy was not confirmed: \(status.label)")
+        }
+    }
+
+    @MainActor
+    private func pass11SelectedAppearance(_ picker: XCUIElement) throws -> String {
+        let choices = picker.descendants(matching: .any).allElementsBoundByIndex.filter {
+            ["System", "Light", "Dark"].contains($0.label)
+                && ($0.elementType == .radioButton || $0.elementType == .button)
+        }
+        let selected = choices.filter { $0.isSelected || nativeToggleState(from: $0.value) == true }
+        guard choices.count == 3, selected.count == 1 else {
+            throw contractViolation("Appearance must expose three native segments with exactly one selected")
+        }
+        return selected[0].label
+    }
+
+    @MainActor
+    private func pass11SelectAppearance(_ title: String, in picker: XCUIElement,
+                                        app: XCUIApplication, pid: pid_t) throws {
+        try pass11RequirePID(app, pid: pid, context: "selecting appearance \(title)")
+        let query = picker.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND (elementType == %d OR elementType == %d)",
+            title, XCUIElement.ElementType.radioButton.rawValue, XCUIElement.ElementType.button.rawValue
+        ))
+        guard query.count == 1 else { throw contractViolation("Appearance segment \(title) is not unique") }
+        let choice = query.element(boundBy: 0)
+        try waitForStableHittableFrame(of: choice)
+        try pass11RequirePID(app, pid: pid, context: "clicking appearance \(title)")
+        choice.click()
+        try pass11Wait(app, pid: pid, context: "waiting for appearance \(title)") {
+            (try? self.pass11SelectedAppearance(picker)) == title
+        }
+    }
+
+    @MainActor
+    private func pass11MoveActivityFilter(up: Bool, in window: XCUIElement,
+                                          app: XCUIApplication, pid: pid_t) throws {
+        try pass11ControlClick("activity.filter.severity", in: window, app: app, pid: pid)
+        try pass11RequirePID(app, pid: pid, context: "moving native Activity menu selection")
+        window.typeKey(up ? .upArrow : .downArrow, modifierFlags: [])
+        try pass11RequirePID(app, pid: pid, context: "confirming native Activity menu selection")
+        window.typeKey(.return, modifierFlags: [])
+        try pass11RequirePID(app, pid: pid, context: "after native Activity menu selection")
+    }
+
+    @MainActor
+    private func pass11RevealInForm(_ identifier: String, in sheet: XCUIElement,
+                                    app: XCUIApplication, pid: pid_t) throws {
+        let query = sheet.descendants(matching: .any).matching(identifier: identifier)
+        for _ in 0..<8 {
+            try pass11RequirePID(app, pid: pid, context: "revealing \(identifier) inside its sheet")
+            if query.count == 1, query.element(boundBy: 0).isHittable { return }
+            let scrolls = sheet.descendants(matching: .scrollView).allElementsBoundByIndex.filter(\.isHittable)
+            guard scrolls.count == 1 else {
+                throw contractViolation("Sheet must expose one hittable form scroll view, found \(scrolls.count)")
+            }
+            scrolls[0].swipeUp()
+        }
+        throw contractViolation("Could not reveal \(identifier) within eight scoped form scrolls")
+    }
+
+    @MainActor
+    private func pass11OnlyVisibleSearchField(_ root: XCUIElement) throws -> XCUIElement {
+        let fields = root.descendants(matching: .searchField).allElementsBoundByIndex.filter(\.isHittable)
+        guard fields.count == 1 else { throw contractViolation("Expected one visible route search field, found \(fields.count)") }
+        return fields[0]
+    }
+
+    @MainActor
+    private func pass11ReplaceText(_ text: String, field: XCUIElement, app: XCUIApplication, pid: pid_t) throws {
+        try pass11RequirePID(app, pid: pid, context: "editing a scoped text field")
+        try waitForStableHittableFrame(of: field)
+        field.click()
+        try pass11RequirePID(app, pid: pid, context: "selecting scoped text")
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(.delete, modifierFlags: [])
+        if !text.isEmpty { field.typeText(text) }
+        try pass11RequirePID(app, pid: pid, context: "after editing scoped text")
+        try pass11Wait(app, pid: pid, context: "verifying scoped text value") {
+            (field.value as? String ?? "") == text
+        }
+    }
+
+    @MainActor
+    private func pass11Sheet(containing identifier: String, in window: XCUIElement,
+                             app: XCUIApplication, pid: pid_t) throws -> XCUIElement {
+        let query = window.descendants(matching: .sheet).containing(.any, identifier: identifier)
+        try pass11Wait(app, pid: pid, context: "binding sheet containing \(identifier)") { query.count > 0 }
+        guard query.count == 1 else { throw contractViolation("More than one sheet contains \(identifier)") }
+        return query.element(boundBy: 0)
+    }
+
+    @MainActor
+    private func pass11Identifiers(prefix: String, in root: XCUIElement) -> [String] {
+        root.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+            .allElementsBoundByIndex.map(\.identifier).sorted()
+    }
+
+    @MainActor
+    private func pass11ExerciseCopy(_ identifier: String, in root: XCUIElement,
+                                    app: XCUIApplication, pid: pid_t) throws {
+        let pasteboard = NSPasteboard.general
+        let original = (pasteboard.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in
+                item.data(forType: type).map { (type, $0) }
+            })
+        }
+        let initialCount = pasteboard.changeCount
+        var copiedCount: Int?
+        defer {
+            // Preserve a later external clipboard change if one occurs.
+            if let copiedCount, pasteboard.changeCount == copiedCount {
+                pasteboard.clearContents()
+                let restored = original.map { values in
+                    let item = NSPasteboardItem()
+                    for (type, data) in values { item.setData(data, forType: type) }
+                    return item
+                }
+                pasteboard.writeObjects(restored)
+            }
+        }
+        try pass11ControlClick(identifier, in: root, app: app, pid: pid) {
+            // The product's Copy action writes synchronously. Preserve its
+            // restoration ownership before the post-input foreground guard
+            // can throw, while leaving a later external clipboard write alone.
+            if pasteboard.changeCount != initialCount { copiedCount = pasteboard.changeCount }
+        }
+        try pass11Wait(app, pid: pid, context: "waiting for \(identifier) clipboard write") {
+            pasteboard.changeCount != initialCount
+        }
+        copiedCount = pasteboard.changeCount
+        XCTAssertFalse((pasteboard.string(forType: .string) ?? "").isEmpty,
+                       "\(identifier) must copy a nonempty report")
     }
 
     @MainActor
