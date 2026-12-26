@@ -356,12 +356,14 @@ func ownerDisconnectStopPolicyIsConnectionBound() {
 
 @Test("command idempotency is isolated by exact XPC connection generation")
 func commandIdempotencyIsConnectionGenerationBound() async throws {
+    let root = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
     let commandID = UUID()
     let generationOne = UUID()
     let generationTwo = UUID()
     let firstClient = DaemonXPCClientIdentity(
-        processIdentifier: 4_242,
-        effectiveUserIdentifier: 501,
+        processIdentifier: getpid(),
+        effectiveUserIdentifier: geteuid(),
         connectionGeneration: generationOne
     )
     let replacementClient = DaemonXPCClientIdentity(
@@ -369,7 +371,7 @@ func commandIdempotencyIsConnectionGenerationBound() async throws {
         effectiveUserIdentifier: firstClient.effectiveUserIdentifier,
         connectionGeneration: generationTwo
     )
-    let runtime = DaemonServiceRuntime()
+    let runtime = DaemonServiceRuntime(baseRoot: root)
     let stopRequest = DaemonXPCRequest(
         commandID: commandID,
         payload: .stopTestClient(.init())
@@ -381,6 +383,10 @@ func commandIdempotencyIsConnectionGenerationBound() async throws {
 
     let first = await runtime.handle(stopRequest, client: firstClient)
     #expect(first.failure == nil)
+    // A successful stop must populate this connection's command cache, while
+    // the new generation below must still execute its own status request.
+    let sameGenerationReuse = await runtime.handle(statusRequest, client: firstClient)
+    #expect(sameGenerationReuse.failure?.code == "duplicateCommand")
     let replacement = await runtime.handle(
         statusRequest,
         client: replacementClient
@@ -915,9 +921,9 @@ func diagnosticsTreatsOwnedPortsAsHealthy() async {
     let udp = reports.first { $0.id == "port-udp-67" }
     let tcp = reports.first { $0.id == "port-tcp-8080" }
     #expect(udp?.severity == .information)
-    #expect(udp?.detail == "PXEase owns this port for the running service.")
+    #expect(udp?.detail == "IPXease owns this port for the running service.")
     #expect(tcp?.severity == .information)
-    #expect(tcp?.detail == "PXEase owns this port for the running service.")
+    #expect(tcp?.detail == "IPXease owns this port for the running service.")
 }
 
 @Test("daemon snapshot and rejected start are read-only and idempotent")

@@ -1,5 +1,7 @@
+import Synchronization
 import XCTest
 import AppKit
+import ApplicationServices
 
 final class ProductionLaunchUITests: XCTestCase {
     private struct UIAutomationContractViolation: Error {
@@ -50,6 +52,8 @@ final class ProductionLaunchUITests: XCTestCase {
     private static let uiTestWindowCommandNotificationPrefix =
         "dev.pxestudio.ui-test.window-command."
     private static let uiTestAppearanceArgument = "-PXEaseUITestAppearance"
+    private static let appIconVariants = ["aurora", "glacier", "prism", "midnight", "pearl", "ember"]
+    private static let appIconChoiceIdentifierPrefix = "settings.appearance.appIcon."
     private static let uiTestAccessibilityArgument = "-PXEaseUITestAccessibility"
     private static let uiTestInspectorPresentedArgument = "-PXEaseUITestInspectorPresented"
     private static let uiTestAllowsOnboardingArgument = "-PXEaseUITestAllowsOnboarding"
@@ -264,7 +268,7 @@ final class ProductionLaunchUITests: XCTestCase {
         // the unlabeled outer NavigationSplitView column that SwiftUI does not
         // expose for source-level labeling. Preserve both as separate OPEN
         // diagnostic bundles; cover the source-actionable public categories on
-        // every PXEase route instead.
+        // every IPXease route instead.
         let destinations = [
             ("overview", "sidebar.overview", "screen.overview"),
             ("images", "sidebar.images", "screen.images"),
@@ -486,7 +490,7 @@ final class ProductionLaunchUITests: XCTestCase {
             XCTAssertEqual(
                 app.state,
                 .runningForeground,
-                "PXEase terminated at transition \(iteration + 1)"
+                "IPXease terminated at transition \(iteration + 1)"
             )
 
             if (iteration + 1).isMultiple(of: 10) {
@@ -516,7 +520,7 @@ final class ProductionLaunchUITests: XCTestCase {
                 XCTAssertEqual(reopenedInspector.frame.width, 310, accuracy: 2)
 
                 try resize(app: app, to: CGSize(width: 900, height: 620))
-                waitForEnabled(false, of: inspector)
+                waitForEnabled(true, of: inspector)
                 waitForExistence(false, of: element("workspace.inspector", in: window))
                 waitForValue("Collapsed", of: inspector)
                 XCTAssertEqual(app.state, .runningForeground)
@@ -572,7 +576,7 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testAboutShowsThePXEaseIdentityAndOwner() {
+    func testAboutShowsTheIPXeaseIdentityAndOwner() {
         let app = productionApplication()
         app.launch()
 
@@ -590,7 +594,7 @@ final class ProductionLaunchUITests: XCTestCase {
         aboutSection.click()
 
         XCTAssertTrue(element("settings.about.identity", in: app).waitForExistence(timeout: 5))
-        XCTAssertEqual(element("settings.about.name", in: app).value as? String, "PXEase")
+        XCTAssertEqual(element("settings.about.name", in: app).value as? String, "IPXease")
         XCTAssertTrue(element("settings.about.version", in: app).exists)
         let profile = element("settings.about.github", in: app)
         XCTAssertTrue(profile.exists)
@@ -599,7 +603,7 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testAccountAndLicenceSettingsRemainFailClosed() throws {
+    func testAccountSettingsExposeLocalWorkspaceWithoutDeadEndActions() throws {
         let app = productionApplication()
         app.launchArguments += [
             "-ApplePersistenceIgnoreState", "YES",
@@ -625,19 +629,102 @@ final class ProductionLaunchUITests: XCTestCase {
         accountSection.click()
         _ = try requiredUniqueElement("settings.account.connection", in: settingsWindow)
         _ = try requiredUniqueElement("settings.account.service", in: settingsWindow)
-        _ = try requiredUniqueElement("settings.account.entitlement", in: settingsWindow)
-        _ = try requiredUniqueElement("settings.account.plan", in: settingsWindow)
-        _ = try requiredUniqueElement("settings.account.licenceKey", in: settingsWindow)
-
-        for identifier in [
-            "settings.account.signIn.google",
-            "settings.account.signIn.apple",
-            "settings.account.signIn.email",
-        ] {
+        _ = try requiredUniqueElement("settings.account.localWorkspace", in: settingsWindow)
+        for identifier in ["settings.account.openLibrarySettings", "settings.account.openNetworkSettings"] {
             let action = try requiredUniqueElement(identifier, in: settingsWindow)
-            XCTAssertFalse(action.isEnabled, "\(identifier) must remain fail-closed")
+            XCTAssertTrue(action.isEnabled)
         }
-        attachUIState("account-licence-fail-closed", app: app, window: settingsWindow)
+        for suffix in ["signIn.google", "signIn.apple", "signIn.email", "purchase.recognize",
+                       "entitlement.refresh", "licence.activate", "plans.view", "plan.change",
+                       "subscription.manage", "subscription.cancel"] {
+            XCTAssertFalse(element("settings.account.\(suffix)", in: settingsWindow).exists)
+        }
+        let librarySettings = try requiredUniqueElement("settings.account.openLibrarySettings", in: settingsWindow)
+        try waitForStableHittableFrame(of: librarySettings)
+        librarySettings.click()
+        XCTAssertTrue(settingsWindow.staticTexts["Managed library"].waitForExistence(timeout: 5))
+        attachUIState("account-local-workspace", app: app, window: settingsWindow)
+    }
+
+    @MainActor
+    func testSettingsSetupAssistantReusesExistingMainWindow() throws {
+        let app = revampControlApplication(windowSize: "900x620")
+        // Exercise the real onboarding presenter in the private test lane,
+        // without changing the normal launch baseline or adding fixture data.
+        app.launchArguments += [Self.uiTestAllowsOnboardingArgument, "true"]
+        let preferenceDomain = "dev.pxestudio.app"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: preferenceDomain))
+        let onboardingKeys = [
+            "PXEase.hasCompletedOnboarding", "PXEase.onboardingStep",
+            "PXEStudio.hasCompletedOnboarding", "PXEStudio.onboardingStep",
+        ]
+        let savedDomain = preferences.persistentDomain(forName: preferenceDomain) ?? [:]
+        defer {
+            app.terminate()
+            // Settings restarts onboarding through AppStorage. Restore only
+            // those exact keys, including absent values, after the app exits.
+            for key in onboardingKeys {
+                if let value = savedDomain[key] { preferences.set(value, forKey: key) }
+                else { preferences.removeObject(forKey: key) }
+            }
+            XCTAssertTrue(preferences.synchronize(), "Could not restore the onboarding preference baseline")
+        }
+        preferences.set(true, forKey: "PXEase.hasCompletedOnboarding")
+        preferences.set(0, forKey: "PXEase.onboardingStep")
+        guard preferences.synchronize() else {
+            throw contractViolation("Could not establish the completed onboarding baseline")
+        }
+        app.launch()
+        let pid = try pass11ControlPID(app)
+        let originalWindow = try exactMainWindow(in: app)
+        let originalFrame = originalWindow.frame
+
+        // Repeat the Settings handoff: it must focus the existing workspace,
+        // even when SwiftUI has rewritten its native window identifier.
+        for attempt in 0..<2 {
+            let window = try exactMainWindow(in: app)
+            try pass11ControlClick("sidebar.settings", in: window, app: app, pid: pid)
+            let settings = try requiredUniqueWindow("com_apple_SwiftUI_Settings_window", in: app)
+            try pass11ControlClick("settings.section.aiFeatures", in: settings, app: app, pid: pid)
+            try pass11ControlClick("settings.aiFeatures.openSetupAssistant", in: settings, app: app, pid: pid)
+            try pass11Wait(app, pid: pid, context: "opening the assistant in the existing workspace") {
+                self.element("setupAssistant.cancel", in: app).exists
+            }
+            XCTAssertEqual(app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count, 1,
+                           "Settings must reuse the workspace rather than create another WindowGroup window")
+            let reusedWindow = try exactMainWindow(in: app)
+            XCTAssertEqual(reusedWindow.frame, originalFrame)
+            let assistant = try pass11Sheet(containing: "setupAssistant.cancel", in: reusedWindow,
+                                            app: app, pid: pid)
+            XCTAssertEqual(reusedWindow.descendants(matching: .sheet).count, 1)
+            attachUIState("settings-assistant-reuses-workspace-\(attempt)", app: app, window: reusedWindow)
+            try pass11ControlClick("setupAssistant.cancel", in: assistant, app: app, pid: pid)
+            try pass11Wait(app, pid: pid, context: "cancelling the Settings assistant handoff") { !assistant.exists }
+        }
+
+        let settings = try pass11OpenSettings(app, main: originalWindow, pid: pid)
+        try pass11ControlClick("settings.section.advanced", in: settings, app: app, pid: pid)
+        XCTAssertFalse(element("settings.advancedMode", in: settings).exists,
+                       "Advanced Settings must expose functional controls rather than a preference with no behavior")
+        try pass11ControlClick(XCUIIdentifierCloseWindow, in: originalWindow, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "leaving Settings open without a main workspace") {
+            app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count == 0
+                && settings.exists
+        }
+        try pass11ControlClick("settings.onboarding.show", in: settings, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "opening onboarding after the main workspace closed") {
+            app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count == 1
+                && self.element("onboarding.postpone", in: app).exists
+        }
+        let reopenedWorkspace = try exactMainWindow(in: app)
+        let onboarding = try pass11Sheet(containing: "onboarding.postpone", in: reopenedWorkspace,
+                                         app: app, pid: pid)
+        XCTAssertEqual(reopenedWorkspace.descendants(matching: .sheet).count, 1)
+        XCTAssertTrue(settings.exists, "Opening onboarding must preserve the Settings window")
+        attachUIState("settings-onboarding-reopens-closed-workspace", app: app, window: reopenedWorkspace)
+        try pass11ControlClick("onboarding.postpone", in: onboarding, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "postponing the Settings onboarding handoff") { !onboarding.exists }
+        XCTAssertEqual(app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count, 1)
     }
 
     @MainActor
@@ -668,7 +755,7 @@ final class ProductionLaunchUITests: XCTestCase {
             "settings.aiFeatures.gemmaAssistance",
             in: settingsWindow
         )
-        XCTAssertEqual(toggle.label, "Use Gemma assistance")
+        XCTAssertEqual(toggle.label, "AI-assisted media recognition")
         let initialRawToggleValue = toggle.value
         guard let initialToggleState = nativeToggleState(from: initialRawToggleValue) else {
             throw contractViolation(
@@ -712,8 +799,10 @@ final class ProductionLaunchUITests: XCTestCase {
             "Preference not confirmed",
             "Off not confirmed",
             "On not confirmed",
+            "Off · Model not checked",
+            "On · Model not checked",
         ]
-        let modelStatusPrefix = "Gemma model status: "
+        let modelStatusPrefix = "Local model status: "
         guard status.label.hasPrefix(modelStatusPrefix),
               allowedModelStatuses.contains(String(status.label.dropFirst(modelStatusPrefix.count)))
         else {
@@ -727,7 +816,7 @@ final class ProductionLaunchUITests: XCTestCase {
             "settings.aiFeatures.modelStatusDetail",
             in: settingsWindow
         )
-        XCTAssertTrue(settingsWindow.staticTexts["Advisory only"].exists)
+        XCTAssertTrue(settingsWindow.staticTexts["Private, on-device suggestions"].exists)
     }
 
     @MainActor
@@ -1480,6 +1569,54 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testCompactInspectorKeepsDetailsAccessibleWithoutWideningWorkspace() throws {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES",
+            "-PXEaseUITestWindowSize", "900x620",
+            Self.uiTestInspectorPresentedArgument, "false",
+        ]
+        app.launch()
+        defer { app.terminate() }
+
+        let window = try exactMainWindow(in: app)
+        let initialFrame = window.frame
+        let inspector = try requiredUniqueElement("toolbar.inspector", in: window)
+        waitForEnabled(true, of: inspector)
+        XCTAssertFalse(element("workspace.inspector", in: window).exists)
+        try performKeyCommand(
+            "i", modifiers: [.command, .option], app: app, window: window,
+            context: "opening details in a compact window"
+        )
+        let sheet = try requiredUniqueElement("inspector.compact.sheet", in: window)
+        let done = try requiredUniqueElement("inspector.compact.done", in: sheet)
+        XCTAssertTrue(done.isEnabled)
+        XCTAssertEqual(window.frame.width, initialFrame.width, accuracy: 2)
+        XCTAssertFalse(element("workspace.inspector", in: window).exists)
+        attachUIState("compact-inspector-details", app: app, window: window)
+        try waitForStableHittableFrame(of: done)
+        done.click()
+        waitForExistence(false, of: sheet)
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(window.frame.width, initialFrame.width, accuracy: 2)
+
+        try performKeyCommand(
+            "i", modifiers: [.command, .option], app: app, window: window,
+            context: "reopening compact details before following a workflow action"
+        )
+        let reopenedSheet = try requiredUniqueElement("inspector.compact.sheet", in: window)
+        let diagnostics = try requiredUniqueElement("shell.status.openDiagnostics", in: reopenedSheet)
+        try waitForStableHittableFrame(of: diagnostics)
+        diagnostics.click()
+        waitForExistence(false, of: reopenedSheet)
+        _ = try requiredUniqueElement("screen.diagnostics", in: window)
+
+        try resize(app: app, to: CGSize(width: 1_420, height: 880))
+        XCTAssertFalse(element("workspace.inspector", in: window).exists,
+                       "Opening compact details must not change the persisted inline inspector preference")
+    }
+
+    @MainActor
     func testMinimumWindowLayoutAcrossDestinations() throws {
         let app = productionApplication()
         // Apply the compact size before launch. This uses the app's hermetic
@@ -1496,8 +1633,8 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(window.frame.height - 620), 24)
         XCTAssertEqual(app.tabGroups.count, 0, "The main window must not expose a native tab strip")
         let inspectorButton = try requiredUniqueElement("toolbar.inspector", in: window)
-        waitForEnabled(false, of: inspectorButton)
-        XCTAssertFalse(inspectorButton.isEnabled)
+        waitForEnabled(true, of: inspectorButton)
+        XCTAssertTrue(inspectorButton.isEnabled)
         XCTAssertFalse(element("workspace.inspector", in: window).exists)
 
         let destinations: [(XCUIKeyboardKey, String, String)] = [
@@ -1924,7 +2061,7 @@ final class ProductionLaunchUITests: XCTestCase {
         guard applications.count == 1, let application = applications.first,
               !application.isTerminated,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == application.processIdentifier else {
-            throw contractViolation("Image Library regression requires one exact foreground PXEase process")
+            throw contractViolation("Image Library regression requires one exact foreground IPXease process")
         }
         return application.processIdentifier
     }
@@ -2470,50 +2607,14 @@ final class ProductionLaunchUITests: XCTestCase {
         window: XCUIElement,
         context: String
     ) throws -> XCUIElement {
-        let directSourceFolders = window.descendants(matching: .any)
-            .matching(identifier: "images.manageSources")
-        let compactManage = window.descendants(matching: .any)
-            .matching(identifier: "images.manage.compact")
-        let emptyState = window.descendants(matching: .any)
-            .matching(identifier: "images.emptyState")
-
-        if directSourceFolders.count == 1,
-           compactManage.count == 0,
-           emptyState.count == 1 {
-            let manageSources = directSourceFolders.element(boundBy: 0)
-            try waitForStableHittableFrame(of: manageSources)
-            try requireRunningForeground(app, context: "opening empty-state ISO Folders for \(context)")
-            manageSources.click()
-            try requireRunningForeground(app, context: "after opening empty-state ISO Folders for \(context)")
-        } else if directSourceFolders.count == 0,
-                  compactManage.count == 1,
-                  emptyState.count == 0 {
-            let compactManageButton = compactManage.element(boundBy: 0)
-            try waitForStableHittableFrame(of: compactManageButton)
-            try requireRunningForeground(app, context: "opening compact management for \(context)")
-            compactManageButton.click()
-            try requireRunningForeground(app, context: "after opening compact management for \(context)")
-
-            let compactManagePopover = try requiredUniqueElement(
-                "images.manage.compact.popover",
-                in: app
-            )
-            let manageSources = try requiredUniqueElement("images.manageSources", in: app)
-            try waitForStableHittableFrame(of: manageSources)
-            try requireRunningForeground(app, context: "opening ISO Folders for \(context)")
-            manageSources.click()
-            try requireRunningForeground(app, context: "after opening ISO Folders for \(context)")
-            guard compactManagePopover.waitForNonExistence(timeout: 2) else {
-                throw contractViolation(
-                    "Compact management remained open after choosing Source Folders for \(context)"
-                )
-            }
-        } else {
-            throw contractViolation(
-                "The \(context) route was ambiguous: direct=\(directSourceFolders.count), "
-                    + "compact=\(compactManage.count), emptyState=\(emptyState.count)"
-            )
-        }
+        // Sources is an ordinary library control in both populated and empty
+        // states. A compact Manage button may coexist; it no longer owns this
+        // route and must not be mistaken for a prerequisite.
+        let manageSources = try requiredUniqueElement("images.manageSources", in: window)
+        try waitForStableHittableFrame(of: manageSources)
+        try requireRunningForeground(app, context: "opening ISO Folders for \(context)")
+        manageSources.click()
+        try requireRunningForeground(app, context: "after opening ISO Folders for \(context)")
 
         let sheets = window.descendants(matching: .sheet)
         guard sheets.count == 1 else {
@@ -3023,17 +3124,28 @@ final class ProductionLaunchUITests: XCTestCase {
         try pass11ControlClick("settings.section.appearance", in: settings, app: app, pid: pid)
         let picker = try requiredUniqueElement("settings.appearance.preference", in: settings)
         let initial = try pass11SelectedAppearance(picker)
+        let initialSettingsSize = settings.frame.size
         var restorationNeeded = true
         defer {
             if restorationNeeded {
                 do { try pass11SelectAppearance(initial, in: picker, app: app, pid: pid) }
                 catch { XCTFail("Could not restore the live appearance preference: \(error)") }
+                do { try pass11ResizeSettings(settings, app: app, pid: pid, to: initialSettingsSize) }
+                catch { XCTFail("Could not restore the Settings window size: \(error)") }
             }
         }
+        // Native AX resizing exercises the ordinary window contract. App-side
+        // test-only setFrame commands could bypass a disabled resize policy.
+        try pass11ResizeSettings(settings, app: app, pid: pid, to: CGSize(width: 720, height: 520))
         for title in ["System", "Light", "Dark"] {
             try pass11SelectAppearance(title, in: picker, app: app, pid: pid)
             attachUIState("pass11-appearance-preference-\(title.lowercased())", app: app, window: settings)
         }
+        try pass11ResizeSettings(settings, app: app, pid: pid, to: CGSize(width: 900, height: 620))
+        XCTAssertEqual(try pass11SelectedAppearance(picker), "Dark",
+                       "Growing Settings must retain its Appearance selection")
+        attachUIState("pass11-appearance-resized-wide", app: app, window: settings)
+        try pass11ResizeSettings(settings, app: app, pid: pid, to: initialSettingsSize)
         try pass11SelectAppearance(initial, in: picker, app: app, pid: pid)
         restorationNeeded = false
         // The UUID-gated app uses a volatile preference store seeded from the
@@ -3052,7 +3164,64 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
-    func testPass11AccountAllActionsRemainDisabledAndReadoutsTruthful() throws {
+    func testPass11AppIconChoicesWorkWithOnlySettingsOpenWithoutChangingDurableBaseline() throws {
+        let app = pass11ControlApplication()
+        app.launch()
+        defer { app.terminate() }
+        let main = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        let settings = try pass11OpenSettings(app, main: main, pid: pid)
+        try pass11ControlClick("settings.section.appearance", in: settings, app: app, pid: pid)
+        let initial = try pass11SelectedAppIcon(in: settings)
+        var restorationSettings = settings
+        var restorationPID = pid
+        var restorationNeeded = true
+        defer {
+            if restorationNeeded {
+                do {
+                    try pass11SelectAppIcon(initial, in: restorationSettings, app: app, pid: restorationPID)
+                } catch { XCTFail("Could not restore the live app icon preference: \(error)") }
+            }
+        }
+
+        // A scene-level preference must remain usable after its main workspace
+        // closes. Keep Settings open and require the original process throughout.
+        try pass11ControlClick(XCUIIdentifierCloseWindow, in: main, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "leaving only the Settings window open") {
+            app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count == 0
+                && settings.exists && app.windows.count == 1
+        }
+        for variant in Self.appIconVariants {
+            try pass11SelectAppIcon(variant, in: settings, app: app, pid: pid)
+            XCTAssertEqual(app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count, 0)
+            XCTAssertEqual(app.windows.count, 1)
+            attachUIState("pass11-settings-only-app-icon-\(variant)", app: app, window: settings)
+        }
+        try pass11ActivateUnselectedAppIconWithKeyboard(in: settings, app: app, pid: pid)
+        XCTAssertEqual(app.windows.containing(.any, identifier: Self.mainWorkspaceIdentifier).count, 0)
+        XCTAssertEqual(app.windows.count, 1)
+        try pass11SelectAppIcon(initial, in: settings, app: app, pid: pid)
+        restorationNeeded = false
+
+        // UUID-gated UI automation uses volatile preferences. This relaunch
+        // proves that the durable baseline stayed unchanged; durable selection
+        // persistence is covered separately by the preference-store regressions.
+        app.terminate()
+        app.launch()
+        let relaunchedMain = try exactMainWindow(in: app)
+        let relaunchedPID = try pass11ControlPID(app)
+        let reopenedSettings = try pass11OpenSettings(app, main: relaunchedMain, pid: relaunchedPID)
+        try pass11ControlClick("settings.section.appearance", in: reopenedSettings,
+                               app: app, pid: relaunchedPID)
+        restorationSettings = reopenedSettings
+        restorationPID = relaunchedPID
+        restorationNeeded = true
+        XCTAssertEqual(try pass11SelectedAppIcon(in: reopenedSettings), initial)
+        attachUIState("pass11-app-icon-baseline-after-relaunch", app: app, window: reopenedSettings)
+    }
+
+    @MainActor
+    func testAccountReadoutsRemainTruthfulWithoutPresentingUnavailableActions() throws {
         let app = pass11ControlApplication()
         app.launch()
         defer { app.terminate() }
@@ -3060,11 +3229,12 @@ final class ProductionLaunchUITests: XCTestCase {
         let pid = try pass11ControlPID(app)
         let settings = try pass11OpenSettings(app, main: main, pid: pid)
         try pass11ControlClick("settings.section.account", in: settings, app: app, pid: pid)
+        try pass11ControlClick("settings.account.licenceDetails", in: settings, app: app, pid: pid)
         for (identifier, expected) in [
             ("settings.account.connection", "Not connected"),
             ("settings.account.service", "Account services unavailable"),
             ("settings.account.entitlement", "Not verified"),
-            ("settings.account.plan", "No recognized website entitlement"),
+            ("settings.account.plan", "No verified plan"),
             ("settings.account.licenceKey", "Unavailable"),
         ] {
             let readout = try requiredUniqueElement(identifier, in: settings)
@@ -3076,12 +3246,12 @@ final class ProductionLaunchUITests: XCTestCase {
                        "entitlement.refresh", "licence.activate", "plans.view", "plan.change",
                        "subscription.manage", "subscription.cancel"] {
             try pass11RequirePID(app, pid: pid, context: "checking Account capability \(suffix)")
-            let action = try requiredUniqueElement("settings.account.\(suffix)", in: settings)
-            XCTAssertFalse(action.isEnabled, "Account action \(suffix) must remain disabled")
+            XCTAssertFalse(
+                element("settings.account.\(suffix)", in: settings).exists,
+                "Unavailable account action \(suffix) must not appear as a dead end"
+            )
         }
-        attachUIState("pass11-account-all-actions-disabled", app: app, window: settings)
-        // XCTest exposes no public accessibility-hint attribute. The shared
-        // disabled reasons still require AX/VoiceOver or visible tooltip evidence.
+        attachUIState("account-truthful-local-workspace", app: app, window: settings)
     }
 
     @MainActor
@@ -3224,6 +3394,319 @@ final class ProductionLaunchUITests: XCTestCase {
     }
 
     @MainActor
+    func testCommandPaletteKeyboardNavigationAndEscapeAtMinimumWindow() throws {
+        let app = revampControlApplication(windowSize: "900x620")
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        let palette = try revampOpenCommandPalette(app: app, window: window, pid: pid)
+        XCTAssertTrue(window.frame.contains(palette.frame), "The palette must fit the minimum window")
+        let search = try requiredUniqueElement("palette.search", in: palette)
+        try pass11ReplaceText("Quick Actions", field: search, app: app, pid: pid)
+        let commands = palette.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "palette.result."))
+        try pass11Wait(app, pid: pid, context: "selecting the first enabled palette command") {
+            commands.allElementsBoundByIndex.filter(\.isSelected).count == 1
+        }
+        let initialSelection = commands.allElementsBoundByIndex.filter(\.isSelected).map(\.identifier)
+        let enabledCount = commands.allElementsBoundByIndex.filter(\.isEnabled).count
+        try performKeyCommand(.downArrow, modifiers: [], app: app, window: window,
+                              context: "moving the palette selection down")
+        if enabledCount > 1 {
+            try pass11Wait(app, pid: pid, context: "observing the changed keyboard selection") {
+                commands.allElementsBoundByIndex.filter(\.isSelected).map(\.identifier) != initialSelection
+            }
+        }
+        try performKeyCommand(.upArrow, modifiers: [], app: app, window: window,
+                              context: "moving the palette selection up")
+        try pass11Wait(app, pid: pid, context: "restoring the initial keyboard selection") {
+            commands.allElementsBoundByIndex.filter(\.isSelected).map(\.identifier) == initialSelection
+        }
+        try pass11ReplaceText("Network & Services", field: search, app: app, pid: pid)
+        let network = try requiredUniqueElement("palette.result.destination.network", in: palette)
+        XCTAssertTrue(network.isEnabled)
+        try performKeyCommand(.return, modifiers: [], app: app, window: window,
+                              context: "opening the selected palette destination")
+        try pass11Wait(app, pid: pid, context: "closing palette before destination navigation") { !palette.exists }
+        _ = try requiredUniqueElement("screen.network", in: window)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 0)
+        attachUIState("command-palette-keyboard-network", app: app, window: window)
+
+        let reopened = try revampOpenCommandPalette(app: app, window: window, pid: pid)
+        let reopenedSearch = try requiredUniqueElement("palette.search", in: reopened)
+        try pass11ReplaceText("no-matching-command-\(UUID().uuidString)", field: reopenedSearch, app: app, pid: pid)
+        _ = try requiredUniqueElement("palette.empty", in: reopened)
+        try performKeyCommand(.escape, modifiers: [], app: app, window: window,
+                              context: "cancelling a palette search with Escape")
+        try pass11Wait(app, pid: pid, context: "closing cancelled palette") { !reopened.exists }
+        _ = try requiredUniqueElement("screen.network", in: window)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 0)
+        attachUIState("command-palette-escape-preserves-route", app: app, window: window)
+    }
+
+    @MainActor
+    func testCommandPaletteFindsExistingImageAndRevealsDetails() throws {
+        let app = revampControlApplication(windowSize: "900x620")
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try performKeyCommand("2", modifiers: .command, app: app, window: window,
+                              context: "opening the real image library for palette coverage")
+        _ = try requiredUniqueElement("screen.images", in: window)
+        if element("images.emptyState", in: window).exists {
+            throw XCTSkip("Existing-image palette coverage requires real media in the current library; no fixture is installed by this test.")
+        }
+
+        let palette = try revampOpenCommandPalette(app: app, window: window, pid: pid)
+        let search = try requiredUniqueElement("palette.search", in: palette)
+        try pass11ReplaceText("Images", field: search, app: app, pid: pid)
+        let imageRows = palette.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "palette.result.image."))
+        try pass11Wait(app, pid: pid, context: "finding loaded image results in the palette") { imageRows.count > 0 }
+        guard let row = imageRows.allElementsBoundByIndex.first(where: \.isHittable) else {
+            throw contractViolation("The populated catalog exposed no hittable image search result")
+        }
+        let imageResultID = row.identifier
+        let imageName = row.label
+        XCTAssertFalse(imageName.isEmpty, "Search must expose the actual catalog image name")
+        try performKeyCommand(.escape, modifiers: [], app: app, window: window,
+                              context: "closing the palette before setting a library filter")
+        try pass11Wait(app, pid: pid, context: "closing the first image search") { !palette.exists }
+        let librarySearch = try revampLibrarySearchField(in: window)
+        let noMatchQuery = "no-matching-image-\(UUID().uuidString)"
+        try pass11ReplaceText(noMatchQuery, field: librarySearch, app: app, pid: pid)
+        // Changing the results container must not replace the header's native
+        // field editor. Clear and type again through the current first responder,
+        // without another click that could conceal lost keyboard focus.
+        try pass11RequirePID(app, pid: pid, context: "clearing the no-match query without refocusing")
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey(.delete, modifierFlags: [])
+        try pass11Wait(app, pid: pid, context: "restoring matching results without refocusing") {
+            (librarySearch.value as? String ?? "") == ""
+        }
+        app.typeText(noMatchQuery)
+        try pass11Wait(app, pid: pid, context: "retaining search focus through results replacement") {
+            (librarySearch.value as? String ?? "") == noMatchQuery
+        }
+        try performKeyCommand("1", modifiers: .command, app: app, window: window,
+                              context: "leaving a filtered library before a palette reveal")
+        _ = try requiredUniqueElement("screen.overview", in: window)
+
+        let reopened = try revampOpenCommandPalette(app: app, window: window, pid: pid)
+        let reopenedSearch = try requiredUniqueElement("palette.search", in: reopened)
+        try pass11ReplaceText(imageName, field: reopenedSearch, app: app, pid: pid)
+        try pass11ControlClick(imageResultID, in: reopened, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "closing palette before revealing image details") { !reopened.exists }
+        let details = try pass11Sheet(containing: "inspector.compact.done", in: window, app: app, pid: pid)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 1,
+                       "Image details must replace the palette rather than stack beside it")
+        let title = details.staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", imageName, imageName))
+        try pass11Wait(app, pid: pid, context: "revealing the chosen catalog image") { title.count == 1 }
+        attachUIState("command-palette-existing-image-details", app: app, window: window)
+        try pass11ControlClick("inspector.compact.done", in: details, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "closing image details") { !details.exists }
+        _ = try requiredUniqueElement("screen.images", in: window)
+        XCTAssertEqual(try revampLibrarySearchField(in: window).value as? String, "",
+                       "A palette reveal must clear a filter that would hide its target")
+    }
+
+    @MainActor
+    func testImageLibrarySearchPreservesFocusAcrossControlsResize() throws {
+        let app = revampControlApplication(windowSize: "1420x880")
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try performKeyCommand("2", modifiers: .command, app: app, window: window,
+                              context: "opening the library before adaptive search coverage")
+        _ = try requiredUniqueElement("screen.images", in: window)
+        if element("images.emptyState", in: window).exists {
+            throw XCTSkip("Adaptive search coverage requires real catalog media; this test does not install fixtures.")
+        }
+        // Both layout states must actually be exercised. Checking the query
+        // alone would miss a test that never crossed the controls breakpoint.
+        XCTAssertFalse(element("images.view.compact", in: window).exists)
+        let search = try revampLibrarySearchField(in: window)
+        var query = "adaptive-search-\(UUID().uuidString)"
+        try pass11ReplaceText(query, field: search, app: app, pid: pid)
+        app.typeKey(.leftArrow, modifierFlags: [])
+        var caretOffset = query.count - 1
+        for size in [CGSize(width: 900, height: 620), CGSize(width: 1_420, height: 880)] {
+            try resize(app: app, to: size)
+            let isCompact = size.width == 900
+            try pass11Wait(app, pid: pid, context: "observing the changed search-controls layout") {
+                element("images.view.compact", in: window).exists == isCompact
+            }
+            XCTAssertEqual(try revampLibrarySearchField(in: window).value as? String, query)
+            try pass11RequirePID(app, pid: pid, context: "continuing search editing after reflow")
+            // App-scoped input uses the current first responder; re-clicking a
+            // field here would conceal the focus loss that this test guards.
+            let insertion = "-continued"
+            let index = query.index(query.startIndex, offsetBy: caretOffset)
+            query.insert(contentsOf: insertion, at: index)
+            caretOffset += insertion.count
+            app.typeText(insertion)
+            try pass11Wait(app, pid: pid, context: "retaining search focus after controls reflow") {
+                (search.value as? String ?? "") == query
+            }
+            XCTAssertEqual(window.descendants(matching: .sheet).count, 0)
+        }
+        attachUIState("image-search-focus-after-adaptive-controls", app: app, window: window)
+    }
+
+    @MainActor
+    func testSetupAssistantCancelPreservesExistingProfiles() throws {
+        let app = revampControlApplication(windowSize: "900x620")
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try performKeyCommand("5", modifiers: .command, app: app, window: window,
+                              context: "opening Profiles before assistant cancellation")
+        _ = try requiredUniqueElement("screen.profiles", in: window)
+        let before = pass11Identifiers(prefix: "profiles.select.", in: window)
+        try performKeyCommand("1", modifiers: .command, app: app, window: window,
+                              context: "opening the assistant through a global palette command")
+        _ = try requiredUniqueElement("screen.overview", in: window)
+        let palette = try revampOpenCommandPalette(app: app, window: window, pid: pid)
+        let paletteSearch = try requiredUniqueElement("palette.search", in: palette)
+        try pass11ReplaceText("Create Boot Profile", field: paletteSearch, app: app, pid: pid)
+        try pass11ControlClick("palette.result.createProfile", in: palette, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "closing palette before presenting the setup assistant") { !palette.exists }
+        let assistant = try pass11Sheet(containing: "setupAssistant.cancel", in: window, app: app, pid: pid)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 1)
+        _ = try requiredUniqueElement("setupAssistant.image", in: assistant)
+        _ = try requiredUniqueElement("setupAssistant.installation", in: assistant)
+        _ = try requiredUniqueElement("setupAssistant.firmware", in: assistant)
+        _ = try requiredUniqueElement("setupAssistant.reviewDraft", in: assistant)
+        XCTAssertTrue(assistant.staticTexts["Opens an unsaved, disabled draft"].exists)
+        try pass11RevealInForm("setupAssistant.profileName", in: assistant, app: app, pid: pid)
+        let name = try requiredUniqueElement("setupAssistant.profileName", in: assistant)
+        try pass11ReplaceText("Unsaved assistant cancellation \(UUID().uuidString)", field: name, app: app, pid: pid)
+        attachUIState("setup-assistant-unsaved-choices", app: app, window: window)
+        try pass11ControlClick("setupAssistant.cancel", in: assistant, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "cancelling assistant choices") { !assistant.exists }
+        XCTAssertFalse(element("profiles.editor.name", in: window).exists)
+        XCTAssertEqual(pass11Identifiers(prefix: "profiles.select.", in: window), before)
+        attachUIState("setup-assistant-cancel-preserves-profiles", app: app, window: window)
+    }
+
+    @MainActor
+    func testSetupAssistantReviewDraftAndEditorCancelPreserveExistingProfiles() throws {
+        try proveSetupAssistantDraftReviewAndCancel(windowSize: "1420x880")
+    }
+
+    @MainActor
+    func testSetupAssistantProfileEditorFitsMinimumWindow() throws {
+        try proveSetupAssistantDraftReviewAndCancel(windowSize: "900x620")
+    }
+
+    @MainActor
+    private func proveSetupAssistantDraftReviewAndCancel(windowSize: String) throws {
+        let app = revampControlApplication(windowSize: windowSize)
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        let pid = try pass11ControlPID(app)
+        try performKeyCommand("2", modifiers: .command, app: app, window: window,
+                              context: "checking for real media before assistant draft review")
+        _ = try requiredUniqueElement("screen.images", in: window)
+        if element("images.emptyState", in: window).exists {
+            throw XCTSkip("Assistant draft review requires a real catalog image; cancellation coverage remains independent.")
+        }
+        try performKeyCommand("5", modifiers: .command, app: app, window: window,
+                              context: "opening Profiles before assistant draft review")
+        _ = try requiredUniqueElement("screen.profiles", in: window)
+        let before = pass11Identifiers(prefix: "profiles.select.", in: window)
+        try pass11ControlClick("profiles.setupAssistant", in: window, app: app, pid: pid)
+        let assistant = try pass11Sheet(containing: "setupAssistant.reviewDraft", in: window, app: app, pid: pid)
+        try pass11RevealInForm("setupAssistant.profileName", in: assistant, app: app, pid: pid)
+        let name = try requiredUniqueElement("setupAssistant.profileName", in: assistant)
+        let draftName = "Unsaved assistant review \(UUID().uuidString)"
+        try pass11ReplaceText(draftName, field: name, app: app, pid: pid)
+        let review = try requiredUniqueElement("setupAssistant.reviewDraft", in: assistant)
+        try pass11Wait(app, pid: pid, context: "waiting for the attended draft review choice") { review.isEnabled }
+        // Deterministic review works without invoking the optional model. Do
+        // not generate advice, save the draft, enable it, or start the server.
+        try pass11ControlClick("setupAssistant.reviewDraft", in: assistant, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "closing assistant before the profile editor") { !assistant.exists }
+        let editor = try pass11Sheet(containing: "profiles.editor.name", in: window, app: app, pid: pid)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 1)
+        XCTAssertTrue(window.frame.insetBy(dx: -2, dy: -2).contains(editor.frame),
+                      "The profile editor must fit the workspace, including its persistent action footer")
+        for identifier in ["profiles.editor.cancel", "profiles.editor.save"] {
+            let action = try requiredUniqueElement(identifier, in: editor)
+            XCTAssertTrue(editor.frame.contains(action.frame), "\(identifier) must remain inside the editor")
+            XCTAssertTrue(action.isHittable, "\(identifier) must remain reachable without scrolling the form")
+        }
+        let editorName = try requiredUniqueElement("profiles.editor.name", in: editor)
+        XCTAssertEqual(editorName.value as? String, draftName)
+        try pass11RevealInForm("profiles.editor.enabled", in: editor, app: app, pid: pid)
+        let enabled = try requiredUniqueElement("profiles.editor.enabled", in: editor)
+        XCTAssertEqual(nativeToggleState(from: enabled.value), false, "An assistant draft must begin disabled")
+        try pass11RevealInForm("profiles.editor.default", in: editor, app: app, pid: pid)
+        let defaultEntry = try requiredUniqueElement("profiles.editor.default", in: editor)
+        XCTAssertEqual(nativeToggleState(from: defaultEntry.value), false, "An assistant draft must not become the default")
+        attachUIState("setup-assistant-disabled-profile-draft", app: app, window: window)
+        try pass11ControlClick("profiles.editor.cancel", in: editor, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "cancelling the reviewed assistant draft") { !editor.exists }
+        XCTAssertEqual(pass11Identifiers(prefix: "profiles.select.", in: window), before)
+        attachUIState("setup-assistant-editor-cancel-preserves-profiles", app: app, window: window)
+    }
+
+    @MainActor
+    func testProfilesClientMenuPopoverAtMinimumWindow() throws {
+        let app = revampControlApplication(windowSize: "900x620")
+        app.launch()
+        defer { app.terminate() }
+        let window = try exactMainWindow(in: app)
+        try performKeyCommand("5", modifiers: .command, app: app, window: window,
+                              context: "opening compact Profiles")
+        _ = try requiredUniqueElement("screen.profiles", in: window)
+        _ = try requiredUniqueElement("profiles.menuPreview", in: window)
+        try proveProfilesClientMenu(app: app, window: window, context: "minimum window")
+        _ = try requiredUniqueElement("screen.profiles", in: window)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 0)
+    }
+
+    @MainActor
+    private func revampControlApplication(windowSize: String) -> XCUIApplication {
+        let app = productionApplication()
+        app.launchArguments += [
+            "-ApplePersistenceIgnoreState", "YES", "-PXEaseUITestWindowSize", windowSize,
+            Self.uiTestInspectorPresentedArgument, "false",
+        ]
+        return app
+    }
+
+    @MainActor
+    private func revampOpenCommandPalette(
+        app: XCUIApplication, window: XCUIElement, pid: pid_t
+    ) throws -> XCUIElement {
+        try performKeyCommand("k", modifiers: .command, app: app, window: window,
+                              context: "opening the native command palette")
+        let palette = try pass11Sheet(containing: "palette.search", in: window, app: app, pid: pid)
+        XCTAssertEqual(window.descendants(matching: .sheet).count, 1)
+        _ = try requiredUniqueElement("palette.sheet", in: palette)
+        _ = try requiredUniqueElement("palette.results", in: palette)
+        _ = try requiredUniqueElement("palette.close", in: palette)
+        return palette
+    }
+
+    @MainActor
+    private func revampLibrarySearchField(in window: XCUIElement) throws -> XCUIElement {
+        let container = try requiredUniqueElement("images.searchControl", in: window)
+        let fields = container.descendants(matching: .any).matching(NSPredicate(
+            format: "elementType == %d OR elementType == %d",
+            XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.searchField.rawValue
+        ))
+        guard fields.count == 1 else {
+            throw contractViolation("Image Library search must expose one native text field; found \(fields.count)")
+        }
+        return fields.element(boundBy: 0)
+    }
+
+    @MainActor
     func testPass11ProfileDraftCancelPreservesExistingProfiles() throws {
         let app = pass11ControlApplication()
         app.launch()
@@ -3268,7 +3751,7 @@ final class ProductionLaunchUITests: XCTestCase {
         try requireRunningForeground(app, context: context)
         guard let front = NSWorkspace.shared.frontmostApplication,
               front.processIdentifier == pid, front.bundleIdentifier == "dev.pxestudio.app" else {
-            throw contractViolation("Original PXEase PID \(pid) lost foreground ownership while \(context)")
+            throw contractViolation("Original IPXease PID \(pid) lost foreground ownership while \(context)")
         }
     }
 
@@ -3287,6 +3770,7 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     private func pass11ControlClick(_ identifier: String, in root: XCUIElement,
                                     app: XCUIApplication, pid: pid_t,
+                                    beforeClick: () throws -> Void = {},
                                     afterClick: () -> Void = {}) throws {
         try pass11RequirePID(app, pid: pid, context: "clicking \(identifier)")
         let target = try requiredUniqueElement(identifier, in: root)
@@ -3296,6 +3780,7 @@ final class ProductionLaunchUITests: XCTestCase {
         guard settled.isEnabled && settled.isHittable else {
             throw contractViolation("\(identifier) is not an enabled hittable control")
         }
+        try beforeClick()
         settled.click()
         afterClick()
         try pass11RequirePID(app, pid: pid, context: "after clicking \(identifier)")
@@ -3307,6 +3792,43 @@ final class ProductionLaunchUITests: XCTestCase {
         let window = try requiredUniqueWindow("com_apple_SwiftUI_Settings_window", in: app)
         try pass11RequirePID(app, pid: pid, context: "binding Settings")
         return window
+    }
+
+    @MainActor
+    private func pass11ResizeSettings(_ settings: XCUIElement, app: XCUIApplication,
+                                      pid: pid_t, to size: CGSize) throws {
+        let context = "resizing Settings to \(Int(size.width))×\(Int(size.height))"
+        try pass11RequirePID(app, pid: pid, context: context)
+        try bringWindowToFront(settings, app: app, context: context)
+        let application = AXUIElementCreateApplication(pid)
+        guard let windows = try pass11NativeAXAttribute(kAXWindowsAttribute, of: application) as? [AXUIElement] else {
+            throw contractViolation("Native Settings window enumeration is unavailable")
+        }
+        let nativeSettings = try windows.filter {
+            try pass11NativeAXAttribute(kAXIdentifierAttribute, of: $0) as? String == "com_apple_SwiftUI_Settings_window"
+        }
+        guard nativeSettings.count == 1, settings.exists else {
+            throw contractViolation("Native Settings resize requires the exact unique Settings window")
+        }
+        var requested = size
+        guard let value = AXValueCreate(.cgSize, &requested) else {
+            throw contractViolation("Cannot encode the requested Settings size")
+        }
+        try pass11RequirePID(app, pid: pid, context: "sending the native Settings resize")
+        let result = AXUIElementSetAttributeValue(nativeSettings[0], kAXSizeAttribute as CFString, value)
+        guard result == .success else {
+            throw contractViolation("Native Settings resize failed with AX error \(result.rawValue)")
+        }
+        try pass11Wait(app, pid: pid, context: context, timeout: 5) {
+            abs(settings.frame.width - size.width) <= 1
+                && abs(settings.frame.height - size.height) <= 1
+        }
+        XCTAssertEqual(settings.frame.width, size.width, accuracy: 1)
+        XCTAssertEqual(settings.frame.height, size.height, accuracy: 1)
+        XCTAssertEqual(settingsSidebarToggleQuery(in: settings).count, 1,
+                       "Resizing Settings must preserve its single native sidebar toggle")
+        assertNativeSettingsSidebarTogglePlacement(try settingsSidebarToggle(in: settings), in: settings)
+        try pass11RequirePID(app, pid: pid, context: "after the native Settings resize")
     }
 
     @MainActor
@@ -3350,6 +3872,174 @@ final class ProductionLaunchUITests: XCTestCase {
             throw contractViolation("Appearance must expose three native segments with exactly one selected")
         }
         return selected[0].label
+    }
+
+    @MainActor
+    private func pass11SelectedAppIcon(in root: XCUIElement) throws -> String {
+        let prefix = Self.appIconChoiceIdentifierPrefix
+        let choices = root.descendants(matching: .button).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", prefix)
+        ).allElementsBoundByIndex
+        let expectedIdentifiers = Set(Self.appIconVariants.map { prefix + $0 })
+        guard choices.count == expectedIdentifiers.count,
+              Set(choices.map(\.identifier)) == expectedIdentifiers else {
+            throw contractViolation("App icon must expose exactly one native button for each of its six choices")
+        }
+        let selected = choices.filter { ($0.value as? String) == "Selected" }
+        guard selected.count == 1,
+              choices.allSatisfy({ ["Selected", "Not selected"].contains($0.value as? String ?? "") }) else {
+            throw contractViolation("App icon choices must expose exactly one Selected accessibility value")
+        }
+        return String(selected[0].identifier.dropFirst(prefix.count))
+    }
+
+    @MainActor
+    private func pass11SelectAppIcon(_ variant: String, in root: XCUIElement,
+                                    app: XCUIApplication, pid: pid_t) throws {
+        guard Self.appIconVariants.contains(variant) else {
+            throw contractViolation("Unknown app icon choice \(variant)")
+        }
+        try pass11ControlClick(Self.appIconChoiceIdentifierPrefix + variant,
+                               in: root, app: app, pid: pid)
+        try pass11Wait(app, pid: pid, context: "waiting for app icon \(variant)") {
+            (try? self.pass11SelectedAppIcon(in: root)) == variant
+        }
+    }
+
+    @MainActor
+    private func pass11ActivateUnselectedAppIconWithKeyboard(
+        in settings: XCUIElement, app: XCUIApplication, pid: pid_t
+    ) throws {
+        // AppKit reports Keyboard Navigation, not the separate Accessibility
+        // Full Keyboard Access setting. Preserve the host's existing policy.
+        guard NSApplication.shared.isFullKeyboardAccessEnabled else {
+            let evidence = XCTAttachment(string: """
+            status=NOT_RUN
+            phase=app-icon-keyboard-activation
+            reason=Host Keyboard Navigation is disabled
+            NSApplication.isFullKeyboardAccessEnabled=false
+            Global keyboard policy was not changed. Icon button actions and baseline restoration continue.
+            """)
+            evidence.name = "pass11-app-icon-keyboard-activation"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            return
+        }
+        let before = try pass11SelectedAppIcon(in: settings)
+        guard let variant = Self.appIconVariants.first(where: { $0 != before }) else {
+            throw contractViolation("Keyboard icon proof needs a different, unselected choice")
+        }
+        let identifier = Self.appIconChoiceIdentifierPrefix + variant
+        let target = settings.buttons.matching(identifier: identifier)
+        guard target.count == 1, target.element.isEnabled else {
+            throw contractViolation("Keyboard icon proof requires one enabled native button")
+        }
+        try waitForStableHittableFrame(of: target.element)
+        try bringWindowToFront(settings, app: app, context: "focusing Settings before keyboard icon proof")
+        let application = AXUIElementCreateApplication(pid)
+        var route = "existing-native-focus"
+        var tabMoves = 0
+        let deadline = Date(timeIntervalSinceNow: 8)
+        while try pass11NativeFocusedIdentifier(application) != identifier,
+              tabMoves < 12, Date() < deadline {
+            try pass11RequirePID(app, pid: pid, context: "tabbing toward an unselected app icon")
+            settings.typeKey(.tab, modifierFlags: [])
+            tabMoves += 1
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        if try pass11NativeFocusedIdentifier(application) == identifier {
+            if tabMoves > 0 { route = "tab-navigation" }
+        } else {
+            // Native macOS Tab policy can omit buttons. Do not change the
+            // user's global policy or count explicit focus as Tab coverage.
+            let nativeTarget = try pass11NativeSettingsElement(identifier, application: application)
+            try pass11RequirePID(app, pid: pid, context: "focusing the exact unselected app icon")
+            let result = AXUIElementSetAttributeValue(nativeTarget, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            guard result == .success else {
+                throw contractViolation("Native app icon focus failed with AX error \(result.rawValue)")
+            }
+            try pass11Wait(app, pid: pid, context: "observing exact native app icon focus", timeout: 2) {
+                (try? self.pass11NativeFocusedIdentifier(application)) == identifier
+            }
+            route = "explicit-accessibility-focus"
+        }
+        guard try pass11SelectedAppIcon(in: settings) == before,
+              try pass11NativeFocusedIdentifier(application) == identifier else {
+            throw contractViolation("Native focus alone must preserve selection and remain on the exact icon button")
+        }
+        try pass11RequirePID(app, pid: pid, context: "activating the focused app icon with Space")
+        settings.typeKey(.space, modifierFlags: [])
+        try pass11Wait(app, pid: pid, context: "observing physical Space icon activation") {
+            (try? self.pass11SelectedAppIcon(in: settings)) == variant
+        }
+        let evidence = XCTAttachment(string: """
+        status=PASS
+        NSApplication.isFullKeyboardAccessEnabled=true
+        focusRoute=\(route)
+        tabMoves=\(tabMoves)
+        activation=physical-Space
+        before=\(before)
+        selected=\(variant)
+        pid=\(pid)
+        Global keyboard policy was not changed. Explicit accessibility focus is not Tab-navigation proof.
+        """)
+        evidence.name = "pass11-app-icon-keyboard-activation"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        attachUIState("pass11-settings-only-app-icon-keyboard", app: app, window: settings)
+    }
+
+    @MainActor
+    private func pass11NativeAXAttribute(_ attribute: String, of element: AXUIElement) throws -> CFTypeRef? {
+        guard AXUIElementSetMessagingTimeout(element, 0.25) == .success else {
+            throw contractViolation("Cannot bound the native accessibility focus query")
+        }
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+        if result == .noValue || result == .attributeUnsupported { return nil }
+        guard result == .success else {
+            throw contractViolation("Native accessibility query \(attribute) failed with AX error \(result.rawValue)")
+        }
+        return value
+    }
+
+    @MainActor
+    private func pass11NativeFocusedIdentifier(_ application: AXUIElement) throws -> String? {
+        guard let value = try pass11NativeAXAttribute(kAXFocusedUIElementAttribute, of: application) else { return nil }
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            throw contractViolation("Native focused element has an unexpected accessibility type")
+        }
+        let focused = value as! AXUIElement
+        return try pass11NativeAXAttribute(kAXIdentifierAttribute, of: focused) as? String
+    }
+
+    @MainActor
+    private func pass11NativeSettingsElement(_ identifier: String, application: AXUIElement) throws -> AXUIElement {
+        guard let windows = try pass11NativeAXAttribute(kAXWindowsAttribute, of: application) as? [AXUIElement] else {
+            throw contractViolation("Native Settings window enumeration is unavailable")
+        }
+        let settings = try windows.filter {
+            try pass11NativeAXAttribute(kAXIdentifierAttribute, of: $0) as? String == "com_apple_SwiftUI_Settings_window"
+        }
+        guard settings.count == 1 else { throw contractViolation("Native Settings window is not unique") }
+        var pending = settings
+        var matches: [AXUIElement] = []
+        var visited = 0
+        let deadline = Date(timeIntervalSinceNow: 3)
+        while let element = pending.popLast() {
+            guard visited < 512, Date() < deadline else {
+                throw contractViolation("Native icon focus lookup exceeded its bounded Settings traversal")
+            }
+            visited += 1
+            if try pass11NativeAXAttribute(kAXIdentifierAttribute, of: element) as? String == identifier {
+                matches.append(element)
+            }
+            if let children = try pass11NativeAXAttribute(kAXChildrenAttribute, of: element) as? [AXUIElement] {
+                pending.append(contentsOf: children)
+            }
+        }
+        guard matches.count == 1 else { throw contractViolation("Native icon focus target is not unique") }
+        return matches[0]
     }
 
     @MainActor
@@ -3414,8 +4104,16 @@ final class ProductionLaunchUITests: XCTestCase {
         field.typeKey(.delete, modifierFlags: [])
         if !text.isEmpty { field.typeText(text) }
         try pass11RequirePID(app, pid: pid, context: "after editing scoped text")
-        try pass11Wait(app, pid: pid, context: "verifying scoped text value") {
-            (field.value as? String ?? "") == text
+        do {
+            try pass11Wait(app, pid: pid, context: "verifying scoped text value") {
+                (field.value as? String ?? "") == text
+            }
+        } catch {
+            let evidence = XCTAttachment(string: "Field: \(field.identifier)\nExpected: \(text)\nObserved: \(String(describing: field.value))\n\(app.debugDescription)")
+            evidence.name = "scoped-text-mismatch"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            throw error
         }
     }
 
@@ -3437,38 +4135,57 @@ final class ProductionLaunchUITests: XCTestCase {
     @MainActor
     private func pass11ExerciseCopy(_ identifier: String, in root: XCUIElement,
                                     app: XCUIApplication, pid: pid_t) throws {
-        let pasteboard = NSPasteboard.general
-        let original = (pasteboard.pasteboardItems ?? []).map { item in
-            Dictionary(uniqueKeysWithValues: item.types.compactMap { type in
-                item.data(forType: type).map { (type, $0) }
-            })
+        try Self.preservingReportClipboard(.general) { before, after in
+            try pass11ControlClick(identifier, in: root, app: app, pid: pid,
+                                   beforeClick: before, afterClick: after)
         }
+    }
+
+    @MainActor
+    fileprivate static func preservingReportClipboard(
+        _ pasteboard: NSPasteboard,
+        performCopy: (_ beforeClick: () throws -> Void, _ afterClick: () -> Void) throws -> Void
+    ) throws {
         let initialCount = pasteboard.changeCount
+        let unsafeSnapshot = UIAutomationContractViolation(
+            message: "Cannot preserve all clipboard contents. Cancelled Copy."
+        )
+        // Materialize every representation before sending input. A partial
+        // snapshot cannot restore a promised or unavailable format.
+        guard let items = pasteboard.pasteboardItems else { throw unsafeSnapshot }
+        let original = try items.map { item in
+            let copy = NSPasteboardItem()
+            guard !item.types.isEmpty else { throw unsafeSnapshot }
+            for type in item.types {
+                guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
+                    throw unsafeSnapshot
+                }
+            }
+            return copy
+        }
         var copiedCount: Int?
         defer {
-            // Preserve a later external clipboard change if one occurs.
             if let copiedCount, pasteboard.changeCount == copiedCount {
-                pasteboard.clearContents()
-                let restored = original.map { values in
-                    let item = NSPasteboardItem()
-                    for (type, data) in values { item.setData(data, forType: type) }
-                    return item
+                let clearCount = pasteboard.clearContents()
+                if !original.isEmpty, pasteboard.changeCount == clearCount, !pasteboard.writeObjects(original) {
+                    XCTFail("Could not restore the original clipboard items")
                 }
-                pasteboard.writeObjects(restored)
             }
         }
-        try pass11ControlClick(identifier, in: root, app: app, pid: pid) {
-            // The product's Copy action writes synchronously. Preserve its
-            // restoration ownership before the post-input foreground guard
-            // can throw, while leaving a later external clipboard write alone.
-            if pasteboard.changeCount != initialCount { copiedCount = pasteboard.changeCount }
+        try performCopy({
+            guard pasteboard.changeCount == initialCount else { throw unsafeSnapshot }
+        }, {
+            // Activity and Diagnostics synchronously write bracketed reports.
+            // Bind ownership once, before the post-click foreground check can
+            // throw. Never adopt a later clipboard writer's change count.
+            let count = pasteboard.changeCount
+            guard count != initialCount, let text = pasteboard.string(forType: .string),
+                  text.hasPrefix("["), text.contains("] "), pasteboard.changeCount == count else { return }
+            copiedCount = count
+        })
+        guard let copiedCount, pasteboard.changeCount == copiedCount else {
+            throw UIAutomationContractViolation(message: "Copy did not produce a stable, nonempty clipboard report")
         }
-        try pass11Wait(app, pid: pid, context: "waiting for \(identifier) clipboard write") {
-            pasteboard.changeCount != initialCount
-        }
-        copiedCount = pasteboard.changeCount
-        XCTAssertFalse((pasteboard.string(forType: .string) ?? "").isEmpty,
-                       "\(identifier) must copy a nonempty report")
     }
 
     @MainActor
@@ -3508,7 +4225,7 @@ final class ProductionLaunchUITests: XCTestCase {
 
         var utterances = [try voiceOver.currentSpeech().utterance]
         for _ in 0..<48 {
-            try requireRunningForeground(app, context: "traversing PXEase with VoiceOver")
+            try requireRunningForeground(app, context: "traversing IPXease with VoiceOver")
             utterances.append(try voiceOver.moveForward().utterance)
         }
         let nonemptyUtterances = utterances.filter {
@@ -3519,14 +4236,14 @@ final class ProductionLaunchUITests: XCTestCase {
         transcript.lifetime = .keepAlways
         add(transcript)
 
-        XCTAssertFalse(nonemptyUtterances.isEmpty, "VoiceOver must speak the PXEase window")
+        XCTAssertFalse(nonemptyUtterances.isEmpty, "VoiceOver must speak the IPXease window")
         XCTAssertTrue(
             nonemptyUtterances.contains { utterance in
-                ["PXEase", "Overview", "Server", "Prepare", "Deploy", "Observe"].contains {
+                ["IPXease", "Overview", "Server", "Prepare", "Deploy", "Observe"].contains {
                     utterance.localizedCaseInsensitiveContains($0)
                 }
             },
-            "VoiceOver traversal must reach identifiable PXEase content"
+            "VoiceOver traversal must reach identifiable IPXease content"
         )
         try requireRunningForeground(app, context: "finishing VoiceOver traversal")
         attachUIState("voiceover-main-window", app: app, window: window)
@@ -3613,6 +4330,9 @@ final class ProductionLaunchUITests: XCTestCase {
                 app: app,
                 window: window
             )
+            if destination.id == "profiles", element("profiles.menuPreview", in: window).exists {
+                try proveProfilesClientMenu(app: app, window: window, context: caseName)
+            }
         }
 
         if entersFullScreen {
@@ -3955,6 +4675,44 @@ final class ProductionLaunchUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         return true
+    }
+
+    @MainActor
+    private func proveProfilesClientMenu(
+        app: XCUIApplication,
+        window: XCUIElement,
+        context: String
+    ) throws {
+        let previews = window.descendants(matching: .any).matching(identifier: "profiles.menuPreview")
+        guard previews.count <= 1 else {
+            throw contractViolation("The Profiles Client Menu control must be unique for \(context)")
+        }
+        let isPopover = previews.count == 1
+        if isPopover {
+            let preview = previews.element(boundBy: 0)
+            try waitForStableHittableFrame(of: preview)
+            try requireRunningForeground(app, context: "opening Client Menu for \(context)")
+            preview.click()
+            try requireRunningForeground(app, context: "after opening Client Menu for \(context)")
+        }
+        // At compact detail widths publication status belongs to the native
+        // popover. Its AX subtree may live outside the main window, so bind
+        // through the launched app while the exact anchor remains identified.
+        let title = try requiredUniqueElement("profiles.activeClientMenu.title", in: app)
+        _ = try requiredUniqueElement("profiles.menuPanel", in: app)
+        XCTAssertTrue(title.isHittable, "The current publication status must be visible")
+        attachUIState("profiles-client-menu-\(context)", app: app, window: window)
+        if isPopover {
+            // The native popover owns keyboard focus in a separate surface.
+            // Target the foreground application so Escape reaches that surface
+            // rather than making its parent window the keyboard target.
+            try requireRunningForeground(app, context: "closing Client Menu for \(context)")
+            app.typeKey(.escape, modifierFlags: [])
+            try requireRunningForeground(app, context: "after closing Client Menu for \(context)")
+            guard title.waitForNonExistence(timeout: 2) else {
+                throw contractViolation("Client Menu remained visible after Escape for \(context)")
+            }
+        }
     }
 
     @MainActor
@@ -4331,7 +5089,7 @@ final class ProductionLaunchUITests: XCTestCase {
         }
     }
 
-    private static func runProcess(
+    fileprivate static func runProcess(
         executableURL: URL,
         arguments: [String]
     ) throws -> (status: Int32, standardOutput: Data, standardError: Data) {
@@ -4343,12 +5101,19 @@ final class ProductionLaunchUITests: XCTestCase {
         process.standardOutput = standardOutput
         process.standardError = standardError
         try process.run()
+
+        // hdiutil info -plist can exceed a pipe's capacity when the host
+        // has many mounted images. Drain both streams while the child runs.
+        let errors = Mutex(Data())
+        let errorDrain = DispatchGroup()
+        DispatchQueue.global(qos: .userInitiated).async(group: errorDrain) {
+            let bytes = standardError.fileHandleForReading.readDataToEndOfFile()
+            errors.withLock { $0 = bytes }
+        }
+        let output = standardOutput.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return (
-            process.terminationStatus,
-            standardOutput.fileHandleForReading.readDataToEndOfFile(),
-            standardError.fileHandleForReading.readDataToEndOfFile()
-        )
+        errorDrain.wait()
+        return (process.terminationStatus, output, errors.withLock { $0 })
     }
 
     @MainActor
@@ -4517,18 +5282,18 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         guard count == 1 else {
             throw contractViolation(
-                "The launched PXEase app must expose exactly one window containing \(Self.mainWorkspaceIdentifier); found \(count)"
+                "The launched IPXease app must expose exactly one window containing \(Self.mainWorkspaceIdentifier); found \(count)"
             )
         }
         let window = query.element(boundBy: 0)
         guard window.exists else {
-            throw contractViolation("The launched PXEase app did not expose its main window")
+            throw contractViolation("The launched IPXease app did not expose its main window")
         }
         let identifierQuery = app.windows.matching(identifier: Self.mainWindowIdentifier)
         let identifierCount = identifierQuery.count
         guard identifierCount <= 1 else {
             throw contractViolation(
-                "The launched PXEase app exposed \(identifierCount) \(Self.mainWindowIdentifier) windows"
+                "The launched IPXease app exposed \(identifierCount) \(Self.mainWindowIdentifier) windows"
             )
         }
         if identifierCount == 1 {
@@ -4582,12 +5347,12 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         guard containingScreens.count == 1, let screen = containingScreens.first else {
             throw contractViolation(
-                "The exact PXEase window must resolve to one unambiguous display; found \(containingScreens.count)"
+                "The exact IPXease window must resolve to one unambiguous display; found \(containingScreens.count)"
             )
         }
         guard displayID(for: screen) == expectedDisplayID else {
             throw contractViolation(
-                "The exact PXEase window opened on display \(String(describing: displayID(for: screen))), not the requested built-in display \(expectedDisplayID)"
+                "The exact IPXease window opened on display \(String(describing: displayID(for: screen))), not the requested built-in display \(expectedDisplayID)"
             )
         }
         let visibleFrame = try xcuiFrame(for: screen.visibleFrame)
@@ -4595,7 +5360,7 @@ final class ProductionLaunchUITests: XCTestCase {
               window.frame.maxX <= visibleFrame.maxX + 1,
               window.frame.minY >= visibleFrame.minY - 1,
               window.frame.maxY <= visibleFrame.maxY + 1 else {
-            throw contractViolation("The exact PXEase window is outside its containing display's visible frame")
+            throw contractViolation("The exact IPXease window is outside its containing display's visible frame")
         }
         return window
     }
@@ -4811,7 +5576,7 @@ final class ProductionLaunchUITests: XCTestCase {
     ) throws {
         guard app.state == .runningForeground else {
             throw contractViolation(
-                "PXEase must remain the original running foreground application while \(context); state was \(app.state.rawValue)"
+                "IPXease must remain the original running foreground application while \(context); state was \(app.state.rawValue)"
             )
         }
     }
@@ -4821,7 +5586,11 @@ final class ProductionLaunchUITests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> UIAutomationContractViolation {
-        UIAutomationContractViolation(message: "\(message) [\(file):\(line)]")
+        let detail = "\(message) [\(file):\(line)]"
+        // Preserve the actionable failure even if beta XCTest stalls while
+        // symbolicating the thrown error's call stack.
+        print("UI automation contract failure: \(detail)")
+        return UIAutomationContractViolation(message: detail)
     }
 
     @MainActor
@@ -5201,7 +5970,7 @@ final class ProductionLaunchUITests: XCTestCase {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         }
         throw contractViolation(
-            "The exact PXEase window did not reach the expected frame while \(context); frame was \(NSStringFromRect(window.frame))"
+            "The exact IPXease window did not reach the expected frame while \(context); frame was \(NSStringFromRect(window.frame))"
         )
     }
 
@@ -5648,4 +6417,49 @@ final class ProductionLaunchUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed)
     }
 
+}
+
+// Runner-only checks. These never launch the app or use the general pasteboard.
+final class ProductionLaunchHarnessTests: XCTestCase {
+    @MainActor
+    func testReportCopyPreservesLaterClipboardChanges() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func write(_ value: String) {
+            board.clearContents()
+            XCTAssertTrue(board.setString(value, forType: .string))
+        }
+        write("original")
+        try ProductionLaunchUITests.preservingReportClipboard(board) { before, after in
+            try before()
+            write("[Passed] Synthetic check: complete")
+            after()
+        }
+        XCTAssertEqual(board.string(forType: .string), "original")
+
+        XCTAssertThrowsError(try ProductionLaunchUITests.preservingReportClipboard(board) { before, after in
+            try before()
+            write("[Passed] Synthetic check: complete")
+            after()
+            write("newer content")
+        })
+        XCTAssertEqual(board.string(forType: .string), "newer content")
+    }
+
+    func testFixtureProcessDrainsBothStreamsBeforeExit() throws {
+        // Bound a regression with a child-side watchdog instead of hanging XCTest.
+        let script = """
+        import os, signal
+        signal.alarm(5)
+        os.write(2, b'e' * 1048576)
+        os.write(1, b'o' * 1048576)
+        """
+        let result = try ProductionLaunchUITests.runProcess(
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-I", "-S", "-c", script]
+        )
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(result.standardOutput, Data(repeating: 0x6f, count: 1_048_576))
+        XCTAssertEqual(result.standardError, Data(repeating: 0x65, count: 1_048_576))
+    }
 }

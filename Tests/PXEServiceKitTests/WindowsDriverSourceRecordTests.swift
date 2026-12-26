@@ -88,6 +88,77 @@ struct WindowsDriverSourceRecordTests {
         }
     }
 
+    @Test("default driver source timestamps share one inspection instant and survive catalog reload",
+          arguments: ["record", "review"])
+    func defaultTimestampsRoundTrip(construction: String) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEDriverSourceDefaultTimes-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+        let record: WindowsDriverSourceRecord
+        if construction == "record" {
+            record = WindowsDriverSourceRecord(
+                sourceKind: .extractedDirectory, sourceName: "Default time fixture", displayHint: "Owned fixture",
+                sourceSHA256: String(repeating: "e", count: 64), sourceByteCount: 128,
+                disposition: .inventoryReady, infRecordCount: 1, architectureCount: 1, hardwareIDCount: 1
+            )
+        } else {
+            record = timestampInspection().reviewRecord(displayHint: "Owned fixture")
+        }
+        #expect(record.createdAt == record.inspectedAt)
+        #expect(record.updatedAt == record.inspectedAt)
+        try record.validateForPersistence()
+        let store = CatalogStore(catalogURL: databaseURL)
+        _ = try await store.applyCatalogMetadataMutation(.upsertWindowsDriverSource(record))
+        let reopened = CatalogStore(catalogURL: databaseURL)
+        // Catalog loading exercises the strict SQL chronological validator,
+        // independent of the record's in-memory validation.
+        _ = try await reopened.load()
+        let persisted = try #require(try await reopened.catalogMetadataSnapshot().windowsDriverSources.first)
+        #expect(persisted.id == record.id)
+        #expect(persisted.sourceSHA256 == record.sourceSHA256)
+        #expect(persisted.sourceByteCount == record.sourceByteCount)
+        #expect(persisted.revision == record.revision)
+        #expect(persisted.createdAt == persisted.inspectedAt)
+        #expect(persisted.updatedAt == persisted.inspectedAt)
+        try persisted.validateForPersistence()
+    }
+
+    @Test("explicit driver inspection timestamps outside creation and update fail before catalog write",
+          arguments: ["beforeCreation", "afterUpdate"])
+    func invalidInspectionTimeRejectsBeforeWrite(order: String) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEDriverSourceInvalidTimes-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let inspectionTime = timestamp.addingTimeInterval(order == "beforeCreation" ? -1 : 2)
+        let record = timestampInspection().reviewRecord(
+            displayHint: "Owned fixture", inspectedAt: inspectionTime,
+            createdAt: timestamp, updatedAt: timestamp.addingTimeInterval(1)
+        )
+        // Explicit caller values are retained; invalid chronology is rejected,
+        // rather than silently clamping a claimed inspection time.
+        #expect(record.inspectedAt == inspectionTime)
+        #expect(record.createdAt == timestamp)
+        #expect(record.updatedAt == timestamp.addingTimeInterval(1))
+        #expect(throws: CatalogMetadataContractError.self) { try record.validateForPersistence() }
+        let store = CatalogStore(catalogURL: root.appendingPathComponent("catalog.sqlite3"))
+        try await store.save(ImageCatalog(revision: 1))
+        await #expect(throws: (any Error).self) {
+            _ = try await store.applyCatalogMetadataMutation(.upsertWindowsDriverSource(record))
+        }
+        #expect(try await store.load().revision == 1)
+        #expect(try await store.catalogMetadataSnapshot().windowsDriverSources.isEmpty)
+    }
+
+    private func timestampInspection() -> WindowsDriverSourceInspection {
+        .init(sourceKind: .extractedDirectory, sourceName: "Default time fixture",
+              sourceSHA256: String(repeating: "e", count: 64), sourceByteCount: 128,
+              disposition: .inventoryReady,
+              records: [.init(relativePath: "driver.inf", architectures: [.x86_64], hardwareIDs: ["PCI\\VEN_8086&DEV_9A0B"])])
+    }
+
     @Test("package selection is exact, phase-aware, and vendor-neutral")
     func packageSelectionUsesExactTargetFacts() throws {
         let sourceID = UUID(uuidString: "28F8A6D6-2F35-4C2F-8E31-8F18A5AB5D10")!
@@ -193,9 +264,9 @@ struct WindowsDriverSourceRecordTests {
             infRecordCount: 2,
             architectureCount: 1,
             hardwareIDCount: 1,
-            inspectedAt: timestamp,
+            inspectedAt: timestamp.addingTimeInterval(2),
             createdAt: timestamp,
-            updatedAt: timestamp
+            updatedAt: timestamp.addingTimeInterval(3)
         )
 
         let receipt = try await store.applyCatalogMetadataMutation(.upsertWindowsDriverSource(record))
@@ -208,7 +279,7 @@ struct WindowsDriverSourceRecordTests {
 
         var edited = record
         edited.displayHint = "~/Documents/Drivers/Intel-RST"
-        edited.updatedAt = timestamp.addingTimeInterval(1)
+        edited.updatedAt = timestamp.addingTimeInterval(4)
         let editReceipt = try await store.applyCatalogMetadataMutation(.upsertWindowsDriverSource(edited))
         #expect(editReceipt.kind == .windowsDriverSources)
         let editedStored = try #require((try await store.catalogMetadataSnapshot()).windowsDriverSources.first)

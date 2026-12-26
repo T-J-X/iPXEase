@@ -79,9 +79,9 @@ public struct WindowsDriverSourceInspection: Codable, Equatable, Sendable {
     public func reviewRecord(
         displayHint: String,
         id: UUID = UUID(),
-        inspectedAt: Date = Date(),
-        createdAt: Date = Date(),
-        updatedAt: Date = Date(),
+        inspectedAt: Date? = nil,
+        createdAt: Date? = nil,
+        updatedAt: Date? = nil,
         revision: UInt64 = 1
     ) -> PXECore.WindowsDriverSourceRecord {
         PXECore.WindowsDriverSourceRecord(

@@ -13,6 +13,7 @@ struct ImageLibraryPresentationTests {
             family: .ubuntu,
             architecture: "x86_64"
         )
+        let editions = "Enterprise LTSC, Professional, Enterprise LTSC"
         let windows = image(
             id: UUID(uuidString: "20000000-0000-0000-0000-000000000001")!,
             name: "Recovery Environment",
@@ -20,8 +21,12 @@ struct ImageLibraryPresentationTests {
             family: .windows,
             architecture: "arm64",
             sourceFilename: "Win11_Recovery_27H2.iso",
-            edition: "Enterprise LTSC",
-            metadata: ["windows.build": "26100.1742", "windows.language": "en-US"]
+            edition: editions,
+            metadata: [
+                "windows.build": "26100.1742",
+                "windows.language": "en-US",
+                "windows.editions": editions,
+            ]
         )
         let images = [ubuntu, windows]
 
@@ -31,6 +36,18 @@ struct ImageLibraryPresentationTests {
         #expect(results(images, search: "arm64").map(\.id) == [windows.id])
         #expect(results(images, search: "Win11_Recovery").map(\.id) == [windows.id])
         #expect(results(images, search: "enterprise ltsc").map(\.id) == [windows.id])
+        #expect(results(images, search: "professional").map(\.id) == [windows.id])
+        #expect(windows.metadataSummary.hasPrefix("2 editions · "))
+        #expect(!windows.metadataSummary.contains("Professional"))
+        #expect(windows.metadataSummary.contains("arm64"))
+        #expect(windows.metadataSummary.contains("26100.1742"))
+        #expect(windows.edition == editions)
+        #expect(windows.metadata["windows.editions"] == editions)
+        var duplicatedRelease = windows
+        duplicatedRelease.release = editions
+        #expect(!duplicatedRelease.metadataSummary.contains("Professional"))
+        #expect(duplicatedRelease.release == editions)
+        #expect(results([duplicatedRelease], search: "professional").map(\.id) == [windows.id])
         #expect(results(images, search: "26100.1742").map(\.id) == [windows.id])
         #expect(results(images, search: "   ").count == 2)
     }

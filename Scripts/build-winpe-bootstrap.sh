@@ -3,7 +3,8 @@ set -euo pipefail
 
 project_root="${0:A:h:h}"
 crate_root="$project_root/Tools/WinPEBootstrap"
-destination="$project_root/Resources/App/ThirdParty/winpe/pxease-winpe-bootstrap.exe"
+runtime_root="$project_root/Resources/App/ThirdParty"
+destination="$runtime_root/winpe/pxease-winpe-bootstrap.exe"
 target="x86_64-pc-windows-gnu"
 target_root="$project_root/build/WinPEBootstrap"
 
@@ -32,17 +33,24 @@ env CARGO_TARGET_DIR="$target_root" \
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
   cargo build --manifest-path "$crate_root/Cargo.toml" --locked --release --target "$target"
 
+bootstrap="$target_root/$target/release/pxease-winpe-bootstrap.exe"
+if [[ ! -f "$bootstrap" || -L "$bootstrap" || -L "$runtime_root" ||
+      -L "${destination:h}" || -L "$destination" || ( -e "$destination" && ! -f "$destination" ) ]]; then
+  print -u2 -- "The WinPE bootstrap input or destination is missing, symbolic or irregular."
+  exit 66
+fi
+/usr/bin/file "$bootstrap" | /usr/bin/grep -Fq 'PE32+ executable (console) x86-64'
 /bin/mkdir -p "${destination:h}"
-/usr/bin/ditto --noextattr \
-  "$target_root/$target/release/pxease-winpe-bootstrap.exe" \
-  "$destination"
+/usr/bin/ditto --noextattr "$bootstrap" "$destination"
 /bin/chmod 0444 "$destination"
+/usr/bin/cmp -s "$bootstrap" "$destination" || {
+  print -u2 -- "The staged WinPE bootstrap differs from the Cargo output."
+  exit 65
+}
 
-# The bootstrap is part of the signed third-party manifest. Update the
-# generated hashes and validate the complete component graph, rather than
-# patching one field and leaving another component stale.
+# Refresh only the verified WinPE copy. All other payload pins must still match.
 /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" \
-  --update --root "$project_root/Resources/App/ThirdParty"
+  --update --root "$runtime_root"
 /usr/bin/python3 "$project_root/Scripts/generate-winpe-third-party-notices.py"
 
 rust_copyright="$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html"
@@ -55,6 +63,5 @@ license_root="$project_root/Resources/App/ThirdParty/licenses"
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$project_root/Resources/App/ThirdParty"
 
-/usr/bin/file "$destination" | /usr/bin/grep -Fq 'PE32+ executable (console) x86-64'
 bootstrap_sha256="$(/usr/bin/shasum -a 256 "$destination" | /usr/bin/awk '{print $1}')"
 print "$bootstrap_sha256  $destination"

@@ -493,7 +493,7 @@ public enum RecipePackError: Error, Equatable, Sendable, CustomStringConvertible
         case .digestMismatch: "The recipe-pack manifest digest does not match its canonical bytes."
         case .manifestNotCanonical: "The recipe-pack manifest is not in the canonical wire format."
         case .manifestInvalid(let reason): "The recipe-pack manifest is invalid: \(reason)"
-        case .incompatibleApplication: "The recipe pack is incompatible with this PXEase version."
+        case .incompatibleApplication: "The recipe pack is incompatible with this IPXease version."
         case .incompatibleRecipeAPI: "The recipe pack is incompatible with this recipe API version."
         case .untrustedKey(let keyID): "Recipe-pack signing key \(keyID) is not pinned for this publisher."
         case .signatureInvalid: "The recipe-pack signature is invalid."
@@ -638,6 +638,20 @@ public enum RecipePackVerifier {
         )
     }
 
+    /// Declarative lint only: this returns no trusted capability. Signature and
+    /// publisher approval still belong to verify(_:trustStore:context:).
+    public static func lintContents(
+        _ manifest: RecipePackManifest,
+        assets: [RecipePackEmbeddedAsset],
+        context: RecipePackVerificationContext
+    ) throws {
+        guard try RecipePackCanonicalizer.encode(manifest).count <= maximumManifestBytes,
+              assets.count <= maximumAssetCount else { throw RecipePackError.archiveTooLarge }
+        try validate(manifest, context: context)
+        try verifyAssets(assets, descriptors: manifest.supportAssets)
+        try verifyFixtures(manifest.fixtures, recipes: manifest.recipes)
+    }
+
     public static func sha256(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -775,7 +789,10 @@ public enum RecipePackVerifier {
         _ assets: [RecipePackEmbeddedAsset],
         descriptors: [RecipePackSupportAsset]
     ) throws {
-        guard assets.count == descriptors.count else { throw RecipePackError.supportAssetInvalid("count") }
+        guard assets.count == descriptors.count,
+              Set(assets.map(\.relativePath)).count == assets.count else {
+            throw RecipePackError.supportAssetInvalid("count or duplicate path")
+        }
         let byPath = Dictionary(uniqueKeysWithValues: assets.map { ($0.relativePath, $0.data) })
         var total: Int64 = 0
         for descriptor in descriptors {
@@ -987,6 +1004,25 @@ public extension RecipePackManifest {
         }
     }
 
+    /// The retained predecessor is used only to advance a supported 1.2.0
+    /// catalog through its exact migration chain. Its canonical digest remains
+    /// pinned to the previous manifest; future recipe changes must not silently
+    /// rewrite that predecessor's immutable identity.
+    static let builtInCoreV13ManifestSHA256 = "8a340963d929f8422546b71d537b8948cb488a7cec2cad68fae3ff7a239d4d36"
+
+    static let builtInCoreV13: RecipePackManifest = {
+        var previous = builtInCore
+        previous.version = SemanticVersion("1.3.0")!
+        previous.createdAt = Date(timeIntervalSince1970: 1_785_283_200)
+        previous.releaseNotes = "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows, hash-bound Ubuntu and Windows unattended assets, and explicit detection-only Linux and derivative recipes."
+        previous.supersedes = RecipePackVersionReference(
+            packID: previous.packID, version: SemanticVersion("1.2.0")!
+        )
+        previous.recipes.removeAll { $0.id == BootRecipeManifest.inspectedWindowsRecipeID }
+        previous.fixtures.removeAll { $0.expectedRecipeID == BootRecipeManifest.inspectedWindowsRecipeID }
+        return previous
+    }()
+
     static let builtInCore: RecipePackManifest = {
         let fixtures: [RecipePackFixture] = [
             .init(
@@ -999,6 +1035,30 @@ public extension RecipePackManifest {
                 ),
                 expectedRecipeID: "org.pxestudio.windows11.ltsc2024",
                 expectedReadiness: .ready
+            ),
+            .init(
+                id: "inspected-windows10-x64-wim-layout",
+                inspection: try! .init(
+                    volumeLabel: "Windows 10 Enterprise",
+                    architecture: .x86_64,
+                    release: "19045.0",
+                    rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+                    metadata: [BootRecipeManifest.inspectedWindowsMetadataKey: BootRecipeManifest.inspectedWindowsMetadataValue]
+                ),
+                expectedRecipeID: BootRecipeManifest.inspectedWindowsRecipeID,
+                expectedReadiness: .experimental
+            ),
+            .init(
+                id: "inspected-windows11-x64-wim-layout",
+                inspection: try! .init(
+                    volumeLabel: "Windows 11 IoT Enterprise",
+                    architecture: .x86_64,
+                    release: "26300.9457",
+                    rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+                    metadata: [BootRecipeManifest.inspectedWindowsMetadataKey: BootRecipeManifest.inspectedWindowsMetadataValue]
+                ),
+                expectedRecipeID: BootRecipeManifest.inspectedWindowsRecipeID,
+                expectedReadiness: .experimental
             ),
             .init(
                 id: "ubuntu-24.04.4-desktop-amd64",
@@ -1094,19 +1154,19 @@ public extension RecipePackManifest {
         ]
         return RecipePackManifest(
             packID: "org.pxestudio.core",
-            // The Windows unattended support asset is part of the immutable
-            // pack identity. Bump the pack whenever its bytes change so an
-            // imported ISO can never retain a stale recipe-pack digest.
-            version: SemanticVersion("1.3.0")!,
-            createdAt: Date(timeIntervalSince1970: 1_785_283_200),
+            // Recipes and support assets share an immutable pack identity.
+            // A recipe addition requires a new version even when every pinned
+            // support asset and third-party payload remains byte-identical.
+            version: SemanticVersion("1.4.0")!,
+            createdAt: Date(timeIntervalSince1970: 1_790_985_600),
             provenance: "Bundled PXECore recipe manifest",
             publisherID: "org.pxestudio",
             minimumAppVersion: SemanticVersion("0.1.0")!,
             trustPolicy: .bundledApplicationSeal,
-            releaseNotes: "Exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows, hash-bound Ubuntu and Windows unattended assets, and explicit detection-only Linux and derivative recipes.",
+            releaseNotes: "Retains the exact Ubuntu 24.04.4 and Windows 11 LTSC 2024 workflows and unchanged hash-bound unattended assets. Adds an experimental generic Windows x64 layout for source-bound deterministic WIM inspection; prepared assets do not establish physical client qualification. Linux and derivative detection policies remain unchanged.",
             supersedes: RecipePackVersionReference(
                 packID: "org.pxestudio.core",
-                version: SemanticVersion("1.2.0")!
+                version: SemanticVersion("1.3.0")!
             ),
             recipes: BootRecipeManifest.builtIn.recipes,
             supportAssets: [

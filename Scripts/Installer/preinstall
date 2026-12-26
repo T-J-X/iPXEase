@@ -2,18 +2,111 @@
 set -euo pipefail
 
 service_name="_pxestudio"
-app_path="/Applications/PXE Studio.app"
+app_path="/Applications/IPXease.app"
+legacy_app_path="/Applications/PXE Studio.app"
+migration_team_identifier="__PXE_STUDIO_TEAM_ID__"
+migration_script="${0:A:h}/product-migration.zsh"
 support_root="/Library/Application Support/PXE Studio"
 legacy_daemon_plist="/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 expected_helper_identifier="dev.pxestudio.daemon"
 expected_legacy_program="$app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
+previous_legacy_program="$legacy_app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
 created_user=false
 created_group=false
 
+# Rendered from the verified incoming app and the final signed native tool by
+# the package builder. Old immutable packages lack this guard and are not made
+# safe by installing a later package. No operator catalog is ever restored here.
+incoming_release_build='__IPXEASE_RELEASE_BUILD__'
+incoming_catalog_reader='__IPXEASE_CATALOG_SCHEMA_VERSION__'
+packaged_native_sha256='__IPXEASE_MIGRATION_NATIVE_SHA256__'
+
 if (( EUID != 0 )); then
-  echo "PXEase service identity installation must run as root." >&2
+  echo "IPXease service identity installation must run as root." >&2
   exit 77
 fi
+
+require_catalog_compatible_install() {
+  local native_tool="${migration_script:h}/product-migration-native" actual_sha
+  [[ "$incoming_catalog_reader" =~ '^[1-9][0-9]{0,9}$' &&
+     "$packaged_native_sha256" =~ '^[0-9a-f]{64}$' ]] || {
+    echo 'The package has no authenticated catalog compatibility contract; installation was refused before mutation.' >&2
+    return 65
+  }
+  [[ -f "$native_tool" && ! -L "$native_tool" && -x "$native_tool" &&
+     "$(/usr/bin/stat -f '%u' "$native_tool")" == 0 &&
+     "$(/usr/bin/stat -f '%l' "$native_tool")" == 1 &&
+     $(( 8#$(/usr/bin/stat -f '%Lp' "$native_tool") & 8#022 )) == 0 ]] || {
+    echo 'The package catalog verifier is not a protected regular executable.' >&2
+    return 65
+  }
+  actual_sha="$(/usr/bin/shasum -a 256 "$native_tool" | /usr/bin/awk '{print $1}')"
+  [[ "$actual_sha" == "$packaged_native_sha256" ]] || {
+    echo 'The package catalog verifier differs from its pinned signed bytes.' >&2
+    return 65
+  }
+  /usr/bin/env -i "$native_tool" catalog-preflight "$incoming_catalog_reader"
+}
+
+select_installed_product() {
+  local selector_script="${migration_script:h}/installed-product.zsh"
+  [[ -f "$selector_script" && ! -L "$selector_script" ]] || {
+    echo "The installer has no trusted installed-product verifier." >&2
+    return 65
+  }
+  source "$selector_script" || return 65
+  ipxease_select_installed_app
+}
+
+require_current_or_newer_build() {
+  local installed="$1" LC_ALL=C
+  if [[ ! "$installed" =~ '^[1-9][0-9]*$' ]]; then
+    echo "Cannot establish the installed IPXease build. Repair the paired installation first." >&2
+    return 65
+  fi
+  # Compare canonical decimal strings without overflowing shell arithmetic.
+  if (( ${#installed} > ${#incoming_release_build} )) ||
+      { (( ${#installed} == ${#incoming_release_build} )) && [[ "$installed" > "$incoming_release_build" ]]; }; then
+    echo "IPXease release build $incoming_release_build cannot replace newer build $installed." >&2
+    return 65
+  fi
+}
+
+require_release_upgrade() {
+  local receipts component installed_build
+  # The separate private lane supports reviewed, catalog-compatible rollback.
+  [[ -z "$migration_team_identifier" && -z "$incoming_release_build" ]] && return 0
+  [[ "$migration_team_identifier" =~ '^[A-Z0-9]{10}$' && "$incoming_release_build" =~ '^[1-9][0-9]*$' ]] || {
+    echo "The release installer has no valid pinned team and build." >&2
+    return 65
+  }
+  receipts="$(/usr/sbin/pkgutil --pkgs)" || {
+    echo "Cannot verify IPXease package receipts before replacement." >&2
+    return 65
+  }
+  for component in "${(@f)receipts}"; do
+    [[ "$component" == dev.pxestudio.app.component ]] || continue
+    installed_build="$(LC_ALL=C /usr/sbin/pkgutil --pkg-info "$component" |
+      /usr/bin/awk '$1 == "version:" && NF == 2 {print $2}')" || return 65
+    require_current_or_newer_build "$installed_build" || return
+  done
+  if [[ -e "$app_path" || -L "$app_path" ]]; then
+    if [[ -e "$legacy_app_path" || -L "$legacy_app_path" ]]; then
+      echo "Both IPXease application paths exist. Recover the previous installation before updating." >&2
+      return 65
+    fi
+  elif [[ ! -e "$legacy_app_path" && ! -L "$legacy_app_path" ]]; then
+    return 0
+  fi
+  select_installed_product || return 65
+  installed_build="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$REPLY/Contents/Info.plist")" || return 65
+  require_current_or_newer_build "$installed_build"
+}
+
+# These checks precede service-account creation, runner quiesce, journal preparation,
+# and installer payload replacement. Refusal leaves the usable pair intact.
+require_release_upgrade
+require_catalog_compatible_install
 
 record_exists() {
   /usr/bin/dscl . -read "$1" >/dev/null 2>&1
@@ -30,18 +123,19 @@ matching_record_names() {
 }
 
 require_offline_and_quiesce_runner() {
-  local active_program active_ledger share_ledger mount_ledger_root
+  local active_program active_ledger share_ledger mount_ledger_root launch_output query_status actual_program current_app
   local escaped_helper_identifier mach_service
 
-  if /usr/bin/pgrep -f '^/Applications/PXE Studio[.]app/Contents/MacOS/PXE Studio($| )' >/dev/null 2>&1; then
-    echo "Quit PXEase before installing or replacing its application bundle." >&2
+  if /usr/bin/pgrep -f '^/Applications/(IPXease[.]app/Contents/MacOS/IPXease|PXE Studio[.]app/Contents/MacOS/PXE Studio)($| )' >/dev/null 2>&1; then
+    echo "Quit IPXease before installing or replacing its application bundle." >&2
     return 65
   fi
   for active_program in \
-    '^/Applications/PXE Studio[.]app/Contents/Library/LaunchServices/PXEHTTPServer($| )' \
-    '^/Applications/PXE Studio[.]app/Contents/Resources/ThirdParty/dnsmasq($| )'; do
+    '^/Applications/(IPXease|PXE Studio)[.]app/Contents/Library/LaunchServices/PXEHTTPServer($| )' \
+    '^/Applications/(IPXease|PXE Studio)[.]app/Contents/Library/LaunchServices/PXELocalModelRunner($| )' \
+    '^/Applications/(IPXease|PXE Studio)[.]app/Contents/Resources/ThirdParty/dnsmasq($| )'; do
     if /usr/bin/pgrep -f "$active_program" >/dev/null 2>&1; then
-      echo "Stop PXEase services before installing or replacing its application bundle." >&2
+      echo "Stop IPXease services and finish local media recognition before replacing its application bundle." >&2
       return 65
     fi
   done
@@ -50,69 +144,107 @@ require_offline_and_quiesce_runner() {
     if [[ ! -d "$support_root" || -L "$support_root" ||
           "$(/usr/bin/stat -f '%Su' "$support_root")" != "root" ||
           $(( 8#$(/usr/bin/stat -f '%Lp' "$support_root") & 8#022 )) != 0 ]]; then
-      echo "The PXEase support root is not a protected root-owned directory; refusing replacement." >&2
+      echo "The IPXease support root is not a protected root-owned directory; refusing replacement." >&2
       return 65
     fi
     for active_ledger in \
       "$support_root/State/dnsmasq-process.json" \
       "$support_root/State/http-process.json"; do
       if [[ -e "$active_ledger" ]]; then
-        echo "Stop or repair PXEase before installation; an owned-process ledger remains: $active_ledger" >&2
+        echo "Stop or repair IPXease before installation; an owned-process ledger remains: $active_ledger" >&2
         return 65
       fi
     done
     share_ledger="$support_root/State/smb-shares.json"
     if [[ -e "$share_ledger" && (! -f "$share_ledger" || -L "$share_ledger") ]]; then
-      echo "The PXEase SMB share ledger is not a regular protected file; refusing replacement." >&2
+      echo "The IPXease SMB share ledger is not a regular protected file; refusing replacement." >&2
       return 65
     fi
     if [[ -f "$share_ledger" &&
           "$(/bin/cat "$share_ledger" | /usr/bin/tr -d '[:space:]')" != "[]" ]]; then
-      echo "Stop or repair PXEase before installation; an owned SMB share remains." >&2
+      echo "Stop or repair IPXease before installation; an owned SMB share remains." >&2
       return 65
     fi
     mount_ledger_root="$support_root/State/windows-mounts"
     if [[ -e "$mount_ledger_root" && (! -d "$mount_ledger_root" || -L "$mount_ledger_root") ]]; then
-      echo "The PXEase Windows mount ledger root is not a protected directory; refusing replacement." >&2
+      echo "The IPXease Windows mount ledger root is not a protected directory; refusing replacement." >&2
       return 65
     fi
     if [[ -d "$mount_ledger_root" &&
           -n "$(/usr/bin/find "$mount_ledger_root" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-      echo "Stop or repair PXEase before installation; a Windows mount recovery ledger remains." >&2
+      echo "Stop or repair IPXease before installation; a Windows mount recovery ledger remains." >&2
       return 65
     fi
   fi
 
-  if ! /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
-    return 0
+  if launch_output="$(/bin/launchctl print system/dev.pxestudio.daemon 2>&1)"; then
+    actual_program="$(/usr/bin/printf '%s\n' "$launch_output" | /usr/bin/awk '/^[[:space:]]*program = / {sub(/^[[:space:]]*program = /, ""); print; exit}')"
+  else
+    query_status=$?
+    if [[ "$query_status" != 0 && "$launch_output" == *'Could not find service "dev.pxestudio.daemon"'* && "$launch_output" == *'domain for system'* ]]; then
+      return 0
+    fi
+    echo "Could not establish whether the IPXease runner is registered; refusing replacement." >&2
+    return 65
   fi
   if [[ ! -f "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ||
         "$(/usr/bin/stat -f '%Su' "$legacy_daemon_plist")" != "root" ||
         "$(/usr/bin/stat -f '%l' "$legacy_daemon_plist")" != "1" ||
         $(( 8#$(/usr/bin/stat -f '%Lp' "$legacy_daemon_plist") & 8#022 )) != 0 ]]; then
-    echo "The registered PXEase runner has no protected launchd manifest; refusing replacement." >&2
+    echo "The registered IPXease runner has no protected launchd manifest; refusing replacement." >&2
     return 65
   fi
+  local registered_program
+  registered_program="$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")"
   if [[ "$(/usr/bin/plutil -extract Label raw -o - "$legacy_daemon_plist")" != "$expected_helper_identifier" ||
-        "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")" != "$expected_legacy_program" ||
+        ( "$registered_program" != "$expected_legacy_program" && "$registered_program" != "$previous_legacy_program" ) ||
+        "$actual_program" != "$registered_program" ||
         "$(/usr/bin/plutil -extract ProgramArguments.1 raw -o - "$legacy_daemon_plist")" != "--runner-only" ]] ||
      /usr/bin/plutil -extract ProgramArguments.2 raw -o - "$legacy_daemon_plist" >/dev/null 2>&1; then
-    echo "The registered PXEase runner has an unexpected launchd contract; refusing replacement." >&2
+    echo "The registered IPXease runner has an unexpected launchd contract; refusing replacement." >&2
     return 65
   fi
   escaped_helper_identifier="${expected_helper_identifier//./\\.}"
   mach_service="$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")"
   if [[ "$mach_service" != "1" && "$mach_service" != "true" ]]; then
-    echo "The registered PXEase runner has an unexpected Mach service; refusing replacement." >&2
+    echo "The registered IPXease runner has an unexpected Mach service; refusing replacement." >&2
     return 65
   fi
 
+  select_installed_product || return
+  current_app="$REPLY"
+  [[ "$current_app/Contents/Library/LaunchServices/PXEStudioDaemon" == "$actual_program" ]] || return 65
+  if [[ "$migration_team_identifier" =~ '^[A-Z0-9]{10}$' ]]; then
+    /usr/bin/codesign --verify --deep --strict --all-architectures \
+      -R="identifier \"dev.pxestudio.app\" and anchor apple generic and certificate leaf[subject.OU] = \"$migration_team_identifier\"" "$current_app"
+    /usr/bin/codesign --verify --strict --all-architectures \
+      -R="identifier \"dev.pxestudio.daemon\" and anchor apple generic and certificate leaf[subject.OU] = \"$migration_team_identifier\"" "$actual_program"
+  fi
+
   /bin/launchctl bootout system "$legacy_daemon_plist"
-  if /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
-    echo "The PXEase runner remained registered after the bounded pre-install quiesce." >&2
+  if launch_output="$(/bin/launchctl print system/dev.pxestudio.daemon 2>&1)"; then
+    echo "The IPXease runner remained registered after the bounded pre-install quiesce." >&2
+    return 65
+  else
+    query_status=$?
+    if [[ "$query_status" == 0 || "$launch_output" != *'Could not find service "dev.pxestudio.daemon"'* || "$launch_output" != *'domain for system'* ]]; then
+      echo "Could not verify runner removal after quiesce; refusing replacement." >&2
+      return 65
+    fi
+  fi
+  echo "IPXease local runner was quiesced before application replacement."
+}
+
+prepare_product_migration() {
+  if [[ ! -f "$migration_script" || -L "$migration_script" ]]; then
+    echo "The installer has no trusted product-migration companion." >&2
     return 65
   fi
-  echo "PXEase local runner was quiesced before application replacement."
+  if [[ "$migration_team_identifier" =~ '^[A-Z0-9]{10}$' ]]; then
+    /bin/zsh "$migration_script" prepare --team-id "$migration_team_identifier"
+  else
+    /bin/zsh "$migration_script" prepare
+  fi
 }
 
 verify_identity() {
@@ -183,12 +315,13 @@ record_exists "/Groups/$service_name" && group_exists=true
 
 if [[ "$user_exists" == true || "$group_exists" == true ]]; then
   if [[ "$user_exists" != "$group_exists" ]]; then
-    echo "PXEase found a partial _pxestudio identity and will not overwrite it." >&2
+    echo "IPXease found a partial _pxestudio identity and will not overwrite it." >&2
     echo "Remove or repair the conflicting record explicitly, then run the signed installer again." >&2
     exit 65
   fi
   verify_identity
   require_offline_and_quiesce_runner
+  prepare_product_migration
   exit 0
 fi
 
@@ -209,19 +342,19 @@ for candidate in {499..200}; do
   fi
 done
 if [[ -z "$numeric_id" ]]; then
-  echo "No unused local service identity exists in PXEase's supported 200–499 range." >&2
+  echo "No unused local service identity exists in IPXease's supported 200–499 range." >&2
   exit 65
 fi
 
 /usr/bin/dscl . -create "/Groups/$service_name"
 created_group=true
-/usr/bin/dscl . -create "/Groups/$service_name" RealName "PXEase Service"
+/usr/bin/dscl . -create "/Groups/$service_name" RealName "IPXease Service"
 /usr/bin/dscl . -create "/Groups/$service_name" PrimaryGroupID "$numeric_id"
 /usr/bin/dscl . -create "/Groups/$service_name" Password "*"
 
 /usr/bin/dscl . -create "/Users/$service_name"
 created_user=true
-/usr/bin/dscl . -create "/Users/$service_name" RealName "PXEase Service"
+/usr/bin/dscl . -create "/Users/$service_name" RealName "IPXease Service"
 /usr/bin/dscl . -create "/Users/$service_name" UniqueID "$numeric_id"
 /usr/bin/dscl . -create "/Users/$service_name" PrimaryGroupID "$numeric_id"
 /usr/bin/dscl . -create "/Users/$service_name" NFSHomeDirectory "/var/empty"
@@ -233,7 +366,8 @@ created_user=true
 /usr/bin/dscacheutil -flushcache
 verify_identity
 require_offline_and_quiesce_runner
+prepare_product_migration
 created_user=false
 created_group=false
 
-echo "PXEase service identity is installed and locked."
+echo "IPXease service identity is installed and locked."

@@ -164,7 +164,7 @@ enum ImageRemovalCatalogMutation: Equatable, Sendable {
 public actor CatalogStore {
     public let catalogURL: URL
 
-    static let databaseSchemaVersion: Int32 = 24
+    static let databaseSchemaVersion: Int32 = 28
     private static let maximumCatalogBytes = 64 * 1_024 * 1_024
     private static let maximumCatalogImages = 10_000
     private static let maximumChildRecordsPerImage = 4_096
@@ -2226,6 +2226,514 @@ public actor CatalogStore {
         }
     }
 
+    // MARK: - Durable, bounded folder scan generations
+
+    /// Staging never changes visible source observations. A replacement
+    /// generation safely abandons an interrupted traversal rather than trusting
+    /// a serialized directory offset after a crash or filesystem change.
+    public func beginSourceGeneration(
+        _ generation: PXECore.FolderScanGeneration,
+        permitOneTimeAuthorization: Bool = false
+    ) throws -> PXECore.FolderScanGeneration {
+        try generation.validate()
+        guard generation.nextPageSequence == 0, !generation.traversalComplete,
+              generation.progress == .init() else {
+            throw ServiceError.invalidConfiguration("A new folder generation must start at its root.")
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            let source = try librarySourceForReconciliation(generation.authority.sourceID, in: database)
+            try generation.authority.requireMatches(source)
+            guard source.accessPolicy == .persistedBookmark || permitOneTimeAuthorization else {
+                throw ServiceError.invalidConfiguration("Authorize this folder before scanning.")
+            }
+            if let existing = try readSourceGeneration(generation.id, in: database) {
+                guard existing.state == "running", existing.value.authority == generation.authority,
+                      existing.value.processedThrough == generation.processedThrough,
+                      existing.value.startedAt == generation.startedAt else {
+                    throw ServiceError.invalidConfiguration("This folder generation identity is already in use.")
+                }
+                try execute("COMMIT", on: database, operation: .write)
+                committed = true
+                return existing.value
+            }
+            try prepareBindStep(
+                "DELETE FROM library_source_scan_item WHERE generation_id IN (SELECT generation_id FROM library_source_scan_generation WHERE source_id = ? AND state = 'running')",
+                binding: { bind(source.id.uuidString, at: 1, to: $0) == SQLITE_OK },
+                context: "discard interrupted folder staging", in: database
+            )
+            try prepareBindStep(
+                "UPDATE library_source_scan_generation SET state = 'interrupted' WHERE source_id = ? AND state = 'running'",
+                binding: { bind(source.id.uuidString, at: 1, to: $0) == SQLITE_OK },
+                context: "interrupt prior folder traversal", in: database
+            )
+            let payload = try encodeFolderRecord(generation)
+            try prepareBindStep(
+                "INSERT INTO library_source_scan_generation(generation_id, source_id, state, started_at, generation_json, receipt_json) VALUES(?, ?, 'running', ?, ?, NULL)",
+                binding: {
+                    bind(generation.id.uuidString, at: 1, to: $0) == SQLITE_OK &&
+                    bind(source.id.uuidString, at: 2, to: $0) == SQLITE_OK &&
+                    bind(generation.startedAt, at: 3, to: $0) == SQLITE_OK &&
+                    bind(payload, at: 4, to: $0) == SQLITE_OK
+                }, context: "begin folder generation", in: database
+            )
+            try pruneSourceGenerations(source.id, in: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return generation
+        }
+    }
+
+    public func appendSourcePage(_ page: PXECore.FolderScanPage) throws -> PXECore.FolderScanGeneration {
+        try Task.checkCancellation()
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            guard let record = try readSourceGeneration(page.generationID, in: database), record.state == "running" else {
+                throw ServiceError.invalidConfiguration("This folder generation is no longer running.")
+            }
+            var generation = record.value
+            let source = try librarySourceForReconciliation(generation.authority.sourceID, in: database)
+            try generation.authority.requireMatches(source)
+            let bytes = try page.validatedBytes(authority: generation.authority)
+            let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+            if generation.nextPageSequence > 0, page.sequence == generation.nextPageSequence - 1 {
+                guard digest == generation.lastPageSHA256 else {
+                    throw ServiceError.invalidConfiguration("A replayed folder page differs from its acknowledgement.")
+                }
+                try execute("COMMIT", on: database, operation: .write)
+                committed = true
+                return generation
+            }
+            guard page.sequence == generation.nextPageSequence, !generation.traversalComplete else {
+                throw ServiceError.invalidConfiguration("The folder page is out of order or traversal has ended.")
+            }
+            try page.progress.requireAdvances(generation.progress, pageImageCount: page.images.count)
+            for image in page.images {
+                try Task.checkCancellation()
+                let payload = try encodeFolderRecord(image)
+                guard payload.count <= 65_536 else { throw ServiceError.invalidConfiguration("The folder observation exceeds its bound.") }
+                let identity = folderFilesystemIdentity(image)
+                try prepareBindStep(
+                    "INSERT INTO library_source_scan_item(generation_id, observation_id, relative_path, relative_path_key, filesystem_identity_sha256, payload) VALUES(?, ?, ?, ?, ?, ?)",
+                    binding: {
+                        bind(generation.id.uuidString, at: 1, to: $0) == SQLITE_OK &&
+                        bind(image.id.uuidString, at: 2, to: $0) == SQLITE_OK &&
+                        bind(image.relativePath, at: 3, to: $0) == SQLITE_OK &&
+                        bind(image.relativePath.lowercased(), at: 4, to: $0) == SQLITE_OK &&
+                        bind(identity, at: 5, to: $0) == SQLITE_OK &&
+                        bind(payload, at: 6, to: $0) == SQLITE_OK
+                    }, context: "stage folder observation", in: database
+                )
+            }
+            generation.nextPageSequence += 1
+            generation.lastPageSHA256 = digest
+            generation.progress = page.progress
+            generation.traversalComplete = page.isLast
+            try writeSourceGeneration(generation, in: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return generation
+        }
+    }
+
+    /// Observations, missing rows, source revision, completion receipt and event
+    /// cutoff commit together. Events beyond this captured cutoff remain pending
+    /// in the coordinator and must request a subsequent generation.
+    public func finishSourceGeneration(
+        _ generationID: UUID,
+        currentAuthority: PXECore.FolderSourceAuthority,
+        completedAt: Date = Date()
+    ) throws -> PXECore.FolderScanCompletionReceipt {
+        try currentAuthority.validate()
+        try Task.checkCancellation()
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            guard let record = try readSourceGeneration(generationID, in: database),
+                  record.value.authority == currentAuthority else {
+                throw ServiceError.invalidConfiguration("The folder generation authority has changed.")
+            }
+            if record.state == "completed", let receipt = record.receipt {
+                try execute("COMMIT", on: database, operation: .write)
+                committed = true
+                return receipt
+            }
+            let generation = record.value
+            guard record.state == "running", generation.traversalComplete,
+                  completedAt.timeIntervalSince1970.isFinite, completedAt >= generation.startedAt else {
+                throw ServiceError.invalidConfiguration("Only a complete, current folder traversal may replace observations.")
+            }
+            let source = try librarySourceForReconciliation(currentAuthority.sourceID, in: database)
+            try currentAuthority.requireMatches(source)
+            var stagedCount: Int64 = 0
+            var countStatement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT count(*) FROM library_source_scan_item WHERE generation_id = ?", -1, &countStatement, nil) == SQLITE_OK,
+                  let countStatement else { throw currentSQLiteError(database, context: "count folder staging", operation: .write) }
+            defer { sqlite3_finalize(countStatement) }
+            guard bind(generationID.uuidString, at: 1, to: countStatement) == SQLITE_OK,
+                  sqlite3_step(countStatement) == SQLITE_ROW else { throw currentSQLiteError(database, context: "count folder staging", operation: .write) }
+            stagedCount = sqlite3_column_int64(countStatement, 0)
+            guard sqlite3_step(countStatement) == SQLITE_DONE, stagedCount == generation.progress.discoveredImages else {
+                throw ServiceError.catalogCorrupt("The folder generation staging is incomplete.")
+            }
+            var latestSeen: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT COALESCE(MAX(last_seen_at), 0) FROM discovered_library_image WHERE source_id = ?", -1, &latestSeen, nil) == SQLITE_OK,
+                  let latestSeen else { throw currentSQLiteError(database, context: "check folder completion time", operation: .write) }
+            defer { sqlite3_finalize(latestSeen) }
+            guard bind(source.id.uuidString, at: 1, to: latestSeen) == SQLITE_OK,
+                  sqlite3_step(latestSeen) == SQLITE_ROW else { throw currentSQLiteError(database, context: "read folder completion time", operation: .write) }
+            let lastObservationAt = sqlite3_column_double(latestSeen, 0)
+            guard completedAt.timeIntervalSince1970 >= lastObservationAt, sqlite3_step(latestSeen) == SQLITE_DONE else {
+                throw ServiceError.invalidConfiguration("The system clock moved before the previous folder observation. Scan again when its timestamp can advance.")
+            }
+            try markUnseenDiscoveredImagesMissing(sourceID: source.id, missingSince: completedAt, database: database)
+            var rows: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT observation_id, relative_path, relative_path_key, filesystem_identity_sha256, payload FROM library_source_scan_item WHERE generation_id = ? ORDER BY relative_path COLLATE NOCASE", -1, &rows, nil) == SQLITE_OK,
+                  let rows else { throw currentSQLiteError(database, context: "read complete folder staging", operation: .write) }
+            defer { sqlite3_finalize(rows) }
+            guard bind(generationID.uuidString, at: 1, to: rows) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind complete folder staging", operation: .write) }
+            try readRows(from: rows, database: database, context: "reconcile complete folder staging") {
+                try Task.checkCancellation()
+                guard let payload = data(at: 4, from: rows), payload.count <= 65_536 else {
+                    throw ServiceError.catalogCorrupt("The staged folder observation is invalid.")
+                }
+                let image = try JSONDecoder().decode(PXECore.DiscoveredLibraryImage.self, from: payload)
+                try image.validateForPersistence()
+                guard image.sourceID == source.id, image.discoveredAt <= completedAt, image.lastSeenAt <= completedAt,
+                      text(at: 0, from: rows) == image.id.uuidString,
+                      text(at: 1, from: rows) == image.relativePath,
+                      text(at: 2, from: rows) == image.relativePath.lowercased(),
+                      text(at: 3, from: rows) == folderFilesystemIdentity(image) else {
+                    throw ServiceError.catalogCorrupt("The staged folder observation has an invalid source or timestamp.")
+                }
+                let priorAtPath = try storedDiscoveredImage(sourceID: source.id, relativePath: image.relativePath, database: database)
+                let prior: PXECore.DiscoveredLibraryImage?
+                if let priorAtPath { prior = priorAtPath }
+                else { prior = try uniqueRenamedFolderObservation(image, generationID: generationID, in: database) }
+                try reconcileDiscoveredImage(image, seenAt: completedAt, into: database, priorOverride: prior)
+            }
+            try prepareBindStep(
+                "UPDATE library_source SET updated_at = ?, last_scan_attempted_at = ?, last_scan_succeeded_at = ?, availability = 'available', error_code = NULL, error_message = NULL, bookmark_is_stale = 0, revision = revision + 1 WHERE id = ? AND revision = ?",
+                binding: {
+                    bind(completedAt, at: 1, to: $0) == SQLITE_OK && bind(generation.startedAt, at: 2, to: $0) == SQLITE_OK &&
+                    bind(completedAt, at: 3, to: $0) == SQLITE_OK && bind(source.id.uuidString, at: 4, to: $0) == SQLITE_OK &&
+                    bind(Int64(source.revision), at: 5, to: $0) == SQLITE_OK
+                }, context: "commit folder source revision", in: database
+            )
+            guard sqlite3_changes(database) == 1 else { throw ServiceError.invalidConfiguration("The folder changed before completion.") }
+            let receipt = PXECore.FolderScanCompletionReceipt(
+                generationID: generationID, sourceID: source.id, sourceRevision: source.revision + 1,
+                progress: generation.progress, processedThrough: generation.processedThrough, completedAt: completedAt
+            )
+            let receiptBytes = try encodeFolderRecord(receipt)
+            let authorityBytes = try encodeFolderRecord(currentAuthority)
+            try prepareBindStep(
+                "INSERT INTO library_source_reconciler(source_id, authority_json, receipt_json) VALUES(?, ?, ?) ON CONFLICT(source_id) DO UPDATE SET authority_json = excluded.authority_json, receipt_json = excluded.receipt_json",
+                binding: {
+                    bind(source.id.uuidString, at: 1, to: $0) == SQLITE_OK && bind(authorityBytes, at: 2, to: $0) == SQLITE_OK &&
+                    bind(receiptBytes, at: 3, to: $0) == SQLITE_OK
+                }, context: "commit folder cursor and receipt", in: database
+            )
+            try prepareBindStep(
+                "UPDATE library_source_scan_generation SET state = 'completed', receipt_json = ? WHERE generation_id = ? AND state = 'running'",
+                binding: { bind(receiptBytes, at: 1, to: $0) == SQLITE_OK && bind(generationID.uuidString, at: 2, to: $0) == SQLITE_OK },
+                context: "complete folder generation", in: database
+            )
+            try deleteFolderStaging(generationID, in: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return receipt
+        }
+    }
+
+    public func abortSourceGeneration(_ generationID: UUID, reason: PXECore.FolderScanTerminalReason) throws {
+        try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            guard let record = try readSourceGeneration(generationID, in: database) else {
+                throw ServiceError.invalidConfiguration("This folder generation does not exist.")
+            }
+            if record.state == "running" {
+                try prepareBindStep(
+                    "UPDATE library_source_scan_generation SET state = ? WHERE generation_id = ? AND state = 'running'",
+                    binding: { bind(reason.rawValue, at: 1, to: $0) == SQLITE_OK && bind(generationID.uuidString, at: 2, to: $0) == SQLITE_OK },
+                    context: "abort folder generation", in: database
+                )
+                try deleteFolderStaging(generationID, in: database)
+            }
+            // A completed receipt remains immutable; replaying Abort cannot
+            // retract the snapshot or advance its cursor.
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+        }
+    }
+
+    public func runningSourceGeneration(sourceID: UUID) throws -> PXECore.FolderScanGeneration? {
+        try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT generation_id FROM library_source_scan_generation WHERE source_id = ? AND state = 'running'", -1, &statement, nil) == SQLITE_OK,
+                  let statement else { throw currentSQLiteError(database, context: "read unfinished folder traversal", operation: .read) }
+            defer { sqlite3_finalize(statement) }
+            guard bind(sourceID.uuidString, at: 1, to: statement) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind unfinished folder traversal", operation: .read) }
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return nil
+            case SQLITE_ROW:
+                guard let text = text(at: 0, from: statement), let id = UUID(uuidString: text),
+                      sqlite3_step(statement) == SQLITE_DONE,
+                      let record = try readSourceGeneration(id, in: database), record.state == "running" else {
+                    throw ServiceError.catalogCorrupt("The unfinished folder generation identity is invalid.")
+                }
+                return record.value
+            default: throw currentSQLiteError(database, context: "read unfinished folder traversal", operation: .read)
+            }
+        }
+    }
+
+    public func sourceGeneration(_ generationID: UUID) throws -> PXECore.FolderScanGeneration? {
+        try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            return try readSourceGeneration(generationID, in: database)?.value
+        }
+    }
+
+    public func sourceReconciliationCheckpoint(sourceID: UUID) throws -> PXECore.FolderReconciliationCheckpoint? {
+        try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT authority_json, receipt_json FROM library_source_reconciler WHERE source_id = ?", -1, &statement, nil) == SQLITE_OK,
+                  let statement else { throw currentSQLiteError(database, context: "read folder completion", operation: .read) }
+            defer { sqlite3_finalize(statement) }
+            guard bind(sourceID.uuidString, at: 1, to: statement) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind folder completion", operation: .read) }
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return nil
+            case SQLITE_ROW:
+                guard let authorityBytes = data(at: 0, from: statement), authorityBytes.count <= 65_536,
+                      let bytes = data(at: 1, from: statement), bytes.count <= 65_536 else { throw ServiceError.catalogCorrupt("The folder completion receipt is invalid.") }
+                let authority = try JSONDecoder().decode(PXECore.FolderSourceAuthority.self, from: authorityBytes)
+                let receipt = try JSONDecoder().decode(PXECore.FolderScanCompletionReceipt.self, from: bytes)
+                guard receipt.sourceID == sourceID, sqlite3_step(statement) == SQLITE_DONE else { throw ServiceError.catalogCorrupt("The folder completion receipt source is invalid.") }
+                return try PXECore.FolderReconciliationCheckpoint(authority: authority, receipt: receipt)
+            default: throw currentSQLiteError(database, context: "read folder completion", operation: .read)
+            }
+        }
+    }
+
+    public func sourceObservationPage(
+        sourceID: UUID, expectedSourceRevision: UInt64,
+        cursor: PXECore.FolderObservationPageCursor? = nil, query: String = "", limit: Int = 256
+    ) throws -> PXECore.FolderObservationPage {
+        guard (1...256).contains(limit), query.utf8.count <= 255,
+              !query.unicodeScalars.contains(where: { $0.value == 0 }),
+              expectedSourceRevision > 0, expectedSourceRevision <= UInt64(Int64.max) else {
+            throw ServiceError.invalidConfiguration("The folder page request exceeds its bound.")
+        }
+        if let cursor {
+            guard cursor.sourceID == sourceID, cursor.sourceRevision == expectedSourceRevision, cursor.query == query,
+                  (try? PXECore.ManagedRelativePath(cursor.relativePath)) != nil, cursor.relativePath.utf8.count <= 255 else {
+                throw ServiceError.invalidConfiguration("The folder page cursor belongs to another query or revision.")
+            }
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var committed = false
+            try execute("BEGIN", on: database, operation: .read)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+            guard try librarySourceRevision(sourceID, in: database) == expectedSourceRevision else {
+                throw ServiceError.invalidConfiguration("The folder changed. Refresh its image page.")
+            }
+            var count: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT count(*) FROM discovered_library_image WHERE source_id = ? AND (? = '' OR instr(lower(relative_path), lower(?)) > 0)", -1, &count, nil) == SQLITE_OK,
+                  let count else { throw currentSQLiteError(database, context: "count folder page results", operation: .read) }
+            defer { sqlite3_finalize(count) }
+            guard bind(sourceID.uuidString, at: 1, to: count) == SQLITE_OK && bind(query, at: 2, to: count) == SQLITE_OK &&
+                  bind(query, at: 3, to: count) == SQLITE_OK, sqlite3_step(count) == SQLITE_ROW else {
+                throw currentSQLiteError(database, context: "read folder page count", operation: .read)
+            }
+            let total = sqlite3_column_int64(count, 0)
+            guard total >= 0, sqlite3_step(count) == SQLITE_DONE else { throw ServiceError.catalogCorrupt("The folder page count is invalid.") }
+            let continuation = cursor == nil ? "" : """
+                AND ((observation.availability = 'missing') > ? OR
+                     ((observation.availability = 'missing') = ? AND
+                      (observation.relative_path COLLATE NOCASE > ? OR
+                       (observation.relative_path = ? COLLATE NOCASE AND observation.id > ?))))
+                """
+            let sql = """
+                SELECT \(Self.discoveredImageProjection) \(Self.discoveredImageIdentityJoin)
+                WHERE observation.source_id = ? AND (? = '' OR instr(lower(observation.relative_path), lower(?)) > 0)
+                \(continuation)
+                ORDER BY observation.availability = 'missing', observation.relative_path COLLATE NOCASE, observation.id
+                LIMIT ?
+                """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+                throw currentSQLiteError(database, context: "read folder observation page", operation: .read)
+            }
+            defer { sqlite3_finalize(statement) }
+            guard bind(sourceID.uuidString, at: 1, to: statement) == SQLITE_OK && bind(query, at: 2, to: statement) == SQLITE_OK &&
+                  bind(query, at: 3, to: statement) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind folder page query", operation: .read) }
+            var limitIndex: Int32 = 4
+            if let cursor {
+                guard sqlite3_bind_int(statement, 4, cursor.isMissing ? 1 : 0) == SQLITE_OK &&
+                      sqlite3_bind_int(statement, 5, cursor.isMissing ? 1 : 0) == SQLITE_OK &&
+                      bind(cursor.relativePath, at: 6, to: statement) == SQLITE_OK && bind(cursor.relativePath, at: 7, to: statement) == SQLITE_OK &&
+                      bind(cursor.observationID.uuidString, at: 8, to: statement) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind folder page continuation", operation: .read) }
+                limitIndex = 9
+            }
+            guard sqlite3_bind_int(statement, limitIndex, Int32(limit + 1)) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind folder page bound", operation: .read) }
+            var images: [PXECore.DiscoveredLibraryImage] = []
+            try readRows(from: statement, database: database, context: "decode folder page") {
+                guard images.count <= limit else { throw ServiceError.catalogCorrupt("The folder page exceeds its bound.") }
+                images.append(try decodeDiscoveredImage(from: statement))
+            }
+            let hasMore = images.count > limit
+            if hasMore { images.removeLast() }
+            let next = hasMore ? images.last.map {
+                PXECore.FolderObservationPageCursor(sourceID: sourceID, sourceRevision: expectedSourceRevision, query: query,
+                    relativePath: $0.relativePath, observationID: $0.id, isMissing: $0.availability == .missing)
+            } : nil
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+            return .init(sourceID: sourceID, sourceRevision: expectedSourceRevision, images: images, totalCount: total, nextCursor: next)
+        }
+    }
+
+    private func encodeFolderRecord<T: Encodable>(_ record: T) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(record)
+    }
+
+    private func readSourceGeneration(_ id: UUID, in database: OpaquePointer) throws -> (
+        value: PXECore.FolderScanGeneration, state: String, receipt: PXECore.FolderScanCompletionReceipt?
+    )? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "SELECT source_id, state, generation_json, receipt_json FROM library_source_scan_generation WHERE generation_id = ?", -1, &statement, nil) == SQLITE_OK,
+              let statement else { throw currentSQLiteError(database, context: "read folder generation", operation: .read) }
+        defer { sqlite3_finalize(statement) }
+        guard bind(id.uuidString, at: 1, to: statement) == SQLITE_OK else { throw currentSQLiteError(database, context: "bind folder generation", operation: .read) }
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE: return nil
+        case SQLITE_ROW:
+            guard let sourceID = text(at: 0, from: statement), let state = text(at: 1, from: statement),
+                  ["running", "completed", "cancelled", "failed", "interrupted"].contains(state),
+                  let bytes = data(at: 2, from: statement), bytes.count <= 65_536 else { throw ServiceError.catalogCorrupt("The folder generation record is invalid.") }
+            let generation = try JSONDecoder().decode(PXECore.FolderScanGeneration.self, from: bytes)
+            try generation.validate()
+            guard generation.id == id, generation.authority.sourceID.uuidString == sourceID else { throw ServiceError.catalogCorrupt("The folder generation identity is invalid.") }
+            let receipt: PXECore.FolderScanCompletionReceipt?
+            if let bytes = data(at: 3, from: statement) {
+                guard bytes.count <= 65_536 else { throw ServiceError.catalogCorrupt("The folder receipt exceeds its bound.") }
+                receipt = try JSONDecoder().decode(PXECore.FolderScanCompletionReceipt.self, from: bytes)
+                try receipt?.validate()
+                guard receipt?.generationID == id, receipt?.sourceID == generation.authority.sourceID,
+                      receipt?.sourceRevision == generation.authority.sourceRevision + 1,
+                      receipt?.progress == generation.progress, receipt?.processedThrough == generation.processedThrough,
+                      (receipt?.completedAt ?? .distantPast) >= generation.startedAt else {
+                    throw ServiceError.catalogCorrupt("The folder receipt does not match its generation.")
+                }
+            } else { receipt = nil }
+            guard (state == "completed") == (receipt != nil), state != "completed" || generation.traversalComplete,
+                  sqlite3_step(statement) == SQLITE_DONE else {
+                throw ServiceError.catalogCorrupt("The folder generation terminal state is inconsistent.")
+            }
+            return (generation, state, receipt)
+        default: throw currentSQLiteError(database, context: "read folder generation", operation: .read)
+        }
+    }
+
+    private func writeSourceGeneration(_ generation: PXECore.FolderScanGeneration, in database: OpaquePointer) throws {
+        try generation.validate()
+        let payload = try encodeFolderRecord(generation)
+        try prepareBindStep(
+            "UPDATE library_source_scan_generation SET generation_json = ? WHERE generation_id = ? AND state = 'running'",
+            binding: { bind(payload, at: 1, to: $0) == SQLITE_OK && bind(generation.id.uuidString, at: 2, to: $0) == SQLITE_OK },
+            context: "acknowledge folder page", in: database
+        )
+        guard sqlite3_changes(database) == 1 else { throw ServiceError.invalidConfiguration("The folder generation changed before acknowledgement.") }
+    }
+
+    private func deleteFolderStaging(_ id: UUID, in database: OpaquePointer) throws {
+        try prepareBindStep("DELETE FROM library_source_scan_item WHERE generation_id = ?",
+            binding: { bind(id.uuidString, at: 1, to: $0) == SQLITE_OK }, context: "discard folder staging", in: database)
+    }
+
+    private func pruneSourceGenerations(_ sourceID: UUID, in database: OpaquePointer) throws {
+        try prepareBindStep(
+            "DELETE FROM library_source_scan_generation WHERE generation_id IN (SELECT generation_id FROM library_source_scan_generation WHERE source_id = ? AND state != 'running' ORDER BY started_at DESC, generation_id DESC LIMIT -1 OFFSET 32)",
+            binding: { bind(sourceID.uuidString, at: 1, to: $0) == SQLITE_OK }, context: "bound folder generation history", in: database)
+    }
+
+    private func folderFilesystemIdentity(_ image: PXECore.DiscoveredLibraryImage) -> String? {
+        guard let file = image.fileResourceIdentifier, !file.isEmpty,
+              let volume = image.volumeIdentifier, !volume.isEmpty else { return nil }
+        var bytes = Data()
+        for value in [volume, file] {
+            var length = UInt64(value.count).bigEndian
+            withUnsafeBytes(of: &length) { bytes.append(contentsOf: $0) }
+            bytes.append(value)
+        }
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func unusedFolderObservationID(proposed: UUID, in database: OpaquePointer) throws -> UUID {
+        var candidate = proposed
+        for _ in 0..<8 {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, "SELECT 1 FROM discovered_library_image WHERE id = ?", -1, &statement, nil) == SQLITE_OK,
+                  let statement else { throw currentSQLiteError(database, context: "check folder observation ID ownership", operation: .read) }
+            let result: Int32
+            if bind(candidate.uuidString, at: 1, to: statement) == SQLITE_OK { result = sqlite3_step(statement) }
+            else { result = SQLITE_ERROR }
+            sqlite3_finalize(statement)
+            if result == SQLITE_DONE { return candidate }
+            guard result == SQLITE_ROW else { throw currentSQLiteError(database, context: "read folder observation ID ownership", operation: .read) }
+            candidate = UUID()
+        }
+        throw ServiceError.invalidConfiguration("A new folder observation identity could not be allocated safely.")
+    }
+
+    private func uniqueRenamedFolderObservation(
+        _ image: PXECore.DiscoveredLibraryImage, generationID: UUID, in database: OpaquePointer
+    ) throws -> PXECore.DiscoveredLibraryImage? {
+        guard let identity = folderFilesystemIdentity(image) else { return nil }
+        var statement: OpaquePointer?
+        let sql = """
+            SELECT \(Self.discoveredImageProjection) \(Self.discoveredImageIdentityJoin)
+            WHERE observation.source_id = ? AND observation.file_resource_identifier = ? AND observation.volume_identifier = ?
+              AND NOT EXISTS (SELECT 1 FROM library_source_scan_item AS staged WHERE staged.generation_id = ? AND staged.relative_path = observation.relative_path COLLATE NOCASE)
+              AND (SELECT count(*) FROM library_source_scan_item WHERE generation_id = ? AND filesystem_identity_sha256 = ?) = 1
+            LIMIT 2
+            """
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw currentSQLiteError(database, context: "check renamed folder identity", operation: .read) }
+        defer { sqlite3_finalize(statement) }
+        guard bind(image.sourceID.uuidString, at: 1, to: statement) == SQLITE_OK && bind(image.fileResourceIdentifier, at: 2, to: statement) == SQLITE_OK &&
+              bind(image.volumeIdentifier, at: 3, to: statement) == SQLITE_OK && bind(generationID.uuidString, at: 4, to: statement) == SQLITE_OK &&
+              bind(generationID.uuidString, at: 5, to: statement) == SQLITE_OK && bind(identity, at: 6, to: statement) == SQLITE_OK else {
+            throw currentSQLiteError(database, context: "bind renamed folder identity", operation: .read)
+        }
+        let first = sqlite3_step(statement)
+        if first == SQLITE_DONE { return nil }
+        guard first == SQLITE_ROW else { throw currentSQLiteError(database, context: "read renamed folder identity", operation: .read) }
+        let prior = try decodeDiscoveredImage(from: statement)
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE: return prior
+        case SQLITE_ROW: return nil // Ambiguous hard links never rebind automatically.
+        default: throw currentSQLiteError(database, context: "finish renamed folder identity", operation: .read)
+        }
+    }
+
+
     public func commitLibrarySourceScan(_ result: PXECore.LibrarySourceScanResult) throws {
         try result.validateForPersistence()
         guard FileManager.default.fileExists(atPath: catalogURL.path) else {
@@ -2585,6 +3093,287 @@ public actor CatalogStore {
 
     // MARK: - Trusted recipe packs
 
+    public func listLocalRecipeTrust() throws -> LocalRecipeTrustListing {
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else { return .init() }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            return try readLocalRecipeTrustListing(from: database)
+        }
+    }
+
+    /// Only an explicit approval request can create a scope. Reproduction and
+    /// signature validation run against revisions read under the writer lock.
+    public func approveLocalRecipeTrust(
+        _ request: LocalRecipeTrustApprovalRequest,
+        context: RecipePackVerificationContext,
+        commandID: UUID = UUID(), approvedAt: Date = Date()
+    ) throws -> LocalRecipeTrustMutationResult {
+        try request.validate()
+        guard commandID != Self.nilUUID, approvedAt.timeIntervalSince1970.isFinite,
+              FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw LocalRecipeTrustError.invalidApproval
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            let current = try readLocalRecipeTrustListing(from: database)
+            let packs = try readRecipePackListing(from: database)
+            let approval = try LocalRecipeTrustValidation.approval(for: request,
+                currentRecipePacks: packs, currentTrust: current,
+                context: context, approvedAt: approvedAt)
+            let archive = request.signedCandidate.archive
+            let manifest = try RecipePackCanonicalizer.decode(archive.canonicalManifest)
+            var alreadyApproved = false
+            for retained in current.approvals where !retained.isRevoked {
+                if try retained.matches(archive, manifest: manifest),
+                   retained.publicKey == approval.publicKey {
+                    alreadyApproved = true
+                    break
+                }
+            }
+            if !alreadyApproved {
+                guard current.approvals.count < 1_024 else { throw LocalRecipeTrustError.capacityExceeded }
+                try insertLocalRecipeTrustApproval(approval, in: database)
+                try advanceLocalRecipeTrustRevision(from: current.revision, in: database)
+            }
+            try Task.checkCancellation()
+            let listing = try readLocalRecipeTrustListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return .init(listing: listing)
+        }
+    }
+
+    public func revokeLocalRecipeTrust(
+        _ request: LocalRecipeTrustRevocationRequest,
+        commandID: UUID = UUID(), revokedAt: Date = Date()
+    ) throws -> LocalRecipeTrustMutationResult {
+        try request.validate()
+        guard commandID != Self.nilUUID, revokedAt.timeIntervalSince1970.isFinite,
+              FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw LocalRecipeTrustError.invalidApproval
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            let current = try readLocalRecipeTrustListing(from: database)
+            guard current.revision == request.expectedTrustRevision,
+                  try recipePackRevision(in: database) == request.expectedRecipePackRevision else {
+                throw LocalRecipeTrustError.staleReview
+            }
+            guard let approval = current.approvals.first(where: { $0.id == request.approvalID }) else {
+                throw LocalRecipeTrustError.invalidApproval
+            }
+            if !approval.isRevoked {
+                guard revokedAt >= approval.approvedAt else { throw LocalRecipeTrustError.invalidApproval }
+                try executeBound("UPDATE local_recipe_trust_approval SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                    on: database, context: "revoke an exact local recipe approval") { statement in
+                    bind(revokedAt, at: 1, to: statement) == SQLITE_OK
+                        && bind(approval.id.uuidString, at: 2, to: statement) == SQLITE_OK
+                }
+                guard sqlite3_changes(database) == 1 else { throw LocalRecipeTrustError.staleReview }
+                try advanceLocalRecipeTrustRevision(from: current.revision, in: database)
+            }
+            try Task.checkCancellation()
+            let listing = try readLocalRecipeTrustListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return .init(listing: listing)
+        }
+    }
+
+    func reapproveLocalRecipeTrust(
+        _ request: LocalRecipeTrustReapprovalRequest,
+        authority: LocalRecipeArchiveAuthority,
+        commandID: UUID = UUID(), approvedAt: Date = Date()
+    ) throws -> LocalRecipeTrustMutationResult {
+        try request.validate()
+        guard commandID != Self.nilUUID, FileManager.default.fileExists(atPath: catalogURL.path) else {
+            throw LocalRecipeTrustError.invalidApproval
+        }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .write)
+            var committed = false
+            try execute("BEGIN IMMEDIATE", on: database, operation: .write)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+            let current = try readLocalRecipeTrustListing(from: database)
+            guard authority.trustRevision == current.revision else { throw LocalRecipeTrustError.staleReview }
+            let packs = try readRecipePackListing(from: database)
+            let approval = try LocalRecipeTrustValidation.reapproval(request, archive: authority.archive,
+                currentRecipePacks: packs, currentTrust: current,
+                context: authority.context, approvedAt: approvedAt)
+            let stored = try readStoredRecipePackManifest(packID: approval.packID, version: approval.version, from: database)
+            guard stored.manifestSHA256 == approval.manifestSHA256,
+                  try RecipePackCanonicalizer.encode(stored.manifest) == authority.archive.canonicalManifest else {
+                throw LocalRecipeTrustError.staleReview
+            }
+            let alreadyApproved = current.approvals.contains {
+                !$0.isRevoked && $0.pack == approval.pack && $0.archiveSHA256 == approval.archiveSHA256
+                    && $0.publicKeyFingerprintSHA256 == approval.publicKeyFingerprintSHA256
+            }
+            if !alreadyApproved {
+                guard current.approvals.count < 1_024 else { throw LocalRecipeTrustError.capacityExceeded }
+                try insertLocalRecipeTrustApproval(approval, in: database)
+                try advanceLocalRecipeTrustRevision(from: current.revision, in: database)
+            }
+            try Task.checkCancellation()
+            try authority.revalidate()
+            try Task.checkCancellation()
+            let listing = try readLocalRecipeTrustListing(from: database)
+            try execute("COMMIT", on: database, operation: .write)
+            committed = true
+            return .init(listing: listing)
+        }
+    }
+
+    private func insertLocalRecipeTrustApproval(_ approval: LocalRecipeTrustApproval,
+                                               in database: OpaquePointer) throws {
+        try approval.validate()
+        let sql = """
+            INSERT INTO local_recipe_trust_approval(id, pack_id, version, manifest_sha256, archive_sha256,
+                publisher_id, key_id, public_key, public_key_fingerprint_sha256, approved_at, revoked_at)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            """
+        try executeBound(sql, on: database, context: "approve an exact local recipe archive") { statement in
+            bind(approval.id.uuidString, at: 1, to: statement) == SQLITE_OK
+                && bind(approval.packID, at: 2, to: statement) == SQLITE_OK
+                && bind(approval.version.description, at: 3, to: statement) == SQLITE_OK
+                && bind(approval.manifestSHA256, at: 4, to: statement) == SQLITE_OK
+                && bind(approval.archiveSHA256, at: 5, to: statement) == SQLITE_OK
+                && bind(approval.publisherID, at: 6, to: statement) == SQLITE_OK
+                && bind(approval.keyID, at: 7, to: statement) == SQLITE_OK
+                && bind(approval.publicKey, at: 8, to: statement) == SQLITE_OK
+                && bind(approval.publicKeyFingerprintSHA256, at: 9, to: statement) == SQLITE_OK
+                && bind(approval.approvedAt, at: 10, to: statement) == SQLITE_OK
+        }
+    }
+
+    private func executeBound(_ sql: String, on database: OpaquePointer, context: String,
+                              binding: (OpaquePointer) -> Bool) throws {
+        try prepareBindStep(sql, binding: binding, context: context, in: database)
+    }
+
+    private func readLocalRecipeTrustListing(from database: OpaquePointer) throws -> LocalRecipeTrustListing {
+        var state: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "SELECT singleton, revision FROM local_recipe_trust_state", -1, &state, nil) == SQLITE_OK,
+              let state else { throw currentSQLiteError(database, context: "read local recipe trust revision", operation: .read) }
+        defer { sqlite3_finalize(state) }
+        guard sqlite3_step(state) == SQLITE_ROW, sqlite3_column_int64(state, 0) == 1,
+              sqlite3_column_type(state, 1) == SQLITE_INTEGER,
+              sqlite3_column_int64(state, 1) >= 0 else {
+            throw ServiceError.catalogCorrupt("The local recipe trust revision is invalid.")
+        }
+        let revision = UInt64(sqlite3_column_int64(state, 1))
+        guard sqlite3_step(state) == SQLITE_DONE else {
+            throw ServiceError.catalogCorrupt("The local recipe trust revision is duplicated.")
+        }
+        let sql = """
+            SELECT id, pack_id, version, manifest_sha256, archive_sha256, publisher_id, key_id,
+                public_key, public_key_fingerprint_sha256, approved_at, revoked_at
+            FROM local_recipe_trust_approval ORDER BY approved_at, id
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "read local recipe approvals", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var approvals: [LocalRecipeTrustApproval] = []
+        try readRows(from: statement, database: database, context: "read local recipe approvals") {
+            guard approvals.count < 1_024,
+                  [0, 1, 2, 3, 4, 5, 6, 8].allSatisfy({ sqlite3_column_type(statement, Int32($0)) == SQLITE_TEXT }),
+                  let idText = text(at: 0, from: statement), let id = UUID(uuidString: idText),
+                  idText == id.uuidString,
+                  let packID = text(at: 1, from: statement), let versionText = text(at: 2, from: statement),
+                  let version = SemanticVersion(versionText), let manifestSHA = text(at: 3, from: statement),
+                  let archiveSHA = text(at: 4, from: statement), let publisher = text(at: 5, from: statement),
+                  let keyID = text(at: 6, from: statement),
+                  sqlite3_column_type(statement, 7) == SQLITE_BLOB, sqlite3_column_bytes(statement, 7) == 32,
+                  let publicKey = data(at: 7, from: statement), let fingerprint = text(at: 8, from: statement),
+                  [SQLITE_INTEGER, SQLITE_FLOAT].contains(sqlite3_column_type(statement, 9)),
+                  let approvedAt = date(at: 9, from: statement) else {
+                throw ServiceError.catalogCorrupt("A local recipe approval row is invalid.")
+            }
+            let revokedAt = date(at: 10, from: statement)
+            guard sqlite3_column_type(statement, 10) == SQLITE_NULL
+                    || ([SQLITE_INTEGER, SQLITE_FLOAT].contains(sqlite3_column_type(statement, 10)) && revokedAt != nil) else {
+                throw ServiceError.catalogCorrupt("A local recipe revocation date is invalid.")
+            }
+            let approval = LocalRecipeTrustApproval(id: id, pack: .init(packID: packID, version: version),
+                manifestSHA256: manifestSHA, archiveSHA256: archiveSHA, publisherID: publisher,
+                keyID: keyID, publicKey: publicKey, approvedAt: approvedAt, revokedAt: revokedAt)
+            do {
+                try approval.validate()
+                guard approval.publicKeyFingerprintSHA256 == fingerprint else { throw LocalRecipeTrustError.invalidApproval }
+            } catch { throw ServiceError.catalogCorrupt("A persisted local recipe approval has invalid scope or identity.") }
+            approvals.append(approval)
+        }
+        let result = LocalRecipeTrustListing(revision: revision, approvals: approvals)
+        do { try result.validate() }
+        catch { throw ServiceError.catalogCorrupt("The local recipe approval history is invalid.") }
+        return result
+    }
+
+    private func advanceLocalRecipeTrustRevision(from current: UInt64, in database: OpaquePointer) throws {
+        guard current < UInt64(Int64.max) else { throw LocalRecipeTrustError.staleReview }
+        try executeBound("UPDATE local_recipe_trust_state SET revision = ? WHERE singleton = 1 AND revision = ?",
+            on: database, context: "advance local recipe trust revision") { statement in
+            sqlite3_bind_int64(statement, 1, Int64(current + 1)) == SQLITE_OK
+                && sqlite3_bind_int64(statement, 2, Int64(current)) == SQLITE_OK
+        }
+        guard sqlite3_changes(database) == 1 else { throw LocalRecipeTrustError.staleReview }
+    }
+
+    public func validateActiveLocalRecipeUse(_ authority: LocalRecipeArchiveAuthority,
+                                            expectedRecipePackRevision: UInt64) throws {
+        guard FileManager.default.fileExists(atPath: catalogURL.path) else { throw LocalRecipeTrustError.staleReview }
+        try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            var committed = false
+            try execute("BEGIN DEFERRED", on: database, operation: .read)
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+            try requireRecipePackRevision(expectedRecipePackRevision, in: database)
+            let manifest = try RecipePackCanonicalizer.decode(authority.archive.canonicalManifest)
+            guard let active = try recipePackTarget(state: .active, in: database),
+                  active.packID == manifest.packID, active.version == manifest.version else {
+                throw LocalRecipeTrustError.staleReview
+            }
+            try requireLocalRecipeArchive(authority, packID: manifest.packID, version: manifest.version,
+                                          requireInstalled: true, in: database)
+            try Task.checkCancellation()
+            try authority.revalidate()
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+        }
+    }
+
+    private func requireLocalRecipeArchive(_ authority: LocalRecipeArchiveAuthority?,
+                                          packID: String, version: SemanticVersion,
+                                          requireInstalled: Bool,
+                                          in database: OpaquePointer) throws {
+        guard LocalRecipePackScope.isLocal(packID) else { return }
+        guard let authority else { throw LocalRecipeTrustError.approvalRequired }
+        let trust = try readLocalRecipeTrustListing(from: database)
+        guard trust.revision == authority.trustRevision else { throw LocalRecipeTrustError.staleReview }
+        let verified = try LocalRecipeTrustValidation.approved(authority.archive,
+            currentTrust: trust, context: authority.context)
+        guard verified.manifest.packID == packID, verified.manifest.version == version else {
+            throw LocalRecipeTrustError.staleReview
+        }
+        if requireInstalled {
+            let stored = try readStoredRecipePackManifest(packID: packID, version: version, from: database)
+            guard stored.manifest == verified.manifest, stored.manifestSHA256 == verified.manifestSHA256 else {
+                throw LocalRecipeTrustError.staleReview
+            }
+        }
+        try Task.checkCancellation()
+        try authority.revalidate()
+        try Task.checkCancellation()
+    }
+
     public func listRecipePacks() throws -> RecipePackListing {
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return RecipePackListing() }
         return try withDatabase(allowCreate: false) { database in
@@ -2612,7 +3401,8 @@ public actor CatalogStore {
         activateAfterInstall: Bool,
         expectedRevision: UInt64,
         commandID: UUID = UUID(),
-        installedAt: Date = Date()
+        installedAt: Date = Date(),
+        localTrustAuthority: LocalRecipeArchiveAuthority? = nil
     ) throws -> RecipePackMutationResult {
         guard expectedRevision <= UInt64(Int64.max),
               installedAt.timeIntervalSince1970.isFinite else {
@@ -2630,6 +3420,17 @@ public actor CatalogStore {
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
             try requireRecipePackRevision(expectedRevision, in: database)
+            try requireLocalRecipeArchive(localTrustAuthority, packID: pack.manifest.packID,
+                version: pack.manifest.version, requireInstalled: false, in: database)
+            if LocalRecipePackScope.isLocal(pack.manifest.packID) {
+                guard let localTrustAuthority,
+                      localTrustAuthority.archive.canonicalManifest == pack.canonicalManifest,
+                      localTrustAuthority.archive.manifestSHA256 == pack.manifestSHA256,
+                      localTrustAuthority.archive.signatureAlgorithm == pack.signatureAlgorithm,
+                      localTrustAuthority.archive.keyID == pack.keyID,
+                      localTrustAuthority.archive.signature == pack.signature,
+                      localTrustAuthority.archive.assets == pack.assets else { throw LocalRecipeTrustError.staleReview }
+            }
 
             var changed = false
             if let existingDigest = try recipePackDigest(
@@ -2660,6 +3461,9 @@ public actor CatalogStore {
             }
             if changed { try advanceRecipePackRevision(in: database) }
             let listing = try readRecipePackListing(from: database)
+            try Task.checkCancellation()
+            try localTrustAuthority?.revalidate()
+            try Task.checkCancellation()
             try execute("COMMIT", on: database, operation: .write)
             committed = true
             return RecipePackMutationResult(
@@ -2674,7 +3478,8 @@ public actor CatalogStore {
     public func activateRecipePack(
         _ request: RecipePackActivationRequest,
         commandID: UUID = UUID(),
-        activatedAt: Date = Date()
+        activatedAt: Date = Date(),
+        localTrustAuthority: LocalRecipeArchiveAuthority? = nil
     ) throws -> RecipePackMutationResult {
         try request.validate()
         guard activatedAt.timeIntervalSince1970.isFinite,
@@ -2687,6 +3492,8 @@ public actor CatalogStore {
             try execute("BEGIN IMMEDIATE", on: database, operation: .write)
             defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
             try requireRecipePackRevision(request.expectedRevision, in: database)
+            try requireLocalRecipeArchive(localTrustAuthority, packID: request.packID,
+                version: request.version, requireInstalled: true, in: database)
             let activation = try activateRecipePackVersion(
                 packID: request.packID,
                 version: request.version,
@@ -2695,6 +3502,9 @@ public actor CatalogStore {
             )
             if activation.changed { try advanceRecipePackRevision(in: database) }
             let listing = try readRecipePackListing(from: database)
+            try Task.checkCancellation()
+            try localTrustAuthority?.revalidate()
+            try Task.checkCancellation()
             try execute("COMMIT", on: database, operation: .write)
             committed = true
             return RecipePackMutationResult(
@@ -2709,7 +3519,8 @@ public actor CatalogStore {
     public func rollbackRecipePack(
         _ request: RecipePackRollbackRequest,
         commandID: UUID = UUID(),
-        activatedAt: Date = Date()
+        activatedAt: Date = Date(),
+        localTrustAuthority: LocalRecipeArchiveAuthority? = nil
     ) throws -> RecipePackMutationResult {
         try request.validate()
         guard activatedAt.timeIntervalSince1970.isFinite,
@@ -2726,6 +3537,8 @@ public actor CatalogStore {
                   let previous = try recipePackTarget(state: .previous, in: database) else {
                 throw ServiceError.invalidConfiguration("No previous recipe pack is available for rollback.")
             }
+            try requireLocalRecipeArchive(localTrustAuthority, packID: previous.packID,
+                version: previous.version, requireInstalled: true, in: database)
             let stored = try readStoredRecipePackManifest(
                 packID: previous.packID,
                 version: previous.version,
@@ -2751,6 +3564,9 @@ public actor CatalogStore {
             )
             try advanceRecipePackRevision(in: database)
             let listing = try readRecipePackListing(from: database)
+            try Task.checkCancellation()
+            try localTrustAuthority?.revalidate()
+            try Task.checkCancellation()
             try execute("COMMIT", on: database, operation: .write)
             committed = true
             return RecipePackMutationResult(commandID: commandID, listing: listing, demotedImageIDs: demoted)
@@ -4949,13 +5765,32 @@ public actor CatalogStore {
     private func reconcileDiscoveredImage(
         _ image: PXECore.DiscoveredLibraryImage,
         seenAt: Date,
-        into database: OpaquePointer
+        into database: OpaquePointer,
+        priorOverride: PXECore.DiscoveredLibraryImage? = nil
     ) throws {
-        let prior = try storedDiscoveredImage(
+        let prior = try priorOverride ?? storedDiscoveredImage(
             sourceID: image.sourceID,
             relativePath: image.relativePath,
             database: database
         )
+        // Path-derived scanner IDs can be retained at a new path after a
+        // rename. Reusing the old name must not overwrite that retained row.
+        // This normalization also protects the legacy publication adapter.
+        var image = image
+        let ownedID: UUID
+        if let prior { ownedID = prior.id }
+        else { ownedID = try unusedFolderObservationID(proposed: image.id, in: database) }
+        if ownedID != image.id {
+            image.id = ownedID
+            image.identity = nil
+            image.discoveryInspection = .unavailable
+        }
+        if let prior, prior.relativePath != image.relativePath {
+            image.availability = .changed
+            image.identity = nil
+            image.discoveryInspection = .unavailable
+        }
+        try image.validateForPersistence()
         let availability: PXECore.DiscoveredLibraryImageAvailability
         let isUnchanged: Bool
         let inspection: PXECore.LibrarySourceDiscoveryInspection
@@ -5464,6 +6299,27 @@ public actor CatalogStore {
             )
         }
 
+        if version == 24 {
+            // Refuse unsupported layouts before backup or persistent PRAGMAs.
+            // The migration repeats this check while holding SQLite's writer
+            // lock, so another connection cannot alter the accepted layout.
+            try verifySchemaTwentyFourBeforeMigration(in: database)
+        }
+        if version == 25 {
+            // Schema 26 adds a durable operation kind, not a new storage
+            // layout. Bind the exact supported predecessor before creating
+            // its backup or changing persistent database PRAGMAs.
+            try verifySchemaTwentyFiveBeforeMigration(in: database)
+        }
+        if version == 26 {
+            // Metadata-only Windows refresh receipts have a new recovery
+            // contract. Refuse unsupported predecessors before the backup.
+            try verifySchemaTwentySixBeforeMigration(in: database)
+        }
+        if version == 27 {
+            try verifySchemaTwentySevenBeforeMigration(in: database)
+        }
+
         if version > 0, version < Self.databaseSchemaVersion {
             try createPreMigrationBackup(of: database, fromVersion: version)
         }
@@ -5576,6 +6432,22 @@ public actor CatalogStore {
         if migratedVersion == 23 {
             try migrateFromVersionTwentyThree(database, operation: operation)
             migratedVersion = 24
+        }
+        if migratedVersion == 24 {
+            try migrateFromVersionTwentyFour(database, operation: operation)
+            migratedVersion = 25
+        }
+        if migratedVersion == 25 {
+            try migrateFromVersionTwentyFive(database, operation: operation)
+            migratedVersion = 26
+        }
+        if migratedVersion == 26 {
+            try migrateFromVersionTwentySix(database, operation: operation)
+            migratedVersion = 27
+        }
+        if migratedVersion == 27 {
+            try migrateFromVersionTwentySeven(database, operation: operation)
+            migratedVersion = 28
         }
         guard migratedVersion == Self.databaseSchemaVersion else {
             throw ServiceError.catalogCorrupt(
@@ -7469,6 +8341,294 @@ public actor CatalogStore {
         committed = true
     }
 
+    private static let folderGenerationTables: Set<String> = [
+        "library_source_reconciler", "library_source_scan_generation", "library_source_scan_item",
+    ]
+
+    /// Exact additive DDL is checked independently from the preserved v24
+    /// manifest. Both supported historical v24 lineages remain accepted; no
+    /// runtime-generated schema digest is learned or trusted.
+    private static let folderGenerationSchema: [String: String] = [
+        "library_source_reconciler": """
+            CREATE TABLE library_source_reconciler (
+                source_id TEXT PRIMARY KEY NOT NULL CHECK (length(source_id) = 36),
+                authority_json BLOB NOT NULL CHECK (length(authority_json) BETWEEN 1 AND 65536),
+                receipt_json BLOB NOT NULL CHECK (length(receipt_json) BETWEEN 1 AND 65536),
+                FOREIGN KEY(source_id) REFERENCES library_source(id) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """,
+        "library_source_scan_generation": """
+            CREATE TABLE library_source_scan_generation (
+                generation_id TEXT PRIMARY KEY NOT NULL CHECK (length(generation_id) = 36),
+                source_id TEXT NOT NULL CHECK (length(source_id) = 36),
+                state TEXT NOT NULL CHECK (state IN ('running', 'completed', 'cancelled', 'failed', 'interrupted')),
+                started_at REAL NOT NULL,
+                generation_json BLOB NOT NULL CHECK (length(generation_json) BETWEEN 1 AND 65536),
+                receipt_json BLOB CHECK (receipt_json IS NULL OR length(receipt_json) BETWEEN 1 AND 65536),
+                FOREIGN KEY(source_id) REFERENCES library_source(id) ON DELETE CASCADE,
+                CHECK ((state = 'completed') = (receipt_json IS NOT NULL))
+            ) WITHOUT ROWID
+            """,
+        "library_source_scan_item": """
+            CREATE TABLE library_source_scan_item (
+                generation_id TEXT NOT NULL CHECK (length(generation_id) = 36),
+                observation_id TEXT NOT NULL CHECK (length(observation_id) = 36),
+                relative_path TEXT NOT NULL CHECK (length(relative_path) BETWEEN 1 AND 255),
+                relative_path_key TEXT NOT NULL CHECK (length(relative_path_key) BETWEEN 1 AND 1024),
+                filesystem_identity_sha256 TEXT CHECK (filesystem_identity_sha256 IS NULL OR (
+                    length(filesystem_identity_sha256) = 64 AND
+                    filesystem_identity_sha256 NOT GLOB '*[^0-9a-f]*'
+                )),
+                payload BLOB NOT NULL CHECK (length(payload) BETWEEN 1 AND 65536),
+                PRIMARY KEY(generation_id, relative_path_key),
+                FOREIGN KEY(generation_id) REFERENCES library_source_scan_generation(generation_id) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """,
+        "library_source_one_running_generation": """
+            CREATE UNIQUE INDEX library_source_one_running_generation
+            ON library_source_scan_generation(source_id) WHERE state = 'running'
+            """,
+        "library_source_generation_history": """
+            CREATE INDEX library_source_generation_history
+            ON library_source_scan_generation(source_id, started_at DESC, generation_id)
+            """,
+        "library_source_scan_item_identity": """
+            CREATE UNIQUE INDEX library_source_scan_item_identity
+            ON library_source_scan_item(generation_id, observation_id)
+            """,
+        "library_source_scan_item_filesystem": """
+            CREATE INDEX library_source_scan_item_filesystem
+            ON library_source_scan_item(generation_id, filesystem_identity_sha256)
+            """,
+    ]
+
+    private func migrateFromVersionTwentyFour(
+        _ database: OpaquePointer, operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+        try verifySchemaTwentyFourBeforeMigration(in: database)
+        for name in Self.folderGenerationTables.sorted() {
+            try execute(Self.folderGenerationSchema[name]!, on: database, operation: operation)
+        }
+        for name in Set(Self.folderGenerationSchema.keys).subtracting(Self.folderGenerationTables).sorted() {
+            try execute(Self.folderGenerationSchema[name]!, on: database, operation: operation)
+        }
+        if failMigrationToVersion == 25 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 25", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func migrateFromVersionTwentyFive(
+        _ database: OpaquePointer, operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+        try verifySchemaTwentyFiveBeforeMigration(in: database)
+        // catalog_operation.kind has always used a bounded TEXT CHECK, not
+        // an enum allowlist. Preserve its DDL and every operator row exactly.
+        // The reader-version barrier prevents older apps from decoding the
+        // newly introduced reinspectManagedWindowsImage raw value.
+        if failMigrationToVersion == 26 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 26", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func verifySchemaTwentyFiveBeforeMigration(in database: OpaquePointer) throws {
+        guard try scalarInt32("PRAGMA user_version", on: database, operation: .read) == 25 else {
+            throw ServiceError.catalogCorrupt("SQLite schema v25 changed before its reader-capability migration.")
+        }
+        // Structural verification is deliberately read-only. The ordinary
+        // open verifier can repair orphaned referenced-image claims; that
+        // repair must happen only after the immutable predecessor backup and
+        // reader-version commit, never in this migration preflight.
+        try verifyFolderGenerationSchema(in: database)
+        try verifySupportedSchemaTwentyFourProjection(in: database)
+    }
+
+    private func migrateFromVersionTwentySix(
+        _ database: OpaquePointer, operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+        try verifySchemaTwentySixBeforeMigration(in: database)
+        // Keep all DDL and operator rows unchanged. The integer reader barrier
+        // prevents Build 123 from opening state whose metadata-only refresh
+        // journal cannot be recovered by its one-new-asset-target validator.
+        if failMigrationToVersion == 27 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 27", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private static let localRecipeTrustTables: Set<String> = [
+        "local_recipe_trust_state", "local_recipe_trust_approval",
+    ]
+
+    private static let localRecipeTrustSchema: [String: String] = [
+        "local_recipe_trust_state": """
+            CREATE TABLE local_recipe_trust_state (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision >= 0)
+            )
+            """,
+        "local_recipe_trust_approval": """
+            CREATE TABLE local_recipe_trust_approval (
+                id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+                pack_id TEXT NOT NULL CHECK (length(pack_id) BETWEEN 1 AND 255),
+                version TEXT NOT NULL CHECK (length(version) BETWEEN 1 AND 255),
+                manifest_sha256 TEXT NOT NULL CHECK (length(manifest_sha256) = 64 AND manifest_sha256 NOT GLOB '*[^0-9a-f]*'),
+                archive_sha256 TEXT NOT NULL CHECK (length(archive_sha256) = 64 AND archive_sha256 NOT GLOB '*[^0-9a-f]*'),
+                publisher_id TEXT NOT NULL CHECK (publisher_id = 'org.ipxease.local.authoring'),
+                key_id TEXT NOT NULL CHECK (length(key_id) BETWEEN 1 AND 128),
+                public_key BLOB NOT NULL CHECK (typeof(public_key) = 'blob' AND length(public_key) = 32),
+                public_key_fingerprint_sha256 TEXT NOT NULL CHECK (length(public_key_fingerprint_sha256) = 64 AND public_key_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*'),
+                approved_at REAL NOT NULL,
+                revoked_at REAL,
+                CHECK (revoked_at IS NULL OR revoked_at >= approved_at)
+            )
+            """,
+        "local_recipe_trust_live_archive": """
+            CREATE UNIQUE INDEX local_recipe_trust_live_archive
+            ON local_recipe_trust_approval(pack_id, version, archive_sha256, public_key_fingerprint_sha256)
+            WHERE revoked_at IS NULL
+            """,
+    ]
+
+    private func migrateFromVersionTwentySeven(
+        _ database: OpaquePointer, operation: DatabaseOperation
+    ) throws {
+        var committed = false
+        try execute("BEGIN EXCLUSIVE", on: database, operation: operation)
+        defer { if !committed { try? execute("ROLLBACK", on: database, operation: .write) } }
+        try verifySchemaTwentySevenBeforeMigration(in: database)
+        for name in Self.localRecipeTrustTables.sorted() {
+            try execute(Self.localRecipeTrustSchema[name]!, on: database, operation: operation)
+        }
+        try execute(Self.localRecipeTrustSchema["local_recipe_trust_live_archive"]!, on: database, operation: operation)
+        try execute("INSERT INTO local_recipe_trust_state(singleton, revision) VALUES(1, 0)",
+            on: database, operation: operation)
+        if failMigrationToVersion == 28 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 28", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func verifySchemaTwentySevenBeforeMigration(in database: OpaquePointer) throws {
+        guard try scalarInt32("PRAGMA user_version", on: database, operation: .read) == 27 else {
+            throw ServiceError.catalogCorrupt("SQLite schema v27 changed before its local recipe approval migration.")
+        }
+        // Read-only exact predecessor verification precedes backup and WAL.
+        try verifyFolderGenerationSchema(in: database)
+        try verifySupportedSchemaTwentyFourProjection(in: database)
+    }
+
+    private func verifyLocalRecipeTrustSchema(in database: OpaquePointer) throws {
+        let sql = """
+            SELECT type, name, tbl_name, sql FROM sqlite_schema
+            WHERE tbl_name IN ('local_recipe_trust_state', 'local_recipe_trust_approval')
+            ORDER BY name
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "verify local recipe trust DDL", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var names = Set<String>()
+        var sawPrimaryIndex = false
+        try readRows(from: statement, database: database, context: "read local recipe trust DDL") {
+            guard let type = text(at: 0, from: statement), let name = text(at: 1, from: statement),
+                  let table = text(at: 2, from: statement) else {
+                throw ServiceError.catalogCorrupt("A local recipe trust schema object is unnamed.")
+            }
+            if name == "sqlite_autoindex_local_recipe_trust_approval_1" {
+                guard !sawPrimaryIndex, type == "index", table == "local_recipe_trust_approval",
+                      sqlite3_column_type(statement, 3) == SQLITE_NULL else {
+                    throw ServiceError.catalogCorrupt("The local recipe approval primary index is invalid.")
+                }
+                sawPrimaryIndex = true
+                return
+            }
+            guard let actualSQL = text(at: 3, from: statement),
+                  let expected = Self.localRecipeTrustSchema[name],
+                  names.insert(name).inserted,
+                  (Self.localRecipeTrustTables.contains(name) ? type == "table" && table == name
+                    : type == "index" && table == "local_recipe_trust_approval"),
+                  try canonicalCatalogSchemaTokens(actualSQL) == canonicalCatalogSchemaTokens(expected) else {
+                throw ServiceError.catalogCorrupt("SQLite schema v28 has an unexpected local recipe trust object or constraint.")
+            }
+        }
+        guard names == Set(Self.localRecipeTrustSchema.keys), sawPrimaryIndex else {
+            throw ServiceError.catalogCorrupt("SQLite schema v28 is missing a local recipe trust object.")
+        }
+        _ = try readLocalRecipeTrustListing(from: database)
+    }
+
+    private func verifySchemaTwentySixBeforeMigration(in database: OpaquePointer) throws {
+        guard try scalarInt32("PRAGMA user_version", on: database, operation: .read) == 26 else {
+            throw ServiceError.catalogCorrupt("SQLite schema v26 changed before its reader-capability migration.")
+        }
+        // These checks are read-only; ordinary reconciliation happens only
+        // after the preserved predecessor and reader-version commit.
+        try verifyFolderGenerationSchema(in: database)
+        try verifySupportedSchemaTwentyFourProjection(in: database)
+    }
+
+    private func verifySchemaTwentyFourBeforeMigration(in database: OpaquePointer) throws {
+        guard try scalarInt32("PRAGMA user_version", on: database, operation: .read) == 24,
+              try scalarInt32(
+                """
+                SELECT count(*) FROM sqlite_schema
+                WHERE tbl_name IN ('library_source_reconciler', 'library_source_scan_generation', 'library_source_scan_item')
+                """,
+                on: database,
+                operation: .read
+              ) == 0 else {
+            throw ServiceError.catalogCorrupt(
+                "SQLite schema v24 contains unexpected folder-generation objects or changed version."
+            )
+        }
+        try verifySupportedSchemaTwentyFourProjection(in: database)
+    }
+
+    private func verifyFolderGenerationSchema(in database: OpaquePointer) throws {
+        let sql = """
+            SELECT name, sql FROM sqlite_schema
+            WHERE tbl_name IN ('library_source_reconciler', 'library_source_scan_generation', 'library_source_scan_item')
+            ORDER BY name
+            """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentSQLiteError(database, context: "verify folder generation DDL", operation: .read)
+        }
+        defer { sqlite3_finalize(statement) }
+        var names: Set<String> = []
+        try readRows(from: statement, database: database, context: "read folder generation DDL") {
+            guard let name = text(at: 0, from: statement), let sql = text(at: 1, from: statement),
+                  let expected = Self.folderGenerationSchema[name], names.insert(name).inserted,
+                  try canonicalCatalogSchemaTokens(sql) == canonicalCatalogSchemaTokens(expected) else {
+                throw ServiceError.catalogCorrupt("SQLite schema v25 has an unexpected folder-generation object or constraint.")
+            }
+        }
+        guard names == Set(Self.folderGenerationSchema.keys) else {
+            throw ServiceError.catalogCorrupt("SQLite schema v25 is missing a folder-generation object.")
+        }
+    }
+
+
     // MARK: - Catalog records
 
     private func readLegacyCatalogState(from database: OpaquePointer) throws -> ImageCatalog? {
@@ -9011,6 +10171,9 @@ public actor CatalogStore {
                 "release_notes", "installed_at", "activated_at",
             ],
             "recipe_pack_asset": ["pack_id", "version", "relative_path", "byte_count", "sha256"],
+            "local_recipe_trust_state": ["singleton", "revision"],
+            "local_recipe_trust_approval": ["id", "pack_id", "version", "manifest_sha256", "archive_sha256",
+                "publisher_id", "key_id", "public_key", "public_key_fingerprint_sha256", "approved_at", "revoked_at"],
             "download_state": ["singleton", "revision"],
             "download_provider": [
                 "provider_id", "version", "manifest_sha256", "publisher", "provenance",
@@ -9049,6 +10212,9 @@ public actor CatalogStore {
                 "expected_observation_fingerprint_sha256", "expected_content_sha256",
                 "expected_verified_byte_count",
             ],
+            "library_source_reconciler": ["source_id", "authority_json", "receipt_json"],
+            "library_source_scan_generation": ["generation_id", "source_id", "state", "started_at", "generation_json", "receipt_json"],
+            "library_source_scan_item": ["generation_id", "observation_id", "relative_path", "relative_path_key", "filesystem_identity_sha256", "payload"],
             "windows_driver_source": [
                 "id", "source_kind", "source_name", "display_hint", "source_sha256",
                 "source_byte_count", "disposition", "inf_record_count", "executable_record_count",
@@ -9635,7 +10801,7 @@ public actor CatalogStore {
         case symbol = 5
     }
 
-    private struct CatalogSchemaToken {
+    private struct CatalogSchemaToken: Equatable {
         let tag: CatalogSchemaTokenTag
         let value: String
     }
@@ -9761,12 +10927,26 @@ public actor CatalogStore {
             )
         }
 
+        try verifyFolderGenerationSchema(in: database)
+        try verifySupportedSchemaTwentyFourProjection(in: database)
+    }
+
+    private func verifySupportedSchemaTwentyFourProjection(in database: OpaquePointer) throws {
+        let reader = try scalarInt32("PRAGMA user_version", on: database, operation: .read)
+        if reader < 28 {
+            guard try scalarInt32("SELECT count(*) FROM sqlite_schema WHERE tbl_name IN ('local_recipe_trust_state', 'local_recipe_trust_approval')",
+                on: database, operation: .read) == 0 else {
+                throw ServiceError.catalogCorrupt("A predecessor catalog contains unreviewed local recipe trust objects.")
+            }
+        } else {
+            try verifyLocalRecipeTrustSchema(in: database)
+        }
         let manifest = try catalogPersistedSchemaManifest(in: database)
         let digest = SHA256.hash(data: manifest).map {
             String(format: "%02x", $0)
         }.joined()
-        // The first digest is the schema produced from an empty database by
-        // this build. The second is the exact, deployed schema-v2 lineage:
+        // These are the preserved v24 manifest digests before the exact v25
+        // additive objects above are projected out. The second is the deployed schema-v2 lineage:
         // those catalogs predate several library-source column CHECK clauses,
         // and the additive migrations intentionally preserve that SQLite DDL.
         // Both inventories are closed-world manifests; no third layout is
@@ -9826,63 +11006,55 @@ public actor CatalogStore {
         in database: OpaquePointer
     ) throws -> Data {
         var records: [Data] = []
-        var schemaStatement: OpaquePointer?
-        guard sqlite3_prepare_v2(
-            database,
-            "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name, tbl_name",
-            -1,
-            &schemaStatement,
-            nil
-        ) == SQLITE_OK,
-        let schemaStatement else {
-            throw currentSQLiteError(
+        do {
+            var schemaStatement: OpaquePointer?
+            guard sqlite3_prepare_v2(
                 database,
-                context: "prepare persisted catalog schema objects",
-                operation: .read
-            )
-        }
-        while sqlite3_step(schemaStatement) == SQLITE_ROW {
-            guard sqlite3_column_type(schemaStatement, 0) == SQLITE_TEXT,
-                  sqlite3_column_type(schemaStatement, 1) == SQLITE_TEXT,
-                  sqlite3_column_type(schemaStatement, 2) == SQLITE_TEXT,
-                  let typeBytes = sqlite3_column_text(schemaStatement, 0),
-                  let nameBytes = sqlite3_column_text(schemaStatement, 1),
-                  let tableBytes = sqlite3_column_text(schemaStatement, 2) else {
-                sqlite3_finalize(schemaStatement)
-                throw ServiceError.catalogCorrupt(
-                    "SQLite catalog schema v24 contains an unnamed persisted object."
+                "SELECT type, name, tbl_name, sql FROM sqlite_schema WHERE tbl_name NOT IN ('library_source_reconciler', 'library_source_scan_generation', 'library_source_scan_item', 'local_recipe_trust_state', 'local_recipe_trust_approval') ORDER BY type, name, tbl_name",
+                -1,
+                &schemaStatement,
+                nil
+            ) == SQLITE_OK,
+            let schemaStatement else {
+                throw currentSQLiteError(
+                    database,
+                    context: "prepare persisted catalog schema objects",
+                    operation: .read
                 )
             }
-            let sqlTokens: CatalogSchemaManifestField?
-            if sqlite3_column_type(schemaStatement, 3) == SQLITE_NULL {
-                sqlTokens = nil
-            } else {
-                guard sqlite3_column_type(schemaStatement, 3) == SQLITE_TEXT,
-                      let sqlBytes = sqlite3_column_text(schemaStatement, 3) else {
-                    sqlite3_finalize(schemaStatement)
+            defer { sqlite3_finalize(schemaStatement) }
+            try readRows(from: schemaStatement, database: database, context: "read persisted catalog schema objects") {
+                guard sqlite3_column_type(schemaStatement, 0) == SQLITE_TEXT,
+                      sqlite3_column_type(schemaStatement, 1) == SQLITE_TEXT,
+                      sqlite3_column_type(schemaStatement, 2) == SQLITE_TEXT,
+                      let typeBytes = sqlite3_column_text(schemaStatement, 0),
+                      let nameBytes = sqlite3_column_text(schemaStatement, 1),
+                      let tableBytes = sqlite3_column_text(schemaStatement, 2) else {
                     throw ServiceError.catalogCorrupt(
-                        "SQLite catalog schema v24 contains invalid persisted SQL."
+                        "SQLite catalog schema v24 contains an unnamed persisted object."
                     )
                 }
-                sqlTokens = .tokens(try canonicalCatalogSchemaTokens(
-                    String(cString: sqlBytes)
-                ))
+                let sqlTokens: CatalogSchemaManifestField?
+                if sqlite3_column_type(schemaStatement, 3) == SQLITE_NULL {
+                    sqlTokens = nil
+                } else {
+                    guard sqlite3_column_type(schemaStatement, 3) == SQLITE_TEXT,
+                          let sqlBytes = sqlite3_column_text(schemaStatement, 3) else {
+                        throw ServiceError.catalogCorrupt(
+                            "SQLite catalog schema v24 contains invalid persisted SQL."
+                        )
+                    }
+                    sqlTokens = .tokens(try canonicalCatalogSchemaTokens(
+                        String(cString: sqlBytes)
+                    ))
+                }
+                records.append(catalogSchemaManifestRecord(kind: "schema", fields: [
+                    .text(String(cString: typeBytes)),
+                    .text(String(cString: nameBytes)),
+                    .text(String(cString: tableBytes)),
+                    sqlTokens,
+                ]))
             }
-            records.append(catalogSchemaManifestRecord(kind: "schema", fields: [
-                .text(String(cString: typeBytes)),
-                .text(String(cString: nameBytes)),
-                .text(String(cString: tableBytes)),
-                sqlTokens,
-            ]))
-        }
-        let schemaStatus = sqlite3_errcode(database)
-        sqlite3_finalize(schemaStatement)
-        guard schemaStatus == SQLITE_OK || schemaStatus == SQLITE_DONE else {
-            throw currentSQLiteError(
-                database,
-                context: "read persisted catalog schema objects",
-                operation: .read
-            )
         }
 
         records.append(contentsOf: try catalogSchemaQueryRecords(
@@ -9890,7 +11062,7 @@ public actor CatalogStore {
             sql: """
                 SELECT name, type, ncol, wr, strict
                 FROM pragma_table_list
-                WHERE schema = 'main'
+                WHERE schema = 'main' AND name NOT IN ('library_source_reconciler', 'library_source_scan_generation', 'library_source_scan_item', 'local_recipe_trust_state', 'local_recipe_trust_approval')
                 ORDER BY name
                 """,
             binding: nil,
@@ -9902,12 +11074,13 @@ public actor CatalogStore {
                 SELECT name
                 FROM pragma_table_list
                 WHERE schema = 'main' AND type = 'table' AND name <> 'sqlite_schema'
+                  AND name NOT IN ('library_source_reconciler', 'library_source_scan_generation', 'library_source_scan_item', 'local_recipe_trust_state', 'local_recipe_trust_approval')
                 ORDER BY name
                 """,
             binding: nil,
             in: database
         )
-        let tableNames = try catalogSchemaTableNames(in: database)
+        let tableNames = try catalogSchemaTableNames(in: database).subtracting(Self.folderGenerationTables.union(Self.localRecipeTrustTables))
         records.append(contentsOf: tableRows)
         for table in tableNames.sorted() {
             records.append(contentsOf: try catalogSchemaQueryRecords(

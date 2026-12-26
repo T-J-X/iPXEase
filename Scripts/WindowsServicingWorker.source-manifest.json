@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-10-10T20:45:09.270873+00:00",
+  "scope": "IPXease finite own-code Windows servicing and driver-source extraction toolkit; source handoff only",
+  "files": [
+    {
+      "path": "Scripts/WindowsDriverSourceExtractionWorker.Fixtures.cs",
+      "byteCount": 5548,
+      "sha256": "d6519706ecc7bdf874f1e2324cfd15c741e6a42367d4c80b4afa52dcb4ff3daa",
+      "role": "test-source"
+    },
+    {
+      "path": "Scripts/WindowsDriverSourceExtractionWorker.README.md",
+      "byteCount": 8369,
+      "sha256": "dfd773a83c8a474b125f6dae7347fdb4bcbf0b9ec98f8c46abff9bbf752ff92e",
+      "role": "operator-guide"
+    },
+    {
+      "path": "Scripts/WindowsDriverSourceExtractionWorker.Tests.ps1",
+      "byteCount": 6760,
+      "sha256": "89ffcfebe8970aa0b3e851e65e6f20f0f2211d74eea26ecee516615d0d406607",
+      "role": "test-source"
+    },
+    {
+      "path": "Scripts/WindowsDriverSourceExtractionWorker.cs",
+      "byteCount": 56075,
+      "sha256": "eb449451c3d249790cc73c1dad16aa72086e06a9a63c3e0279b2f992d6746892",
+      "role": "runtime-source"
+    },
+    {
+      "path": "Scripts/WindowsDriverSourceExtractionWorker.ps1",
+      "byteCount": 5039,
+      "sha256": "3f9309ea879b43cf37b0e9774109e77fd4089231d903e34a5a58e40b2d132bea",
+      "role": "runtime-source"
+    },
+    {
+      "path": "Scripts/WindowsServicingWorker.README.md",
+      "byteCount": 12060,
+      "sha256": "a4fcf70bc90bfe44adc216cbadbc8a0df712eb4ed8bed802fcef6e4bc5ecc9df",
+      "role": "operator-guide"
+    },
+    {
+      "path": "Scripts/WindowsServicingWorker.Tests.ps1",
+      "byteCount": 10119,
+      "sha256": "5e91a0b08772f4f84ea7c0754362f9a9644e50af7421b8d6b08a88f6c8d65ab1",
+      "role": "test-source"
+    },
+    {
+      "path": "Scripts/WindowsServicingWorker.cs",
+      "byteCount": 84223,
+      "sha256": "16b363c0c0b5c68f15549539eadd2a0b91647048c504d3a066d45141efbace30",
+      "role": "runtime-source"
+    },
+    {
+      "path": "Scripts/WindowsServicingWorker.ps1",
+      "byteCount": 4656,
+      "sha256": "69e7906acf1f700798ca4b0c85754771bbd0d676c57dcc749b6632c4fb9d7bc5",
+      "role": "runtime-source"
+    },
+    {
+      "path": "Scripts/worker-config.example.json",
+      "byteCount": 1954,
+      "sha256": "188db86af1c5c452be514f9045d9b588e06fa3ed5a1d76215d0e9c582c52ef63",
+      "role": "configuration-example"
+    }
+  ],
+  "runtime": {
+    "minimumPowerShell": "7.4",
+    "minimumDotNet": "8",
+    "workerHost": "elevated x86_64 Windows with independently reviewed OS/ADK/WinPE/SDK stack",
+    "fixedRoot": "C:/ProgramData/IPXease/Servicing",
+    "configuration": "worker-config.json provisioned by administrator; example deliberately invalid until reviewed placeholders are completed",
+    "externalToolsBundled": false,
+    "privateKeysBundled": false
+  },
+  "validation": {
+    "runtimePowerShellAST": "PASS",
+    "cSharpDeclarationCompilationOnMac": "PASS",
+    "portableServicingPolicies": "PASS",
+    "portableArchivePoliciesAndZIPPreflight": "PASS",
+    "WindowsRuntime": "NOT_RUN",
+    "WindowsMinimumHostCompatibility": "NOT_RUN",
+    "NTFSACLAndNativeAPI": "NOT_RUN",
+    "CNGAndSwiftSignatureInterop": "NOT_RUN",
+    "RealDISMServicingAndCancellation": "NOT_RUN",
+    "CABAndSetupAPIRuntime": "NOT_RUN",
+    "SSHAndWorkerProvisioning": "NOT_RUN",
+    "VendorArchiveAcceptance": "NOT_RUN",
+    "PhysicalBootAndInstallation": "NOT_RUN",
+    "portableINFArchitectureTokenBoundaries": "PASS"
+  },
+  "validationEvidence": {
+    "servicingSource": "windows-worker-source-check-04.json",
+    "servicingPortablePolicies": "windows-worker-portable-prefix-03.json",
+    "extractionSource": "extraction-worker-source-check-01.json",
+    "extractionPortablePolicies": "extraction-worker-portable-prefix-01.json",
+    "INFArchitectureTokenBoundaries": "extraction-worker-inf-token-check-01.json"
+  },
+  "sourceHistory": {
+    "originalManifestSHA256": "4c4a64f3c8ecb3d250bdaece05f0edad3329232720609798fbed823e87165f05",
+    "originalWorkerCS": "e03c4d0df253eeb3998119a98367573e432dd809b6c11f032c59db7d03aec9f6",
+    "successor03WorkerCS": "d93ec29a185fa3bc1d53566446e9aaa07ef8616e9a971a97a14c4de074d51253",
+    "effectiveSharedWorkerCS": "16b363c0c0b5c68f15549539eadd2a0b91647048c504d3a066d45141efbace30",
+    "effectiveLoader04PS": "69e7906acf1f700798ca4b0c85754771bbd0d676c57dcc749b6632c4fb9d7bc5",
+    "effectiveServicingTest06": "5e91a0b08772f4f84ea7c0754362f9a9644e50af7421b8d6b08a88f6c8d65ab1",
+    "frozenExtractionManifestSHA256": "32ba41f6f486ddbd8d5d3a845c28f1f41389cd9fa17f3375cf372a3d0f8d224d",
+    "previousFinalKitManifestSHA256": "f69ab715f586cc934b399c8cae5d14d7af6461fedc301910ada4b472285833a9",
+    "INFTokenBoundarySuccessorManifestSHA256": "deeb8bc9f9df8d619bdb1512057c158c19fc5f13a997bc56fb0127e0ac2e0c33",
+    "effectiveExtractionCS": "eb449451c3d249790cc73c1dad16aa72086e06a9a63c3e0279b2f992d6746892"
+  },
+  "manifestSelfHashExcluded": true
+}

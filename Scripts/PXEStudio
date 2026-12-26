@@ -1,0 +1,8 @@
+#!/bin/zsh
+set -euo pipefail
+
+# Developer command compatibility only. Operator launches use Scripts/run.sh.
+# SwiftPM now has one canonical application product to avoid duplicate-product
+# dependency-scan diagnostics in the selected Swift 6.4 build system.
+repo_root="${0:A:h:h}"
+exec swift run --package-path "$repo_root" IPXease "$@"

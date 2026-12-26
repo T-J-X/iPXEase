@@ -22,11 +22,13 @@ settings:
     MARKETING_VERSION: 0.1.0
     PXE_STUDIO_RELEASE_CHANNEL: Stable
     PXE_STUDIO_SPARKLE_FEED_URL: ""
-    PXE_STUDIO_SPARKLE_PUBLIC_ED_KEY: ""
+    PXE_STUDIO_SPARKLE_PUBLIC_ED_KEY: "elIqtPMHJ9MqHKTVYEPh+Je2CDqhO4s5BAfBOy+jFss="
     CODE_SIGN_STYLE: Automatic
     OTHER_SWIFT_FLAGS: "$(inherited) -package-name PXEStudio"
 
 packages:
+  PXELlama:
+    path: Packages/PXELlama
   SwiftNIO:
     url: https://github.com/apple/swift-nio.git
     exactVersion: 2.101.3
@@ -66,6 +68,7 @@ targets:
       - sdk: OpenDirectory.framework
       - sdk: NetFS.framework
       - sdk: Network.framework
+      - sdk: vmnet.framework
       - sdk: ServiceManagement.framework
       - sdk: SystemConfiguration.framework
       - sdk: CoreML.framework
@@ -104,16 +107,80 @@ targets:
         PRODUCT_NAME: PXEHTTPServer
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
 
+  PXELocalModelRunner:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/PXELocalModelRunner
+    dependencies:
+      - target: PXECore
+      - package: PXELlama
+        product: PXELlama
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.localmodelrunner
+        PRODUCT_NAME: PXELocalModelRunner
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
+
+  IPXeaseLocalTestSupervisorCore:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Sources/IPXeaseLocalTestSupervisor
+        includes: [GuardianCore.c]
+      - path: Sources/IPXeaseLocalTestSupervisor/include
+        headerVisibility: public
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        PRODUCT_MODULE_NAME: IPXeaseLocalTestSupervisorCore
+        MODULEMAP_FILE: Sources/IPXeaseLocalTestSupervisor/include/module.modulemap
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Sources/IPXeaseLocalTestSupervisor/include"
+        CLANG_C_LANGUAGE_STANDARD: c11
+        SKIP_INSTALL: YES
+
+  IPXeaseLocalTestSupervisor:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/IPXeaseLocalTestSupervisor
+        includes: [main.c]
+    dependencies:
+      - target: IPXeaseLocalTestSupervisorCore
+      - sdk: Security.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.local-test-supervisor
+        PRODUCT_NAME: IPXeaseLocalTestSupervisor
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Sources/IPXeaseLocalTestSupervisor/include"
+        CLANG_C_LANGUAGE_STANDARD: c11
+        CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+        SKIP_INSTALL: YES
+
+  IPXeaseLocalTestSupervisorTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/IPXeaseLocalTestSupervisorTests
+    dependencies:
+      - target: IPXeaseLocalTestSupervisorCore
+      - target: IPXeaseLocalTestSupervisor
+        embed: false
+        link: false
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
   PXEStudioApp:
     type: application
     platform: macOS
-    productName: PXE Studio
+    productName: IPXease
     sources:
       - path: Sources/PXEStudioApp
       - path: Resources/App/Assets.xcassets
-        buildPhase: resources
-      - path: Resources/App/ThirdParty
-        type: folder
         buildPhase: resources
     dependencies:
       - target: PXECore
@@ -122,19 +189,51 @@ targets:
         embed: false
       - target: PXEHTTPServer
         embed: false
+      - target: PXELocalModelRunner
+        embed: false
+        link: false
+      - target: IPXeaseLocalTestSupervisor
+        embed: false
+        link: false
+      # The runner's binary package produces llama.framework. Embed that built
+      # framework once; embedding its package product would copy the nonexistent
+      # PXELlama-product instead. The app does not link the inference runtime.
+      - framework: llama.framework
+        implicit: true
+        embed: true
+        link: false
+        codeSign: true
       - package: Sparkle
         product: Sparkle
       - sdk: Security.framework
     postBuildScripts:
+      - name: Stage verified production runtime resources
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/ThirdParty"
+        script: |
+          "$SRCROOT/Scripts/stage-production-third-party.py" "$TARGET_BUILD_DIR/$WRAPPER_NAME"
       - name: Embed service executables and launch daemon metadata
         basedOnDependencyAnalysis: false
+        # These generated bundle outputs must precede Xcode's resource seal,
+        # including incremental builds where only the Git identity changed.
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchServices/PXEStudioDaemon"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchServices/PXEHTTPServer"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchServices/PXELocalModelRunner"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/MacOS/IPXeaseLocalTestSupervisor"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/QualificationBundle"
         script: |
           set -eu
           helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchServices"
+          supervisor_path="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/IPXeaseLocalTestSupervisor"
           daemon_plist_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchDaemons"
           mkdir -p "$helper_dir" "$daemon_plist_dir"
           ditto "$BUILT_PRODUCTS_DIR/PXEStudioDaemon" "$helper_dir/PXEStudioDaemon"
           ditto "$BUILT_PRODUCTS_DIR/PXEHTTPServer" "$helper_dir/PXEHTTPServer"
+          ditto "$BUILT_PRODUCTS_DIR/PXELocalModelRunner" "$helper_dir/PXELocalModelRunner"
+          ditto "$BUILT_PRODUCTS_DIR/IPXeaseLocalTestSupervisor" "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/IPXeaseLocalTestSupervisor"
           ditto "$SRCROOT/Resources/Helper/dev.pxestudio.daemon.plist" "$daemon_plist_dir/dev.pxestudio.daemon.plist"
           qualification_root="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Resources/QualificationBundle"
           rm -rf "$qualification_root"
@@ -189,7 +288,7 @@ targets:
           # phase. Re-signing the copied helpers writes their CodeResources
           # seal, so make only these new local staging files owner-writable
           # before either embedded-helper signing path.
-          /bin/chmod u+rwX "$helper_dir" "$helper_dir/PXEStudioDaemon" "$helper_dir/PXEHTTPServer"
+          /bin/chmod u+rwX "$helper_dir" "$helper_dir/PXEStudioDaemon" "$helper_dir/PXEHTTPServer" "$helper_dir/PXELocalModelRunner" "$supervisor_path"
           if [ "${CODE_SIGN_IDENTITY:-}" = "-" ]; then
             # Xcode gives standalone ad-hoc tool products a generated
             # identifier. Re-sign the embedded tools with their declared
@@ -200,10 +299,20 @@ targets:
             # and macOS 27 otherwise rejects them as cross-team libraries.
             /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.daemon "$helper_dir/PXEStudioDaemon"
             /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.http "$helper_dir/PXEHTTPServer"
+            /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.localmodelrunner "$helper_dir/PXELocalModelRunner"
+            /usr/bin/codesign --force --sign - --timestamp=none --identifier dev.pxestudio.local-test-supervisor "$supervisor_path"
           elif [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEStudioDaemon"
             /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime "$helper_dir/PXEHTTPServer"
+            /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime --identifier dev.pxestudio.localmodelrunner "$helper_dir/PXELocalModelRunner"
+            /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" --options runtime --identifier dev.pxestudio.local-test-supervisor "$supervisor_path"
           fi
+      - name: Stage verified Windows worker source kit
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/WindowsWorker"
+        script: |
+          /usr/bin/python3 "$SRCROOT/Scripts/stage-windows-worker.py" "$TARGET_BUILD_DIR/$WRAPPER_NAME"
       - name: Reject fixture content in every app build
         basedOnDependencyAnalysis: false
         script: |
@@ -211,7 +320,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.pxestudio.app
-        PRODUCT_NAME: PXE Studio
+        PRODUCT_NAME: IPXease
         PRODUCT_MODULE_NAME: PXEStudioApp
         DEFINES_MODULE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -219,6 +328,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Resources/App/Info.plist
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        SKIP_INSTALL: NO
 
   PXECoreTests:
     type: bundle.unit-test
@@ -245,7 +355,7 @@ targets:
           rm -rf "$fixture_root"
           mkdir -p "$fixture_root"
           ditto "$SRCROOT/Scripts" "$fixture_root/Scripts"
-          ditto "$SRCROOT/Resources" "$fixture_root/Resources"
+          "$SRCROOT/Scripts/stage-test-resources.py" "$fixture_root/Resources"
           ditto "$SRCROOT/project.yml" "$fixture_root/project.yml"
           ditto "$SRCROOT/THIRD_PARTY_NOTICES.md" "$fixture_root/THIRD_PARTY_NOTICES.md"
     resources:
@@ -254,6 +364,12 @@ targets:
     dependencies:
       - target: PXECore
       - target: PXEServiceKit
+      - package: SwiftNIO
+        product: NIOCore
+      - package: SwiftNIO
+        product: NIOEmbedded
+      - package: SwiftNIO
+        product: NIOHTTP1
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
@@ -270,7 +386,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/IPXease.app/Contents/MacOS/IPXease"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
   PXEStudioIntegrationTests:
@@ -289,7 +405,9 @@ targets:
           mkdir -p "$fixture_root/Sources/PXEServiceKit"
           mkdir -p "$fixture_root/Tools/WinPEBootstrap/src"
           ditto "$SRCROOT/Scripts" "$fixture_root/Scripts"
-          ditto "$SRCROOT/Resources" "$fixture_root/Resources"
+          mkdir -p "$fixture_root/Packaging/Homebrew/Casks"
+          ditto "$SRCROOT/Packaging/Homebrew/Casks" "$fixture_root/Packaging/Homebrew/Casks"
+          "$SRCROOT/Scripts/stage-test-resources.py" "$fixture_root/Resources"
           ditto "$SRCROOT/Sources/PXEStudioApp/InProcessStudioService.swift" "$fixture_root/Sources/PXEStudioApp/InProcessStudioService.swift"
           ditto "$SRCROOT/Sources/PXEStudioApp/StudioService.swift" "$fixture_root/Sources/PXEStudioApp/StudioService.swift"
           ditto "$SRCROOT/Sources/PXEStudioApp/StudioAppModel.swift" "$fixture_root/Sources/PXEStudioApp/StudioAppModel.swift"
@@ -307,7 +425,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/PXE Studio.app/Contents/MacOS/PXE Studio"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/IPXease.app/Contents/MacOS/IPXease"
         BUNDLE_LOADER: "$(TEST_HOST)"
 
   PXEStudioUITests:
@@ -319,17 +437,21 @@ targets:
       - target: PXEStudioApp
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: Resources/Tests/PXEStudioUITests.entitlements
         ENABLE_HARDENED_RUNTIME: NO
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: PXEStudioApp
 
 schemes:
-  PXE Studio:
+  IPXease:
     build:
       targets:
         PXEStudioApp: all
         PXEStudioDaemon: all
         PXEHTTPServer: all
+        PXELocalModelRunner: all
+        IPXeaseLocalTestSupervisor: all
+        IPXeaseLocalTestSupervisorTests: [test]
         PXECoreTests: [test]
         PXEServiceKitTests: [test]
         PXEStudioAppTests: [test]
@@ -341,7 +463,10 @@ schemes:
     test:
       config: Debug
       expandVariableFromTarget: PXEStudioApp
+      environmentVariables:
+        IPXEASE_GUARDIAN_TEST_EXECUTABLE: "$(BUILT_PRODUCTS_DIR)/IPXeaseLocalTestSupervisor"
       targets:
+        - IPXeaseLocalTestSupervisorTests
         - PXECoreTests
         - PXEServiceKitTests
         - PXEStudioAppTests
@@ -352,3 +477,14 @@ schemes:
       executable: PXEStudioApp
     archive:
       config: Release
+
+  IPXease-UI:
+    build:
+      targets:
+        PXEStudioApp: all
+        PXEStudioUITests: [test]
+    test:
+      config: Debug
+      expandVariableFromTarget: PXEStudioApp
+      targets:
+        - PXEStudioUITests

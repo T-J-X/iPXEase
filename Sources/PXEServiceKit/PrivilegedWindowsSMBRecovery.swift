@@ -2,6 +2,100 @@ import Darwin
 import Foundation
 import PXECore
 
+enum WindowsSMBVerificationBootSession {
+    /// Kernel boot identity survives helper/userspace restarts; an unknown
+    /// worker cannot survive a genuinely different kernel boot session.
+    static func current() throws -> UUID {
+        var bytes = [CChar](repeating: 0, count: 64)
+        var size = bytes.count
+        let status = bytes.withUnsafeMutableBufferPointer { buffer in
+            sysctlbyname("kern.bootsessionuuid", buffer.baseAddress, &size, nil, 0)
+        }
+        guard status == 0, size == 37, bytes[36] == 0,
+              let value = UUID(uuidString: String(decoding: bytes.prefix(36).map { UInt8(bitPattern: $0) }, as: UTF8.self)),
+              value != PXECoreContractIdentifiers.zeroUUID else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        return value
+    }
+}
+
+struct PrivilegedWindowsSMBVerificationAttemptRecord: Codable, Equatable, Sendable {
+    static let schemaVersion = 1
+    let version: Int
+    let sessionID: UUID
+    let attemptID: UUID
+    let ownerUserID: UInt32
+    let bootSessionID: UUID
+
+    init(sessionID: UUID, attemptID: UUID, ownerUserID: UInt32, bootSessionID: UUID) throws {
+        version = Self.schemaVersion
+        self.sessionID = sessionID
+        self.attemptID = attemptID
+        self.ownerUserID = ownerUserID
+        self.bootSessionID = bootSessionID
+        try validate()
+    }
+
+    var filename: String { "\(sessionID.uuidString).verification-attempt.json" }
+    var workerFilename: String { "\(sessionID.uuidString).verification-worker.json" }
+
+    func validate() throws {
+        guard version == Self.schemaVersion, ownerUserID > 0,
+              sessionID != PXECoreContractIdentifiers.zeroUUID,
+              attemptID != PXECoreContractIdentifiers.zeroUUID,
+              bootSessionID != PXECoreContractIdentifiers.zeroUUID else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+    }
+
+    func requireWorkerExit(
+        receipt: PrivilegedWindowsSMBVerificationWorkerReceipt?,
+        currentBootSessionID: UUID,
+        inspect: ((Int32) throws -> WindowsSMBVerificationWorkerIdentity?)? = nil
+    ) throws {
+        try validate()
+        guard currentBootSessionID != PXECoreContractIdentifiers.zeroUUID else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        if let receipt {
+            try receipt.validate()
+            guard receipt.attempt == self else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+        }
+        if currentBootSessionID != bootSessionID { return }
+        guard let receipt else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        if let inspect { try receipt.worker.requireExited(inspect: inspect) }
+        else { try receipt.worker.requireExited() }
+    }
+}
+
+struct PrivilegedWindowsSMBVerificationWorkerReceipt: Codable, Equatable, Sendable {
+    static let schemaVersion = 1
+    let version: Int
+    let attempt: PrivilegedWindowsSMBVerificationAttemptRecord
+    let worker: WindowsSMBVerificationWorkerIdentity
+
+    init(attempt: PrivilegedWindowsSMBVerificationAttemptRecord, worker: WindowsSMBVerificationWorkerIdentity) throws {
+        version = Self.schemaVersion
+        self.attempt = attempt
+        self.worker = worker
+        try validate()
+    }
+
+    func validate() throws {
+        guard version == Self.schemaVersion else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        try attempt.validate()
+        try worker.validate(ownerUserID: attempt.ownerUserID)
+    }
+}
+
+
 struct PrivilegedWindowsSMBServiceRecoveryRecord: Codable, Equatable, Sendable {
     static let schemaVersion = 1
 
@@ -40,6 +134,23 @@ struct PrivilegedWindowsSMBRecoveredSession: @unchecked Sendable {
     let serviceLedgerName: String?
     let serviceRecord: PrivilegedWindowsSMBServiceRecoveryRecord?
     let verificationMountPoint: URL?
+    let verificationAttempt: PrivilegedWindowsSMBVerificationAttemptRecord?
+    let verificationWorkerReceipt: PrivilegedWindowsSMBVerificationWorkerReceipt?
+
+    func requireVerificationWorkerExit(
+        currentBootSessionID: UUID,
+        inspect: ((Int32) throws -> WindowsSMBVerificationWorkerIdentity?)? = nil
+    ) throws {
+        guard let verificationAttempt else {
+            guard verificationWorkerReceipt == nil else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            return
+        }
+        try verificationAttempt.requireWorkerExit(
+            receipt: verificationWorkerReceipt, currentBootSessionID: currentBootSessionID, inspect: inspect
+        )
+    }
 }
 
 struct PrivilegedWindowsSMBRecoverySnapshot: @unchecked Sendable {
@@ -54,7 +165,8 @@ struct PrivilegedWindowsSMBRecoverySnapshot: @unchecked Sendable {
 final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
     static let maximumOwnerCount = 64
     static let maximumSessionCount = 128
-    static let maximumStateFileCount = 256
+    // At most one active verification contributes two immutable companions.
+    static let maximumStateFileCount = 258
     static let maximumLedgerByteCount = 64 * 1_024
     static let maximumServiceRecordByteCount = 16 * 1_024
     static let maximumSnapshotEntryCount = 65_536
@@ -135,10 +247,14 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
         let verification = try scanVerificationDirectories()
         let sessionIDs = Set(state.shareLedgers.keys)
             .union(state.serviceRecords.keys)
+            .union(state.verificationAttempts.keys)
+            .union(state.verificationWorkerReceipts.keys)
             .union(runtime.sessions.keys)
             .union(verification.keys)
         guard sessionIDs.count <= Self.maximumSessionCount,
-              state.serviceRecords.count <= 1 else {
+              state.serviceRecords.count <= 1,
+              state.verificationAttempts.count <= 1,
+              state.verificationWorkerReceipts.count <= 1 else {
             throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
         }
 
@@ -148,10 +264,18 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
             let shareLedger = state.shareLedgers[sessionID]
             let serviceLedger = state.serviceRecords[sessionID]
             let verificationSession = verification[sessionID]
+            let attempt = state.verificationAttempts[sessionID]
+            let workerReceipt = state.verificationWorkerReceipts[sessionID]
+            if let workerReceipt {
+                guard attempt == workerReceipt.attempt else {
+                    throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+                }
+            }
             var owners: Set<UInt32> = []
             if let owner = runtimeSession?.ownerUserID { owners.insert(owner) }
             if let owner = shareLedger?.ownerUserID { owners.insert(owner) }
             if let owner = serviceLedger?.record.ownerUserID { owners.insert(owner) }
+            if let owner = attempt?.ownerUserID { owners.insert(owner) }
             guard owners.count <= 1 else {
                 throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
             }
@@ -186,7 +310,9 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
                     : verificationDirectory.url.appendingPathComponent(
                         sessionID.uuidString,
                         isDirectory: true
-                    )
+                    ),
+                verificationAttempt: attempt,
+                verificationWorkerReceipt: workerReceipt
             ))
         }
         try validatePathAuthority()
@@ -198,8 +324,22 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
         )
     }
 
-    func removeRecoveredState(_ snapshot: PrivilegedWindowsSMBRecoverySnapshot) throws {
+    func removeRecoveredState(
+        _ snapshot: PrivilegedWindowsSMBRecoverySnapshot,
+        verificationBootSessionID: UUID? = nil,
+        inspectVerificationWorker: ((Int32) throws -> WindowsSMBVerificationWorkerIdentity?)? = nil
+    ) throws {
         try validatePathAuthority()
+        if snapshot.sessions.contains(where: { $0.verificationAttempt != nil }) {
+            let bootSessionID: UUID
+            if let verificationBootSessionID { bootSessionID = verificationBootSessionID }
+            else { bootSessionID = try WindowsSMBVerificationBootSession.current() }
+            for session in snapshot.sessions {
+                try session.requireVerificationWorkerExit(
+                    currentBootSessionID: bootSessionID, inspect: inspectVerificationWorker
+                )
+            }
+        }
         for session in snapshot.sessions {
             try session.sessionDirectory?.removeRecursively(
                 maximumEntryCount: Self.maximumSnapshotEntryCount,
@@ -223,6 +363,14 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
                     expectedOwnerID: privilegedOwnerID,
                     expectedGroupID: privilegedGroupID,
                     expectedPermissions: mode_t(0o600)
+                )
+            }
+        }
+        for session in snapshot.sessions {
+            if let attempt = session.verificationAttempt {
+                try PrivilegedWindowsSMBVerificationJournal.removeAfterCleanup(
+                    attempt, expectedReceipt: session.verificationWorkerReceipt, in: stateDirectory,
+                    ownerID: privilegedOwnerID, groupID: privilegedGroupID
                 )
             }
         }
@@ -264,6 +412,8 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
     private struct StateFiles {
         var shareLedgers: [UUID: ShareLedger] = [:]
         var serviceRecords: [UUID: ServiceLedger] = [:]
+        var verificationAttempts: [UUID: PrivilegedWindowsSMBVerificationAttemptRecord] = [:]
+        var verificationWorkerReceipts: [UUID: PrivilegedWindowsSMBVerificationWorkerReceipt] = [:]
     }
 
     private struct RuntimeSession {
@@ -289,7 +439,21 @@ final class PrivilegedWindowsSMBRecoveryLayout: @unchecked Sendable {
                   entry.linkCount == 1 else {
                 throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
             }
-            if let sessionID = try parseLedgerSessionID(entry.name, suffix: ".smbd.json") {
+            if let sessionID = try parseLedgerSessionID(entry.name, suffix: ".verification-attempt.json") {
+                guard result.verificationAttempts[sessionID] == nil,
+                      let record = try PrivilegedWindowsSMBVerificationJournal.readAttempt(
+                        sessionID: sessionID, in: stateDirectory,
+                        ownerID: privilegedOwnerID, groupID: privilegedGroupID
+                      ) else { throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent }
+                result.verificationAttempts[sessionID] = record
+            } else if let sessionID = try parseLedgerSessionID(entry.name, suffix: ".verification-worker.json") {
+                guard result.verificationWorkerReceipts[sessionID] == nil,
+                      let receipt = try PrivilegedWindowsSMBVerificationJournal.readWorker(
+                        sessionID: sessionID, in: stateDirectory,
+                        ownerID: privilegedOwnerID, groupID: privilegedGroupID
+                      ) else { throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent }
+                result.verificationWorkerReceipts[sessionID] = receipt
+            } else if let sessionID = try parseLedgerSessionID(entry.name, suffix: ".smbd.json") {
                 guard result.serviceRecords[sessionID] == nil,
                       let data = try stateDirectory.readRegularFileIfPresent(
                           named: entry.name,
@@ -508,5 +672,145 @@ extension PrivilegedWindowsSMBRuntimeDirectories {
             expectedGroupID: privilegedGroupID,
             expectedPermissions: mode_t(0o600)
         )
+    }
+}
+
+enum PrivilegedWindowsSMBVerificationJournal {
+    static let maximumRecordBytes = 16 * 1_024
+
+    static func readAttempt(
+        sessionID: UUID, in directory: PrivilegedWindowsSMBDirectoryHandle,
+        ownerID: uid_t, groupID: gid_t
+    ) throws -> PrivilegedWindowsSMBVerificationAttemptRecord? {
+        guard let data = try directory.readRegularFileIfPresent(
+            named: "\(sessionID.uuidString).verification-attempt.json",
+            expectedOwnerID: ownerID, expectedGroupID: groupID,
+            expectedPermissions: mode_t(0o600), maximumByteCount: maximumRecordBytes,
+            nonBlocking: true
+        ) else { return nil }
+        let record = try JSONDecoder().decode(PrivilegedWindowsSMBVerificationAttemptRecord.self, from: data)
+        try record.validate()
+        guard record.sessionID == sessionID else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        return record
+    }
+
+    static func readWorker(
+        sessionID: UUID, in directory: PrivilegedWindowsSMBDirectoryHandle,
+        ownerID: uid_t, groupID: gid_t
+    ) throws -> PrivilegedWindowsSMBVerificationWorkerReceipt? {
+        guard let data = try directory.readRegularFileIfPresent(
+            named: "\(sessionID.uuidString).verification-worker.json",
+            expectedOwnerID: ownerID, expectedGroupID: groupID,
+            expectedPermissions: mode_t(0o600), maximumByteCount: maximumRecordBytes,
+            nonBlocking: true
+        ) else { return nil }
+        let receipt = try JSONDecoder().decode(PrivilegedWindowsSMBVerificationWorkerReceipt.self, from: data)
+        try receipt.validate()
+        guard receipt.attempt.sessionID == sessionID else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        return receipt
+    }
+
+    /// Caller has proved physical exit and exact verification mount cleanup.
+    /// Root-owned companions must still match this exact attempt, not a newer
+    /// preparation. Receipt removal precedes marker removal; a crash in between
+    /// conservatively retains unknown-worker ownership rather than losing it.
+    static func removeAfterCleanup(
+        _ record: PrivilegedWindowsSMBVerificationAttemptRecord,
+        expectedReceipt: PrivilegedWindowsSMBVerificationWorkerReceipt? = nil,
+        in directory: PrivilegedWindowsSMBDirectoryHandle,
+        ownerID: uid_t, groupID: gid_t
+    ) throws {
+        try record.validate()
+        if let actual = try readAttempt(sessionID: record.sessionID, in: directory, ownerID: ownerID, groupID: groupID) {
+            guard actual == record else { throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced }
+        }
+        if let actual = try readWorker(sessionID: record.sessionID, in: directory, ownerID: ownerID, groupID: groupID) {
+            guard actual == expectedReceipt, actual.attempt == record else {
+                throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+            }
+        }
+        try directory.removeRegularFileIfPresent(
+            named: record.workerFilename, expectedOwnerID: ownerID,
+            expectedGroupID: groupID, expectedPermissions: mode_t(0o600)
+        )
+        try directory.removeRegularFileIfPresent(
+            named: record.filename, expectedOwnerID: ownerID,
+            expectedGroupID: groupID, expectedPermissions: mode_t(0o600)
+        )
+    }
+}
+
+extension PrivilegedWindowsSMBRuntimeDirectories {
+    private var verificationSessionID: UUID {
+        get throws {
+            guard let id = UUID(uuidString: sessionDirectory.url.lastPathComponent),
+                  id.uuidString == sessionDirectory.url.lastPathComponent else {
+                throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+            }
+            return id
+        }
+    }
+
+    func persistVerificationAttempt(_ record: PrivilegedWindowsSMBVerificationAttemptRecord) throws {
+        try record.validate()
+        guard record.sessionID == (try verificationSessionID),
+              String(record.ownerUserID) == ownerDirectory.url.lastPathComponent else {
+            throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
+        }
+        try validatePathAuthority()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try stateDirectory.createExclusiveRegularFile(
+            named: record.filename, data: encoder.encode(record),
+            ownerID: privilegedOwnerID, groupID: privilegedGroupID,
+            permissions: mode_t(0o600), maximumByteCount: PrivilegedWindowsSMBVerificationJournal.maximumRecordBytes
+        )
+    }
+
+    func persistVerificationWorkerReceipt(_ receipt: PrivilegedWindowsSMBVerificationWorkerReceipt) throws {
+        try receipt.validate()
+        guard receipt.attempt.sessionID == (try verificationSessionID),
+              try PrivilegedWindowsSMBVerificationJournal.readAttempt(
+                sessionID: receipt.attempt.sessionID, in: stateDirectory,
+                ownerID: privilegedOwnerID, groupID: privilegedGroupID
+              ) == receipt.attempt else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try stateDirectory.createExclusiveRegularFile(
+            named: receipt.attempt.workerFilename, data: encoder.encode(receipt),
+            ownerID: privilegedOwnerID, groupID: privilegedGroupID,
+            permissions: mode_t(0o600), maximumByteCount: PrivilegedWindowsSMBVerificationJournal.maximumRecordBytes
+        )
+    }
+
+    func removeVerificationAttemptAfterCleanup(
+        _ record: PrivilegedWindowsSMBVerificationAttemptRecord,
+        receipt: PrivilegedWindowsSMBVerificationWorkerReceipt? = nil
+    ) throws {
+        guard record.sessionID == (try verificationSessionID) else {
+            throw PrivilegedWindowsSMBDirectoryFailure.pathReplaced
+        }
+        try validatePathAuthority()
+        try PrivilegedWindowsSMBVerificationJournal.removeAfterCleanup(
+            record, expectedReceipt: receipt, in: stateDirectory,
+            ownerID: privilegedOwnerID, groupID: privilegedGroupID
+        )
+    }
+
+    func hasVerificationAttempt() throws -> Bool {
+        let id = try verificationSessionID
+        let attempt = try PrivilegedWindowsSMBVerificationJournal.readAttempt(
+            sessionID: id, in: stateDirectory, ownerID: privilegedOwnerID, groupID: privilegedGroupID
+        )
+        let worker = try PrivilegedWindowsSMBVerificationJournal.readWorker(
+            sessionID: id, in: stateDirectory, ownerID: privilegedOwnerID, groupID: privilegedGroupID
+        )
+        return attempt != nil || worker != nil
     }
 }

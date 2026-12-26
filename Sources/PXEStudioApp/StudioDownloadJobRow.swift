@@ -6,6 +6,10 @@ struct StudioDownloadJobRow: View {
     let job: DownloadJob
     let isBusy: Bool
     let authorityFailure: String?
+    let isRevealingFile: Bool
+    let imageRevealAvailability: StudioControlAvailability
+    let onShowInFinder: () -> Void
+    let onShowInLibrary: () -> Void
     let onControl: (DownloadJobControlAction, Bool) -> Void
 
     private var controlsDisabledReason: String? {
@@ -138,6 +142,18 @@ struct StudioDownloadJobRow: View {
                 .studioControlAvailability(controlAvailability("Review and confirm removal of this job history."))
                 .accessibilityIdentifier(controlIdentifier("removeHistory"))
         case .completed:
+            if job.destinationMode == .downloadOnly, job.completedRelativePath != nil {
+                Button("Show in Finder", systemImage: "folder") { onShowInFinder() }
+                    .studioControlAvailability(isRevealingFile
+                        ? .disabled("Wait for the retained file location to be checked.")
+                        : .enabled("Find this retained Download Only ISO without importing or serving it."))
+                    .accessibilityIdentifier(controlIdentifier("showInFinder"))
+            }
+            if job.imageID != nil {
+                Button("Show in Library", systemImage: "opticaldisc") { onShowInLibrary() }
+                    .studioControlAvailability(imageRevealAvailability)
+                    .accessibilityIdentifier(controlIdentifier("showInLibrary"))
+            }
             Button("Remove History", role: .destructive) { onControl(.removeHistory, false) }
                 .studioControlAvailability(controlAvailability("Review and confirm removal of this job history and any retained Download Only ISO."))
                 .accessibilityIdentifier(controlIdentifier("removeHistory"))

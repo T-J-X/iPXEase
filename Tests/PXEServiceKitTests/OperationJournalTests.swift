@@ -176,7 +176,8 @@ struct OperationJournalTests {
         try FileManager.default.moveItem(at: original, to: staged)
         try target.verifyCurrentTargetMetadata(at: staged)
 
-        try FileManager.default.removeItem(at: staged)
+        // Keep the first inode live so the replacement cannot reuse it.
+        try FileManager.default.moveItem(at: staged, to: original)
         try bytes.write(to: staged)
         #expect(throws: LibraryOperationJournalError.self) {
             try target.verifyCurrentTargetMetadata(at: staged)

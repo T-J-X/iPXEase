@@ -455,7 +455,7 @@ struct BootPublicationTests {
                     )
                 ),
             ],
-            title: "PXEase",
+            title: "IPXease",
             defaultEntryID: recoveryID,
             timeoutMilliseconds: 13_000
         )

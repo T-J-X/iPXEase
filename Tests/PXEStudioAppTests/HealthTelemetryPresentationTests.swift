@@ -135,6 +135,52 @@ struct HealthTelemetryPresentationTests {
         #expect(!model.snapshot.diagnostics.contains { $0.id == "helper" })
     }
 
+    @Test("retained diagnostic counts announce the same history qualifier as the visible caption")
+    func diagnosticCountAccessibility() {
+        let checks = [
+            StudioDiagnosticCheck(
+                id: "helper", title: "Privileged helper", detail: "", remediation: nil,
+                symbol: "lock.shield", status: .passed
+            ),
+            StudioDiagnosticCheck(
+                id: "firewall", title: "Firewall", detail: "", remediation: nil,
+                symbol: "shield", status: .warning
+            ),
+        ]
+        for state in [StudioPreflightState.stale, .unavailable] {
+            let retained = StudioDiagnosticCountPresentation(checks: checks, state: state)
+            #expect(retained.caption == "passed in last results")
+            #expect(retained.accessibilityLabel == "1 of 2 passed in last results")
+        }
+        let current = StudioDiagnosticCountPresentation(checks: checks, state: .passed)
+        #expect(current.accessibilityLabel == "1 of 2 checks passed")
+    }
+
+    @Test("a helper row or incomplete check cannot sound like a completed preflight")
+    func incompleteDiagnosticCount() {
+        let check = StudioDiagnosticCheck(
+            id: "helper", title: "Privileged helper", detail: "", remediation: nil,
+            symbol: "lock.shield", status: .passed
+        )
+        let idle = StudioDiagnosticCountPresentation(checks: [check], state: .notRun)
+        #expect(idle.accessibilityLabel == "Preflight not run")
+        let running = StudioDiagnosticCountPresentation(checks: [check], state: .running)
+        #expect(running.accessibilityLabel == "Checking diagnostics")
+        let empty = StudioDiagnosticCountPresentation(checks: [], state: .unavailable)
+        #expect(empty.accessibilityLabel == "No diagnostic results")
+    }
+
+    @Test("diagnostic copy buttons identify the check without announcing report contents")
+    func diagnosticCopyAccessibility() {
+        var check = StudioDiagnosticCheck(
+            id: "helper", title: "Privileged helper", detail: "Local detail", remediation: "Recovery step",
+            symbol: "lock.shield", status: .failed
+        )
+        #expect(check.copyActionLabel == "Copy diagnostic result for Privileged helper")
+        check.title = "Firewall"
+        #expect(check.copyActionLabel == "Copy diagnostic result for Firewall")
+    }
+
     @Test("helper readiness never impersonates a completed preflight")
     func helperReadinessIsNotPreflight() {
         let service = StudioServiceStub()

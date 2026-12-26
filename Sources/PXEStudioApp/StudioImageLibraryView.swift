@@ -3,13 +3,15 @@ import PXECore
 import SwiftUI
 
 enum StudioImageLibraryControlsLayoutPolicy {
-    // The complete wide row includes selection-only organize, remove, and
-    // location actions. Conditional controls must not shrink the candidate's
-    // fit authority and make ViewThatFits change branches when selection
-    // changes. The documented 1,420-point window therefore keeps the compact
-    // controls. The 1,728-point large workspace supplies at least 1,400
-    // content points and proves the complete one-selection action set fits.
-    static let wideMinimumWidth: CGFloat = 1_400
+    static let wideMinimumWidth: CGFloat = 760
+}
+
+enum StudioImageLibraryTableLayoutPolicy {
+    // Compare against the table's actual post-padding detail proposal. Media
+    // name and readiness remain visible when the sidebar or inspector reduces
+    // the room available for secondary metadata.
+    static let firmwareMinimumWidth: CGFloat = 700
+    static let metadataMinimumWidth: CGFloat = 1_000
 }
 
 enum StudioImageLibraryImportSelection {
@@ -44,27 +46,44 @@ struct StudioImageLibraryView: View {
 
     var body: some View {
         @Bindable var model = model
+        let displayedImages = filteredImages
+        let selectionIsHidden = !model.selectedImageIDs.isEmpty
+            && !displayedImages.contains { model.selectedImageIDs.contains($0.id) }
 
         GeometryReader { geometry in
-            content
-                // Reserve the page chrome as a real top inset instead of
-                // asking a native Table to negotiate a sibling's height.
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    header
-                        .padding(.horizontal, StudioSpacing.xLarge)
-                        .padding(.top, StudioSpacing.xLarge)
-                        .padding(.bottom, StudioSpacing.large)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                // A macOS 27 Table can report an ideal height larger than the
-                // compact window and expand the surrounding split view. Bind
-                // it to this exact detail proposal so only its rows scroll.
-                .frame(
-                    width: geometry.size.width,
-                    height: geometry.size.height,
-                    alignment: .topLeading
+            VStack(alignment: .leading, spacing: 0) {
+                // Keep the search field outside the native results container.
+                // Replacing a Table with the no-match ScrollView must not
+                // replace an inset's header or discard its field editor.
+                header(
+                    controlsWidth: max(0, geometry.size.width - 2 * StudioSpacing.xLarge),
+                    selectionIsHidden: selectionIsHidden
                 )
+                    .padding(.horizontal, StudioSpacing.xLarge)
+                    .padding(.top, StudioSpacing.xLarge)
+                    .padding(.bottom, StudioSpacing.large)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                GeometryReader { collectionGeometry in
+                    content(
+                        images: displayedImages,
+                        availableWidth: max(0, collectionGeometry.size.width - 2 * StudioSpacing.xLarge)
+                    )
+                        // Bound the native Table to the space left by the
+                        // header so its ideal height cannot expand the window.
+                        .frame(
+                            width: collectionGeometry.size.width,
+                            height: collectionGeometry.size.height,
+                            alignment: .topLeading
+                        )
+                }
+            }
+            .frame(
+                width: geometry.size.width,
+                height: geometry.size.height,
+                alignment: .topLeading
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { dropBackground }
@@ -249,17 +268,27 @@ struct StudioImageLibraryView: View {
                 dismissWindow(id: "image-locations")
             }
         }
+        .task(id: model.pendingImageRevealID) {
+            guard let imageID = model.pendingImageRevealID else { return }
+            await Task.yield()
+            guard !Task.isCancelled, model.destination == .images,
+                  model.pendingImageRevealID == imageID,
+                  model.snapshot.images.contains(where: { $0.id == imageID }) else { return }
+            searchQuery = ""
+            filter = .all
+            model.selectedImageIDs = [imageID]
+            model.pendingImageRevealID = nil
+            model.presentInspector()
+        }
     }
 
     @ViewBuilder
-    private var content: some View {
-        let displayedImages = filteredImages
-
+    private func content(images displayedImages: [StudioBootImage], availableWidth: CGFloat) -> some View {
         if model.snapshot.images.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     GroupBox {
-                        StudioImageLibraryEmptyState(manageSources: showISOFolders)
+                        StudioImageLibraryEmptyState()
                     }
                     .accessibilityIdentifier("images.emptyState")
                     .padding(StudioSpacing.xLarge)
@@ -271,11 +300,18 @@ struct StudioImageLibraryView: View {
         } else if displayedImages.isEmpty {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    StudioEmptyState(
-                        symbol: "magnifyingglass",
-                        title: "No matching images",
-                        detail: "Clear the filter or try another name, release, architecture, or operating-system family."
-                    )
+                    VStack(spacing: StudioSpacing.medium) {
+                        StudioEmptyState(
+                            symbol: "magnifyingglass",
+                            title: "No matching images",
+                            detail: "Try another name, release, architecture, or operating-system family, or show every image in your library."
+                        )
+                        Button("Clear Search & Filters", systemImage: "line.3.horizontal.decrease.circle") {
+                            clearSearchAndFilters()
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier(StudioControlID.Images.clearSearchAndFilters)
+                    }
                     .padding(StudioSpacing.xLarge)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -297,7 +333,7 @@ struct StudioImageLibraryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .accessibilityIdentifier("images.collection")
             case .table:
-                imageTable(displayedImages)
+                imageTable(displayedImages, availableWidth: availableWidth)
                     .padding(.horizontal, StudioSpacing.xLarge)
                     .padding(.bottom, StudioSpacing.xLarge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -306,116 +342,135 @@ struct StudioImageLibraryView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.large) {
-            StudioPageHeader(
-                title: "Image Library",
-                subtitle: "Validated operating-system media and generated boot assets.",
-                symbol: StudioDestination.images.symbol,
-                accessibilityIdentifier: StudioControlID.Images.screen
-            )
-            // Keep search out of title/toolbar negotiation. This dedicated row
-            // remains stable while the right inspector opens, closes, or the
-            // window crosses the compact breakpoint.
-            HStack {
-                imageSearchField
-                Spacer(minLength: 0)
+    private func header(controlsWidth: CGFloat, selectionIsHidden: Bool) -> some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            HStack(spacing: StudioSpacing.medium) {
+                StudioPageHeader(
+                    title: "Image Library",
+                    subtitle: "\(model.snapshot.images.count) images · \(model.readyImageCount) ready",
+                    symbol: StudioDestination.images.symbol,
+                    accessibilityIdentifier: StudioControlID.Images.screen
+                )
+                Spacer(minLength: StudioSpacing.small)
+                importButton
+            }
+
+            libraryControls(availableWidth: controlsWidth)
+            if !model.selectedImageIDs.isEmpty { selectionActions }
+            if selectionIsHidden {
+                HStack(spacing: StudioSpacing.small) {
+                    Label("Your selection is hidden by the current search or filter.", systemImage: "eye.slash")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Show Selection", systemImage: "eye") {
+                        clearSearchAndFilters()
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                    .help("Clear search and filters to show the selected images.")
+                    .accessibilityIdentifier(StudioControlID.Images.showHiddenSelection)
+                }
             }
 
             if model.isImporting, model.importBatchTotal > 0 {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                        HStack {
-                            Label("Importing ISO batch", systemImage: "arrow.down.doc")
-                                .font(StudioTypography.caption.weight(.semibold))
-                            Spacer()
-                            Text("\(min(model.importBatchCompleted, model.importBatchTotal))/\(model.importBatchTotal)")
-                                .font(StudioTypography.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                        ProgressView(
-                            value: Double(min(model.importBatchCompleted, model.importBatchTotal)),
-                            total: Double(model.importBatchTotal)
-                        )
-                        .tint(StudioPalette.cyan)
-                        .accessibilityLabel("ISO batch import progress")
-                        .accessibilityValue("\(min(model.importBatchCompleted, model.importBatchTotal)) of \(model.importBatchTotal)")
-                        if let filename = model.importBatchCurrentFilename {
-                            Text(filename)
-                                .font(StudioTypography.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                }
-                .accessibilityIdentifier("images.import.progress")
+                StudioISOImportProgressCard(
+                    total: model.importBatchTotal,
+                    completed: model.importBatchCompleted,
+                    filename: model.importBatchCurrentFilename,
+                    job: model.currentImportJob,
+                    isCancelling: model.isCancellingImport
+                )
             }
 
-            if !model.snapshot.images.isEmpty {
-                libraryControls
-            }
         }
     }
 
-    private var imageSearchField: some View {
-        HStack(spacing: StudioSpacing.small) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("Search images", text: $searchQuery)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier(StudioControlID.Images.search)
-            if !searchQuery.isEmpty {
-                Button {
-                    searchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear image search")
-                .help("Clear the image search text.")
-                .accessibilityIdentifier(StudioControlID.Images.clearSearch)
-            }
-        }
-        .frame(width: 280)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("images.searchControl")
+    private func clearSearchAndFilters() {
+        searchQuery = ""
+        filter = .all
     }
 
-    private var libraryControls: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: StudioSpacing.small) {
-                wideFilterPicker
-                sortPicker
-                Spacer(minLength: StudioSpacing.small)
-                layoutPicker
-                organizeButton
-                removeSelectedButton
-                manageLocationsButton
+    private func libraryControls(availableWidth: CGFloat) -> some View {
+        let isWide = availableWidth - 2 * StudioSpacing.small
+            >= StudioImageLibraryControlsLayoutPolicy.wideMinimumWidth
+        // Reflow the same native search field instead of selecting between two
+        // independent field editors. AnyLayout preserves child identity while
+        // the window, sidebar, or inspector changes the available width.
+        let arrangement = isWide
+            ? AnyLayout(HStackLayout(alignment: .center, spacing: StudioSpacing.small))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: StudioSpacing.small))
+
+        return arrangement {
+            StudioImageLibrarySearchField(query: $searchQuery)
+            HStack(spacing: StudioSpacing.small) {
+                if isWide {
+                    wideFilterPicker
+                    sortPicker
+                    layoutPicker
+                } else {
+                    compactViewButton
+                }
                 manageSourcesButton
-                importButton
+                if !isWide {
+                    compactManageButton
+                    Spacer(minLength: 0)
+                    layoutPicker
+                }
             }
-            .frame(
-                minWidth: StudioImageLibraryControlsLayoutPolicy.wideMinimumWidth,
-                alignment: .leading
-            )
-
-            HStack(alignment: .center, spacing: StudioSpacing.small) {
-                compactViewButton
-                Spacer(minLength: 0)
-                compactManageButton
-                importButton
-            }
+            .fixedSize(horizontal: isWide, vertical: false)
+            .frame(maxWidth: isWide ? nil : .infinity, alignment: .leading)
         }
+        .controlSize(.regular)
+        .padding(StudioSpacing.small)
+        .background(StudioPalette.groupedSurface, in: RoundedRectangle(cornerRadius: StudioRadius.group))
+    }
+
+    private var selectionActions: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Text("\(model.selectedImageIDs.count) selected")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button("Details", systemImage: "info.circle") {
+                model.presentInspector()
+            }
+            .accessibilityIdentifier("images.selection.details")
+            manageLocationsButton
+            organizeButton
+            Menu {
+                Button("Copy Image Names", systemImage: "doc.on.doc") {
+                    let names = model.snapshot.images
+                        .filter { model.selectedImageIDs.contains($0.id) }
+                        .map(\.presentationTitle).joined(separator: "\n")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(names, forType: .string)
+                }
+                if let image = model.selectedImage {
+                    Button("Copy SHA-256", systemImage: "number") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(image.checksum, forType: .string)
+                    }
+                    Divider()
+                    removeSelectedButton
+                }
+            } label: {
+                Label("Copy & More", systemImage: "doc.on.doc")
+            }
+            .accessibilityIdentifier("images.selection.copy")
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .padding(.horizontal, StudioSpacing.small)
+        .frame(minHeight: 32)
     }
 
     private var wideFilterPicker: some View {
         Picker("Filter", selection: $filter) {
             ForEach(StudioImageLibraryFilter.allCases) { option in Text(option.rawValue).tag(option) }
         }
-        .pickerStyle(.segmented)
+        .pickerStyle(.menu)
+        .labelsHidden()
         .accessibilityIdentifier(StudioControlID.Images.filter)
     }
 
@@ -424,6 +479,7 @@ struct StudioImageLibraryView: View {
             ForEach(StudioImageLibrarySort.allCases) { option in Text(option.rawValue).tag(option) }
         }
         .pickerStyle(.menu)
+        .labelsHidden()
         .accessibilityIdentifier(StudioControlID.Images.sort)
     }
 
@@ -435,6 +491,7 @@ struct StudioImageLibraryView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .frame(width: 82)
         .accessibilityIdentifier(StudioControlID.Images.layout)
     }
 
@@ -513,6 +570,12 @@ struct StudioImageLibraryView: View {
                 }
 
                 if let selected = model.selectedImage {
+                    Button("Image Details…", systemImage: "info.circle") {
+                        isShowingCompactManage = false
+                        presentDetails(for: selected)
+                    }
+                    .accessibilityIdentifier(StudioControlID.Images.control("detailsCompact", id: selected.id))
+
                     Button("Remove Image", systemImage: "trash", role: .destructive) {
                         isShowingCompactManage = false
                         model.prepareImageRemoval(for: selected.id)
@@ -528,12 +591,11 @@ struct StudioImageLibraryView: View {
                     .accessibilityIdentifier(StudioControlID.Images.control("locationsCompact", id: selected.id))
                 }
 
-                Button("Source Folders…", systemImage: "folder.badge.gearshape") {
-                    isShowingCompactManage = false
-                    showISOFolders()
+                if model.selectedImageIDs.isEmpty {
+                    Text("Select an image to view its details or manage its storage.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .help("Add, scan, replace, or remove read-only ISO source folders")
-                .accessibilityIdentifier(StudioControlID.Images.manageSources)
 
                 Divider()
 
@@ -582,10 +644,13 @@ struct StudioImageLibraryView: View {
                 Button(role: .cancel) {
                     model.cancelImport()
                 } label: {
-                    Label("Cancel Import", systemImage: "xmark.circle")
+                    Label(model.isCancellingImport ? "Cancelling…" : "Cancel Import", systemImage: "xmark.circle")
                 }
                 .buttonStyle(.bordered)
-                .help("Cancel the current import and remove its uncommitted managed files")
+                .disabled(model.isCancellingImport)
+                .help(model.isCancellingImport
+                      ? "Wait for the current request and cleanup to finish. Completed imports stay in your library."
+                      : "Cancel the current import and remove its uncommitted managed files")
                 .accessibilityIdentifier(StudioControlID.Images.cancelImport)
             } else {
                 Button {
@@ -593,7 +658,7 @@ struct StudioImageLibraryView: View {
                 } label: {
                     Label("Import ISO", systemImage: "plus")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(StudioPalette.primaryAction)
                 .studioControlAvailability(model.importImageControlAvailability)
                 .accessibilityIdentifier(StudioControlID.Images.importISO)
@@ -779,13 +844,24 @@ struct StudioImageLibraryView: View {
         // makes cards visibly jump when the inspector/sidebar changes.
     }
 
-    private func imageTable(_ displayedImages: [StudioBootImage]) -> some View {
+    private func imageTable(
+        _ displayedImages: [StudioBootImage],
+        availableWidth: CGFloat
+    ) -> some View {
         @Bindable var model = model
+        let showsFirmware = availableWidth >= StudioImageLibraryTableLayoutPolicy.firmwareMinimumWidth
+        let showsMetadata = availableWidth >= StudioImageLibraryTableLayoutPolicy.metadataMinimumWidth
+        let secondaryColumnReservation: CGFloat = showsMetadata ? 600 : showsFirmware ? 360 : 190
+        let imageIdealWidth = max(180, min(400, availableWidth - secondaryColumnReservation))
         return Table(displayedImages, selection: $model.selectedImageIDs) {
             TableColumn("Image") { image in
                 Label {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(image.presentationTitle).font(StudioTypography.groupTitle)
+                        Text(image.presentationTitle)
+                            .font(StudioTypography.groupTitle)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(image.presentationTitle)
                         Text(image.metadataSummary)
                             // Native Table selection changes the row backdrop;
                             // caption2 + secondary is only borderline there.
@@ -793,27 +869,32 @@ struct StudioImageLibraryView: View {
                             // keeping the metadata legible in either state.
                             .font(StudioTypography.caption)
                             .foregroundStyle(.primary)
+                            .lineLimit(1)
                     }
                 } icon: {
                     Image(systemName: image.family.symbol).foregroundStyle(familyTint(image.family))
                 }
             }
-            .width(min: 180, ideal: 260)
+            .width(min: 180, ideal: imageIdealWidth)
 
-            TableColumn("Firmware") { image in
-                Text(image.firmwareSummary).font(StudioTypography.caption)
+            if showsFirmware {
+                TableColumn("Firmware") { image in
+                    Text(image.firmwareSummary).font(StudioTypography.caption)
+                }
+                .width(min: 120, ideal: 140, max: 160)
             }
-            .width(min: 120, ideal: 170)
 
-            TableColumn("Integrity") { image in
-                Text(image.checksum).font(StudioTypography.log).lineLimit(1)
-            }
-            .width(min: 100, ideal: 140)
+            if showsMetadata {
+                TableColumn("Integrity") { image in
+                    Text(image.checksum).font(StudioTypography.log).lineLimit(1)
+                }
+                .width(min: 100, ideal: 140, max: 160)
 
-            TableColumn("Size") { image in
-                Text(image.formattedSize).font(StudioTypography.caption.monospacedDigit())
+                TableColumn("Size") { image in
+                    Text(image.formattedSize).font(StudioTypography.caption.monospacedDigit())
+                }
+                .width(min: 80, ideal: 90, max: 100)
             }
-            .width(min: 80, ideal: 90)
 
             TableColumn("Status") { image in
                 StudioStatusPill(
@@ -822,33 +903,38 @@ struct StudioImageLibraryView: View {
                     color: StudioPalette.readinessColor(image.readiness)
                 )
             }
-            .width(min: 120, ideal: 140)
+            .width(min: 140, ideal: 140, max: 160)
         }
-        .contextMenu {
-            if let selected = model.selectedImage {
+        .tableStyle(.inset)
+        .alternatingRowBackgrounds(.disabled)
+        .scrollContentBackground(.hidden)
+        .background(StudioPalette.canvas)
+        .contextMenu(forSelectionType: UUID.self) { targetIDs in
+            if targetIDs.count == 1,
+               let selected = displayedImages.first(where: { targetIDs.contains($0.id) }) {
                 imageContextMenu(selected)
-            } else if model.selectedImageIDs.count > 1 {
+            } else if targetIDs.count > 1 {
                 Button("Organize Selection…", systemImage: "tag") {
+                    model.selectedImageIDs = targetIDs
                     model.bulkImageMetadataResult = nil
                     model.isShowingBulkOrganizer = true
                 }
                 .studioControlAvailability(imageOrganizationAvailability)
                 .accessibilityIdentifier(StudioControlID.Images.organizeSelection)
             }
+        } primaryAction: { targetIDs in
+            guard targetIDs.count == 1,
+                  let image = displayedImages.first(where: { targetIDs.contains($0.id) }) else { return }
+            presentDetails(for: image)
         }
     }
 
     @ViewBuilder
     private func imageContextMenu(_ image: StudioBootImage) -> some View {
-        Button("Show in Inspector", systemImage: "sidebar.trailing") {
-            model.selectedImageIDs = [image.id]
-            model.isInspectorPresented = true
+        Button("Show Details", systemImage: "info.circle") {
+            presentDetails(for: image)
         }
-        .studioControlAvailability(
-            model.inspectorFitsCurrentWindow
-                ? .enabled("Show this image in the stable right-side inspector.")
-                : .disabled("Increase the window width before opening the right-side inspector.")
-        )
+        .help("Review this image's media details, boot readiness, and available actions.")
         .accessibilityIdentifier(StudioControlID.Images.control("inspector", id: image.id))
         Button("Organize Selection…", systemImage: "tag") {
             if !model.selectedImageIDs.contains(image.id) { model.selectedImageIDs = [image.id] }
@@ -864,11 +950,27 @@ struct StudioImageLibraryView: View {
         .studioControlAvailability(imageLocationAvailability(image))
         .accessibilityIdentifier(StudioControlID.Images.control("locations", id: image.id))
         Divider()
+        Button("Copy Image Name", systemImage: "doc.on.doc") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(image.presentationTitle, forType: .string)
+        }
+        .accessibilityIdentifier(StudioControlID.Images.control("copyName", id: image.id))
+        Button("Copy SHA-256", systemImage: "number") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(image.checksum, forType: .string)
+        }
+        .accessibilityIdentifier(StudioControlID.Images.control("copyChecksum", id: image.id))
+        Divider()
         Button("Remove Image", systemImage: "trash", role: .destructive) {
             model.prepareImageRemoval(for: image.id)
         }
         .studioControlAvailability(imageRemovalAvailability(image))
         .accessibilityIdentifier(StudioControlID.Images.control("remove", id: image.id))
+    }
+
+    private func presentDetails(for image: StudioBootImage) {
+        model.selectedImageIDs = [image.id]
+        model.presentInspector()
     }
 
     private func updateSelection(for image: StudioBootImage, in displayedImages: [StudioBootImage]) {
@@ -914,9 +1016,38 @@ struct StudioImageLibraryView: View {
     }
 }
 
+private struct StudioImageLibrarySearchField: View {
+    @Binding var query: String
+
+    var body: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search images", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier(StudioControlID.Images.search)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear image search")
+                .help("Clear the image search text.")
+                .accessibilityIdentifier(StudioControlID.Images.clearSearch)
+            }
+        }
+        .frame(minWidth: 150, maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("images.searchControl")
+    }
+}
+
 private struct StudioImageLibraryEmptyState: View {
     @Environment(StudioAppModel.self) private var model
-    let manageSources: () -> Void
 
     var body: some View {
         VStack(spacing: StudioSpacing.medium) {
@@ -925,28 +1056,20 @@ private struct StudioImageLibraryEmptyState: View {
                 .foregroundStyle(StudioPalette.cyan)
                 .symbolRenderingMode(.hierarchical)
                 .accessibilityHidden(true)
-            Text(model.isImporting ? "Importing and verifying media" : "Build your boot library")
+            Text(model.isCancellingImport ? "Finishing import cleanup"
+                 : model.isImporting ? "Importing and verifying media" : "Build your boot library")
                 .font(StudioTypography.sectionTitle)
-            Text(model.isImporting
-                 ? "The helper is copying the selected ISO into managed storage and validating its boot recipe."
-                 : "Import an ISO to read that source, or add a read-only folder source to discover its ISO files in place. PXEase does not take ownership of the original folder tree.")
+            Text(model.isCancellingImport
+                 ? "Waiting for the current request and cleanup to finish."
+                 : model.isImporting
+                 ? "IPXease is reading the selected ISO and checking its boot files."
+                 : "Use Import ISO above to add installation media, or choose Source Folders to discover ISO files where they are stored.")
                 .font(StudioTypography.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.small) {
-                    primaryAction
-                    manageSourcesAction
-                }
-                VStack(spacing: StudioSpacing.small) {
-                    primaryAction
-                    manageSourcesAction
-                }
-            }
-
-            Text("Discovered files remain unserved until you explicitly add them to the library, prepare them, and validate them.")
+            Text("Your original files stay untouched. IPXease offers only verified media to network clients.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -956,29 +1079,6 @@ private struct StudioImageLibraryEmptyState: View {
         .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder
-    private var primaryAction: some View {
-        if model.isImporting {
-            Button("Cancel Import", role: .cancel, action: model.cancelImport)
-                .buttonStyle(.borderedProminent)
-                .tint(StudioPalette.primaryAction)
-                .help("Cancel the current import and remove uncommitted managed files.")
-                .accessibilityIdentifier(StudioControlID.Images.cancelImport)
-        } else {
-            Button("Import ISO", systemImage: "square.and.arrow.down") {
-                model.presentImporter()
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(StudioPalette.primaryAction)
-            .studioControlAvailability(model.importImageControlAvailability)
-            .accessibilityIdentifier(StudioControlID.Images.importISO)
-        }
-    }
-
-    private var manageSourcesAction: some View {
-        StudioManageISOFoldersButton(action: manageSources)
-            .buttonStyle(.bordered)
-    }
 }
 
 private struct StudioManageISOFoldersButton: View {
@@ -1186,19 +1286,58 @@ struct StudioImageInspector: View {
                 if image.readiness != .ready {
                     StudioNotice(
                         title: "Review before publishing",
-                        detail: image.readinessDetail + " You can edit a disabled boot-profile draft, but PXEase keeps the source identity and readiness result authoritative.",
+                        detail: image.readinessDetail + " You can edit a disabled boot-profile draft, but IPXease keeps the source identity and readiness result authoritative.",
                         symbol: "pencil.and.list.clipboard",
                         tint: StudioPalette.amber
                     )
 
-                    Button("Edit disabled boot draft…", systemImage: "pencil") {
-                        isShowingProfileDraft = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(StudioPalette.primaryAction)
-                    .studioControlAvailability(profileDraftAvailability)
-                    .accessibilityIdentifier(StudioControlID.Images.profileDraft)
                 }
+
+                if StudioImagePreparationPresentation.offersWindowsRecheck(for: image)
+                    || model.managedWindowsRecheckProgress(for: image.id) != nil {
+                    if let progress = model.managedWindowsRecheckProgress(for: image.id) {
+                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            HStack(spacing: StudioSpacing.small) {
+                                ProgressView().controlSize(.small)
+                                Text(windowsRecheckPhaseTitle(progress.phase.rawValue))
+                                    .font(.callout.weight(.semibold))
+                                    .accessibilityIdentifier("images.windows.recheck.progress")
+                            }
+                            Text("Checking the existing ISO and preparing boot files. Saved profiles keep this same image.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button(model.isCancellingManagedWindowsRecheck(image.id) ? "Cancelling Recheck…" : "Cancel Recheck", role: .cancel) {
+                                model.cancelImagePreparation(for: image.id)
+                            }
+                            .disabled(model.isCancellingManagedWindowsRecheck(image.id))
+                            .accessibilityIdentifier(StudioControlID.Images.cancelWindowsRecheck)
+                        }
+                    } else {
+                        Button(image.readiness == .ready ? "Refresh Windows Setup Information" : "Recheck & Prepare Windows ISO", systemImage: "arrow.clockwise.circle") {
+                            model.reinspectManagedWindowsImage(image.id)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .studioControlAvailability(model.managedWindowsRecheckAvailability(for: image.id))
+                        .accessibilityIdentifier(StudioControlID.Images.recheckWindows)
+                        Text(image.readiness == .ready
+                             ? "Check the Setup version needed for driver delivery. Your existing ISO, prepared files and profiles are retained."
+                             : "Recheck the existing library copy with the current Windows inspector. Your ISO and saved profile links are retained.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                Button(
+                    image.readiness == .ready ? "Create Boot Profile…" : "Edit Disabled Boot Draft…",
+                    systemImage: image.readiness == .ready ? "plus" : "pencil"
+                ) {
+                    isShowingProfileDraft = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(StudioPalette.primaryAction)
+                .studioControlAvailability(profileDraftAvailability)
+                .accessibilityIdentifier(StudioControlID.Images.profileDraft)
 
                 if let note = image.note {
                     StudioNotice(
@@ -1211,12 +1350,34 @@ struct StudioImageInspector: View {
 
                 if let qualificationDetail = image.qualificationDetail {
                     StudioNotice(
-                        title: "Client route review",
-                        detail: qualificationDetail,
+                        title: "Network boot compatibility",
+                        detail: StudioBootMenuPresentation.publicationExplanation(qualificationDetail),
                         symbol: "network",
-                        tint: StudioPalette.amber
+                        tint: StudioPalette.amber,
+                        actionTitle: "Review Boot Profiles",
+                        action: { model.navigate(to: .profiles) }
                     )
                 }
+
+                StudioGemmaImageIdentificationCard(
+                    imageID: image.id,
+                    requestedPolicy: model.gemmaAssistanceRequestedPolicy,
+                    isRunning: model.isIdentifyingImageWithGemma && model.gemmaIdentificationImageID == image.id,
+                    isCancelling: model.isCancellingImageWithGemma && model.gemmaIdentificationImageID == image.id,
+                    wasCancelled: model.gemmaIdentificationWasCancelled
+                        && model.gemmaIdentificationImageID == image.id
+                        && model.gemmaIdentificationFailure(for: image.id) != nil,
+                    availability: model.gemmaImageIdentificationAvailability(for: image.id),
+                    result: model.gemmaIdentificationResult(for: image.id),
+                    failure: model.gemmaIdentificationFailure(for: image.id),
+                    onIdentify: { model.identifyImageWithGemma(id: image.id) },
+                    onCancel: { model.cancelGemmaImageIdentification() },
+                    onSetupAssistant: {
+                        guard model.snapshot.images.contains(where: { $0.id == image.id }) else { return }
+                        model.selectedImageIDs = [image.id]
+                        model.presentSetupAssistant()
+                    }
+                )
 
                 if let assessment = image.assessment {
                     Divider()
@@ -1225,83 +1386,18 @@ struct StudioImageInspector: View {
                             Image(systemName: "brain.head.profile")
                                 .foregroundStyle(StudioPalette.interactiveTiffany)
                                 .accessibilityHidden(true)
-                            Text("On-device assessment")
+                            Text("Recorded on-device assessment")
                                 .font(StudioTypography.groupTitle)
                             Spacer()
-                            Text("Gemma advisory")
+                            Text("AI suggestion")
                                 .font(StudioTypography.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Text("The on-device Gemma tier suggested these fields where the deterministic scanner abstained. They never change readiness or publication policy.")
+                        Text("The local model suggested these fields where deterministic checks could not identify them. They never change readiness or publication policy.")
                             .font(StudioTypography.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let family = assessment.suggestedFamily {
-                            StudioPropertyRow(title: "Suggested family", value: suggestedFamilyTitle(family))
-                        }
-                        if let architecture = assessment.suggestedArchitecture {
-                            StudioPropertyRow(
-                                title: "Suggested architecture",
-                                value: architecture.rawValue.replacingOccurrences(of: "_", with: "-")
-                            )
-                        }
-                        if assessment.bootFramework != .unknown {
-                            StudioPropertyRow(title: "Boot framework", value: assessment.bootFramework.rawValue)
-                        }
-                        if assessment.deploymentStyle != .unknown {
-                            StudioPropertyRow(title: "Deployment style", value: assessment.deploymentStyle.rawValue)
-                        }
-                        if let modes = assessment.suggestedFirmwareModes, !modes.isEmpty {
-                            StudioPropertyRow(
-                                title: "Suggested firmware",
-                                value: modes.map(\.rawValue).joined(separator: " + ")
-                            )
-                        }
-                        if let arguments = assessment.suggestedKernelArguments, !arguments.isEmpty {
-                            StudioPropertyRow(
-                                title: "Suggested kernel arguments",
-                                value: arguments.joined(separator: " ")
-                            )
-                        }
-                        if let edition = assessment.suggestedEdition, !edition.isEmpty {
-                            StudioPropertyRow(title: "Suggested edition", value: edition)
-                        }
-                        if let profile = assessment.suggestedProfile, !profile.isEmpty {
-                            StudioPropertyRow(title: "Suggested profile", value: profile)
-                        }
-                        if let recipeID = assessment.suggestedRecipeID, !recipeID.isEmpty {
-                            StudioPropertyRow(title: "Likely signed recipe", value: recipeID)
-                            StudioNotice(
-                                title: "Recipe recommendation only",
-                                detail: "Gemma identified a likely route. Automatic installation remains locked until deterministic import verifies the exact signed recipe pack and configuration-bundle hashes.",
-                                symbol: "brain.head.profile",
-                                tint: StudioPalette.interactiveTiffany
-                            )
-                        }
-                        if let explanation = assessment.explanation, !explanation.isEmpty {
-                            StudioPropertyRow(title: "Explanation", value: explanation)
-                        }
-                        if let evidence = assessment.evidence, !evidence.isEmpty {
-                            StudioPropertyRow(title: "Evidence", value: evidence)
-                        }
-                        StudioPropertyRow(
-                            title: "Confidence",
-                            value: assessment.confidence.formatted(.percent.precision(.fractionLength(0)))
-                        )
-                        if assessment.requiresUserReview {
-                            StudioNotice(
-                                title: "Suggested fields need review",
-                                detail: "Confidence or compatibility is below the apply threshold for this capability. Treat the suggestion as a hint and confirm it before publishing.",
-                                symbol: "exclamationmark.triangle",
-                                tint: StudioPalette.amber
-                            )
-                        }
-                        if let modelIdentity = assessment.modelIdentity, !modelIdentity.isEmpty {
-                            StudioPropertyRow(
-                                title: "Model payload",
-                                value: "\(modelIdentity.prefix(12))…"
-                            )
-                        }
+                        StudioGemmaAssessmentDetails(assessment: assessment)
                     }
                 }
 
@@ -1377,7 +1473,7 @@ struct StudioImageInspector: View {
                         if let releaseChannelURL = image.releaseChannelURL {
                             Link("Review newer release…", destination: releaseChannelURL)
                             .buttonStyle(.bordered)
-                            .help("Open the explicitly supplied release source. PXEase will not replace the referenced ISO automatically.")
+                            .help("Open the explicitly supplied release source. IPXease will not replace the referenced ISO automatically.")
                             .accessibilityIdentifier(StudioControlID.Images.control("releaseSource", id: image.id))
                         }
                         Text("Review only: replacing or updating a source remains an explicit, hash-verified operation.")
@@ -1414,9 +1510,12 @@ struct StudioImageInspector: View {
                     for: image,
                     sortOrder: model.snapshot.profiles.count
                 ),
-                images: model.snapshot.images
+                images: model.snapshot.images,
+                saveControlAvailability: { profileID in
+                    model.profileSaveControlAvailability(for: profileID)
+                }
             ) { profile, completion in
-                model.saveProfile(profile, completion: completion)
+                model.saveProfileFromEditor(profile, completion: completion)
             }
         }
     }
@@ -1426,6 +1525,16 @@ struct StudioImageInspector: View {
             return .disabled("Wait for the current profile operation to finish.")
         }
         return model.profileEditingControlAvailability
+    }
+
+    private func windowsRecheckPhaseTitle(_ phase: String) -> String {
+        switch phase {
+        case "validating": "Checking ISO integrity…"
+        case "inspecting": "Reading Windows installation metadata…"
+        case "copying": "Preparing Windows boot files…"
+        case "cataloging": "Saving preparation result…"
+        default: "Rechecking Windows ISO…"
+        }
     }
 
     private var locationPreparationAvailability: StudioControlAvailability {
@@ -1443,9 +1552,15 @@ struct StudioImageInspector: View {
 enum StudioImagePreparationPresentation {
     static let actionTitle = "Review locations & Prepare…"
 
+    static func offersWindowsRecheck(for image: StudioBootImage) -> Bool {
+        image.family.coreFamily == .windows && !image.isReferencedOnly
+            && (image.readiness == .actionRequired
+                || (image.readiness == .ready && image.metadata["windows.bootBuild"] == nil))
+    }
+
     static func detail(for image: StudioBootImage) -> String? {
         guard image.isReferencedOnly, image.readiness != .ready else { return nil }
-        return "This user-owned ISO stays in its original folder. PXEase verifies the exact source in place and stores only the minimum reference plus disposable derived artifacts needed for PXE serving."
+        return "This user-owned ISO stays in its original folder. IPXease verifies the exact source in place and stores only the minimum reference plus disposable derived artifacts needed for PXE serving."
     }
 }
 
@@ -1468,8 +1583,7 @@ struct StudioImageSelectionInspector: View {
                 StudioPropertyRow(title: "Combined size", value: ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
                 StudioPropertyRow(title: "Families", value: Set(images.map { $0.family.rawValue }).sorted().joined(separator: ", "))
                 Button {
-                    model.bulkImageMetadataResult = nil
-                    model.isShowingBulkOrganizer = true
+                    model.presentBulkOrganizer()
                 } label: {
                     Label("Organize Selection…", systemImage: "tag")
                 }
@@ -1506,17 +1620,5 @@ private func familyTint(_ family: StudioImageFamily) -> Color {
     case .arch: StudioPalette.cyan
     case .windows: Color(red: 0.17, green: 0.56, blue: 0.96)
     case .custom: StudioPalette.indigo
-    }
-}
-
-private func suggestedFamilyTitle(_ family: PXECore.OperatingSystemFamily) -> String {
-    switch family {
-    case .ubuntu: "Ubuntu"
-    case .debian: "Debian"
-    case .fedora: "Fedora"
-    case .archLinux: "Arch Linux"
-    case .windows: "Windows"
-    case .custom: "Custom"
-    case .unknown: "Unknown"
     }
 }

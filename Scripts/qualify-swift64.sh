@@ -27,7 +27,7 @@ usage() {
   cat <<'EOF'
 Usage: Scripts/qualify-swift64.sh --evidence-dir PATH
 
-Captures and executes the PXEase Swift 6.4 qualification gate with the
+Captures and executes the IPXease Swift 6.4 qualification gate with the
 selected Xcode 27 toolchain. The evidence directory must not already exist.
 EOF
 }
@@ -161,9 +161,33 @@ if [[ -n "$staged_status" ]]; then
   fail "Isolated qualification source is not clean"
 fi
 
+capture "$evidence_dir/local-model-source-verification.txt" \
+  /usr/bin/python3 "$project_root/Scripts/verify-local-model.py" \
+  --source-root "$project_root" || exit $?
+local_model_filename="$(/usr/bin/plutil -extract model.path raw -o - \
+  "$project_root/Resources/App/ThirdParty/local-model/model-manifest.json")" || fail "Unable to read pinned model filename"
+local_model_relative="Resources/App/ThirdParty/local-model/$local_model_filename"
+local_runtime_relative="Packages/PXELlama/Artifacts/llama.xcframework"
+for ignored_input in "$local_model_relative" "$local_runtime_relative/Info.plist"; do
+  if ! /usr/bin/git -C "$qualification_project_root" check-ignore -q --no-index "$ignored_input"; then
+    fail "Local inference bytes must remain ignored; their manifest is tracked: $ignored_input"
+  fi
+done
+/bin/mkdir -p "$qualification_project_root/Packages/PXELlama/Artifacts"
+/usr/bin/ditto --norsrc --noextattr --noqtn --noacl --clone \
+  "$project_root/$local_model_relative" "$qualification_project_root/$local_model_relative" || fail "Unable to stage the pinned Qwen model"
+/usr/bin/ditto --norsrc --noextattr --noqtn --noacl --clone \
+  "$project_root/$local_runtime_relative" "$qualification_project_root/$local_runtime_relative" || fail "Unable to stage the pinned universal llama framework"
+capture "$evidence_dir/local-model-staged-verification.txt" \
+  /usr/bin/python3 "$qualification_project_root/Scripts/verify-local-model.py" \
+  --source-root "$qualification_project_root" || exit $?
+
+# Retained Core ML tests may still use an existing historical payload. It is
+# optional for current qualification and is never copied into production apps.
 gemma_payload_relative="Resources/App/ThirdParty/gemma-classifier"
 gemma_payload_source="$project_root/$gemma_payload_relative"
 gemma_payload_staged="$qualification_project_root/$gemma_payload_relative"
+if [[ -e "$gemma_payload_source" || -L "$gemma_payload_source" ]]; then
 for required_payload_path in \
   "$gemma_payload_source/GemmaClassifier.mlmodelc" \
   "$gemma_payload_source/gemma-vocab.json" \
@@ -211,6 +235,10 @@ fi
   print -- "source-and-staged-manifests=identical"
   print -- "recursive-content-diff=identical"
 } > "$evidence_dir/gemma-payload-copy-verification.txt"
+else
+  print -- "historical-fixture=NOT_APPLICABLE; no retained Gemma payload" \
+    > "$evidence_dir/gemma-payload-copy-verification.txt"
+fi
 
 {
   print -- "source-head=$source_head"
@@ -221,7 +249,8 @@ fi
   print -- "stage-root-policy=/private/tmp/pxe-swift64-qualification.XXXXXX"
   print -- "derived-data-policy=inside isolated stage root"
   print -- "result-bundle-policy=created outside protected folders then retained in evidence"
-  print -- "ignored-payload-policy=manifest-bound Gemma payload copied read-only into isolated source"
+  print -- "ignored-payload-policy=tracked-manifest-bound Qwen and llama inputs verified before and after clone staging"
+  print -- "historical-fixture-policy=optional retained Gemma fixture; excluded from production app"
 } > "$evidence_dir/source-isolation.txt"
 
 xcode_version_output="$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version 2>&1)" || fail "Unable to query Xcode version"
@@ -275,6 +304,8 @@ fi
 } > "$evidence_dir/qualification-record.txt"
 
 capture "$evidence_dir/package-manifest.txt" sed -n '1,260p' "$qualification_project_root/Package.swift" || exit $?
+capture "$evidence_dir/local-runtime-package-manifest.txt" \
+  sed -n '1,260p' "$qualification_project_root/Packages/PXELlama/Package.swift" || exit $?
 capture "$evidence_dir/project-swift-settings.txt" rg -n 'SWIFT_VERSION|SWIFT_STRICT_CONCURRENCY|swiftLanguageModes' "$qualification_project_root/project.yml" "$qualification_project_root/Package.swift" || exit $?
 capture "$evidence_dir/xcode-target-list.txt" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -project "$qualification_project_root/PXEStudio.xcodeproj" -list || exit $?
 
@@ -283,7 +314,11 @@ targets=(
   PXEServiceKit
   PXEStudioDaemon
   PXEHTTPServer
+  PXELocalModelRunner
+  IPXeaseLocalTestSupervisorCore
+  IPXeaseLocalTestSupervisor
   PXEStudioApp
+  IPXeaseLocalTestSupervisorTests
   PXECoreTests
   PXEServiceKitTests
   PXEStudioAppTests
@@ -302,6 +337,7 @@ capture "$evidence_dir/declaration-inventory.txt" /bin/zsh -c '
   set -u
   cd "$1" || exit 74
   count_dir() { rg -n "^[[:space:]]*@Test\\b" "$1" --glob "*.swift" 2>/dev/null | wc -l | tr -d " "; }
+  printf "supervisor=%s\\n" "$(rg -n "^[[:space:]]*func test[A-Z]" Tests/IPXeaseLocalTestSupervisorTests --glob "*.swift" | wc -l | tr -d " ")"
   printf "integration=%s\\n" "$(count_dir Tests/PXEStudioIntegrationTests)"
   printf "app=%s\\n" "$(count_dir Tests/PXEStudioAppTests)"
   printf "service=%s\\n" "$(count_dir Tests/PXEServiceKitTests)"
@@ -316,6 +352,7 @@ test_result="$evidence_dir/nonui.xcresult"
 build_result_staged="$qualification_stage_root/build-for-testing.xcresult"
 test_result_staged="$qualification_stage_root/nonui.xcresult"
 targets_to_test=(
+  -only-testing:IPXeaseLocalTestSupervisorTests
   -only-testing:PXEStudioIntegrationTests
   -only-testing:PXEStudioAppTests
   -only-testing:PXEServiceKitTests
@@ -324,7 +361,7 @@ targets_to_test=(
 
 capture "$evidence_dir/build-for-testing.log" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild \
   -project "$qualification_project_root/PXEStudio.xcodeproj" \
-  -scheme "PXE Studio" \
+  -scheme "IPXease" \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$derived_data" \
   -resultBundlePath "$build_result_staged" \
@@ -340,7 +377,7 @@ require_retained_result_bundle "$build_result"
 
 capture "$evidence_dir/test-without-building.log" env DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild \
   -project "$qualification_project_root/PXEStudio.xcodeproj" \
-  -scheme "PXE Studio" \
+  -scheme "IPXease" \
   -destination 'platform=macOS,arch=arm64' \
   -derivedDataPath "$derived_data" \
   -resultBundlePath "$test_result_staged" \

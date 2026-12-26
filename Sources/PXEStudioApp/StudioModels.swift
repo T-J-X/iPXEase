@@ -212,10 +212,18 @@ struct StudioBootImage: Identifiable, Hashable, Codable, Sendable {
 
     var metadataSummary: String {
         var parts: [String] = []
-        if let edition = meaningfulMetadataValue(edition) {
-            parts.append(edition)
+        let rawEdition = meaningfulMetadataValue(edition)
+        if let edition = rawEdition {
+            let editions = Set(edition.split(separator: ",").map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            }.filter { !$0.isEmpty })
+            let hasDetailedEditionList = meaningfulMetadataValue(metadata["windows.editions"]) == edition
+            parts.append(family == .windows && hasDetailedEditionList && editions.count > 1
+                ? "\(editions.count) editions"
+                : edition)
         }
-        if let release = meaningfulMetadataValue(release), !parts.contains(release) {
+        if let release = meaningfulMetadataValue(release), release != rawEdition,
+           !parts.contains(release) {
             parts.append(release)
         }
         if let architecture = meaningfulMetadataValue(architecture) {
@@ -291,9 +299,9 @@ struct StudioBootImage: Identifiable, Hashable, Codable, Sendable {
         case .actionRequired:
             return "Review the source, recipe, firmware, and exact client requirements before enabling this entry."
         case .importing:
-            return "PXEase is still reading and validating this source in place."
+            return "IPXease is still reading and validating this source in place."
         case .unsupported:
-            return "This source is retained for reference but is not eligible for the current PXEase publication path."
+            return "This source is retained for reference but is not eligible for the current IPXease publication path."
         }
     }
 

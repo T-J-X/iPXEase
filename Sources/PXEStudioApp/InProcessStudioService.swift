@@ -26,7 +26,7 @@ enum InProcessDataRootInitializationError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .targetConflict:
-            "The user data root already exists without recognized durable PXEase state. PXEase will not merge or initialize over it."
+            "The user data root already exists without recognized durable IPXease state. IPXease will not merge or initialize over it."
         case .targetInspectionFailed(let code):
             "The user data root could not be inspected safely (errno \(code))."
         case .migratedTargetUnavailable:
@@ -35,8 +35,45 @@ enum InProcessDataRootInitializationError: LocalizedError {
     }
 }
 
-/// Executes one bounded prediction against the hash-verified bundled model so
-/// an installed payload is not reported available on file identity alone.
+/// Verifies the sealed payload, declared ABI, tokenizer, and framing vectors
+/// without constructing a generation engine or loading Core ML. Availability
+/// here authorizes a lazy classification attempt; the first such attempt
+/// still validates the loaded model and falls back if execution is incompatible.
+actor InProcessGemmaModelReadinessProbe {
+    typealias PayloadProvider = @Sendable () throws -> GemmaModelPayload?
+    private let payloadProvider: PayloadProvider
+    private var successfulResult: GemmaAssistanceModelProbeResult?
+
+    init(locator: GemmaModelLocator) {
+        payloadProvider = { try locator.locate() }
+    }
+
+    init(payloadProvider: @escaping PayloadProvider) {
+        self.payloadProvider = payloadProvider
+    }
+
+    func result() -> GemmaAssistanceModelProbeResult {
+        do {
+            try Task.checkCancellation()
+            if let successfulResult { return successfulResult }
+            guard let payload = try payloadProvider() else { return .unavailable() }
+            try Task.checkCancellation()
+            let result = GemmaAssistanceModelProbeResult.available(
+                modelIdentity: payload.identity.compositeSHA256
+            )
+            successfulResult = result
+            return result
+        } catch is CancellationError {
+            return .unknown()
+        } catch {
+            return .incompatible()
+        }
+    }
+}
+
+/// Explicit executable qualification probe; ordinary production status and
+/// preference synchronization use the payload-readiness probe above instead.
+/// Executes one bounded prediction against the hash-verified bundled model.
 /// Only a successful compatibility result is cached. The generation engine is
 /// always unloaded and never retained by this probe.
 actor InProcessGemmaModelCompatibilityProbe {
@@ -228,6 +265,48 @@ enum InProcessCompositeLifecycle {
     }
 }
 
+/// Owns the bounded capture lifetime across both service lanes. Cancellation
+/// joins any already-running expiry cleanup before another run can start.
+@MainActor
+final class InProcessCaptureExpiry {
+    private struct Operation {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
+    private var operation: Operation?
+    var isArmed: Bool { operation != nil }
+
+    func arm(
+        until deadline: ContinuousClock.Instant,
+        expire: @escaping @MainActor () async -> Void
+    ) throws {
+        guard operation == nil else {
+            throw ServiceError.invalidConfiguration("Stop the current hardware test before starting another server.")
+        }
+        let id = UUID()
+        let task = Task { [weak self] in
+            defer {
+                if self?.operation?.id == id { self?.operation = nil }
+            }
+            do {
+                try await ContinuousClock().sleep(until: deadline)
+                try Task.checkCancellation()
+            } catch { return }
+            guard self?.operation?.id == id else { return }
+            await expire()
+        }
+        operation = Operation(id: id, task: task)
+    }
+
+    func cancelAndJoin() async {
+        guard let operation else { return }
+        operation.task.cancel()
+        await operation.task.value
+        if self.operation?.id == operation.id { self.operation = nil }
+    }
+}
+
 /// The application-owned in-process control plane. It hosts the runtime
 /// directly in the app process over the transport-agnostic `executeInProcess`
 /// entry. The user-level data plane also runs in-process; only the enumerated
@@ -240,7 +319,7 @@ enum InProcessCompositeLifecycle {
 /// the management owner of that root: with no privileged boundary, the app's own
 /// local account is the authority by construction.
 @MainActor
-final class InProcessStudioService: StudioServiceFacade {
+final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliationServicing {
     private static let environmentKey = "PXEASE_IN_PROCESS_ROOT"
 
     private struct MiniTFTPEvidenceRecord: Codable {
@@ -273,6 +352,9 @@ final class InProcessStudioService: StudioServiceFacade {
         case ready
     }
 
+    var managedLibraryURL: URL? { baseRoot.appendingPathComponent("Library", isDirectory: true) }
+    var supportsManagedWindowsReinspection: Bool { true }
+
     private let baseRoot: URL
     private let runtime: DaemonServiceRuntime
     private let runner: any PrivilegedRunnerServicing
@@ -282,6 +364,8 @@ final class InProcessStudioService: StudioServiceFacade {
     private var gemmaAdvisoryEventCursor: PXECore.ServiceEventCursor?
     private var gemmaAdvisoryHistoryReplay = StudioGemmaAdvisoryHistoryReplay()
     private var initializationState: InitializationState = .idle
+    private var folderReconciler: LibrarySourceReconciler?
+    private let captureExpiry = InProcessCaptureExpiry()
 
     init(
         baseRoot: URL? = nil,
@@ -293,7 +377,7 @@ final class InProcessStudioService: StudioServiceFacade {
         self.baseRoot = baseRoot ?? Self.defaultBaseRoot()
         self.runner = runner
         let assistanceController = gemmaAssistanceController
-            ?? Self.makeProductionGemmaAssistanceController()
+            ?? Self.makeLocalGGUFProductionAssistanceController()
         self.gemmaAssistanceController = assistanceController
         // The HTTP helper lives beside the daemon in the app bundle's
         // LaunchServices directory; the in-process lane must resolve it
@@ -303,6 +387,21 @@ final class InProcessStudioService: StudioServiceFacade {
         let bundledThirdPartyRoot = Bundle.main.resourceURL?
             .appendingPathComponent("ThirdParty", isDirectory: true)
         let windowsSMBAdmissionProvider = PrivilegedWindowsSMBSessionAdmissionProvider()
+        let providerRoot = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/PXEase/State/LocalTestProvider", isDirectory: true)
+        let guardianURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/IPXeaseLocalTestSupervisor")
+        let launcher = StudioLocalTestClientSession(provider: {
+            guard let provider = try LocalTestClientProviderRegistration.readConfiguredProvider(
+                configurationRoot: providerRoot, trustedGuardianURL: guardianURL) else {
+                throw ServiceError.invalidConfiguration("Set up QEMU and firmware from Overview → Local test client → Set Up Provider.")
+            }
+            return provider
+        }, bridge: StudioLocalTestClientBridge(
+            prepare: { try await runner.prepareLocalTestClientBridge($0) },
+            register: { try await runner.registerLocalTestClientBridge($0) },
+            revoke: { try await runner.revokeLocalTestClientBridge($0) },
+            status: { try await runner.localTestClientBridgeStatus($0) }
+        ), resourcesRoot: LocalTestClientResources.defaultBaseRoot)
         self.runtime = DaemonServiceRuntime(
             baseRoot: self.baseRoot,
             thirdPartyRoot: bundledThirdPartyRoot,
@@ -315,19 +414,39 @@ final class InProcessStudioService: StudioServiceFacade {
             // The runner/daemon composition receives neither authority.
             failureInsightSource: assistanceController,
             gemmaClassifier: assistanceController,
-            windowsSMBAdmissionProvider: windowsSMBAdmissionProvider
+            windowsSMBAdmissionProvider: windowsSMBAdmissionProvider,
+            localTestClientLauncher: launcher
         )
     }
 
+    /// Retained composition for historical Core ML regression coverage. Current
+    /// application bundles carry the local GGUF provider selected at launch.
     static func makeProductionGemmaAssistanceController(
-        bundle: Bundle = .main
+        bundle: Bundle = .main,
+        readinessProbe: InProcessGemmaModelReadinessProbe? = nil,
+        classifier: (any GemmaEvidenceClassifying)? = nil
     ) -> GemmaAssistanceController {
         let locator = GemmaModelLocator(bundle: bundle)
-        let classifier = CoreMLGemmaEvidenceClassifier(locator: locator)
-        let compatibilityProbe = InProcessGemmaModelCompatibilityProbe(locator: locator)
+        let classifier = classifier ?? CoreMLGemmaEvidenceClassifier(locator: locator)
+        let readinessProbe = readinessProbe ?? InProcessGemmaModelReadinessProbe(locator: locator)
         return GemmaAssistanceController(
             classifier: classifier,
-            modelProbe: { await compatibilityProbe.result() }
+            modelProbe: { await readinessProbe.result() }
+        )
+    }
+
+    /// Passive composition: the model is verified and loaded only after an
+    /// explicit operator request, using the same locator for both stages.
+    static func makeLocalGGUFProductionAssistanceController(
+        readinessProbe: InProcessLocalGGUFModelReadinessProbe? = nil,
+        classifier: (any GemmaEvidenceClassifying)? = nil
+    ) -> GemmaAssistanceController {
+        let locator = LocalGGUFModelLocator()
+        let classifier = classifier ?? LocalGGUFEvidenceClassifier(locator: locator)
+        let readinessProbe = readinessProbe ?? InProcessLocalGGUFModelReadinessProbe(locator: locator)
+        return GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: { await readinessProbe.result() }
         )
     }
 
@@ -762,28 +881,38 @@ final class InProcessStudioService: StudioServiceFacade {
 
     // MARK: - StudioServiceFacade
 
+    func gemmaAssistancePolicyStatus() async throws -> PXECore.GemmaAssistanceStatus {
+        try await gemmaAssistanceController.policyStatus()
+    }
+
     func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus {
-        let admittedBinding = gemmaAssistanceController.advisoryExecutionBinding
-        do {
-            let status = try await gemmaAssistanceController.status()
-            if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
-                await runtime.notifyGemmaAssistanceAuthorityChanged()
-            }
-            return status
-        } catch {
-            if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
-                await runtime.notifyGemmaAssistanceAuthorityChanged()
-            }
-            throw error
+        try await observingGemmaAuthorityChange {
+            try await gemmaAssistanceController.status()
+        }
+    }
+
+    func restoreGemmaAssistancePolicy(
+        _ request: PXECore.GemmaAssistancePolicyRequest
+    ) async throws -> PXECore.GemmaAssistanceStatus {
+        try await observingGemmaAuthorityChange {
+            try await gemmaAssistanceController.restoreRequestedPolicy(request)
         }
     }
 
     func setGemmaAssistancePolicy(
         _ request: PXECore.GemmaAssistancePolicyRequest
     ) async throws -> PXECore.GemmaAssistanceStatus {
+        try await observingGemmaAuthorityChange {
+            try await gemmaAssistanceController.setPolicy(request)
+        }
+    }
+
+    private func observingGemmaAuthorityChange(
+        _ operation: @MainActor () async throws -> PXECore.GemmaAssistanceStatus
+    ) async rethrows -> PXECore.GemmaAssistanceStatus {
         let admittedBinding = gemmaAssistanceController.advisoryExecutionBinding
         do {
-            let status = try await gemmaAssistanceController.setPolicy(request)
+            let status = try await operation()
             if gemmaAssistanceController.advisoryExecutionBinding != admittedBinding {
                 await runtime.notifyGemmaAssistanceAuthorityChanged()
             }
@@ -844,7 +973,7 @@ final class InProcessStudioService: StudioServiceFacade {
             imageID: imageID,
             profileID: profileID
         )
-        // The capture validates the exact Ready Ubuntu image against the
+        // The capture validates the exact Ready image and profile against the
         // user-owned in-process catalog (the same lane that imported it),
         // then hosts HTTP in-process. The privileged runner hosts only
         // proxyDHCP (user-drop) and the sealed mini-TFTP payload.
@@ -869,25 +998,106 @@ final class InProcessStudioService: StudioServiceFacade {
         )
     }
 
+    func startWindowsServicingQualificationCapture(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        profileID: UUID,
+        reference: WindowsServicingQualificationCandidateReference,
+        durationSeconds: Int
+    ) async throws -> StudioSnapshot {
+        try reference.validate()
+        guard imageID != PXECoreContractIdentifiers.zeroUUID,
+              profileID != PXECoreContractIdentifiers.zeroUUID,
+              (5...QualificationCaptureLaunchRequest.maximumDurationSeconds).contains(durationSeconds) else {
+            throw WindowsServicingError.invalidSelection
+        }
+        // The authenticated runtime resolves this exact derivative receipt.
+        // No legacy Pass05 profile is created or edited for this explicit route.
+        return try await startComposite(
+            payload: DaemonStartPayload(
+                interfaceName: configuration.interfaceName,
+                address: configuration.address,
+                httpPort: configuration.httpPort,
+                proxyModeOnly: configuration.proxyModeOnly,
+                qualificationCapture: DaemonQualificationCapturePayload(
+                    imageID: imageID,
+                    firmware: .uefiX64,
+                    durationSeconds: durationSeconds,
+                    profileID: profileID,
+                    windowsSMBMode: .authenticatedSession,
+                    clientBinding: nil,
+                    windowsServicingDerivative: reference
+                ),
+                proxyDHCPHostedByRunner: true
+            ),
+            configuration: configuration,
+            runnerAccount: try Self.currentUserAccount()
+        )
+    }
+
     private func startComposite(
         payload: DaemonStartPayload,
         configuration: StudioServerConfiguration,
         runnerAccount: DaemonUserAccount
     ) async throws -> StudioSnapshot {
+        guard !captureExpiry.isArmed else {
+            throw ServiceError.invalidConfiguration("Stop the current hardware test before starting another server.")
+        }
         do {
             return try await InProcessCompositeLifecycle.start {
                 let localPayload = try await self.execute(.start(payload))
                 let localSnapshot = try self.snapshotPayload(localPayload)
+                var captureDeadline = payload.qualificationCapture.map {
+                    ContinuousClock().now.advanced(by: .seconds($0.durationSeconds))
+                }
+                if let capture = payload.qualificationCapture, let reference = capture.windowsServicingDerivative {
+                    // Local verification may hash large media. Re-read the
+                    // authenticated exact candidate before admitting the runner.
+                    let status = try await self.windowsServicingStatus()
+                    guard !status.isBusy,
+                          let candidate = status.candidates.first(where: { $0.id == reference.id }) else {
+                        throw WindowsServicingError.invalidSelection
+                    }
+                    let binding = try WindowsServicingQualificationDerivativeBinding(candidate: candidate)
+                    try binding.validate(reference: reference)
+                    guard binding.imageID == capture.imageID, binding.profileID == capture.profileID else {
+                        throw WindowsServicingError.invalidSelection
+                    }
+                    let remaining = try WindowsServicingQualificationLifetime.remainingSeconds(
+                        requestedSeconds: capture.durationSeconds,
+                        expiresAt: candidate.manifest.scope.hardwareEvidenceExpiresAt)
+                    captureDeadline = ContinuousClock().now.advanced(by: .seconds(remaining))
+                }
                 _ = try await self.runner.start(
                     configuration: configuration,
                     hostsProxyDHCPForUserAccount: runnerAccount
                 )
+                if payload.qualificationCapture?.windowsServicingDerivative != nil,
+                   let captureDeadline {
+                    try Task.checkCancellation()
+                    guard ContinuousClock().now < captureDeadline else { throw WindowsServicingError.invalidWorkerEvidence }
+                }
                 try await self.installMiniTFTPPayload()
+                if payload.qualificationCapture?.windowsServicingDerivative != nil,
+                   let captureDeadline {
+                    try Task.checkCancellation()
+                    guard ContinuousClock().now < captureDeadline else { throw WindowsServicingError.invalidWorkerEvidence }
+                }
                 let runnerSnapshot = try await self.runner.refreshSnapshot()
-                return await self.adaptWithGemmaAdvisoryHistory(
+                let started = await self.adaptWithGemmaAdvisoryHistory(
                     localSnapshot,
                     runnerObservation: .available(runnerSnapshot)
                 )
+                if let captureDeadline {
+                    if payload.qualificationCapture?.windowsServicingDerivative != nil {
+                        try Task.checkCancellation()
+                        guard ContinuousClock().now < captureDeadline else { throw WindowsServicingError.invalidWorkerEvidence }
+                    }
+                    try self.captureExpiry.arm(until: captureDeadline) { [weak self] in
+                        await self?.expireCompositeCapture()
+                    }
+                }
+                return started
             } localRollback: {
                 try await self.stopRuntime(
                     reason: "runnerStartFailed",
@@ -973,8 +1183,10 @@ final class InProcessStudioService: StudioServiceFacade {
     private func stopComposite(
         operation: String,
         reason: String,
-        holdForMaintenance: Bool
+        holdForMaintenance: Bool,
+        cancelsCaptureExpiry: Bool = true
     ) async throws -> StudioSnapshot {
+        if cancelsCaptureExpiry { await captureExpiry.cancelAndJoin() }
         do {
             let stopped = try await InProcessCompositeLifecycle.stop(
                 operation: operation
@@ -994,6 +1206,21 @@ final class InProcessStudioService: StudioServiceFacade {
         } catch {
             markCleanupUnconfirmed(error.localizedDescription)
             throw error
+        }
+    }
+
+    private func expireCompositeCapture() async {
+        do {
+            _ = try await stopComposite(
+                operation: "Hardware test expiry",
+                reason: "qualificationCaptureExpired",
+                holdForMaintenance: false,
+                cancelsCaptureExpiry: false
+            )
+        } catch {
+            // stopComposite records unconfirmed cleanup and still attempts
+            // both local and privileged Stop. A heartbeat cannot extend this
+            // capture timer or restart either lane.
         }
     }
 
@@ -1167,6 +1394,21 @@ final class InProcessStudioService: StudioServiceFacade {
         return try await refresh()
     }
 
+    func reinspectManagedWindowsImage(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64,
+        progress: ManagedLibrary.ProgressHandler?
+    ) async throws -> StudioSnapshot {
+        try await ensureInitialized()
+        _ = try await runtime.reinspectManagedWindowsImage(
+            imageID: imageID,
+            expectedCatalogRevision: expectedCatalogRevision,
+            client: inProcessIdentity,
+            progress: progress
+        )
+        return try await refresh()
+    }
+
     func removeImage(id: UUID) async throws -> StudioSnapshot {
         let preflight = try await preflightImageRemoval(imageID: id)
         return try await executeImageRemoval(preflight)
@@ -1178,24 +1420,37 @@ final class InProcessStudioService: StudioServiceFacade {
         diskMegabytes: Int,
         displayCocoa: Bool
     ) async throws -> PXECore.TestClientStatus {
-        try await runner.launchTestClient(
-            interfaceName: interfaceName,
-            firmware: firmware,
-            diskMegabytes: diskMegabytes,
-            displayCocoa: displayCocoa
-        )
+        try await ensureInitialized()
+        let response = try await execute(.launchTestClient(DaemonTestClientLaunchPayload(
+            interfaceName: interfaceName, firmware: firmware, captureImageID: nil,
+            diskMegabytes: diskMegabytes, displayCocoa: displayCocoa)))
+        guard case .testClientLaunched(let status) = response else { throw DaemonXPCContractError.kindMismatch }
+        return status
     }
 
     func stopTestClient() async throws -> PXECore.TestClientStatus {
-        try await runner.stopTestClient()
+        let response = try await execute(.stopTestClient(DaemonTestClientStopPayload()))
+        guard case .testClientStopped(let status) = response else { throw DaemonXPCContractError.kindMismatch }
+        return status
     }
 
     func testClientStatus() async throws -> PXECore.TestClientStatus {
-        try await runner.testClientStatus()
+        let response = try await execute(.testClientStatus(DaemonTestClientStatusRequest()))
+        guard case .testClientStatus(let status) = response else { throw DaemonXPCContractError.kindMismatch }
+        return status
+    }
+
+    func localTestBootCapabilities() async throws -> LocalTestBootCapabilities {
+        await runtime.localTestBootCapabilities()
     }
 
     func claimManagementOwner(proof: Data) async throws {
         // Management authority is in-process local user space; no privileged XPC claim needed.
+    }
+
+    func bootPayloadStorageStatus() async throws -> BootPayloadStorageStatus {
+        try await ensureInitialized()
+        return try await runtime.bootPayloadStorageStatus(client: runtime.inProcessClientIdentity)
     }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {
@@ -1213,6 +1468,32 @@ final class InProcessStudioService: StudioServiceFacade {
         }
         try listing.validate()
         return listing
+    }
+
+    func listLocalRecipeTrust() async throws -> PXECore.LocalRecipeTrustListing {
+        try await ensureInitialized()
+        return try await runtime.listLocalRecipeTrust(client: inProcessIdentity)
+    }
+
+    func approveLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustApprovalRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        try await ensureInitialized()
+        return try await runtime.approveLocalRecipeTrust(request, client: inProcessIdentity)
+    }
+
+    func revokeLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustRevocationRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        try await ensureInitialized()
+        return try await runtime.revokeLocalRecipeTrust(request, client: inProcessIdentity)
+    }
+
+    func reapproveLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustReapprovalRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        try await ensureInitialized()
+        return try await runtime.reapproveLocalRecipeTrust(request, client: inProcessIdentity)
     }
 
     func listQualificationAuthority() async throws -> PXECore.QualificationAuthoritySnapshot {
@@ -1279,6 +1560,155 @@ final class InProcessStudioService: StudioServiceFacade {
         return listing
     }
 
+    func completedDownloadFileURL(for jobID: UUID) async throws -> URL {
+        // Refresh the catalog rather than accepting the view's cached path.
+        let listing = try await listDownloads()
+        try Task.checkCancellation()
+        return try Self.completedDownloadFileURL(
+            for: jobID,
+            in: listing,
+            baseRoot: baseRoot
+        )
+    }
+
+    static func completedDownloadFileURL(
+        for jobID: UUID,
+        in listing: PXECore.DownloadListing,
+        baseRoot: URL
+    ) throws -> URL {
+        guard let job = listing.jobs.first(where: { $0.id == jobID }) else {
+            throw ServiceError.invalidConfiguration("This download is no longer in the retained history. Refresh Downloads.")
+        }
+        try job.validate()
+        let relativePath = "completed/\(job.id.uuidString)/\(job.filename)"
+        guard job.state == .completed,
+              job.destinationMode == .downloadOnly,
+              !job.automaticallyImport,
+              job.verificationState == .verified,
+              job.actualSHA256 == job.expectedSHA256,
+              job.receivedByteCount == job.expectedByteCount,
+              job.completedRelativePath == relativePath else {
+            throw ServiceError.invalidConfiguration("This job has no completed, verified Download Only file to reveal.")
+        }
+
+        guard baseRoot.isFileURL, baseRoot.path.hasPrefix("/") else {
+            throw ServiceError.unsafePath("The retained download's managed root is invalid.")
+        }
+        let root = baseRoot.standardizedFileURL
+        var descriptors: [Int32] = []
+        defer { for descriptor in descriptors.reversed() { Darwin.close(descriptor) } }
+
+        func validateDirectory(_ descriptor: Int32, privateMode: Bool) throws {
+            var metadata = stat()
+            guard descriptor >= 0,
+                  fstat(descriptor, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFDIR,
+                  metadata.st_uid == geteuid(),
+                  metadata.st_mode & (privateMode ? 0o077 : 0o022) == 0 else {
+                throw ServiceError.unsafePath("The retained download's managed directory is missing or unsafe.")
+            }
+        }
+
+        // Walk directory descriptors so an intermediate symlink cannot turn a
+        // catalog-relative path into authority outside the app-owned root.
+        var directory = Darwin.open(root.path, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
+        guard directory >= 0 else {
+            throw ServiceError.unsafePath("The retained download's managed root is missing or unsafe.")
+        }
+        descriptors.append(directory)
+        try validateDirectory(directory, privateMode: false)
+        let components = ["Library", "Support", "Downloads", "completed", job.id.uuidString]
+        for (index, component) in components.enumerated() {
+            directory = Darwin.openat(directory, component, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW)
+            guard directory >= 0 else {
+                throw ServiceError.unsafePath("The retained download is missing or its location is unsafe. Refresh Downloads.")
+            }
+            descriptors.append(directory)
+            try validateDirectory(directory, privateMode: index >= 2)
+        }
+        let file = Darwin.openat(directory, job.filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard file >= 0 else {
+            throw ServiceError.unsafePath("The retained ISO is missing or unsafe. Refresh Downloads.")
+        }
+        descriptors.append(file)
+        var metadata = stat()
+        guard fstat(file, &metadata) == 0,
+              metadata.st_mode & S_IFMT == S_IFREG,
+              metadata.st_uid == geteuid(),
+              metadata.st_nlink == 1,
+              metadata.st_mode & 0o022 == 0,
+              Int64(metadata.st_size) == job.expectedByteCount else {
+            throw ServiceError.unsafePath("The retained ISO changed or is no longer a private regular file.")
+        }
+        // Finder receives a location only. This read-only disclosure neither
+        // re-qualifies the current bytes nor imports or publishes the ISO.
+        return root.appendingPathComponent("Library/Support/Downloads/\(relativePath)")
+    }
+
+    func prepareWindowsDriverArchiveExtraction(_ request: WindowsDriverArchivePreparationRequest) async throws -> WindowsDriverArchivePlanReview {
+        try await ensureInitialized()
+        return try await runtime.prepareWindowsDriverArchiveExtraction(request, client: inProcessIdentity)
+    }
+    func startWindowsDriverArchiveExtraction(planID: UUID, expectedRequestSHA256: String) async throws -> WindowsDriverExtractedSourceReview {
+        try await ensureInitialized()
+        return try await runtime.startWindowsDriverArchiveExtraction(planID: planID, expectedRequestSHA256: expectedRequestSHA256, client: inProcessIdentity)
+    }
+    func adoptExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String) async throws -> WindowsDriverSourceRecord {
+        try await ensureInitialized()
+        return try await runtime.adoptExtractedWindowsDriverSource(sourceID: sourceID, expectedReceiptSHA256: expectedReceiptSHA256, client: inProcessIdentity)
+    }
+    func prepareExtractedWindowsDriverPackage(sourceID: UUID, expectedReceiptSHA256: String, infRelativePath: String) async throws -> URL {
+        try await ensureInitialized()
+        return try await runtime.prepareExtractedWindowsDriverPackage(sourceID: sourceID, expectedReceiptSHA256: expectedReceiptSHA256, infRelativePath: infRelativePath, client: inProcessIdentity)
+    }
+    func discardExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String) async throws {
+        try await ensureInitialized()
+        try await runtime.discardExtractedWindowsDriverSource(sourceID: sourceID, expectedReceiptSHA256: expectedReceiptSHA256, client: inProcessIdentity)
+    }
+
+    func windowsServicingStatus() async throws -> WindowsServicingWorkflowStatus {
+        try await ensureInitialized()
+        return try await runtime.windowsServicingStatus(client: inProcessIdentity)
+    }
+
+    func enrollWindowsServicingWorker(_ request: WindowsServicingEnrollmentRequest) async throws {
+        try await ensureInitialized()
+        try await runtime.enrollWindowsServicingWorker(request, client: inProcessIdentity)
+    }
+
+    func prepareWindowsServicingPlan(_ request: WindowsServicingPreparationRequest) async throws -> WindowsServicingPlanReview {
+        try await ensureInitialized()
+        return try await runtime.prepareWindowsServicingPlan(request, client: inProcessIdentity)
+    }
+
+    func startWindowsServicingPlan(planID: UUID, expectedManifestSHA256: String) async throws -> WindowsServicingCandidateReview {
+        try await ensureInitialized()
+        return try await runtime.startWindowsServicingPlan(planID: planID,
+            expectedManifestSHA256: expectedManifestSHA256, client: inProcessIdentity)
+    }
+
+    func cancelWindowsServicing() async throws {
+        try await ensureInitialized()
+        try await runtime.cancelWindowsServicing(client: inProcessIdentity)
+    }
+
+    func reconcileWindowsServicing() async throws {
+        try await ensureInitialized()
+        try await runtime.reconcileWindowsServicing(client: inProcessIdentity)
+    }
+
+    func windowsServicingCandidateURL(id: UUID, expectedSHA256: String) async throws -> URL {
+        try await ensureInitialized()
+        return try await runtime.windowsServicingCandidateURL(id: id, expectedSHA256: expectedSHA256,
+            client: inProcessIdentity)
+    }
+
+    func discardWindowsServicingCandidate(id: UUID, expectedSHA256: String) async throws {
+        try await ensureInitialized()
+        try await runtime.discardWindowsServicingCandidate(id: id, expectedSHA256: expectedSHA256,
+            client: inProcessIdentity)
+    }
+
     func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord] {
         try await collectCatalogPages(kind: .windowsDriverSources) { page in
             guard case .windowsDriverSources(let records) = page.values else {
@@ -1290,6 +1720,10 @@ final class InProcessStudioService: StudioServiceFacade {
 
     func upsertWindowsDriverSource(_ record: PXECore.WindowsDriverSourceRecord) async throws {
         _ = try await mutateCatalogMetadata(.upsertWindowsDriverSource(record))
+    }
+
+    func removeWindowsDriverSource(_ deletion: PXECore.WindowsDriverSourceDeletion) async throws {
+        _ = try await mutateCatalogMetadata(.removeWindowsDriverSource(deletion))
     }
 
     func listImageLocations(
@@ -1306,6 +1740,22 @@ final class InProcessStudioService: StudioServiceFacade {
             throw DaemonXPCContractError.kindMismatch
         }
         return listing
+    }
+
+    func identifyImageWithGemma(
+        imageID: UUID, expectedSHA256: String, expectedByteCount: Int64
+    ) async throws -> PXECore.GemmaImageIdentificationResult {
+        let locations = try await listImageLocations(for: imageID)
+        try Task.checkCancellation()
+        let request = PXECore.GemmaImageIdentificationRequest(
+            imageID: imageID, expectedCatalogRevision: locations.revision,
+            expectedSHA256: expectedSHA256, expectedByteCount: expectedByteCount
+        )
+        try request.validate()
+        let result = try await runtime.identifyImageWithGemma(request, client: inProcessIdentity)
+        try result.validate()
+        guard result.request == request else { throw DaemonXPCContractError.kindMismatch }
+        return result
     }
 
     func attachReferencedImageLocation(
@@ -1481,14 +1931,24 @@ final class InProcessStudioService: StudioServiceFacade {
     }
 
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {
-        var taxonomy = StudioLibraryTaxonomy.empty
-        for kind in [
+        try await listLibraryMetadata(kinds: [
             PXECore.CatalogMetadataKind.operations,
             PXECore.CatalogMetadataKind.categories,
             .tags,
             .categoryMemberships,
             .tagMemberships,
-        ] {
+        ])
+    }
+
+    func listCatalogOperations() async throws -> [PXECore.CatalogOperation] {
+        try await listLibraryMetadata(kinds: [.operations]).operations
+    }
+
+    private func listLibraryMetadata(
+        kinds: [PXECore.CatalogMetadataKind]
+    ) async throws -> StudioLibraryTaxonomy {
+        var taxonomy = StudioLibraryTaxonomy.empty
+        for kind in kinds {
             var cursor: PXECore.CatalogMetadataCursor?
             var pageCount = 0
             repeat {
@@ -1537,6 +1997,55 @@ final class InProcessStudioService: StudioServiceFacade {
         }
         _ = try await execute(.removeImage(preflight.asCore()))
         return try await refresh()
+    }
+
+    private func ensureFolderReconciler() async throws -> LibrarySourceReconciler {
+        try await ensureInitialized()
+        if let folderReconciler { return folderReconciler }
+        let backend = RuntimeFolderReconciliationBackend(runtime: runtime, client: inProcessIdentity)
+        let reconciler = LibrarySourceReconciler(backend: backend)
+        folderReconciler = reconciler
+        return reconciler
+    }
+
+    func startFolderObservation() async throws {
+        try await ensureFolderReconciler().start()
+    }
+
+    func reloadCommittedFolderSources() async throws {
+        try await ensureFolderReconciler().reloadCommittedSources()
+    }
+
+    func suspendFolderObservation() async {
+        await folderReconciler?.suspend()
+    }
+
+    func stopFolderObservation() async {
+        await folderReconciler?.stop()
+    }
+
+    func folderObservationStatuses() async -> [PXECore.FolderSourceReconciliationStatus] {
+        // Passive; do not initialize, resolve bookmarks, or start a worker.
+        await folderReconciler?.statuses() ?? []
+    }
+
+    func refreshFolderSource(sourceID: UUID, revision: UInt64,
+                             oneTime: PXECore.FolderOneTimeAuthorization?) async throws -> PXECore.FolderReconciliationRequestReceipt {
+        let reconciler = try await ensureFolderReconciler()
+        try await reconciler.start()
+        return try await reconciler.refresh(sourceID: sourceID, expectedRevision: revision, oneTimeAuthorization: oneTime)
+    }
+
+    func cancelFolderSource(sourceID: UUID, revision: UInt64, generationID: UUID) async -> Bool {
+        await folderReconciler?.cancel(sourceID: sourceID, sourceRevision: revision, generationID: generationID) ?? false
+    }
+
+    func folderObservationPage(sourceID: UUID, revision: UInt64, cursor: PXECore.FolderObservationPageCursor?,
+                               query: String, limit: Int) async throws -> PXECore.FolderObservationPage {
+        // Passive catalog read, even before observation has been started.
+        try await ensureInitialized()
+        return try await RuntimeFolderReconciliationBackend(runtime: runtime, client: inProcessIdentity)
+            .page(sourceID: sourceID, revision: revision, cursor: cursor, query: query, limit: limit)
     }
 
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing {
@@ -1645,7 +2154,7 @@ final class InProcessStudioService: StudioServiceFacade {
               observation.availability == .available || observation.availability == .changed else {
             throw StudioServiceError.invalidImage
         }
-        return try await withReadOnlySourceObservation(source: source, observation: observation) { access in
+        let result = try await withReadOnlySourceObservation(source: source, observation: observation) { access in
             let payload = PXECore.LibrarySourceObservationReconciliationRequest(
                 sourceID: source.id,
                 observationID: observation.id,
@@ -1675,6 +2184,14 @@ final class InProcessStudioService: StudioServiceFacade {
             }
             return result
         }
+        // Verify, metadata Add and verified Add share this durable commit path.
+        // Notify only an already-existing observer after its read-only lease
+        // drains. Failure here cannot retract or misreport the saved ISO result;
+        // the coordinator retains a recovery detail and rechecks on next use.
+        _ = try? await folderReconciler?.synchronizeCommittedObservationRevision(
+            sourceID: result.sourceID, minimumRevision: result.sourceRevision
+        )
+        return result
     }
 
     func prepareReferencedImage(

@@ -99,6 +99,7 @@ enum StudioMotionPolicy {
 
 struct StudioRootView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
@@ -122,6 +123,10 @@ struct StudioRootView: View {
     @State private var inspectorContentInWorkspace: StudioInspectorContent = .server
     @State private var layoutReconcileScheduled = false
     @State private var didStartUITestPerformanceScenario = false
+    @State private var pendingCommandPaletteAction: StudioCommandPaletteAction?
+    @State private var pendingCommandPaletteHandoff: StudioCommandPaletteHandoff?
+    @State private var commandPaletteHandoffTask: Task<Void, Never>?
+    @State private var commandPaletteWindow = StudioCommandPaletteWindowReference()
     @FocusState private var detailHostFocused: Bool
     private let uiTestWindowCommandToken = StudioUITestWindowCommandPolicy.token(
         in: ProcessInfo.processInfo.arguments
@@ -144,7 +149,7 @@ struct StudioRootView: View {
             HStack(spacing: 0) {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
                     StudioSidebar(selection: $model.destination)
-                        .navigationSplitViewColumnWidth(min: 280, ideal: 280, max: 300)
+                        .navigationSplitViewColumnWidth(min: 230, ideal: 250, max: 300)
                 } detail: {
                     GeometryReader { geometry in
                         StudioDestinationHost(destination: model.destination)
@@ -158,6 +163,7 @@ struct StudioRootView: View {
                                 alignment: .topLeading
                             )
                     }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("workspace.detailHost")
                     .accessibilityValue(
                         uiTestWindowCommandToken == nil
@@ -221,7 +227,7 @@ struct StudioRootView: View {
             onCompletion: model.handleImportResult
         )
         .alert(
-            "PXEase couldn’t complete that action",
+            "IPXease couldn’t complete that action",
             isPresented: Binding(
                 get: { model.presentedError != nil },
                 set: { if !$0 { model.presentedError = nil } }
@@ -248,11 +254,34 @@ struct StudioRootView: View {
             StudioOperationsView()
                 .environment(model)
         }
+        .sheet(
+            isPresented: $model.isShowingCommandPalette,
+            onDismiss: performPendingCommandPaletteAction
+        ) {
+            StudioCommandPaletteView { action in
+                cancelPendingCommandPaletteAction()
+                pendingCommandPaletteAction = action
+                pendingCommandPaletteHandoff = StudioCommandPaletteHandoff(
+                    paletteWindow: commandPaletteWindow.window
+                )
+                model.isShowingCommandPalette = false
+            }
+            .environment(model)
+            .background(StudioCommandPaletteWindowReader(reference: commandPaletteWindow))
+        }
+        .sheet(
+            isPresented: $model.isCompactInspectorPresented,
+            onDismiss: model.completeCompactInspectorDismissal
+        ) {
+            StudioCompactInspectorSheet(content: model.inspectorContent ?? .server)
+                .environment(model)
+        }
         .onAppear {
             columnVisibility = sidebarVisible ? .all : .detailOnly
             model.refreshHelperStatus()
             model.refreshNetworkInterfaces()
             model.startHeartbeatLoop()
+            model.startFolderObservation()
             model.reconcileServiceState()
             model.refreshLibrarySources()
             model.startQualificationCaptureIfRequested()
@@ -267,21 +296,108 @@ struct StudioRootView: View {
             scheduleLayoutReconcile()
             startUITestPerformanceScenarioIfRequested()
         }
+        .onDisappear { cancelPendingCommandPaletteAction() }
+        .onChange(of: model.isShowingCommandPalette) { _, isPresented in
+            if isPresented { cancelPendingCommandPaletteAction() }
+        }
+        .onChange(of: hasCompetingCommandPalettePresentation) { _, isPresented in
+            if isPresented { cancelPendingCommandPaletteAction() }
+        }
         .onChange(of: columnVisibility) { _, visibility in
             sidebarVisible = visibility != .detailOnly
             scheduleLayoutReconcile()
         }
         .onChange(of: model.destination) { _, _ in
+            cancelPendingCommandPaletteAction()
+            model.dismissCompactInspector()
             scheduleLayoutReconcile()
         }
         .onChange(of: model.isInspectorPresented) { _, _ in
             scheduleLayoutReconcile()
         }
         .onChange(of: model.inspectorContent) { _, _ in
+            if !model.inspectorContentAvailable {
+                model.dismissCompactInspector()
+            }
             scheduleLayoutReconcile()
         }
         .onReceive(uiTestWindowCommandPublisher) { notification in
             applyUITestWindowCommand(notification)
+        }
+    }
+
+    private var hasCompetingCommandPalettePresentation: Bool {
+        model.isShowingOnboarding || model.isShowingOperations || model.isShowingImporter
+            || model.isShowingBulkOrganizer || model.isShowingSetupAssistant
+            || model.isCompactInspectorPresented || model.presentedError != nil
+    }
+
+    private func cancelPendingCommandPaletteAction() {
+        commandPaletteHandoffTask?.cancel()
+        commandPaletteHandoffTask = nil
+        pendingCommandPaletteAction = nil
+        pendingCommandPaletteHandoff = nil
+    }
+
+    private func performPendingCommandPaletteAction() {
+        guard let action = pendingCommandPaletteAction else { return }
+        guard let handoff = pendingCommandPaletteHandoff else {
+            pendingCommandPaletteAction = nil
+            model.presentedError =
+                "Couldn’t identify the command palette’s workspace. Press ⌘K and choose the action again."
+            return
+        }
+        // Repeated dismissal callbacks must not replace the one active task.
+        guard commandPaletteHandoffTask == nil else { return }
+        let destination = model.destination
+        commandPaletteHandoffTask = Task { @MainActor in
+            let outcome = await handoff.performWhenDetached(
+                isCurrent: {
+                    pendingCommandPaletteHandoff === handoff
+                        && model.destination == destination
+                        && !model.isShowingCommandPalette
+                        && !hasCompetingCommandPalettePresentation
+                },
+                perform: { executeCommandPaletteAction(action) }
+            )
+            guard pendingCommandPaletteHandoff === handoff else { return }
+            pendingCommandPaletteAction = nil
+            pendingCommandPaletteHandoff = nil
+            commandPaletteHandoffTask = nil
+            if outcome == .timedOut {
+                model.presentedError = StudioCommandPaletteHandoff.timeoutRecoveryMessage
+            }
+        }
+    }
+
+    private func executeCommandPaletteAction(_ action: StudioCommandPaletteAction) {
+        switch action {
+        case .navigate(let destination): model.navigate(to: destination)
+        case .importISO: model.presentImporter()
+        case .showOperations: model.presentOperations()
+        case .runDiagnostics:
+            guard model.diagnosticsControlAvailability.isEnabled else {
+                model.presentedError = model.diagnosticsControlAvailability.help
+                return
+            }
+            model.navigate(to: .diagnostics)
+            model.runDiagnostics()
+        case .openImage(let id): model.revealImage(id)
+        case .openProfile(let id): model.revealProfile(id)
+        case .openSettings: openSettings()
+        case .createBootProfile:
+            guard !model.isAnyProfileOperationRunning else {
+                model.presentedError = "Wait for the current profile operation to finish, then press ⌘K and try again."
+                return
+            }
+            guard model.profileEditingControlAvailability.isEnabled else {
+                model.presentedError = model.profileEditingControlAvailability.help
+                return
+            }
+            model.presentSetupAssistant()
+            if !model.isShowingSetupAssistant {
+                model.presentedError = "Close the current dialog, then press ⌘K and choose Create Boot Profile again."
+            }
         }
     }
 
@@ -503,7 +619,16 @@ private struct StudioPrimaryToolbar: ToolbarContent {
 private struct StudioPrioritizedPrimaryToolbar: ToolbarContent {
     @ToolbarContentBuilder
     var body: some ToolbarContent {
-        ToolbarSpacer(.flexible)
+        ToolbarItemGroup(placement: .navigation) {
+            StudioNewToolbarMenu()
+            StudioSearchToolbarButton()
+        }
+        .visibilityPriority(.high)
+
+        ToolbarItem(placement: .principal) {
+            StudioNetworkStatusToolbarButton()
+        }
+        .visibilityPriority(.low)
 
         ToolbarItem {
             StudioOperationsToolbarButton()
@@ -533,7 +658,14 @@ private struct StudioPrioritizedPrimaryToolbar: ToolbarContent {
 private struct StudioFallbackPrimaryToolbar: ToolbarContent {
     @ToolbarContentBuilder
     var body: some ToolbarContent {
-        ToolbarSpacer(.flexible)
+        ToolbarItemGroup(placement: .navigation) {
+            StudioNewToolbarMenu()
+            StudioSearchToolbarButton()
+        }
+
+        ToolbarItem(placement: .principal) {
+            StudioNetworkStatusToolbarButton()
+        }
 
         ToolbarItem {
             StudioOperationsToolbarButton()
@@ -554,6 +686,75 @@ private struct StudioFallbackPrimaryToolbar: ToolbarContent {
         ToolbarItem {
             StudioInspectorToolbarButton()
         }
+    }
+}
+
+private struct StudioNewToolbarMenu: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button("Import ISO…", systemImage: "opticaldisc", action: model.presentImporter)
+                .studioControlAvailability(model.importImageControlAvailability)
+                .accessibilityIdentifier("toolbar.new.import")
+            Button("Setup Assistant…", systemImage: "sparkles", action: model.presentSetupAssistant)
+                .disabled(!model.canPresentCommandPalette)
+                .accessibilityIdentifier("toolbar.new.setup")
+        } label: {
+            Label("New", systemImage: "plus")
+        }
+        .help("Add boot media or create a boot profile")
+        .accessibilityLabel("New")
+        .accessibilityIdentifier("toolbar.new")
+    }
+}
+
+private struct StudioSearchToolbarButton: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        Button("Search Commands", systemImage: "magnifyingglass", action: model.presentCommandPalette)
+            .disabled(!model.canPresentCommandPalette)
+            .help("Find commands, images, and profiles (⌘K)")
+            .accessibilityLabel("Search Commands")
+            .accessibilityIdentifier("toolbar.commandPalette")
+    }
+}
+
+private struct StudioNetworkStatusToolbarButton: View {
+    @Environment(StudioAppModel.self) private var model
+
+    private var endpoint: String? {
+        if model.isConfirmedOnline {
+            return model.snapshot.serverAddress == "Not configured" || model.snapshot.serverAddress.isEmpty
+                ? nil : model.snapshot.serverAddress
+        }
+        guard model.shellStatus == .offline, !model.serverAddress.isEmpty else { return nil }
+        return "Selected: \(model.serverAddress)"
+    }
+
+    var body: some View {
+        Button {
+            model.navigate(to: .network)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: model.shellStatus.symbol)
+                    .foregroundStyle(StudioPalette.shellStatusColor(model.shellStatus))
+                    .accessibilityHidden(true)
+                Text(model.shellStatus.title)
+                    .font(StudioTypography.status)
+                if let endpoint {
+                    Text(endpoint)
+                        .font(StudioTypography.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+        }
+        .help("Open Network Services. \(model.shellStatus.title)\(endpoint.map { " · \($0)" } ?? "").")
+        .accessibilityLabel("Network Services, \(model.shellStatus.title)")
+        .accessibilityValue(endpoint ?? "Current endpoint not observed")
+        .accessibilityIdentifier("toolbar.networkStatus")
     }
 }
 
@@ -587,22 +788,26 @@ private struct StudioInspectorToolbarButton: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
 
+    private var isPresented: Bool {
+        model.isRightPanelVisibleInWorkspace || model.isCompactInspectorPresented
+    }
+
     var body: some View {
         Button {
             model.toggleRightPanel()
         } label: {
             Label(
-                model.isRightPanelVisibleInWorkspace ? "Hide Inspector" : "Show Inspector",
+                isPresented ? "Hide Inspector" : "Show Inspector",
                 systemImage: "sidebar.trailing"
             )
         }
         .studioControlAvailability(model.inspectorControlAvailability)
         .foregroundStyle(colorScheme == .dark ? Color.white : Color.primary)
         .accessibilityLabel(
-            model.isRightPanelVisibleInWorkspace ? "Hide Right Panel" : "Show Right Panel"
+            isPresented ? "Hide Right Panel" : "Show Right Panel"
         )
         .accessibilityIdentifier(StudioControlID.Toolbar.inspector)
-        .accessibilityValue(model.isRightPanelVisibleInWorkspace ? "Expanded" : "Collapsed")
+        .accessibilityValue(isPresented ? "Expanded" : "Collapsed")
     }
 }
 
@@ -624,73 +829,68 @@ private struct StudioSidebar: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-            Section {
-                sidebarRow(.overview)
-            } header: {
-                StudioSidebarSectionHeader("Home")
-            }
+            sidebarRow(.overview)
 
-            Section {
-                sidebarRow(.images, badge: model.snapshot.images.count)
-                sidebarRow(.drivers, badge: model.windowsDriverSources.count)
-                sidebarRow(.downloads, badge: activeDownloadCount)
-                sidebarRow(.profiles, badge: model.snapshot.profiles.filter(\.isEnabled).count)
-            } header: {
-                StudioSidebarSectionHeader("Prepare")
-            }
+            sidebarSectionHeader("Prepare")
+            sidebarRow(.images, badge: model.snapshot.images.count)
+            sidebarRow(.drivers, badge: model.windowsDriverSources.count)
+            sidebarRow(.downloads, badge: activeDownloadCount)
+            sidebarRow(.profiles, badge: model.snapshot.profiles.filter(\.isEnabled).count)
 
-            Section {
-                sidebarRow(.devices, badge: model.snapshot.activeSessionCount)
-                sidebarRow(.network)
-            } header: {
-                StudioSidebarSectionHeader("Deploy")
-            }
+            sidebarSectionHeader("Deploy")
+            sidebarRow(.devices, badge: model.snapshot.activeSessionCount)
+            sidebarRow(.network)
 
-            Section {
-                sidebarRow(.activity)
-                sidebarRow(
-                    .diagnostics,
-                    badge: model.snapshot.diagnostics.filter { $0.status == .warning || $0.status == .failed }.count
-                )
-            } header: {
-                StudioSidebarSectionHeader("Observe")
-            }
+            sidebarSectionHeader("Observe")
+            sidebarRow(.activity)
+            sidebarRow(
+                .diagnostics,
+                badge: model.snapshot.diagnostics.filter { $0.status == .warning || $0.status == .failed }.count
+            )
         }
         .accessibilityIdentifier(StudioControlID.Sidebar.navigation)
         .listStyle(.sidebar)
+        .environment(\.defaultMinListRowHeight, 30)
+        .environment(\.defaultMinListHeaderHeight, 18)
         .scrollContentBackground(.hidden)
         .background {
-            StudioSidebarChromeSurface(tintOpacity: 0.82)
+            StudioSidebarChromeSurface(tintOpacity: 0.38)
                 .ignoresSafeArea()
         }
-        .tint(StudioPalette.activeBlue)
         .onMoveCommand(perform: moveSelection)
         .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                HStack(spacing: StudioSpacing.small) {
-                    StudioLiveDot(isLive: model.isConfirmedOnline)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.shellStatus.title).font(StudioTypography.status)
-                        Text(serviceLocation)
-                            .font(StudioTypography.caption.monospaced())
-                            // This text sits over the translucent sidebar
-                            // chrome. `secondary` and caption2 fall below the
-                            // macOS audit threshold in Dark appearance.
-                            // Typography already supplies the hierarchy, so
-                            // retain full semantic label contrast here.
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    model.navigate(to: .network)
+                } label: {
+                    HStack(spacing: StudioSpacing.small) {
+                        StudioLiveDot(isLive: model.isConfirmedOnline)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(model.shellStatus.title).font(StudioTypography.status)
+                            Text(serviceLocation)
+                                .font(StudioTypography.caption.monospaced())
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 0)
                 }
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Network Services, \(model.shellStatus.title)")
+                .accessibilityValue(serviceLocation)
+                .accessibilityIdentifier("sidebar.networkStatus")
+                .help("Open Network Services. \(serviceLocation)")
 
                 if let observationNotice = model.serviceObservationNotice {
-                    Text(observationNotice)
+                    Text(model.shellStatus == .stale ? "Service observation is out of date" : "Service observation is unavailable")
                         .font(.caption2)
                         .foregroundStyle(StudioPalette.amber)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .accessibilityLabel(observationNotice)
                         .help(observationNotice)
                         .accessibilityIdentifier("sidebar.serviceObservationNotice")
                 }
@@ -700,7 +900,7 @@ private struct StudioSidebar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .foregroundStyle(isSettingsHovered ? StudioPalette.interactiveTiffany : Color.primary)
                         .padding(.horizontal, StudioSpacing.medium)
-                        .padding(.vertical, StudioSpacing.small)
+                        .padding(.vertical, 5)
                         .background {
                             StudioSidebarRowBackground(
                                 state: isSettingsHovered ? .hovered : .inactive
@@ -714,7 +914,7 @@ private struct StudioSidebar: View {
                 .accessibilityIdentifier(StudioControlID.Shell.settings)
                 .buttonStyle(.plain)
                 .font(.callout)
-                .help("Open PXEase Settings")
+                .help("Open IPXease Settings")
                 .onHover { isSettingsHovered = $0 }
             }
             .padding(.horizontal, StudioSpacing.medium)
@@ -727,20 +927,28 @@ private struct StudioSidebar: View {
             .background { StudioPalette.sidebarSurface }
             .overlay(alignment: .top) {
                 Rectangle()
-                    .fill(StudioPalette.interactiveTiffany.opacity(0.18))
+                    .fill(Color.primary.opacity(0.10))
                     .frame(height: 1)
             }
         }
         .navigationTitle(StudioBrand.displayName)
     }
 
+    private func sidebarSectionHeader(_ title: String) -> some View {
+        StudioSidebarSectionHeader(title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, StudioSpacing.medium)
+            .padding(.top, 6)
+            .listRowInsets(.init(top: 0, leading: StudioSpacing.small, bottom: 0, trailing: StudioSpacing.small))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
     private func sidebarRow(_ destination: StudioDestination, badge: Int? = nil) -> some View {
         let isSelected = selection == destination
         let isHovered = hoveredDestination == destination
-        let selectedForeground = colorScheme == .dark ? Color.white : StudioPalette.activeBlue
-        let inactiveIcon = colorScheme == .dark
-            ? Color.white.opacity(0.78)
-            : StudioPalette.activeBlue.opacity(0.86)
+        let selectedForeground = colorScheme == .dark ? Color.white : Color.accentColor
+        let inactiveIcon = Color.secondary
         let visualState: StudioSidebarRowVisualState = isSelected
             ? .selected
             : isHovered ? .hovered : .inactive
@@ -760,7 +968,7 @@ private struct StudioSidebar: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
-                                isSelected ? StudioPalette.activeBlue.opacity(0.14) : Color.secondary.opacity(0.12),
+                                isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.12),
                                 in: Capsule()
                             )
                     }
@@ -784,16 +992,16 @@ private struct StudioSidebar: View {
                     : isHovered ? StudioPalette.interactiveTiffany : Color.primary
             )
             .padding(.horizontal, StudioSpacing.medium)
-            .padding(.vertical, 7)
+            .padding(.vertical, 5)
             .background { StudioSidebarRowBackground(state: visualState) }
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.button, style: .continuous))
         }
         .buttonStyle(.plain)
         .focused($focusedDestination, equals: destination)
         .listRowInsets(.init(
-            top: 2,
+            top: 1,
             leading: StudioSpacing.small,
-            bottom: 2,
+            bottom: 1,
             trailing: StudioSpacing.small
         ))
         .listRowBackground(Color.clear)
@@ -829,13 +1037,21 @@ private struct StudioSidebar: View {
     }
 
     private var serviceLocation: String {
-        let address = model.snapshot.serverAddress.isEmpty
-            ? "Address unavailable"
-            : model.snapshot.serverAddress
-        let interface = model.snapshot.selectedInterface.isEmpty
-            ? "Interface not selected"
-            : model.snapshot.selectedInterface
-        return "\(address) · \(interface)"
+        if model.shellStatus == .offline {
+            guard !model.interfaceName.isEmpty, !model.serverAddress.isEmpty else {
+                return "Choose a wired network"
+            }
+            return "Selected: \(model.interfaceName) · \(model.serverAddress)"
+        }
+        guard !model.snapshot.serverAddress.isEmpty,
+              model.snapshot.serverAddress != "Not configured",
+              !model.snapshot.selectedInterface.isEmpty,
+              model.snapshot.selectedInterface != "—" else {
+            return "Service network unavailable"
+        }
+        let context = model.shellStatus == .stale || model.shellStatus == .disconnected
+            ? "Last known" : "Service"
+        return "\(context): \(model.snapshot.serverAddress) · \(model.snapshot.selectedInterface)"
     }
 
     private var activeDownloadCount: Int {
@@ -850,57 +1066,113 @@ private struct StudioSidebar: View {
     }
 }
 
-struct StudioInspectorView: View {
+private struct StudioCompactInspectorSheet: View {
     @Environment(StudioAppModel.self) private var model
     let content: StudioInspectorContent
 
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Details")
+                    .font(StudioTypography.sectionTitle)
+                Spacer()
+                Button("Done") {
+                    model.isCompactInspectorPresented = false
+                }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("inspector.compact.done")
+            }
+            .padding(StudioSpacing.large)
+            Divider()
+            StudioInspectorView(content: content, contentAccessibilityIdentifier: "inspector.compact.content")
+        }
+        .frame(minWidth: 380, idealWidth: 440, minHeight: 420, idealHeight: 540, maxHeight: 560)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("inspector.compact.sheet")
+    }
+}
+
+struct StudioInspectorView: View {
+    @Environment(StudioAppModel.self) private var model
+    let content: StudioInspectorContent
+    var contentAccessibilityIdentifier = "workspace.inspector"
+
+    private var supportsBootMenuTab: Bool {
+        model.destination == .profiles || model.destination == .overview
+    }
+
+    var body: some View {
+        @Bindable var model = model
         ZStack {
             StudioPalette.inspectorSurface
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
-            Group {
-                switch content {
-                case .server:
-                    StudioServerInspector()
-                case let .image(imageID):
-                    if let image = model.snapshot.images.first(where: { $0.id == imageID }) {
-                        StudioImageInspector(image: image)
-                    } else {
-                        missingSelection("Image unavailable", symbol: "opticaldisc.slash")
+
+            VStack(spacing: 0) {
+                if supportsBootMenuTab {
+                    Picker("Inspector view", selection: $model.inspectorTab) {
+                        ForEach(StudioInspectorTab.allCases) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
                     }
-                case let .imageSelection(imageIDs):
-                    let selectedIDs = Set(imageIDs)
-                    let images = model.snapshot.images.filter { selectedIDs.contains($0.id) }
-                    if images.count == imageIDs.count {
-                        StudioImageSelectionInspector(images: images)
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, StudioSpacing.large)
+                    .padding(.top, StudioSpacing.medium)
+                    .padding(.bottom, StudioSpacing.small)
+                    .accessibilityIdentifier("workspace.inspector.tabs")
+
+                    StudioHairlineDivider()
+                }
+
+                Group {
+                    if supportsBootMenuTab && model.inspectorTab == .bootMenu {
+                        StudioBootMenuPreviewView()
                     } else {
-                        missingSelection("Image selection unavailable", symbol: "opticaldisc.slash")
-                    }
-                case let .profile(profileID):
-                    if let profile = model.snapshot.profiles.first(where: { $0.id == profileID }) {
-                        StudioProfileInspector(profile: profile)
-                    } else {
-                        missingSelection("Profile unavailable", symbol: "doc.badge.ellipsis")
-                    }
-                case let .session(sessionID):
-                    if let session = model.snapshot.sessions.first(where: { $0.id == sessionID }) {
-                        StudioSessionInspector(session: session)
-                    } else {
-                        ContentUnavailableView(
-                            "Session unavailable",
-                            systemImage: "laptopcomputer.slash",
-                            description: Text("The selected session is no longer present in the bounded retained history.")
-                        )
+                        detailContent
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // Identify the inspector's actual safe-area-respecting content,
-            // rather than the transparent column reservation that extends
-            // beneath native window chrome. This keeps toolbar controls and
-            // inspector content disjoint in both the visual and AX topology.
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("workspace.inspector")
+            .accessibilityIdentifier(contentAccessibilityIdentifier)
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch content {
+        case .server:
+            StudioServerInspector()
+        case let .image(imageID):
+            if let image = model.snapshot.images.first(where: { $0.id == imageID }) {
+                StudioImageInspector(image: image)
+            } else {
+                missingSelection("Image unavailable", symbol: "opticaldisc.slash")
+            }
+        case let .imageSelection(imageIDs):
+            let selectedIDs = Set(imageIDs)
+            let images = model.snapshot.images.filter { selectedIDs.contains($0.id) }
+            if images.count == imageIDs.count {
+                StudioImageSelectionInspector(images: images)
+            } else {
+                missingSelection("Image selection unavailable", symbol: "opticaldisc.slash")
+            }
+        case let .profile(profileID):
+            if let profile = model.snapshot.profiles.first(where: { $0.id == profileID }) {
+                StudioProfileInspector(profile: profile)
+            } else {
+                missingSelection("Profile unavailable", symbol: "doc.badge.ellipsis")
+            }
+        case let .session(sessionID):
+            if let session = model.snapshot.sessions.first(where: { $0.id == sessionID }) {
+                StudioSessionInspector(session: session)
+            } else {
+                ContentUnavailableView(
+                    "Session unavailable",
+                    systemImage: "laptopcomputer.slash",
+                    description: Text("The selected session is no longer present in the bounded retained history.")
+                )
+            }
         }
     }
 
@@ -912,6 +1184,7 @@ struct StudioInspectorView: View {
         )
     }
 }
+
 
 private struct StudioServerInspector: View {
     @Environment(StudioAppModel.self) private var model
@@ -944,7 +1217,7 @@ private struct StudioServerInspector: View {
                 Divider()
                 phaseContent
                 Divider()
-                Text("PXEase uses ProxyDHCP only. Your router remains the sole DHCP address authority.")
+                Text("IPXease uses ProxyDHCP only. Your router remains the sole DHCP address authority.")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -964,9 +1237,6 @@ private struct StudioServerInspector: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Server").font(StudioTypography.sectionTitle)
                 Text(model.shellStatus.title).font(StudioTypography.status)
-                Text(model.serviceModeDescription)
-                    .font(.caption2)
-                    .foregroundStyle(.primary)
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
@@ -977,19 +1247,25 @@ private struct StudioServerInspector: View {
     private var phaseContent: some View {
         switch model.shellStatus {
         case .disconnected:
-            StudioNotice(
-                title: "Server evidence unavailable",
-                detail: "Reconnect the privileged helper before relying on retained service state, health checks, client counts, or throughput.",
-                symbol: model.shellStatus.symbol,
-                tint: StudioPalette.rose
-            )
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                StudioNotice(
+                    title: "Server status unavailable",
+                    detail: "IPXease can’t confirm the current boot services. Refresh status, then review Diagnostics if the connection is still unavailable.",
+                    symbol: model.shellStatus.symbol,
+                    tint: StudioPalette.rose
+                )
+                StudioServerObservationRecoveryActions()
+            }
         case .stale:
-            StudioNotice(
-                title: "Server evidence is stale",
-                detail: "Refresh the privileged helper before relying on retained service state, health checks, client counts, or throughput.",
-                symbol: model.shellStatus.symbol,
-                tint: StudioPalette.amber
-            )
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                StudioNotice(
+                    title: "Server status needs a refresh",
+                    detail: "The last service observation is out of date. Refresh status before relying on client counts, transfers, or service health.",
+                    symbol: model.shellStatus.symbol,
+                    tint: StudioPalette.amber
+                )
+                StudioServerObservationRecoveryActions()
+            }
         case .offline:
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 Text("Offline configuration").font(StudioTypography.groupTitle)
@@ -1066,7 +1342,7 @@ private struct StudioServerInspector: View {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 Text("Stopping safely").font(StudioTypography.groupTitle)
                 ProgressView().controlSize(.small)
-                Text("PXEase is closing listeners and temporary shares. Keep the app open until Offline is confirmed.")
+                Text("IPXease is closing listeners and temporary shares. Keep the app open until Offline is confirmed.")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
             }
@@ -1080,7 +1356,7 @@ private struct StudioServerInspector: View {
         GlassEffectContainer(spacing: 0) {
             VStack(alignment: .leading, spacing: StudioSpacing.small) {
                 Button("Open Diagnostics", systemImage: "stethoscope") {
-                    model.destination = .diagnostics
+                    model.navigate(to: .diagnostics)
                 }
                 .focused($openDiagnosticsFocused)
                 .accessibilityIdentifier(StudioControlID.Shell.openDiagnostics)
@@ -1090,14 +1366,12 @@ private struct StudioServerInspector: View {
                         : ""
                 )
                 .buttonStyle(.glass)
-                .tint(StudioPalette.interactiveTiffany)
 
                 Button(diagnosticsTitle) {
-                    model.destination = .diagnostics
+                    model.navigate(to: .diagnostics)
                     model.runDiagnostics()
                 }
                 .buttonStyle(.glass)
-                .tint(StudioPalette.interactiveTiffany)
                 .studioControlAvailability(model.diagnosticsControlAvailability)
                 .accessibilityIdentifier(diagnosticsIdentifier)
             }
@@ -1106,8 +1380,21 @@ private struct StudioServerInspector: View {
 
     private var commonProperties: some View {
         Group {
-            StudioPropertyRow(title: "Address", value: model.snapshot.serverAddress, symbol: "number", monospaced: true)
-            StudioPropertyRow(title: "Interface", value: model.snapshot.interfaceLabel, symbol: "cable.connector")
+            StudioPropertyRow(
+                title: model.shellStatus == .offline ? "Selected address" : "Server address",
+                value: model.shellStatus == .offline
+                    ? (model.serverAddress.isEmpty ? "Not selected" : model.serverAddress)
+                    : model.snapshot.serverAddress,
+                symbol: "number",
+                monospaced: true
+            )
+            StudioPropertyRow(
+                title: model.shellStatus == .offline ? "Selected interface" : "Serving interface",
+                value: model.shellStatus == .offline
+                    ? (model.interfaceName.isEmpty ? "Not selected" : model.interfaceName)
+                    : model.snapshot.interfaceLabel,
+                symbol: "cable.connector"
+            )
             StudioPropertyRow(title: "Mode", value: "ProxyDHCP only", symbol: "shield.lefthalf.filled")
         }
     }
@@ -1116,5 +1403,47 @@ private struct StudioServerInspector: View {
         if let diagnostic = blockers.first { return diagnostic.detail }
         if let service = unhealthyServices.first { return "\(service.kind.rawValue): \(service.detail)" }
         return model.presentedError ?? "The helper reported a degraded state without service-level evidence. Run Diagnostics before retrying."
+    }
+}
+
+private struct StudioServerObservationRecoveryActions: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        GlassEffectContainer(spacing: StudioSpacing.small) {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                Button("Refresh Status", systemImage: "arrow.clockwise", action: refreshStatus)
+                    .buttonStyle(.glass)
+                    .studioControlAvailability(refreshAvailability)
+                    .accessibilityIdentifier(StudioControlID.ServerInspector.refreshStatus)
+                Button("Open Diagnostics", systemImage: "stethoscope") {
+                    model.navigate(to: .diagnostics)
+                }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(StudioControlID.ServerInspector.openDiagnostics)
+                SettingsLink {
+                    Label("Open Settings", systemImage: "gearshape")
+                }
+                .buttonStyle(.glass)
+                .help("Review helper installation, approval, and access in IPXease Settings → Security.")
+                .accessibilityIdentifier(StudioControlID.ServerInspector.openSettings)
+            }
+        }
+    }
+
+    private var refreshAvailability: StudioControlAvailability {
+        if model.isMaintainingHelper {
+            return .disabled("Wait for helper maintenance to finish.")
+        }
+        if model.updateState.holdsLifecycleMaintenance {
+            return .disabled("Finish or dismiss the current software update first.")
+        }
+        return .enabled("Refresh helper availability and current service observations.")
+    }
+
+    private func refreshStatus() {
+        guard refreshAvailability.isEnabled else { return }
+        model.refreshHelperStatus()
+        model.reconcileServiceState()
     }
 }

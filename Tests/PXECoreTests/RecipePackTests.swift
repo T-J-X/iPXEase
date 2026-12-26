@@ -18,7 +18,8 @@ struct RecipePackTests {
         )
 
         #expect(verified.manifest.packID == "org.pxestudio.core")
-        #expect(verified.manifest.version == SemanticVersion("1.3.0"))
+        #expect(verified.manifest.version == SemanticVersion("1.4.0"))
+        #expect(verified.manifest.supersedes?.version == SemanticVersion("1.3.0"))
         #expect(verified.assets.count == 2)
         let ubuntuAsset = try #require(verified.assets.first)
         #expect(ubuntuAsset.relativePath == RecipePackManifest.builtInUbuntuAutoinstallAssetPath)
@@ -45,12 +46,45 @@ struct RecipePackTests {
             "org.pxestudio.windows11.ltsc2024",
             "org.pxestudio.ubuntu.lts",
         ])
+        let inspectedWindows = try #require(verified.manifest.recipes.first {
+            $0.id == BootRecipeManifest.inspectedWindowsRecipeID
+        })
+        #expect(inspectedWindows.readinessTier == .experimental)
+        #expect(inspectedWindows.validatedReleasePatterns.isEmpty)
+        #expect(inspectedWindows.secureBootPolicy == .unsupported)
+        #expect(inspectedWindows.installationSourceStrategy == .sessionReadOnlySMB)
+        #expect(!inspectedWindows.limitations.isEmpty)
+        let inspectedFixtures = verified.manifest.fixtures.filter {
+            $0.expectedRecipeID == BootRecipeManifest.inspectedWindowsRecipeID
+        }
+        #expect(inspectedFixtures.count == 2)
+        #expect(inspectedFixtures.allSatisfy { $0.expectedReadiness == .experimental })
         for derivative in ["bazzite", "cachyos", "pop-os", "nobara"] {
             let recipe = try #require(verified.manifest.recipes.first { $0.id == "org.pxestudio.\(derivative)" })
             #expect(recipe.family == .custom)
             #expect(recipe.readinessTier == .actionRequired)
             #expect(!recipe.limitations.isEmpty)
         }
+    }
+
+    @Test("The retained 1.3 predecessor keeps its exact manifest and unattended asset identities")
+    func retainedPredecessorIsByteExact() throws {
+        let archive = try RecipePackArchive.bundled(.builtInCoreV13)
+        #expect(archive.manifestSHA256 == RecipePackManifest.builtInCoreV13ManifestSHA256)
+        let verified = try RecipePackVerifier.verify(
+            archive,
+            trustStore: .init(),
+            context: .init(
+                appVersion: try #require(SemanticVersion("0.1.0")),
+                bundledManifestDigests: [RecipePackManifest.builtInCoreV13.packID: RecipePackManifest.builtInCoreV13ManifestSHA256]
+            )
+        )
+        #expect(verified.manifest.version == SemanticVersion("1.3.0"))
+        #expect(verified.manifest.supersedes?.version == SemanticVersion("1.2.0"))
+        #expect(!verified.manifest.recipes.contains { $0.id == BootRecipeManifest.inspectedWindowsRecipeID })
+        #expect(verified.manifest.supportAssets == RecipePackManifest.builtInCore.supportAssets)
+        let current = try RecipePackArchive.bundled(.builtInCore)
+        #expect(verified.assets.map(\.data) == current.assets.map(\.data))
     }
 
     @Test("pinned Ed25519 pack verifies canonical bytes and every support asset")
@@ -176,6 +210,21 @@ struct RecipePackTests {
         )
         #expect(throws: RecipePackError.fixtureFailed(mismatched.fixtures[0].id)) {
             _ = try RecipePackVerifier.verify(mismatchedArchive, trustStore: .init(), context: mismatchedContext)
+        }
+    }
+
+    @Test("Inspected Windows layout fixtures cannot turn an unqualified generic recipe into Ready")
+    func inspectedRecipeCannotClaimReady() throws {
+        var promoted = RecipePackManifest.builtInCore
+        let index = try #require(promoted.recipes.firstIndex { $0.id == BootRecipeManifest.inspectedWindowsRecipeID })
+        promoted.recipes[index].readinessTier = .ready
+        let archive = try RecipePackArchive.bundled(promoted)
+        let context = RecipePackVerificationContext(
+            appVersion: try #require(SemanticVersion("0.1.0")),
+            bundledManifestDigests: [promoted.packID: archive.manifestSHA256]
+        )
+        #expect(throws: RecipePackError.self) {
+            _ = try RecipePackVerifier.verify(archive, trustStore: .init(), context: context)
         }
     }
 

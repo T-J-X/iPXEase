@@ -52,6 +52,12 @@ enum StudioControlID {
         static let settings = "sidebar.settings"
     }
 
+    enum ServerInspector {
+        static let refreshStatus = "inspector.server.refreshStatus"
+        static let openDiagnostics = "inspector.server.openDiagnostics"
+        static let openSettings = "inspector.server.openSettings"
+    }
+
     enum Overview {
         static let blockerDiagnostics = "overview.blocker.diagnostics"
         static let readinessNetwork = "overview.readiness.network"
@@ -65,6 +71,12 @@ enum StudioControlID {
         static let testBootDisk = "overview.testBoot.disk"
         static let testBootCancel = "overview.testBoot.cancel"
         static let testBootLaunch = "overview.testBoot.launch"
+    }
+
+    enum PhysicalPC {
+        static let sheet = "profiles.physicalPC.sheet"
+        static let start = "profiles.physicalPC.start"
+        static let cancel = "profiles.physicalPC.cancel"
     }
 
     enum Menu {
@@ -102,7 +114,25 @@ enum StudioControlID {
         static let accountManageSubscription = "settings.account.subscription.manage"
         static let accountCancelSubscription = "settings.account.subscription.cancel"
         static let menuBarItem = "settings.menuBarItem"
+        static let storageStatus = "settings.storage.status"
+        static let storageLoading = "settings.storage.loading"
+        static let storageUnavailable = "settings.storage.unavailable"
+        static let storageFailure = "settings.storage.failure"
+        static let storageRefresh = "settings.storage.refresh"
+        static let storageVolume = "settings.storage.volume"
+        static let storageMount = "settings.storage.mount"
+        static let storageAvailable = "settings.storage.available"
+        static let storageReserve = "settings.storage.reserve"
+        static let storageHeadroom = "settings.storage.headroom"
+        static let storageStale = "settings.storage.stale"
+        static let storageUsage = "settings.storage.usage"
+        static let storageCommitted = "settings.storage.committed"
+        static let storagePending = "settings.storage.pending"
+        static let storageEligibleCache = "settings.storage.eligibleCache"
+        static let storageMeasuredAt = "settings.storage.measuredAt"
+        static let storageRecovery = "settings.storage.recovery"
         static let driverRefresh = "settings.drivers.refresh"
+        static let openDrivers = "settings.drivers.openWorkspace"
         static let networkInterface = "settings.network.interface"
         static let networkAddress = "settings.network.address"
         static let networkHTTPPort = "settings.network.httpPort"
@@ -196,6 +226,7 @@ enum StudioControlID {
     }
 
     enum Diagnostics {
+        static let technicalDetails = "diagnostics.technicalDetails"
         static let runAll = "diagnostics.runAll"
         static let copyReport = "diagnostics.copyReport"
 
@@ -276,6 +307,8 @@ enum StudioControlID {
             static let customScript = "profiles.editor.customScript.value"
             static let cancel = "profiles.editor.cancel"
             static let save = "profiles.editor.save"
+            static let saveBlocker = "profiles.editor.save.blocker"
+            static let saveError = "profiles.editor.save.error"
 
             enum Customization {
                 static let displayName = "profiles.editor.customization.displayName"
@@ -303,6 +336,8 @@ enum StudioControlID {
             }
 
             enum Windows {
+                static let chooseDrivers = "profiles.editor.windows.drivers.choose"
+                static let removeDrivers = "profiles.editor.windows.drivers.remove"
                 static let accountUsername = "profiles.editor.windows.account.username"
                 static let passwordEnabled = "profiles.editor.windows.account.password.enabled"
                 static let password = "profiles.editor.windows.account.password.value"
@@ -352,11 +387,17 @@ enum StudioControlID {
         static let manageSources = "images.manageSources"
         static let importISO = "images.importISO"
         static let cancelImport = "images.import.cancel"
+        static let clearSearchAndFilters = "images.search.clearAll"
+        static let showHiddenSelection = "images.selection.showHidden"
+        static let importCurrentFileProgress = "images.import.fileProgress"
+        static let importPhase = "images.import.phase"
         static let remove = "images.removeSelected"
         static let confirmRemoval = "images.remove.confirm"
         static let cancelRemoval = "images.remove.cancel"
         static let profileDraft = "images.profileDraft"
         static let locationPreparation = "images.locations.prepare"
+        static let recheckWindows = "images.windows.recheck"
+        static let cancelWindowsRecheck = "images.windows.recheck.cancel"
 
         static func control(_ operation: String, id: UUID) -> String {
             "images.\(operation).\(id.uuidString.lowercased())"
@@ -511,13 +552,14 @@ extension StudioAppModel {
     }
 
     var inspectorControlAvailability: StudioControlAvailability {
-        if !inspectorFitsCurrentWindow {
-            return .disabled("Increase the window width to at least the supported inspector breakpoint.")
+        if destination == .network, !inspectorFitsCurrentWindow {
+            return .disabled("Widen the window to show network details beside the configuration.")
         }
         if destination != .network, !inspectorContentAvailable {
             return .disabled("Select an image, boot profile, or client before opening its inspector.")
         }
-        return .enabled(isRightPanelVisibleInWorkspace ? "Hide the right panel." : "Show the right panel.")
+        let isPresented = isRightPanelVisibleInWorkspace || isCompactInspectorPresented
+        return .enabled(isPresented ? "Hide the details." : "Show details for the current selection.")
     }
 
     var importImageControlAvailability: StudioControlAvailability {
@@ -532,7 +574,7 @@ extension StudioAppModel {
         if !canImportImage {
             return .disabled("Reconnect and approve the privileged helper before importing images.")
         }
-        return .enabled("Import one or more ISO images into the managed PXEase library.")
+        return .enabled("Import one or more ISO images into the managed IPXease library.")
     }
 
     var updateCheckControlAvailability: StudioControlAvailability {
@@ -567,6 +609,39 @@ extension StudioAppModel {
         )
     }
 
+    // Global persistence blockers also explain an early save rejection. This
+    // excludes a profile's own active save, which finishes after its callback.
+    var profilePersistenceControlAvailability: StudioControlAvailability {
+        let editingAvailability = profileEditingControlAvailability
+        guard editingAvailability.isEnabled else { return editingAvailability }
+        if isProfileOrderRunning {
+            return .disabled("Wait for the client-menu order update to finish before saving.")
+        }
+        return .enabled("Save your profile changes.")
+    }
+
+    func profileSaveControlAvailability(for profileID: UUID) -> StudioControlAvailability {
+        let persistenceAvailability = profilePersistenceControlAvailability
+        guard persistenceAvailability.isEnabled else { return persistenceAvailability }
+        if isProfileOperationRunning(profileID) {
+            return .disabled("Wait for this boot profile's current update to finish before saving.")
+        }
+        return persistenceAvailability
+    }
+
+    func saveProfileFromEditor(
+        _ profile: PXECore.BootProfile,
+        completion: @escaping (Bool, String?) -> Void
+    ) {
+        let wasAlreadyUpdating = isProfileOperationRunning(profile.id)
+        saveProfile(profile) { succeeded in
+            let availability = wasAlreadyUpdating
+                ? self.profileSaveControlAvailability(for: profile.id)
+                : self.profilePersistenceControlAvailability
+            completion(succeeded, succeeded ? nil : availability.disabledReason)
+        }
+    }
+
     var imageManagementControlAvailability: StudioControlAvailability {
         StudioControlAvailability(
             isEnabled: canManageImages,
@@ -583,19 +658,8 @@ extension StudioAppModel {
         )
     }
 
-    func presentImporter() {
-        guard importImageControlAvailability.isEnabled else {
-            presentedError = importImageControlAvailability.help
-            return
-        }
-        isShowingImporter = true
-    }
-
-    func presentOperations() {
-        isShowingOperations = true
-    }
-
     func navigate(to destination: StudioDestination) {
+        dismissCompactInspector()
         self.destination = destination
     }
 }

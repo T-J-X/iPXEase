@@ -10,17 +10,7 @@ struct StudioOnboardingView: View {
     @State private var step: Int
     @State private var isShowingImageImporter = false
     private let scrollTopID = "onboarding.scrollTop"
-    private let steps = [
-        "Welcome",
-        "Helper",
-        "Wired network",
-        "Router safety",
-        "Storage & privacy",
-        "First image",
-        "Boot profile",
-        "Diagnostics",
-        "Start & boot",
-    ]
+    private let steps = StudioGuidedSetupProgress.titles
 
     init(
         completion: @escaping () -> Void,
@@ -28,7 +18,9 @@ struct StudioOnboardingView: View {
     ) {
         self.completion = completion
         self.postpone = postpone
-        _step = State(initialValue: UserDefaults.standard.integer(forKey: PXEasePreferenceKeys.onboardingStep))
+        _step = State(initialValue: StudioGuidedSetupProgress.normalizedStep(
+            UserDefaults.standard.integer(forKey: PXEasePreferenceKeys.onboardingStep)
+        ))
     }
 
     var body: some View {
@@ -124,7 +116,7 @@ struct StudioOnboardingView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Button(step == steps.count - 1 ? "Enter PXEase" : "Continue") {
+            Button(step == steps.count - 1 ? "Enter IPXease" : "Continue") {
                 if step == steps.count - 1 { completion() }
                 else { changeStep(to: step + 1) }
             }
@@ -157,16 +149,14 @@ struct StudioOnboardingView: View {
 
     private var welcomeStep: some View {
         VStack(spacing: StudioSpacing.xLarge) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
+            StudioApplicationIcon()
                 .frame(width: 72, height: 72)
-            .accessibilityHidden(true)
+                .accessibilityHidden(true)
 
             VStack(spacing: 9) {
-                Text("Welcome to PXEase")
+                Text("Welcome to IPXease")
                     .font(.title.weight(.semibold))
-                Text("Configure this Mac as a transparent PXE control host without replacing the router’s DHCP authority.")
+                Text("Prepare this Mac for network installation while your router continues to assign IP addresses. You can explore the app and start serving when you’re ready.")
                     .font(StudioTypography.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -175,7 +165,7 @@ struct StudioOnboardingView: View {
 
             HStack(spacing: 24) {
                 welcomeFeature("ProxyDHCP", "shield.checkered")
-                welcomeFeature("Signed boot paths", "checkmark.seal")
+                welcomeFeature("Read-only media", "opticaldisc")
                 welcomeFeature("Live sessions", "waveform.path.ecg")
             }
 
@@ -194,8 +184,8 @@ struct StudioOnboardingView: View {
         VStack(spacing: StudioSpacing.xLarge) {
             onboardingSymbol("lock.shield.fill", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
-                Text("Enable the privileged data-plane runner").font(.title.bold())
-                Text("PXEase keeps its catalog and profiles in-process. The signed runner owns only privileged network work and cleanup; enabling it never starts PXE services.")
+                Text("Enable the network helper").font(.title.bold())
+                Text("The helper handles network services that need administrator access. Images and profiles remain available without it. Enabling the helper does not start the server.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -207,19 +197,26 @@ struct StudioOnboardingView: View {
                     StudioHelperApprovalControl()
                     Divider()
                     evidenceRow(
-                        title: "Registration evidence",
-                        detail: model.usesPrivilegedRunner ? model.helperStatusTitle : "Not required by this composition",
+                        title: "Helper status",
+                        detail: model.usesPrivilegedRunner ? model.helperStatusTitle : "Not needed for this workspace",
                         passed: helperRegistrationPassed
                     )
                     Divider()
                     evidenceRow(
-                        title: "Management authority",
-                        detail: "In-process local user account",
+                        title: "Workspace access",
+                        detail: "Your local Mac account",
                         passed: true
                     )
                 }
             }
             .frame(maxWidth: 580)
+
+            Button("Refresh Helper Status", systemImage: "arrow.clockwise") {
+                model.refreshHelperStatus()
+                model.reconcileServiceState()
+            }
+            .help("Check helper approval and current service status without starting the server.")
+            .accessibilityIdentifier("onboarding.helper.refresh")
         }
         .padding(StudioSpacing.section)
     }
@@ -229,7 +226,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("externaldrive.badge.plus", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
                 Text("Protected managed storage").font(.title.bold())
-                Text("PXEase keeps its catalog and managed boot assets in the user-owned application library. Referenced original ISOs remain read-only and in place.")
+                Text("IPXease keeps its catalog and managed boot assets in the user-owned application library. Referenced original ISOs remain read-only and in place.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             }
 
@@ -257,7 +254,7 @@ struct StudioOnboardingView: View {
                     Divider()
                     evidenceRow(
                         title: "Crash and usage sharing",
-                        detail: "Off — this build exposes no external telemetry transport",
+                        detail: "Off — IPXease does not send crash or usage reports",
                         passed: true
                     )
                 }
@@ -322,7 +319,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("network.badge.shield.half.filled", tint: StudioPalette.cyan)
             VStack(spacing: 8) {
                 Text("Confirm router DHCP safety").font(.title.bold())
-                Text("PXEase uses ProxyDHCP only. Diagnostics must prove the router remains the sole address authority for the selected interface.")
+                Text("IPXease uses ProxyDHCP only. Diagnostics must prove the router remains the sole address authority for the selected interface.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -360,7 +357,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("opticaldisc.fill", tint: StudioPalette.indigo)
             VStack(spacing: 8) {
                 Text("Add and verify the first image").font(.title.bold())
-                Text("A media file counts only after the in-process control plane records it, verifies the applicable identity evidence, and resolves an exact supported boot recipe.")
+                Text("Add an ISO and let IPXease inspect it. Only prepared, Ready media can appear in a network boot menu. Your original file stays untouched.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -391,6 +388,12 @@ struct StudioOnboardingView: View {
                 }
             }
             .frame(maxWidth: 580)
+
+            Button("Open Image Library", systemImage: "opticaldisc") {
+                openWorkspace(.images)
+            }
+            .help("Review imported media and preparation steps in the main workspace. Guided setup remembers this step.")
+            .accessibilityIdentifier("onboarding.openImageLibrary")
         }
         .padding(StudioSpacing.section)
     }
@@ -400,7 +403,7 @@ struct StudioOnboardingView: View {
             onboardingSymbol("list.bullet.rectangle.portrait.fill", tint: StudioPalette.cyan)
             VStack(spacing: 8) {
                 Text("Create the first boot profile").font(.title.bold())
-                Text("The in-process control plane publishes only enabled profiles whose selected image remains Ready.")
+                Text("A boot profile chooses how to start prepared media. Review firmware, installation options, and any drivers in Boot Profiles before enabling it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -424,6 +427,12 @@ struct StudioOnboardingView: View {
                 }
             }
             .frame(maxWidth: 580)
+
+            Button("Open Boot Profiles", systemImage: "list.bullet.rectangle") {
+                openWorkspace(.profiles)
+            }
+            .help("Configure a profile in the main workspace. Guided setup remembers this step.")
+            .accessibilityIdentifier("onboarding.openBootProfiles")
         }
         .padding(StudioSpacing.section)
     }
@@ -464,8 +473,8 @@ struct StudioOnboardingView: View {
         VStack(spacing: StudioSpacing.large) {
             onboardingSymbol("power", tint: StudioPalette.mint)
             VStack(spacing: 8) {
-                Text(model.isConfirmedOnline ? "The boot network is serving" : "Start the boot network").font(.title.bold())
-                Text("Starting proves only that current listeners and publication are live. The client checklist does not claim Qualified or Physical Boot Observed.")
+                Text(model.isConfirmedOnline ? "The boot network is serving" : "Your workspace is ready to explore").font(.title.bold())
+                Text("Enter IPXease now, or start the network when you’re ready. Starting services does not confirm that a PC has booted or completed an installation.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -478,7 +487,7 @@ struct StudioOnboardingView: View {
                     StudioServerToggle()
                         .accessibilityIdentifier(StudioControlID.Onboarding.server)
                     evidenceRow(
-                        title: "Serving evidence",
+                        title: "Network status",
                         detail: model.shellStatus.title,
                         passed: model.isConfirmedOnline
                     )
@@ -489,7 +498,7 @@ struct StudioOnboardingView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Label("Connect the client by wired Ethernet to the same switch.", systemImage: "1.circle")
                 Label("Select network boot in firmware without changing router DHCP.", systemImage: "2.circle")
-                Label("Watch Deployments & Clients for real DHCP, TFTP, HTTP, and installer evidence.", systemImage: "3.circle")
+                Label("Follow connected PCs in Deployments & Clients.", systemImage: "3.circle")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -578,7 +587,7 @@ struct StudioOnboardingView: View {
     }
 
     private var canAdvance: Bool {
-        switch step {
+        let prerequisitePassed = switch step {
         case 0:
             true
         case 1:
@@ -596,13 +605,14 @@ struct StudioOnboardingView: View {
         case 7:
             model.preflightState == .passed
         default:
-            model.isConfirmedOnline
+            false
         }
+        return StudioGuidedSetupProgress.canAdvance(from: step, prerequisitePassed: prerequisitePassed)
     }
 
     private var continueAvailability: StudioControlAvailability {
         guard !canAdvance else {
-            return .enabled(step == steps.count - 1 ? "Enter PXEase with live serving evidence." : "Continue to the next setup step.")
+            return .enabled(step == steps.count - 1 ? "Finish guided setup and enter the workspace. Starting the server is optional." : "Continue to the next setup step.")
         }
         let reason = switch step {
         case 1: "Enable or approve the privileged data-plane runner before continuing."
@@ -612,7 +622,7 @@ struct StudioOnboardingView: View {
         case 5: "Import and verify at least one Ready image before continuing."
         case 6: "Create an enabled profile bound to Ready media before continuing."
         case 7: "Run and pass the complete current preflight before continuing."
-        default: "Start services and wait for current daemon serving evidence before entering PXEase."
+        default: "Review the current setup step before continuing."
         }
         return .disabled(reason)
     }
@@ -710,8 +720,13 @@ struct StudioOnboardingView: View {
     }
 
     private func persistStep(_ newStep: Int) {
-        step = newStep
-        UserDefaults.standard.set(newStep, forKey: PXEasePreferenceKeys.onboardingStep)
+        step = StudioGuidedSetupProgress.normalizedStep(newStep)
+        UserDefaults.standard.set(step, forKey: PXEasePreferenceKeys.onboardingStep)
+    }
+
+    private func openWorkspace(_ destination: StudioDestination) {
+        model.navigate(to: destination)
+        postpone()
     }
 }
 

@@ -37,6 +37,10 @@ struct StudioLoadableState<Value: Sendable>: Sendable {
         phase = observedAt == nil ? .loading : .reloading
     }
 
+    mutating func cancelLoading() {
+        phase = .idle
+    }
+
     @discardableResult
     mutating func succeed(
         with value: Value,

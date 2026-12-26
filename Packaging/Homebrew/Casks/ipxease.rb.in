@@ -1,0 +1,33 @@
+cask "ipxease" do
+  version "@VERSION@,@BUILD@"
+  sha256 "@SHA256@"
+
+  url "@DOWNLOAD_URL_PREFIX@/IPXease-#{version.csv.first}-#{version.csv.second}.dmg"
+  name "IPXease"
+  desc "Next-generation network boot (PXE/iPXE) server and deployment tool"
+  homepage "@CASK_HOMEPAGE_URL@"
+
+  livecheck do
+    url "@SPARKLE_FEED_URL@"
+    strategy :sparkle
+  end
+
+  auto_updates true
+  depends_on macos: ">= :tahoe"
+
+  pkg "IPXease-#{version.csv.first}-#{version.csv.second}.pkg"
+
+  uninstall launchctl: "dev.pxestudio.daemon",
+            pkgutil:   [
+              "dev.pxestudio.app.component",
+              "dev.pxestudio.installer",
+            ],
+            delete:    "/Applications/IPXease.app"
+
+  zap trash: [
+    "~/Library/Caches/dev.pxestudio.app",
+    "~/Library/Caches/PXEase",
+    "~/Library/Preferences/dev.pxestudio.app.plist",
+    "~/Library/Saved Application State/dev.pxestudio.app.savedState",
+  ]
+end

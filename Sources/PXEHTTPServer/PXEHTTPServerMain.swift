@@ -21,7 +21,7 @@ struct PXEHTTPServerMain {
                 lazyPublicationControlSocketURL: options.lazyPublicationControlSocketURL
             ), telemetrySink: { telemetryOutput.emit($0) })
             try await server.start()
-            print("PXEase HTTP server listening on \(options.host):\(options.port)")
+            print("IPXease HTTP server listening on \(options.host):\(options.port)")
             await waitForTerminationSignal()
             try await server.stop()
             await telemetryOutput.flush()

@@ -139,13 +139,13 @@ public enum WindowsSMBSessionAdmissionFailure: Error, Equatable, Sendable, Local
     public var errorDescription: String? {
         switch self {
         case .providerUnavailable:
-            return "Windows Setup is unavailable because PXEase has no qualified SMB2/3 credential and ACL provider. Ask the user to qualify the Windows worker before starting this profile."
+            return "Windows Setup is unavailable because IPXease has no qualified SMB2/3 credential and ACL provider. Ask the user to qualify the Windows worker before starting this profile."
         case .clientConflict:
             return "This Windows Setup session conflicts with another client or active session. Stop the conflicting session, confirm the intended client, and retry; no source was published."
         case .requirementsRejected:
-            return "The Windows Setup provider rejected the required read-only, guest-disabled, per-session SMB policy. Review the worker configuration; PXEase will not fall back to guest SMB."
+            return "The Windows Setup provider rejected the required read-only, guest-disabled, per-session SMB policy. Review the worker configuration; IPXease will not fall back to guest SMB."
         case .cleanupIncomplete:
-            return "Windows Setup session cleanup is incomplete. PXEase kept the session fail-closed and will retry cleanup before publishing it again."
+            return "Windows Setup session cleanup has not been confirmed. IPXease retained recovery evidence and has not published the session. Review recovery details before retrying; restarting the helper alone does not prove a verification process exited."
         }
     }
 }
@@ -577,14 +577,18 @@ final class PrivilegedWindowsSMBDirectoryHandle: @unchecked Sendable {
         expectedOwnerID: uid_t,
         expectedGroupID: gid_t,
         expectedPermissions: mode_t,
-        maximumByteCount: Int
+        maximumByteCount: Int,
+        nonBlocking: Bool = false
     ) throws -> Data? {
         guard maximumByteCount > 0 else {
             throw PrivilegedWindowsSMBDirectoryFailure.unsafeComponent
         }
         try validatePathIdentity()
         try Self.validateComponent(name)
-        let file = Darwin.openat(descriptor, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let file = Darwin.openat(
+            descriptor, name,
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW | (nonBlocking ? O_NONBLOCK : 0)
+        )
         if file < 0 {
             guard errno == ENOENT else {
                 throw PrivilegedWindowsSMBDirectoryFailure.operationFailed(errno)
@@ -1138,6 +1142,10 @@ final class PrivilegedWindowsSMBRuntimeDirectories: @unchecked Sendable {
     }
 
     func clean() throws {
+        let hasAttempt = try hasVerificationAttempt()
+        guard !hasAttempt else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
         try sessionDirectory.removeRecursively()
         try stateDirectory.removeRegularFileIfPresent(
             named: ledgerName,
@@ -1450,6 +1458,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     private let credentials: WindowsSMBCredentialVault
     private let brokerConfiguration: WindowsSMBCredentialBrokerConfiguration?
     private let verificationWorkerExecutable: URL?
+    private let verificationJournal: PrivilegedWindowsSMBRuntimeDirectories?
     private let roleAccounts: MacOSWindowsSMBRoleAccountStore
     private let sessionACL = MacOSWindowsSMBSessionACL()
     private static let logger = Logger(
@@ -1466,6 +1475,16 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     private var broker: WindowsSMBCredentialBroker?
     private var roleAccountIdentities: [UUID: MacOSWindowsSMBRoleAccountIdentity] = [:]
     private var roleAccountGrants: [UUID: [MacOSWindowsSMBACLGrant]] = [:]
+    private var freshVerificationCredentials: [UUID: WindowsSMBFreshVerificationCredentialBinding] = [:]
+    private struct PendingVerificationAttempt: Sendable {
+        let record: PrivilegedWindowsSMBVerificationAttemptRecord
+        var receipt: PrivilegedWindowsSMBVerificationWorkerReceipt?
+        var launchInvoked = false
+        let mountDirectory: PrivilegedWindowsSMBDirectoryHandle
+        let sourceExpectation: MacOSSMBVerificationMountSourceExpectation
+        let ownerUserID: UInt32
+    }
+    private var pendingVerificationAttempts: [UUID: PendingVerificationAttempt] = [:]
     private var pendingAppVerifications: [UUID: PendingAppVerification] = [:]
 
     public init(
@@ -1475,6 +1494,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         self.runner = runner
         self.credentials = WindowsSMBCredentialVault()
         self.brokerConfiguration = nil
+        self.verificationJournal = nil
         self.verificationWorkerExecutable = verificationWorkerExecutable?.standardizedFileURL
         self.roleAccounts = MacOSWindowsSMBRoleAccountStore(runner: runner)
     }
@@ -1487,7 +1507,22 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         self.runner = runner
         self.credentials = WindowsSMBCredentialVault()
         self.brokerConfiguration = configuration
+        self.verificationJournal = nil
         self.verificationWorkerExecutable = verificationWorkerExecutable?.standardizedFileURL
+        self.roleAccounts = MacOSWindowsSMBRoleAccountStore(runner: runner)
+    }
+
+    init(
+        configuration: WindowsSMBCredentialBrokerConfiguration,
+        runner: any CommandRunning = FoundationCommandRunner(),
+        verificationWorkerExecutable: URL,
+        verificationJournal: PrivilegedWindowsSMBRuntimeDirectories
+    ) {
+        self.runner = runner
+        self.credentials = WindowsSMBCredentialVault()
+        self.brokerConfiguration = configuration
+        self.verificationJournal = verificationJournal
+        self.verificationWorkerExecutable = verificationWorkerExecutable.standardizedFileURL
         self.roleAccounts = MacOSWindowsSMBRoleAccountStore(runner: runner)
     }
 
@@ -1542,6 +1577,12 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             )
             roleAccountIdentities[request.sessionID] = created
             roleAccountGrants[request.sessionID] = grants
+            freshVerificationCredentials[request.sessionID] = WindowsSMBFreshVerificationCredentialBinding(
+                admission: admission,
+                serverAddress: request.serverAddress.rawValue,
+                password: password,
+                roleIdentity: created
+            )
             return admission
         } catch {
             if let identity { try? sessionACL.remove(identity: identity, grants: grants) }
@@ -1618,6 +1659,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         do { try await cancelAppAttributedVerification(for: admission) }
         catch { outcome.recordFailure() }
         _ = await credentials.remove(for: admission.sessionID)
+        freshVerificationCredentials.removeValue(forKey: admission.sessionID)
         var identity: MacOSWindowsSMBRoleAccountIdentity?
         if let retained = roleAccountIdentities.removeValue(forKey: admission.sessionID) {
             identity = retained
@@ -1667,16 +1709,21 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     public func beginAppAttributedVerification(
         _ admission: WindowsSMBSessionAdmission,
         ownerUserID: UInt32,
-        mounterExecutable: URL
+        mounterExecutable: URL,
+        attemptTimeout: Duration = .seconds(45)
     ) async throws -> DaemonWindowsSMBVerificationChallenge {
+        let attemptDeadline = ContinuousClock().now.advanced(by: attemptTimeout)
+        try Task.checkCancellation()
         guard geteuid() == 0,
               ownerUserID > 0,
               pendingAppVerifications[admission.sessionID] == nil,
-              let record = await credentials.record(for: admission.sessionID),
-              let brokerConfiguration,
-              record.principal == admission.principal,
-              record.shareName == admission.shareName,
-              record.serverAddress == brokerConfiguration.address.rawValue else {
+              pendingVerificationAttempts[admission.sessionID] == nil,
+              let verificationJournal,
+              let brokerConfiguration else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        let record = try await freshVerificationRecord(for: admission)
+        guard attemptTimeout >= .milliseconds(100), attemptTimeout <= .seconds(45) else {
             throw WindowsSMBSessionAdmissionFailure.providerUnavailable
         }
 
@@ -1766,6 +1813,40 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
             defer {
                 passwordInput.resetBytes(in: passwordInput.startIndex..<passwordInput.endIndex)
             }
+            try Task.checkCancellation()
+            _ = try await freshVerificationRecord(for: admission)
+            try preparedMountDirectory.validatePathIdentity()
+            let boundedTimeout = min(
+                ContinuousClock().now.duration(to: attemptDeadline),
+                Duration.seconds(admission.expiresAt.timeIntervalSinceNow)
+            )
+            guard boundedTimeout >= .milliseconds(100) else {
+                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+            }
+            let attemptRecord = try PrivilegedWindowsSMBVerificationAttemptRecord(
+                sessionID: admission.sessionID,
+                attemptID: mountRequest.attemptID,
+                ownerUserID: ownerUserID,
+                bootSessionID: WindowsSMBVerificationBootSession.current()
+            )
+            // This durable unknown-worker marker precedes launch. Every error
+            // path, including runner errors or malformed output, retains it
+            // until physical exit can be independently established.
+            try verificationJournal.persistVerificationAttempt(attemptRecord)
+            pendingVerificationAttempts[admission.sessionID] = PendingVerificationAttempt(
+                record: attemptRecord, receipt: nil,
+                mountDirectory: preparedMountDirectory,
+                sourceExpectation: sourceExpectation, ownerUserID: ownerUserID
+            )
+            try Task.checkCancellation()
+            let launchTimeout = min(
+                ContinuousClock().now.duration(to: attemptDeadline),
+                Duration.seconds(admission.expiresAt.timeIntervalSinceNow)
+            )
+            guard launchTimeout >= .milliseconds(100) else {
+                throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+            }
+            pendingVerificationAttempts[admission.sessionID]?.launchInvoked = true
             let result = try await inputRunner.run(
                 executable: URL(fileURLWithPath: "/bin/launchctl"),
                 arguments: [
@@ -1775,16 +1856,33 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                     "--windows-smb-verification-mount", encodedRequest,
                 ],
                 standardInput: passwordInput,
-                timeout: .seconds(45)
+                timeout: launchTimeout
             )
-            guard result.status == 0,
-                  let mountResult = try? JSONDecoder().decode(
-                      WindowsSMBVerificationMountResult.self,
-                      from: result.standardOutput
-                  ) else {
+            let outcome: WindowsSMBVerificationMountWorkerOutcome
+            do {
+                outcome = try WindowsSMBVerificationMountWorkerOutcome.decodeCompletedCommand(result, for: mountRequest)
+            } catch {
                 Self.logger.error(
-                    "user-session SMB verification mount subprocess failed status=\(result.status, privacy: .public)"
+                    "user-session SMB verification mount subprocess did not return a bound outcome status=\(result.status, privacy: .public)"
                 )
+                throw error
+            }
+            let receipt = try PrivilegedWindowsSMBVerificationWorkerReceipt(
+                attempt: attemptRecord, worker: outcome.worker
+            )
+            pendingVerificationAttempts[admission.sessionID]?.receipt = receipt
+            try verificationJournal.persistVerificationWorkerReceipt(receipt)
+            let exitAllowance = min(
+                Duration.seconds(2),
+                min(ContinuousClock().now.duration(to: attemptDeadline), Duration.seconds(admission.expiresAt.timeIntervalSinceNow))
+            )
+            try await outcome.worker.waitForExit(timeout: max(.zero, exitAllowance))
+            try Task.checkCancellation()
+            _ = try await freshVerificationRecord(for: admission)
+            if let status = outcome.nativeStatus {
+                throw WindowsSMBVerificationNativeMountFailure(status: status)
+            }
+            guard let mountResult = outcome.result else {
                 throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
             }
             try mountResult.validate(for: mountRequest)
@@ -1827,15 +1925,56 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 do { try mountDirectory.removeEmptyDirectory() }
                 catch { cleanupComplete = false }
             }
+            if cleanupComplete {
+                do { try finishVerificationAttemptCleanup(for: admission) }
+                catch { cleanupComplete = false }
+            }
             guard cleanupComplete else {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
+            // Only a completed native attempt can become probation, and only
+            // after the exact worker and mount/directory cleanup are confirmed.
+            if let native = error as? WindowsSMBVerificationNativeMountFailure {
+                try Task.checkCancellation()
+                _ = try await freshVerificationRecord(for: admission)
+                if let retry = WindowsSMBReadinessRetryAfterCleanup.completedAttempt(
+                    nativeStatus: native.status
+                ) {
+                    throw retry
+                }
+                Self.logger.error(
+                    "protected SMB native verification failed permanently status=\(native.status, privacy: .public)"
+                )
+            }
+            if error is CancellationError { throw error }
             if let preparation = error as? WindowsSMBPreparationFailure { throw preparation }
             if let admissionFailure = error as? WindowsSMBSessionAdmissionFailure {
                 throw admissionFailure
             }
             throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
         }
+    }
+
+    /// This binding was created by admit after account and ACL installation.
+    /// No error permits guessing/rotating credentials or issuing a token.
+    private func freshVerificationRecord(
+        for admission: WindowsSMBSessionAdmission
+    ) async throws -> WindowsSMBCredentialVault.Record {
+        guard let binding = freshVerificationCredentials[admission.sessionID],
+              let configuration = brokerConfiguration,
+              let record = await credentials.record(for: admission.sessionID),
+              freshVerificationCredentials[admission.sessionID]?.admission == admission,
+              record.serverAddress == configuration.address.rawValue else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+        try binding.validate(
+            admission: admission,
+            record: record,
+            retainedRoleIdentity: roleAccountIdentities[admission.sessionID],
+            observedRoleIdentity: roleAccounts.identity(for: admission.principal),
+            hasRetainedGrants: roleAccountGrants[admission.sessionID] != nil
+        )
+        return record
     }
 
     /// Completes the exact challenge, compares app-observed SMB bytes against
@@ -1877,6 +2016,7 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
                 }
             )
             try pending.mountDirectory.removeEmptyDirectory()
+            try finishVerificationAttemptCleanup(for: admission)
             pendingAppVerifications.removeValue(forKey: admission.sessionID)
             Self.logger.notice(
                 "authenticated SMB verification mount detached before credential publication"
@@ -1943,6 +2083,23 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
     public func cancelAppAttributedVerification(
         for admission: WindowsSMBSessionAdmission
     ) async throws {
+        if let attempt = pendingVerificationAttempts[admission.sessionID] {
+            if attempt.launchInvoked {
+                try attempt.record.requireWorkerExit(
+                    receipt: attempt.receipt,
+                    currentBootSessionID: WindowsSMBVerificationBootSession.current()
+                )
+            }
+            try await detachVerificationMount(
+                at: attempt.mountDirectory.url,
+                sourceExpectation: attempt.sourceExpectation,
+                ownerUserID: attempt.ownerUserID
+            )
+            try attempt.mountDirectory.removeEmptyDirectory()
+            try finishVerificationAttemptCleanup(for: admission)
+            pendingAppVerifications.removeValue(forKey: admission.sessionID)
+            return
+        }
         guard let pending = pendingAppVerifications[admission.sessionID] else { return }
         try await detachVerificationMount(
             at: pending.challenge.mountPoint,
@@ -1951,6 +2108,23 @@ public actor MacOSLocalWindowsSMBSessionAdmissionProvider:
         )
         try pending.mountDirectory.removeEmptyDirectory()
         pendingAppVerifications.removeValue(forKey: admission.sessionID)
+    }
+
+    /// Absence of a mount is not proof that a physical worker exited. Unknown
+    /// ownership remains durable and blocks preparation across helper restart.
+    private func finishVerificationAttemptCleanup(for admission: WindowsSMBSessionAdmission) throws {
+        guard let attempt = pendingVerificationAttempts[admission.sessionID] else { return }
+        guard let verificationJournal else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        if attempt.launchInvoked {
+            try attempt.record.requireWorkerExit(
+                receipt: attempt.receipt,
+                currentBootSessionID: WindowsSMBVerificationBootSession.current()
+            )
+        }
+        try verificationJournal.removeVerificationAttemptAfterCleanup(attempt.record, receipt: attempt.receipt)
+        pendingVerificationAttempts.removeValue(forKey: admission.sessionID)
     }
 
     public func verifyActiveShare(_ admission: WindowsSMBSessionAdmission) async throws {

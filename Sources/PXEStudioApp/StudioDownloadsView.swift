@@ -30,12 +30,17 @@ struct StudioDownloadsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
-                StudioPageHeader(
-                    title: "Downloads",
-                    subtitle: "Installation media from installed catalogs, verified before use.",
-                    symbol: StudioDestination.downloads.symbol,
-                    accessibilityIdentifier: "screen.downloads"
-                )
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudioSpacing.large) {
+                        pageHeader
+                        Spacer(minLength: StudioSpacing.medium)
+                        addSourceButton
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                        pageHeader
+                        addSourceButton
+                    }
+                }
 
                 if let failure = model.downloadFailure,
                    !model.downloadListing.providers.isEmpty {
@@ -51,16 +56,25 @@ struct StudioDownloadsView: View {
                     )
                 }
 
-                configuredSourcesSection
+                if StudioDownloadCatalogPresentation.hasActiveTransfer(in: model.downloadListing.jobs) {
+                    activitySection
+                }
                 catalogSection
-                activitySection
+                if !userTrustedProviders.isEmpty {
+                    configuredSourcesSection
+                }
+                if !StudioDownloadCatalogPresentation.hasActiveTransfer(in: model.downloadListing.jobs) {
+                    activitySection
+                }
 
-                StudioNotice(
-                    title: "Verification is separate from boot readiness",
-                    detail: "PXEase downloads into private managed staging, checks the provider's exact size and SHA-256 metadata, and imports only verified bytes. An imported image is advertised to PXE clients only after its own recipe and readiness checks pass.",
-                    symbol: "checkmark.shield.fill",
-                    tint: StudioPalette.mint
-                )
+                DisclosureGroup("How download verification works") {
+                    Text("IPXease checks the exact size and SHA-256 before importing a download. Custom sources require your explicit trust. Imported images appear in client boot menus only after their separate preparation and readiness checks pass.")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, StudioSpacing.small)
+                }
+                .font(StudioTypography.caption)
             }
             .studioContentWidth()
             .padding(StudioSpacing.xLarge)
@@ -114,39 +128,45 @@ struct StudioDownloadsView: View {
         }
     }
 
+    private var pageHeader: some View {
+        StudioPageHeader(
+            title: "Downloads",
+            subtitle: "Find installation media, verify it, and add it to your library.",
+            symbol: StudioDestination.downloads.symbol,
+            accessibilityIdentifier: "screen.downloads"
+        )
+    }
+
+    private var addSourceButton: some View {
+        Button("Add Custom Source…", systemImage: "link.badge.plus") {
+            isShowingSourceEditor = true
+        }
+        .buttonStyle(.glass)
+        .studioControlAvailability(model.downloadManagementControlAvailability)
+        .accessibilityIdentifier(StudioControlID.Downloads.addSource)
+    }
+
     private var configuredSourcesSection: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
                     "Custom sources",
-                    subtitle: "Add a credential-free HTTPS ISO only with exact integrity metadata and an explicit local trust decision.",
-                    actionTitle: "Add Custom Source…",
-                    actionAccessibilityIdentifier: StudioControlID.Downloads.addSource,
-                    actionAvailability: model.downloadManagementControlAvailability,
-                    action: { isShowingSourceEditor = true }
+                    subtitle: "Sources you have added and explicitly trusted."
                 )
 
-                if userTrustedProviders.isEmpty {
-                    StudioEmptyState(
-                        symbol: "link.badge.plus",
-                        title: "No user-configured sources",
-                        detail: "The built-in catalog remains available below. Add a source when you have its provenance page, exact byte count, SHA-256, and redirect hosts."
+                ForEach(Array(userTrustedProviders.enumerated()), id: \.element.providerID) { index, provider in
+                    if index > 0 { Divider() }
+                    StudioUserTrustedDownloadSourceRow(
+                        provider: provider,
+                        isReferencedByHistory: model.downloadListing.jobs.contains {
+                            $0.providerID == provider.providerID
+                        },
+                        isBusy: model.isDownloadOperationRunning(
+                            "source-remove:\(provider.providerID)"
+                        ),
+                        authorityFailure: downloadAuthorityFailure,
+                        onRemove: { sourcePendingRemoval = provider }
                     )
-                } else {
-                    ForEach(Array(userTrustedProviders.enumerated()), id: \.element.providerID) { index, provider in
-                        if index > 0 { Divider() }
-                        StudioUserTrustedDownloadSourceRow(
-                            provider: provider,
-                            isReferencedByHistory: model.downloadListing.jobs.contains {
-                                $0.providerID == provider.providerID
-                            },
-                            isBusy: model.isDownloadOperationRunning(
-                                "source-remove:\(provider.providerID)"
-                            ),
-                            authorityFailure: downloadAuthorityFailure,
-                            onRemove: { sourcePendingRemoval = provider }
-                        )
-                    }
                 }
 
                 if let downloadAuthorityFailure {
@@ -163,8 +183,8 @@ struct StudioDownloadsView: View {
         GroupBox {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioSectionHeader(
-                    "Provider catalog",
-                    subtitle: "Every version exposed by the currently installed provider manifests.",
+                    "Installation media",
+                    subtitle: "Browse the available catalog or add a custom source.",
                     actionTitle: model.isRefreshingDownloads ? "Refreshing…" : "Refresh",
                     actionAccessibilityIdentifier: StudioControlID.Downloads.refresh,
                     actionAvailability: downloadRefreshAvailability,
@@ -172,7 +192,7 @@ struct StudioDownloadsView: View {
                 )
 
                 if !model.downloadListing.providers.isEmpty {
-                    TextField("Search products, versions, editions, or providers", text: $searchText)
+                    TextField("Search installation media", text: $searchText)
                         .textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Search download catalog")
                         .accessibilityIdentifier(StudioControlID.Downloads.search)
@@ -181,7 +201,7 @@ struct StudioDownloadsView: View {
                 if model.isRefreshingDownloads, model.downloadListing.providers.isEmpty {
                     HStack(spacing: StudioSpacing.small) {
                         ProgressView().controlSize(.small)
-                        Text("Loading provider manifests…")
+                        Text("Loading installation media…")
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 150)
@@ -217,9 +237,8 @@ struct StudioDownloadsView: View {
                 }
 
                 HStack {
-                    Text("Catalog revision \(model.downloadListing.revision)")
-                    Spacer()
                     Text("\(catalogItems.count) of \(StudioDownloadCatalogPresentation.itemCount(in: model.downloadListing.providers)) images")
+                    Spacer()
                 }
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -236,11 +255,10 @@ struct StudioDownloadsView: View {
                 )
 
                 if model.downloadListing.jobs.isEmpty {
-                    StudioEmptyState(
-                        symbol: "clock.arrow.circlepath",
-                        title: "No download history",
-                        detail: "Choose Download Only or Download & Import from a verified catalog entry."
-                    )
+                    Label("Your downloads appear here after you choose media from the catalog.", systemImage: "clock.arrow.circlepath")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     ForEach(Array(sortedJobs.enumerated()), id: \.element.id) { index, job in
                         if index > 0 { Divider() }
@@ -248,6 +266,12 @@ struct StudioDownloadsView: View {
                             job: job,
                             isBusy: model.isDownloadOperationRunning(job.id.uuidString),
                             authorityFailure: downloadAuthorityFailure,
+                            isRevealingFile: model.revealingDownloadIDs.contains(job.id),
+                            imageRevealAvailability: model.downloadedImageRevealAvailability(for: job.id),
+                            onShowInFinder: {
+                                Task { await model.showCompletedDownloadInFinder(job.id) }
+                            },
+                            onShowInLibrary: { model.showDownloadedImageInLibrary(job.id) },
                             onControl: { action, keepReusablePartial in
                                 if action == .removeHistory {
                                     historyPendingRemoval = job

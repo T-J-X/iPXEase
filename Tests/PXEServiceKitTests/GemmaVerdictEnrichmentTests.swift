@@ -1256,6 +1256,50 @@ struct GemmaVerdictEnrichmentTests {
         #expect(audit.modelBinding == .current(modelIdentitySHA256: Self.modelIdentity))
     }
 
+    @Test("saved On is verified only when full source verification requests advisory recognition")
+    func restoredOnVerifiesAtExplicitSourceUse() async throws {
+        let fixture = try await Self.makeFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
+        let auditJournal = Self.makeAuditJournal(for: fixture)
+        let mountPoint = fixture.parentRoot.appendingPathComponent("mount", isDirectory: true)
+        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        let classifier = CountingGemmaClassifier(identity: Self.modelIdentity, verdict: verdict())
+        let controller = GemmaAssistanceController(
+            classifier: classifier, modelProbe: { .available(modelIdentity: Self.modelIdentity) }
+        )
+        let observed = try await controller.policyStatus()
+        let restored = try await controller.restoreRequestedPolicy(.init(policy: .enabled, expectedRevision: observed.revision))
+        let library = try ManagedLibrary(root: fixture.libraryRoot, classifier: UnknownFamilyClassifier(),
+                                         mounter: StubSourceMounting(mountPoint: mountPoint), gemmaClassifier: controller, gemmaAuditRecorder: auditJournal)
+        #expect(!restored.permitsModelInvocation)
+        #expect(controller.modelIdentity == nil)
+        #expect(classifier.calls == 0)
+        let commandID = UUID()
+        let input = try FileHandle(forReadingFrom: fixture.observedISO)
+        defer { try? input.close() }
+        let preparation = try await library.prepareLibrarySourceObservationReconciliation(
+            fromReadOnlyFileHandle: input, request: try makeVerifyRequest(fixture: fixture), commandID: commandID
+        )
+        guard case .verified(let verified) = preparation else {
+            Issue.record("Expected a verified deterministic source result")
+            return
+        }
+        #expect(classifier.calls == 1)
+        #expect(controller.advisoryExecutionBinding.permitsModelInvocation)
+        #expect(controller.advisoryExecutionBinding.assistanceStatusRevision == restored.revision + 1)
+        #expect(verified.classification.family == .unknown)
+        #expect(verified.classification.supportedFirmware.isEmpty)
+        #expect(verified.classification.recipeID == nil)
+        #expect(verified.classification.gemmaAssessment?.requiresUserReview == true)
+        #expect(verified.classification.gemmaAssessment?.modelIdentity == Self.modelIdentity)
+        let events = try await Self.gemmaAuditEvents(in: auditJournal)
+        #expect(events.count == 1)
+        #expect(events.first?.attemptID == commandID)
+        #expect(events.first?.executionDisposition == .modelInvoked)
+        #expect(events.first?.authorityDisposition == .advisorySupplement)
+        #expect(events.first?.modelBinding == .current(modelIdentitySHA256: Self.modelIdentity))
+    }
+
     @Test("malformed mounted media never reaches the Gemma classifier")
     func malformedMountedMediaSkipsGemma() async throws {
         let fixture = try await Self.makeFixture(isoData: Data("not-an-iso".utf8))

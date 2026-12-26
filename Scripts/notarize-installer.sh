@@ -22,16 +22,16 @@ timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 
 pxe_require_team_id "$team_id"
 if [[ -z "$package_path" ]]; then
-  package_candidates=("$output_root"/PXEStudio-*.pkg(Nom))
+  package_candidates=("$output_root"/IPXease-*.pkg(Nom))
   if (( ${#package_candidates[@]} == 0 )); then
-    echo "No signed PXEase installer exists under: $output_root" >&2
+    echo "No signed IPXease installer exists under: $output_root" >&2
     exit 66
   fi
   package_path="${package_candidates[1]}"
 fi
 
 if [[ ! -f "$package_path" || -L "$package_path" ]]; then
-  echo "Signed PXEase installer not found: $package_path" >&2
+  echo "Signed IPXease installer not found: $package_path" >&2
   exit 66
 fi
 package_path="${package_path:A}"
@@ -47,11 +47,11 @@ input_hash_file="${input_hash_file:A}"
 )
 
 /bin/mkdir -p "$output_root"
-verification_root="$(/usr/bin/mktemp -d "$output_root/.pxestudio-installer-verify.XXXXXX")"
+verification_root="$(/usr/bin/mktemp -d "$output_root/.ipxease-installer-verify.XXXXXX")"
 
 cleanup() {
   case "$verification_root" in
-    "$output_root"/.pxestudio-installer-verify.*)
+    "$output_root"/.ipxease-installer-verify.*)
       /bin/rm -rf -- "$verification_root"
       ;;
     *)

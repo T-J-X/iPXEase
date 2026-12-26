@@ -1,0 +1,15 @@
+# Source import status - 26 December 2026
+
+This private review snapshot recovers the October iPXEase application, not the older September standalone website. The saved Git tip was bb53bbf9 and the later Drive tree contained 36 subsequent file changes/additions. The independent cloud patch was applied after verifying each recovered regular-file SHA256 and reconstructing eleven missing symbolic links only when each exact link target matched the original manifest hash. The review ZIP and patch member checks matched.
+
+**Before patch:** 830 exact regular files and 11 exact symlinks recovered out of 842 expected existing paths.
+
+**After patch:** 863 of 864 expected paths matched the independent cloud manifest in bytes and Git mode; zero unexpected mismatches. The one deliberately excluded path is Resources/App/ThirdParty/winpe/pxease-winpe-bootstrap.exe. Google Drive explicitly refused this object, reporting malware/spam identification (403 cannotDownloadAbusiveFile). It was not fetched through any alternate route, inspected, executed or published. The existing Rust bootstrap source under Tools/WinPEBootstrap is preserved; review it and independently rebuild/scan it using a trusted workflow, then verify the resulting binary and required boot-payload pins before qualification. This import deliberately does not relax those pins or claim a complete runtime.
+
+The selected historical evidence, exact original .gitignore, project skill lock and three project-authored skill files have been kept separately from the manifest-verified native patch (26 additional files). Other third-party skill mirrors, the standalone retired website, workspace caches, signing material, installed receipts/catalog databases, models and build artifacts have not been imported. The original Drive .git object store was not imported or rewritten. The signed review branch must descend from the existing GitHub iPXEase (formerly PXE) master to preserve its repository history. The older repository name may appear only in historical records.
+
+The exact original recovered README after the native cloud patch remains at README.recovered.md. The new README uses the genuine recovered native Aurora icon variant and conceptual diagrams. No product screenshot or new app branding has been fabricated.
+
+The completed December Linux review reported 480 portable tests, 2 macOS-only skips for the October candidate; it separately reported 223 portable tests for its earlier September baseline. Those were prior verified review results, not tests rerun on this partial runtime import. The exact current Mac state, S3 fix, native Xcode/UI lifecycle, catalog migration, hardware, Secure Boot, protected SMB and installer qualification remain unresolved.
+
+A static credential-pattern review of the curated source and evidence identified synthetic URL-rejection fixtures and false-positive filenames; it is not formal security clearance. No live service, installation, system change, network boot, or deployment was performed during this import.

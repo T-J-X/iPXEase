@@ -189,7 +189,7 @@ private struct StudioCategoryEditor: View {
                         .accessibilityIdentifier(StudioControlID.Organization.category("name", id: draft.id))
                     Picker("Parent", selection: $draft.parentID) {
                         Text("Top level").tag(UUID?.none)
-                        ForEach(categories.filter { $0.id != draft.id }) { category in
+                        ForEach(availableParents) { category in
                             Text(category.name).tag(Optional(category.id))
                         }
                     }
@@ -214,6 +214,7 @@ private struct StudioCategoryEditor: View {
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                     .studioControlAvailability(
                         isSaving
                             ? .disabled("Wait for the category save to finish.")
@@ -236,6 +237,7 @@ private struct StudioCategoryEditor: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .studioControlAvailability(saveAvailability)
                 .accessibilityIdentifier(StudioControlID.Organization.category("save", id: draft.id))
             }
@@ -250,7 +252,31 @@ private struct StudioCategoryEditor: View {
         if draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .disabled("Enter a category name before saving.")
         }
+        if let parentID = draft.parentID, excludedParentIDs.contains(parentID) {
+            return .disabled("Choose a parent outside this category's own hierarchy.")
+        }
         return .enabled("Save this category's name, parent, and deterministic order.")
+    }
+
+    /// A descendant cannot become the parent of its own ancestor. Keep those
+    /// choices out of the editor rather than submitting a guaranteed cycle
+    /// failure to the catalog.
+    private var excludedParentIDs: Set<UUID> {
+        var excluded: Set<UUID> = [draft.id]
+        var pending = [draft.id]
+        while let parentID = pending.popLast() {
+            for category in categories where category.parentID == parentID {
+                if excluded.insert(category.id).inserted {
+                    pending.append(category.id)
+                }
+            }
+        }
+        return excluded
+    }
+
+    private var availableParents: [ImageCategory] {
+        let excluded = excludedParentIDs
+        return categories.filter { !excluded.contains($0.id) }
     }
 }
 
@@ -292,6 +318,7 @@ private struct StudioTagEditor: View {
             Divider()
             HStack {
                 Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                     .studioControlAvailability(
                         isSaving
                             ? .disabled("Wait for the tag save to finish.")
@@ -314,6 +341,7 @@ private struct StudioTagEditor: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .studioControlAvailability(saveAvailability)
                 .accessibilityIdentifier(StudioControlID.Organization.tag("save", id: draft.id))
             }

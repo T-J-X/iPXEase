@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 
-# PXEase is an Xcode application, not a hand-assembled SwiftPM bundle.
+# IPXease is an Xcode application, not a hand-assembled SwiftPM bundle.
 # Xcode is responsible for compiling the asset catalog, embedding Sparkle,
 # copying resources, and producing an archive with the expected macOS layout.
 
@@ -67,10 +67,14 @@ require_file() {
 
 verify_architectures() {
   local binary="$1"
-  local architecture
+  local architecture actual_architectures
+  actual_architectures="$("$lipo_bin" -archs "$binary")" || {
+    echo "Cannot inspect architecture slices in $binary" >&2
+    exit 65
+  }
   for architecture in ${(z)architectures}; do
-    if ! "$lipo_bin" -verify_arch "$architecture" "$binary" >/dev/null 2>&1; then
-      echo "Missing $architecture slice in $binary" >&2
+    if [[ " ${(z)actual_architectures} " != *" $architecture "* ]]; then
+      echo "Missing $architecture slice in $binary (found: $actual_architectures)" >&2
       /usr/bin/file "$binary" >&2 || true
       exit 65
     fi
@@ -94,43 +98,16 @@ verify_helper_linkage() {
   fi
 }
 
-verify_embedded_file_hash() {
-  local runtime_root="$1"
-  local relative_path="$2"
-  local expected="$3"
-  local actual
-  case "$relative_path" in
-    /*|*..*)
-      echo "Unsafe embedded runtime path: $relative_path" >&2
-      exit 65
-      ;;
-  esac
-  require_file "$runtime_root/$relative_path"
-  actual="$(/usr/bin/shasum -a 256 "$runtime_root/$relative_path" | /usr/bin/awk '{print $1}')"
-  if [[ "$expected" != "$actual" ]]; then
-    echo "Embedded runtime payload does not match its manifest: $relative_path" >&2
-    echo "  expected: $expected" >&2
-    echo "  received: $actual" >&2
-    exit 65
-  fi
-}
-
+# Never accept a digest from the caller's environment. The signed value is
+# populated only after the source and the unsigned archive have been checked.
+signed_dnsmasq_sha=""
 verify_embedded_runtime_hashes() {
-  local app="$1"
-  local runtime_root="$app/Contents/Resources/ThirdParty"
-  local manifest="$runtime_root/manifest.json"
-  local artifact
-  verify_embedded_file_hash "$runtime_root" \
-    "$(/usr/bin/plutil -extract components.dnsmasq.binaryPath raw -o - "$manifest")" \
-    "$(/usr/bin/plutil -extract components.dnsmasq.binarySHA256 raw -o - "$manifest")"
-  verify_embedded_file_hash "$runtime_root" \
-    "$(/usr/bin/plutil -extract components.wimboot.binaryPath raw -o - "$manifest")" \
-    "$(/usr/bin/plutil -extract components.wimboot.releaseSHA256 raw -o - "$manifest")"
-  for artifact in bios uefiSNP uefiFull secureBootShim secureBootSNP secureBootFull; do
-    verify_embedded_file_hash "$runtime_root" \
-      "$(/usr/bin/plutil -extract "components.ipxe.artifacts.${artifact}.path" raw -o - "$manifest")" \
-      "$(/usr/bin/plutil -extract "components.ipxe.artifacts.${artifact}.sha256" raw -o - "$manifest")"
-  done
+  local -a arguments
+  arguments=(--staged-root "$1/Contents/Resources/ThirdParty")
+  if [[ -n "$signed_dnsmasq_sha" ]]; then
+    arguments+=(--signed-dnsmasq-sha256 "$signed_dnsmasq_sha")
+  fi
+  /usr/bin/python3 "$project_root/Scripts/verify-runtime-inputs.py" "${arguments[@]}"
 }
 
 validate_update_configuration() {
@@ -162,6 +139,8 @@ require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
 require_file "$project_root/Resources/App/ThirdParty/manifest.json"
 require_file "$project_root/THIRD_PARTY_NOTICES.md"
 require_file "$project_root/Scripts/verify-third-party-licenses.sh"
+require_file "$project_root/Scripts/verify-local-model.py"
+/usr/bin/python3 "$project_root/Scripts/verify-local-model.py" --source-root "$project_root"
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$project_root/Resources/App/ThirdParty"
 
@@ -184,6 +163,7 @@ if [[ -n "$sparkle_feed_url" || -n "$sparkle_public_key" ]]; then
   validate_update_configuration
 fi
 
+/usr/bin/python3 "$project_root/Scripts/verify-runtime-inputs.py"
 /bin/mkdir -p "$output_root" "$output_root/archives" "$output_root/backups"
 staging_root="$(/usr/bin/mktemp -d "$output_root/.pxestudio-build.XXXXXX")"
 
@@ -203,11 +183,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-temporary_archive="$staging_root/PXEStudio.xcarchive"
-derived_data="$staging_root/DerivedData"
-published_archive="$output_root/archives/PXEStudio-${marketing_version}-${build_number}-${timestamp}-$$.xcarchive"
-published_app="$output_root/PXE Studio.app"
-staged_app="$staging_root/PXE Studio.app"
+temporary_archive="$staging_root/IPXease.xcarchive"
+derived_data="${XCODE_DERIVED_DATA_PATH:-$staging_root/DerivedData}"
+[[ "$derived_data" == /* ]] || { echo "XCODE_DERIVED_DATA_PATH must be absolute." >&2; exit 64; }
+published_archive="$output_root/archives/IPXease-${marketing_version}-${build_number}-${timestamp}-$$.xcarchive"
+published_app="$output_root/IPXease.app"
+staged_app="$staging_root/IPXease.app"
 
 cd "$project_root"
 env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
@@ -215,7 +196,7 @@ env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
 env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
   "$xcodebuild_bin" \
   -project "$project_root/PXEStudio.xcodeproj" \
-  -scheme "PXE Studio" \
+  -scheme "IPXease" \
   -resolvePackageDependencies
 
 build_settings=(
@@ -252,15 +233,18 @@ archive_app() {
   env "DEVELOPER_DIR=$toolchain_root" "SYSTEM_DEVELOPER_DIR=$toolchain_root" \
     "$xcodebuild_bin" archive \
     -project "$project_root/PXEStudio.xcodeproj" \
-    -scheme "PXE Studio" \
+    -scheme "IPXease" \
     -configuration "$configuration" \
     -archivePath "$temporary_archive" \
     -derivedDataPath "$derived_data" \
-    SKIP_INSTALL=NO \
     "${build_settings[@]}"
 }
 
 if ! archive_app; then
+  if [[ "${IPXEASE_REQUIRE_UNIVERSAL:-0}" == 1 ]]; then
+    echo "This release requires a universal archive. No arm64-only fallback is permitted." >&2
+    exit 65
+  fi
   # Xcode 27 beta can select arm64-only Swift compatibility libraries while
   # resolving a universal archive. Preserve the universal lane when it works,
   # but make the supported Apple-silicon fallback explicit and reproducible.
@@ -279,13 +263,17 @@ if ! archive_app; then
   fi
 fi
 
-archived_app="$temporary_archive/Products/Applications/PXE Studio.app"
-require_file "$archived_app/Contents/MacOS/PXE Studio"
+archived_app="$temporary_archive/Products/Applications/IPXease.app"
+require_file "$archived_app/Contents/MacOS/IPXease"
+require_file "$archived_app/Contents/MacOS/IPXeaseLocalTestSupervisor"
 require_file "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
 require_file "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+require_file "$archived_app/Contents/Library/LaunchServices/PXELocalModelRunner"
+require_file "$archived_app/Contents/Frameworks/llama.framework/Versions/A/llama"
 require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 require_file "$archived_app/Contents/Resources/Assets.car"
 require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
+verify_embedded_runtime_hashes "$archived_app"
 require_file "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
 require_file "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
 require_file "$archived_app/Contents/Frameworks/PXECore.framework/Versions/A/PXECore"
@@ -299,9 +287,12 @@ require_file "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$archived_app/Contents/Resources/ThirdParty"
 
-verify_architectures "$archived_app/Contents/MacOS/PXE Studio"
+verify_architectures "$archived_app/Contents/MacOS/IPXease"
+verify_architectures "$archived_app/Contents/MacOS/IPXeaseLocalTestSupervisor"
 verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_architectures "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
+verify_architectures "$archived_app/Contents/Library/LaunchServices/PXELocalModelRunner"
+verify_architectures "$archived_app/Contents/Frameworks/llama.framework/Versions/A/llama"
 verify_architectures "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
 verify_architectures "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
 verify_architectures "$archived_app/Contents/Frameworks/PXECore.framework/Versions/A/PXECore"
@@ -342,6 +333,18 @@ if [[ -n "$sign_identity" ]]; then
     --sign "$sign_identity" \
     "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
   /usr/bin/codesign --force --timestamp --options runtime \
+    --identifier dev.pxestudio.local-test-supervisor --sign "$sign_identity" \
+    "$archived_app/Contents/MacOS/IPXeaseLocalTestSupervisor"
+  # The upstream XCFramework carries only a linker-generated ad-hoc signature.
+  # Sign its one embedded macOS framework before the unprivileged runner and
+  # outer app; the public lane grants no library-validation exception.
+  /usr/bin/codesign --force --timestamp --options runtime \
+    --identifier org.ggml.llama --sign "$sign_identity" \
+    "$archived_app/Contents/Frameworks/llama.framework"
+  /usr/bin/codesign --force --timestamp --options runtime \
+    --identifier dev.pxestudio.localmodelrunner --sign "$sign_identity" \
+    "$archived_app/Contents/Library/LaunchServices/PXELocalModelRunner"
+  /usr/bin/codesign --force --timestamp --options runtime \
     --identifier dev.pxestudio.dnsmasq \
     --sign "$sign_identity" \
     "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
@@ -367,6 +370,8 @@ if [[ -n "$sign_identity" ]]; then
     --sign "$sign_identity" \
     "$archived_app"
   pxe_verify_app_identity "$archived_app" "$team_id" false "" false
+  /usr/bin/python3 "$project_root/Scripts/verify-local-model.py" \
+    --app "$archived_app" --signed --smoke
   verify_embedded_runtime_hashes "$archived_app"
 
   require_file "$project_root/Scripts/fetch-source-offer.sh"
@@ -379,6 +384,8 @@ else
   /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" \
     --check --root "$archived_app/Contents/Resources/ThirdParty"
   verify_embedded_runtime_hashes "$archived_app"
+  /usr/bin/python3 "$project_root/Scripts/verify-local-model.py" \
+    --app "$archived_app" --smoke
   echo "Built an unsigned local archive. Helper registration and notarization require SIGN_IDENTITY." >&2
 fi
 
@@ -386,7 +393,7 @@ fi
 /bin/mv "$temporary_archive" "$published_archive"
 
 if [[ -e "$published_app" ]]; then
-  backup_app="$output_root/backups/PXE Studio-${timestamp}-$$.app"
+  backup_app="$output_root/backups/IPXease-${timestamp}-$$.app"
   /bin/mv "$published_app" "$backup_app"
   echo "Previous app preserved at: $backup_app"
 fi

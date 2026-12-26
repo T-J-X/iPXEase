@@ -388,14 +388,12 @@ public actor WindowsInstallSessionManager {
             inFlightGenerations.removeValue(forKey: image.id)
         }
         try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
-        guard image.classification.windowsMedia != nil,
-              image.classification.recipeID == "org.pxestudio.windows11.ltsc2024",
-              let qualification = qualifications.first(where: {
-                  $0.isoSHA256 == image.sha256 &&
-                      $0.isoByteCount == image.byteCount &&
-                      $0.metadata == image.classification.windowsMedia
-              }) else {
-            throw ServiceError.invalidConfiguration("Windows sessions require an exact bundled media qualification.")
+        guard image.classification.recipeID == "org.pxestudio.windows11.ltsc2024"
+                || image.classification.recipeID == PXECore.BootRecipeManifest.inspectedWindowsRecipeID,
+              let qualification = WindowsMediaQualificationResolver.resolve(
+                  image: image, historicalQualifications: qualifications
+              ) else {
+            throw ServiceError.invalidConfiguration("Windows sessions require source-bound Windows media inspection or an exact bundled qualification.")
         }
         let expectedFilename = image.id.uuidString + ".iso"
         guard let storedFilename = image.storedFilename,
@@ -882,7 +880,7 @@ public actor WindowsInstallSessionManager {
         guard shareName.hasPrefix("PXEStudio-"),
               shareName.utf8.count == "PXEStudio-".utf8.count + 32,
               shareName.dropFirst("PXEStudio-".count).allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
-            throw ServiceError.invalidConfiguration("The Windows session share name is not an opaque PXEase capability.")
+            throw ServiceError.invalidConfiguration("The Windows session share name is not an opaque IPXease capability.")
         }
         guard admission.shareName == shareName,
               admission.sessionID != PXECoreContractIdentifiers.zeroUUID,
@@ -915,9 +913,9 @@ public actor WindowsInstallSessionManager {
             "if errorlevel 1 goto handoff_failed",
             "if not exist X:\\PXEaseSetupLogs\\PXEaseSMBSourceDiagnostic.txt goto diagnostic_missing",
             "mode COM1: BAUD=115200 PARITY=n DATA=8 STOP=1 >nul 2>&1",
-            "> \\\\.\\COM1 echo ===== PXEase protected SMB source verification ===== 2>nul",
+            "> \\\\.\\COM1 echo ===== IPXease protected SMB source verification ===== 2>nul",
             "type X:\\PXEaseSetupLogs\\PXEaseSMBSourceDiagnostic.txt > \\\\.\\COM1 2>nul",
-            "> \\\\.\\COM1 echo ===== PXEase end protected SMB source verification ===== 2>nul",
+            "> \\\\.\\COM1 echo ===== IPXease end protected SMB source verification ===== 2>nul",
             "set \"PXE_SOURCE_ROOT=\\\\\(serverAddress.rawValue)\\\(shareName)\"",
             "set \"PXE_INSTALL_IMAGE=%PXE_SOURCE_ROOT%\\sources\\install.wim\"",
             "if not exist \"%PXE_INSTALL_IMAGE%\" goto media_missing",
@@ -927,7 +925,7 @@ public actor WindowsInstallSessionManager {
             "if not exist X:\\setup.exe goto setup_engine_missing",
             "goto launch_setup",
             ":handoff_failed",
-            "echo PXEase rejected or could not complete the protected one-time SMB handoff.",
+            "echo IPXease rejected or could not complete the protected one-time SMB handoff.",
             "echo --- Diagnostic: attempting to list Z:\\ ---",
             "dir Z:\\ 2>&1",
             "pause",
@@ -939,7 +937,7 @@ public actor WindowsInstallSessionManager {
             "wpeutil reboot",
             "exit /b 4",
             ":drive_mapping_retained",
-            "echo PXEase refused to start Windows Setup while the temporary Z: source redirection remained visible.",
+            "echo IPXease refused to start Windows Setup while the temporary Z: source redirection remained visible.",
             "type X:\\PXEaseSetupLogs\\PXEaseSMBSourceDiagnostic.txt",
             "pause",
             "wpeutil reboot",
@@ -957,7 +955,7 @@ public actor WindowsInstallSessionManager {
             "exit /b 3",
             ":launch_setup",
             "cd /d X:\\",
-            "echo PXEase launching local Windows Setup with a deviceless authenticated UNC source; temporary Z: mapping is detached.",
+            "echo IPXease launching local Windows Setup with a deviceless authenticated UNC source; temporary Z: mapping is detached.",
         ] + WindowsSetupDiagnosticsBatch.preparationLines + [
             "set \"PXE_UNATTEND=\"",
             "for %%F in (X:\\unattend.xml X:\\Windows\\System32\\unattend.xml) do if exist \"%%F\" set \"PXE_UNATTEND=%%F\"",

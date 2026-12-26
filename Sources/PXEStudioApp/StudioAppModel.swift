@@ -76,6 +76,31 @@ struct QualificationCaptureLaunchRequest: Equatable, Sendable {
     let clientBinding: String?
     let startupStabilizationSeconds: Int
     let outerPreflightApprovalFile: URL?
+    let windowsServicingDerivative: WindowsServicingQualificationCandidateReference?
+
+    init(
+        imageID: UUID,
+        profileID: UUID?,
+        firmware: PXECore.FirmwareMode,
+        configuration: StudioServerConfiguration,
+        durationSeconds: Int,
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?,
+        clientBinding: String?,
+        startupStabilizationSeconds: Int,
+        outerPreflightApprovalFile: URL?,
+        windowsServicingDerivative: WindowsServicingQualificationCandidateReference? = nil
+    ) {
+        self.imageID = imageID
+        self.profileID = profileID
+        self.firmware = firmware
+        self.configuration = configuration
+        self.durationSeconds = durationSeconds
+        self.windowsSMBMode = windowsSMBMode
+        self.clientBinding = clientBinding
+        self.startupStabilizationSeconds = startupStabilizationSeconds
+        self.outerPreflightApprovalFile = outerPreflightApprovalFile
+        self.windowsServicingDerivative = windowsServicingDerivative
+    }
 
     static func parse(arguments: [String]) -> Self? {
         guard let marker = arguments.firstIndex(of: "-PXEaseQualificationCapture"),
@@ -197,6 +222,44 @@ enum QualificationCaptureLaunchPolicy {
     }
 }
 
+enum StudioPhysicalPCBootPolicy {
+    static func canonicalMAC(_ input: String) -> String? {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let canonical: String
+        if value.utf8.count == 12 {
+            canonical = value
+        } else {
+            let separator: Character = value.contains(":") ? ":" : "-"
+            let octets = value.split(separator: separator, omittingEmptySubsequences: false)
+            guard octets.count == 6, octets.allSatisfy({ $0.utf8.count == 2 }) else { return nil }
+            canonical = octets.joined()
+        }
+        guard canonical.utf8.count == 12,
+              canonical.unicodeScalars.allSatisfy({ (48...57).contains($0.value) || (97...102).contains($0.value) }),
+              let firstByte = UInt8(canonical.prefix(2), radix: 16),
+              firstByte & 1 == 0,
+              canonical != "000000000000" else { return nil }
+        return canonical
+    }
+}
+
+enum StudioPhysicalPCBootAction: Equatable {
+    case prepareMedia, enableProfile, editProfile, selectNetwork, refreshHelper, regenerateToken, wait, stopServer, tryOnPC
+}
+
+struct StudioPhysicalPCBootPresentation: Equatable {
+    let title: String
+    let detail: String
+    let action: StudioPhysicalPCBootAction
+}
+
+enum StudioInspectorTab: String, CaseIterable, Identifiable, Sendable {
+    case details = "Details"
+    case bootMenu = "Boot Menu"
+
+    var id: String { rawValue }
+}
+
 enum StudioInspectorContent: Equatable, Sendable {
     case server
     /// Hosted inspector identity is selection-only. The inspector resolves
@@ -243,7 +306,7 @@ private struct StudioStopConfirmationError: LocalizedError {
     let failures: [String]
 
     var errorDescription: String? {
-        "PXEase could not confirm complete shutdown: \(failures.joined(separator: "; "))"
+        "IPXease could not confirm complete shutdown: \(failures.joined(separator: "; "))"
     }
 }
 
@@ -265,7 +328,7 @@ private enum QualificationCapturePreflightError: LocalizedError {
         case .routerDHCPMissing:
             "Qualification capture preflight did not produce a current Router DHCP check."
         case .catalogReadinessTimedOut(let detail):
-            "PXEase did not finish loading the requested image and profile before qualification capture: \(detail)"
+            "IPXease did not finish loading the requested image and profile before qualification capture: \(detail)"
         case .outerPreflightApprovalInvalid:
             "The qualification outer-preflight approval marker was invalid or unsafe."
         case .outerPreflightApprovalTimedOut:
@@ -302,18 +365,31 @@ extension UTType {
 @Observable
 final class StudioAppModel {
     private let service: any StudioServiceFacade
+    private let folderObservationService: (any StudioFolderReconciliationServicing)?
     private let helperRegistration: any HelperServiceManaging
     private let updater: any StudioUpdating
     private let preferencesStore: any StudioPreferencesStoring
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var gemmaAssistanceSyncTask: Task<Void, Never>?
     @ObservationIgnored private var gemmaAssistanceSyncGeneration = 0
+    @ObservationIgnored private var gemmaIdentificationTask: Task<Void, Never>?
+    @ObservationIgnored private var gemmaIdentificationGeneration = UUID()
+    @ObservationIgnored private var gemmaIdentificationActiveGeneration: UUID?
+    private(set) var gemmaIdentificationImageID: UUID?
+    private(set) var isIdentifyingImageWithGemma = false
+    private(set) var isCancellingImageWithGemma = false
+    private(set) var gemmaIdentificationWasCancelled = false
+    private var gemmaIdentificationImageFacts: StudioBootImage?
+    private var gemmaIdentificationStoredResult: PXECore.GemmaImageIdentificationResult?
+    private var gemmaIdentificationStoredFailure: String?
     @ObservationIgnored private var importTask: Task<Void, Never>?
     @ObservationIgnored private var imagePreparationTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private let interfaceDiscovery: @Sendable () -> [StudioNetworkInterface]
     @ObservationIgnored private let heartbeatInterval: Duration
     @ObservationIgnored private let currentDate: @Sendable () -> Date
+    @ObservationIgnored private let launchArguments: [String]
     @ObservationIgnored private let catalogPresentationCache: StudioCatalogPresentationCache?
+    @ObservationIgnored private let revealDownloadInFinder: @MainActor (URL) -> Void
     @ObservationIgnored private let clientOnlyTestBootLauncherAvailable: Bool
     @ObservationIgnored private let uiTestAllowsOnboardingInLocalAdHocLane: Bool
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
@@ -344,24 +420,56 @@ final class StudioAppModel {
         case operation
     }
 
+    let bootStorage: StudioBootStorageMonitor
     var snapshot: StudioSnapshot
     var operations = StudioOperationTracker()
     private var imagePreparationResults: [UUID: StudioImagePreparationState] = [:]
-    var destination: StudioDestination = .overview
-    var selectedImageIDs: Set<UUID> = []
+    private var managedWindowsReinspectionProgress: [UUID: ImportProgress] = [:]
+    var destination: StudioDestination = .overview {
+        didSet {
+            if destination != oldValue { inspectorTab = .details }
+        }
+    }
+    var selectedImageIDs: Set<UUID> = [] {
+        didSet {
+            if selectedImageIDs != oldValue { cancelGemmaImageIdentification(clearResult: true) }
+        }
+    }
     var selectedSessionID: UUID?
-    var selectedProfileID: UUID?
+    var selectedProfileID: UUID? {
+        didSet {
+            if selectedProfileID != oldValue { inspectorTab = .details }
+        }
+    }
     let windowsSMBProfileTokens = StudioWindowsSMBProfileTokenStore()
     var pendingWindowsSMBTokenRegenerationProfileID: UUID?
     // Fail closed until the workspace reports its actual restored geometry. This
     // prevents a compact window from briefly presenting an overlapping inspector.
     var inspectorFitsCurrentWindow = false
+    // Selection changes also happen while no inspector view is mounted.
+    var inspectorTab: StudioInspectorTab = .details
     var isNetworkDetailsPresented = true
     var isInspectorPresented: Bool {
         didSet {
             persistPreferences()
         }
     }
+    // Compact inspection is an explicit, session-only request. Persisted
+    // sidebar intent must not open a modal sheet merely because a window shrank.
+    var isCompactInspectorPresented = false
+    var isShowingCommandPalette = false
+    var isShowingSetupAssistant = false
+    var pendingImageRevealID: UUID?
+    var pendingProfileRevealID: UUID?
+    private enum CompactInspectorFollowUp {
+        case organizeSelection
+        case imageLocations(UUID)
+        case importImage
+        case operations
+        case commandPalette
+        case setupAssistant
+    }
+    private var compactInspectorFollowUp: CompactInspectorFollowUp?
     var isPerformingCommand: Bool {
         get { !operations.active.isEmpty }
         set {
@@ -380,6 +488,16 @@ final class StudioAppModel {
     var importBatchTotal = 0
     var importBatchCompleted = 0
     var importBatchCurrentFilename: String?
+    private(set) var importCurrentFileStartedAt: Date?
+    private(set) var isCancellingImport = false
+    var currentImportJob: PXECore.ImportJob? {
+        guard isImporting, hasCurrentConnectionEvidence else { return nil }
+        return StudioISOImportPresentation.activeJob(
+            in: snapshot.importJobs,
+            filename: importBatchCurrentFilename,
+            startedAfter: importCurrentFileStartedAt
+        )
+    }
     var isPreparingReferencedImage: Bool {
         operations.hasActiveOperation(in: .imagePreparation)
     }
@@ -395,10 +513,9 @@ final class StudioAppModel {
         qualificationCaptureActive
             || (Self.isLocalAdHocLane && !uiTestAllowsOnboardingInLocalAdHocLane)
     }
-    /// The bounded qualification launcher owns the server lifecycle for the
-    /// whole time its data plane is exposed. A normal Stop action would tear
-    /// down ProxyDHCP before HTTP, leaving an external QEMU transaction with
-    /// a misleading half-alive server.
+    /// A capture remains bounded by the hosted runtime. The operator can
+    /// interrupt it through the same composite Stop used by ordinary runs;
+    /// stopping the capture does not establish a successful client outcome.
     var isQualificationCaptureRunning: Bool {
         qualificationCaptureActive
             && qualificationCaptureServerStarted
@@ -412,7 +529,22 @@ final class StudioAppModel {
     var serviceObservationNotice: String?
     var testClientStatus: PXECore.TestClientStatus?
     @ObservationIgnored private var testClientPollTask: Task<Void, Never>?
+    @ObservationIgnored private var testClientLaunchTask: Task<PXECore.TestClientStatus, Error>?
+    @ObservationIgnored private var localTestProviderWorkflow: StudioLocalTestProviderWorkflow?
+    private(set) var localTestBootCapabilities: LocalTestBootCapabilities?
+    private(set) var isRefreshingLocalTestBootCapabilities = false
+    private(set) var isStoppingTestClient = false
     var librarySourceCacheNotice: String?
+    private(set) var folderObservationStatuses: [UUID: PXECore.FolderSourceReconciliationStatus] = [:]
+    private(set) var folderObservationNotice: String?
+    private(set) var folderPageWindow = StudioFolderPageWindow()
+    private(set) var folderBrowserSourceID: UUID?
+    @ObservationIgnored private var folderPageTask: Task<Void, Never>?
+    @ObservationIgnored private var folderObservationPollTask: Task<Void, Never>?
+    @ObservationIgnored private var folderObservationLifecycleTask: Task<Void, Never>?
+    @ObservationIgnored private var folderObservationLifecycleID = UUID()
+    @ObservationIgnored private var folderObservationIsTerminating = false
+    @ObservationIgnored private var folderObservationDesiredSuspended = false
     var lastCommandLabel: String? { operations.mostRecentActiveLabel }
     var helperStatus: HelperRegistrationStatus = .notFound
     var helperOperationState: StudioHelperOperationState = .idle {
@@ -443,6 +575,14 @@ final class StudioAppModel {
     var libraryTaxonomyHasUsableSnapshot: Bool {
         libraryTaxonomyState.freshness != .unavailable
     }
+    private var catalogOperationsState = StudioLoadableState(value: [PXECore.CatalogOperation]())
+    var catalogOperations: [PXECore.CatalogOperation] { catalogOperationsState.value }
+    var isRefreshingCatalogOperations: Bool { catalogOperationsState.phase.isLoading }
+    var catalogOperationsFailure: String? { catalogOperationsState.failure?.message }
+    var catalogOperationsAreStale: Bool { catalogOperationsState.freshness == .stale }
+    var catalogOperationsHaveUsableSnapshot: Bool {
+        catalogOperationsState.freshness != .unavailable
+    }
     var isShowingBulkOrganizer = false
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
@@ -462,15 +602,23 @@ final class StudioAppModel {
         windowsDriverSourceState.value
     }
     var isRefreshingWindowsDriverSources: Bool { windowsDriverSourceState.phase.isLoading }
+    var isAddingWindowsDriverSource: Bool {
+        operations.hasActiveOperation(in: .windowsDriverSource)
+    }
     var windowsDriverSourceFailure: String? { windowsDriverSourceState.failure?.message }
+    private(set) var removingWindowsDriverSourceID: UUID?
     var windowsDriverSourcesAreStale: Bool {
         windowsDriverSourceState.freshness == .stale
     }
 
     var canManageWindowsDriverSources: Bool {
         canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+            && !isAddingWindowsDriverSource && !isRefreshingWindowsDriverSources
     }
     var windowsDriverSourceManagementHelp: String {
+        if removingWindowsDriverSourceID != nil { return "Wait for the driver inventory removal to finish." }
+        if isAddingWindowsDriverSource { return "Wait for the current driver source inspection to finish." }
+        if isRefreshingWindowsDriverSources { return "Wait for the driver inventory to finish loading." }
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
@@ -487,6 +635,7 @@ final class StudioAppModel {
     }
     var isRefreshingDownloads: Bool { downloadState.phase.isLoading }
     var downloadFailure: String?
+    private(set) var revealingDownloadIDs: Set<UUID> = []
     var isClaimingManagementOwner: Bool { operations.isActive(.managementOwner) }
     var hasManagementOwner = false
 
@@ -521,9 +670,17 @@ final class StudioAppModel {
             if appearancePreference != oldValue { persistPreferences() }
         }
     }
+    var appIconPreference: StudioAppIconVariant {
+        didSet {
+            if appIconPreference != oldValue { persistPreferences() }
+        }
+    }
     var gemmaAssistanceRequestedPolicy: GemmaAssistancePolicy {
         didSet {
-            if gemmaAssistanceRequestedPolicy != oldValue { persistPreferences() }
+            if gemmaAssistanceRequestedPolicy != oldValue {
+                cancelGemmaImageIdentification(clearResult: true)
+                persistPreferences()
+            }
         }
     }
     private(set) var gemmaAssistanceStatus: GemmaAssistanceStatus?
@@ -539,10 +696,11 @@ final class StudioAppModel {
             }
         }
     }
-    var libraryLocation = "/Library/Application Support/PXE Studio/Library"
+    var libraryLocation: String
 
     init(
         service: any StudioServiceFacade = StudioServiceEnvironment.makeDefault(),
+        folderObservationService: (any StudioFolderReconciliationServicing)? = nil,
         helperRegistration: any HelperServiceManaging = HelperServiceRegistration(),
         updater: any StudioUpdating = StudioUpdateController(),
         preferencesStore: any StudioPreferencesStoring = UserDefaultsStudioPreferencesStore(),
@@ -551,7 +709,11 @@ final class StudioAppModel {
         interfaceDiscovery: @escaping @Sendable () -> [StudioNetworkInterface] = StudioNetworkInterfaceDiscovery.activeWiredInterfaces,
         heartbeatInterval: Duration = .seconds(10),
         currentDate: @escaping @Sendable () -> Date = Date.init,
-        catalogPresentationCache: StudioCatalogPresentationCache? = nil
+        launchArguments: [String] = ProcessInfo.processInfo.arguments,
+        catalogPresentationCache: StudioCatalogPresentationCache? = nil,
+        revealDownloadInFinder: @escaping @MainActor (URL) -> Void = {
+            NSWorkspace.shared.activateFileViewerSelecting([$0])
+        }
     ) {
         let preferences = preferencesStore.load()
         // The local development lane completes onboarding and enables its
@@ -564,7 +726,9 @@ final class StudioAppModel {
         self.interfaceDiscovery = interfaceDiscovery
         self.heartbeatInterval = heartbeatInterval
         self.currentDate = currentDate
+        self.launchArguments = launchArguments
         self.catalogPresentationCache = catalogPresentationCache
+        self.revealDownloadInFinder = revealDownloadInFinder
         self.clientOnlyTestBootLauncherAvailable = clientOnlyTestBootLauncherAvailable
         self.uiTestAllowsOnboardingInLocalAdHocLane = uiTestAllowsOnboardingInLocalAdHocLane
         let interfaces = interfaceDiscovery()
@@ -592,8 +756,12 @@ final class StudioAppModel {
         httpPort = preferences.httpPort
         showMenuBarItem = preferences.showMenuBarItem
         appearancePreference = preferences.appearance
+        appIconPreference = preferences.appIcon
         gemmaAssistanceRequestedPolicy = preferences.gemmaAssistancePolicy
         self.service = service
+        libraryLocation = service.managedLibraryURL?.path ?? "Unknown"
+        bootStorage = StudioBootStorageMonitor { try await service.bootPayloadStorageStatus() }
+        self.folderObservationService = folderObservationService ?? (service as? any StudioFolderReconciliationServicing)
         self.helperRegistration = helperRegistration
         self.updater = updater
         self.preferencesStore = preferencesStore
@@ -776,12 +944,9 @@ final class StudioAppModel {
     var shouldOfferServerStop: Bool { snapshot.phase != .offline }
     var serverToggleTitle: String { shouldOfferServerStop ? "Stop Server" : "Start Server" }
     var serverToggleHelp: String {
-        if isQualificationCaptureRunning {
-            return "Qualification capture owns the PXE server lifecycle until the transaction ends"
-        }
         if isImporting { return "Wait for the current image import to finish" }
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish" }
-        if isServerCommandRunning { return lastCommandLabel ?? "PXEase is completing a server command" }
+        if isServerCommandRunning { return lastCommandLabel ?? "IPXease is completing a server command" }
         if isDiagnosticsRunning { return "Wait for the current preflight diagnostics to finish" }
         if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
@@ -806,7 +971,7 @@ final class StudioAppModel {
         return "Run preflight checks and start PXE services"
     }
     var diagnosticsActionHelp: String {
-        if isDiagnosticsRunning { return "PXEase is running read-only preflight checks" }
+        if isDiagnosticsRunning { return "IPXease is running read-only preflight checks" }
         if isServerCommandRunning { return "Wait for the current server command to finish" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
@@ -814,7 +979,6 @@ final class StudioAppModel {
         return "Run read-only preflight checks for the selected network configuration"
     }
     var canToggleServer: Bool {
-        guard !isQualificationCaptureRunning else { return false }
         guard !isServerCommandRunning,
               !isImporting,
               !isPreparingReferencedImage,
@@ -887,7 +1051,7 @@ final class StudioAppModel {
     }
     var isInspectorVisibleInWorkspace: Bool { isInspectorPresented && canPresentInspector }
     var canPresentRightPanel: Bool {
-        destination == .network ? inspectorFitsCurrentWindow : canPresentInspector
+        destination == .network ? inspectorFitsCurrentWindow : inspectorContentAvailable
     }
     var isRightPanelVisibleInWorkspace: Bool {
         destination == .network
@@ -895,13 +1059,134 @@ final class StudioAppModel {
             : isInspectorVisibleInWorkspace
     }
 
+    func presentInspector() {
+        guard inspectorContentAvailable else { return }
+        // Details can target the same profile already showing its Boot Menu.
+        inspectorTab = .details
+        if inspectorFitsCurrentWindow {
+            isInspectorPresented = true
+        } else {
+            isCompactInspectorPresented = true
+        }
+    }
+
+    func dismissCompactInspector() {
+        compactInspectorFollowUp = nil
+        isCompactInspectorPresented = false
+    }
+
+    func completeCompactInspectorDismissal() {
+        let followUp = compactInspectorFollowUp
+        compactInspectorFollowUp = nil
+        switch followUp {
+        case .organizeSelection:
+            guard destination == .images else { return }
+            presentBulkOrganizer()
+        case .imageLocations(let imageID):
+            guard destination == .images else { return }
+            openImageLocationManager(for: imageID)
+        case .importImage:
+            presentImporter()
+        case .operations:
+            presentOperations()
+        case .commandPalette:
+            presentCommandPalette()
+        case .setupAssistant:
+            presentSetupAssistant()
+        case nil:
+            break
+        }
+    }
+
+    var canPresentCommandPalette: Bool {
+        !isShowingCommandPalette && !isShowingOnboarding && !isShowingOperations
+            && !isShowingImporter && !isShowingBulkOrganizer && !isShowingSetupAssistant
+    }
+
+    func presentCommandPalette() {
+        guard canPresentCommandPalette else { return }
+        if isCompactInspectorPresented {
+            compactInspectorFollowUp = .commandPalette
+            isCompactInspectorPresented = false
+            return
+        }
+        // Native file panels and local editors own keyboard focus while open.
+        guard NSApp?.mainWindow?.attachedSheet == nil,
+              NSApp?.keyWindow?.sheetParent == nil else { return }
+        isShowingCommandPalette = true
+    }
+
+    func presentSetupAssistant() {
+        guard canPresentCommandPalette else { return }
+        if isCompactInspectorPresented {
+            compactInspectorFollowUp = .setupAssistant
+            isCompactInspectorPresented = false
+            return
+        }
+        guard NSApp?.mainWindow?.attachedSheet == nil,
+              NSApp?.keyWindow?.sheetParent == nil else { return }
+        navigate(to: .profiles)
+        isShowingSetupAssistant = true
+    }
+
+    func revealImage(_ imageID: UUID) {
+        guard snapshot.images.contains(where: { $0.id == imageID }) else { return }
+        navigate(to: .images)
+        pendingImageRevealID = imageID
+    }
+
+    func revealProfile(_ profileID: UUID) {
+        guard snapshot.profiles.contains(where: { $0.id == profileID }) else { return }
+        navigate(to: .profiles)
+        pendingProfileRevealID = profileID
+    }
+
+    func presentImporter() {
+        guard importImageControlAvailability.isEnabled else {
+            presentedError = importImageControlAvailability.help
+            return
+        }
+        if isCompactInspectorPresented {
+            compactInspectorFollowUp = .importImage
+            isCompactInspectorPresented = false
+            return
+        }
+        isShowingImporter = true
+    }
+
+    func presentOperations() {
+        if isCompactInspectorPresented {
+            compactInspectorFollowUp = .operations
+            isCompactInspectorPresented = false
+            return
+        }
+        isShowingOperations = true
+    }
+
+    func presentBulkOrganizer() {
+        guard !selectedImageIDs.isEmpty else { return }
+        if isCompactInspectorPresented {
+            compactInspectorFollowUp = .organizeSelection
+            isCompactInspectorPresented = false
+            return
+        }
+        bulkImageMetadataResult = nil
+        isShowingBulkOrganizer = true
+    }
+
     func toggleRightPanel() {
         if destination == .network {
             guard inspectorFitsCurrentWindow else { return }
             isNetworkDetailsPresented.toggle()
         } else {
-            guard canPresentInspector else { return }
-            isInspectorPresented.toggle()
+            guard inspectorContentAvailable else { return }
+            if isCompactInspectorPresented {
+                isCompactInspectorPresented = false
+            } else if inspectorFitsCurrentWindow {
+                isInspectorPresented.toggle()
+            } else {
+                presentInspector()
+            }
         }
     }
     var readyImageCount: Int { snapshot.images.filter { $0.readiness == .ready }.count }
@@ -913,6 +1198,107 @@ final class StudioAppModel {
 
     func imagePreparationOperationLabel(for imageID: UUID) -> String? {
         operations.active[.imagePreparation(imageID)]?.label
+    }
+
+    func managedWindowsRecheckProgress(for imageID: UUID) -> ImportProgress? {
+        managedWindowsReinspectionProgress[imageID]
+    }
+
+    func isCancellingManagedWindowsRecheck(_ imageID: UUID) -> Bool {
+        managedWindowsReinspectionProgress[imageID] != nil
+            && imagePreparationTasks[imageID]?.isCancelled == true
+    }
+
+    func managedWindowsRecheckAvailability(for imageID: UUID) -> StudioControlAvailability {
+        guard service.supportsManagedWindowsReinspection else {
+            return .disabled("Open the current installed IPXease application to recheck this ISO.")
+        }
+        guard let image = snapshot.images.first(where: { $0.id == imageID }),
+              StudioImagePreparationPresentation.offersWindowsRecheck(for: image) else {
+            return .disabled("Choose a managed Windows ISO that needs preparation or updated Setup information.")
+        }
+        guard snapshot.phase == .offline else {
+            return .disabled("Stop the server before rechecking its Windows ISO.")
+        }
+        guard activeOperations.isEmpty, canBeginPrivilegedOperation else {
+            return .disabled("Wait for the current operation to finish before rechecking this ISO.")
+        }
+        guard hasPrivilegedServiceAuthority else {
+            return .disabled("Reconnect the helper before rechecking this ISO.")
+        }
+        return .enabled(image.readiness == .ready
+            ? "Refresh the existing ISO's Windows Setup information. Its prepared boot files and saved profile links are retained."
+            : "Verify the existing ISO and prepare its Windows boot files. The ISO and saved profile links are retained.")
+    }
+
+    func reinspectManagedWindowsImage(_ imageID: UUID) {
+        let availability = managedWindowsRecheckAvailability(for: imageID)
+        guard availability.isEnabled,
+              let image = snapshot.images.first(where: { $0.id == imageID }) else {
+            presentedError = availability.help
+            return
+        }
+        let key = StudioOperationKey.imagePreparation(imageID)
+        let label = image.readiness == .ready
+            ? "Refreshing Windows Setup information…"
+            : "Rechecking Windows ISO and preparing boot files…"
+        guard let operationID = beginOperation(key, label: label) else { return }
+        imagePreparationResults[imageID] = nil
+        managedWindowsReinspectionProgress[imageID] = .init(phase: .validating, totalBytes: image.sizeBytes)
+        imagePreparationTasks[imageID] = Task { @MainActor in
+            var outcome: StudioOperationOutcome = .succeeded
+            defer {
+                imagePreparationTasks[imageID] = nil
+                managedWindowsReinspectionProgress[imageID] = nil
+                finishOperation(key, id: operationID, outcome: outcome)
+            }
+            do {
+                try Task.checkCancellation()
+                try await refreshPrivilegedAuthorityBeforeMutation(action: "recheck this Windows ISO")
+                let locations = try await service.listImageLocations(for: imageID)
+                try Task.checkCancellation()
+                guard locations.canonicalImageID == imageID,
+                      locations.locations.contains(where: { $0.isPrimary && $0.hasManagedCopy }),
+                      snapshot.images.contains(where: {
+                          $0.id == imageID && $0.checksum == image.checksum && $0.sizeBytes == image.sizeBytes
+                      }) else {
+                    throw ServiceError.invalidConfiguration("The ISO's managed location or identity changed. Refresh Image Library before rechecking it.")
+                }
+                let response = try await service.reinspectManagedWindowsImage(
+                    imageID: imageID,
+                    expectedCatalogRevision: locations.revision,
+                    progress: { [weak self] progress in
+                        await self?.recordManagedWindowsReinspectionProgress(progress, imageID: imageID, operationID: operationID)
+                    }
+                )
+                _ = applySnapshot(response)
+                guard let refreshed = snapshot.images.first(where: { $0.id == imageID }),
+                      refreshed.checksum == image.checksum, refreshed.sizeBytes == image.sizeBytes else {
+                    throw ServiceError.invalidConfiguration("The service did not confirm this ISO's original identity after rechecking it.")
+                }
+                imagePreparationResults[imageID] = preparationResultState(for: refreshed)
+            } catch is CancellationError {
+                outcome = .cancelled
+                imagePreparationResults[imageID] = .cancelled
+            } catch {
+                if Task.isCancelled {
+                    outcome = .cancelled
+                    imagePreparationResults[imageID] = .cancelled
+                } else {
+                    let detail = mapServiceError(error, action: "recheck this Windows ISO")
+                    outcome = .failed(detail)
+                    imagePreparationResults[imageID] = .failed(detail)
+                    presentedError = detail
+                }
+            }
+        }
+    }
+
+    private func recordManagedWindowsReinspectionProgress(
+        _ progress: ImportProgress, imageID: UUID, operationID: UUID
+    ) {
+        guard operations.active[.imagePreparation(imageID)]?.id == operationID else { return }
+        managedWindowsReinspectionProgress[imageID] = progress
     }
 
     func imagePreparationCandidate(for imageID: UUID) -> StudioImagePreparationCandidate? {
@@ -1006,7 +1392,7 @@ final class StudioAppModel {
         if !canBeginPrivilegedOperation || !hasPrivilegedServiceAuthority {
             return imageLocationManagementHelp
         }
-        return "Verify the referenced source in place and keep the original ISO untouched; PXEase creates only disposable derived PXE artifacts."
+        return "Verify the referenced source in place and keep the original ISO untouched; IPXease creates only disposable derived PXE artifacts."
     }
 
     func imagePreparationHelp(for imageID: UUID) -> String {
@@ -1187,7 +1573,7 @@ final class StudioAppModel {
         sortedDiscoveredLibraryImages.filter { $0.availability != .missing }
     }
     var canRunManualScan: Bool {
-        canManageLibrarySources
+        canManageLibrarySources && folderObservationService != nil
     }
     var canManageLibrarySources: Bool {
         canBeginPrivilegedOperation
@@ -1246,6 +1632,9 @@ final class StudioAppModel {
     }
     var downloadManagementHelp: String {
         if isDownloadDomainBusy { return "Wait for the current download operation to finish." }
+        if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
+        if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
+        if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
         if !usesPrivilegedService { return "Queue a verified download." }
         if helperStatus != .enabled { return "Register and approve the privileged helper to manage downloads." }
         if !hasCurrentConnectionEvidence { return "Reconnect the privileged helper to manage downloads." }
@@ -1307,9 +1696,12 @@ final class StudioAppModel {
             && hasPrivilegedServiceAuthority
     }
     var testBootLaunchAvailability: StudioControlAvailability {
-        if !clientOnlyTestBootLauncherAvailable {
-            return .disabled("Local Test Boot is unavailable because PXEase does not yet include a reviewed client-only QEMU launcher. Qualification Capture is a separate workflow and never substitutes for this control.")
+        if !clientOnlyTestBootLauncherAvailable && localTestBootCapabilities?.availableFirmware.isEmpty != false {
+            return .disabled(isRefreshingLocalTestBootCapabilities ? "Checking the local Test Boot provider…" :
+                "Set up and review installed QEMU and firmware with Set Up Provider, then refresh availability.")
         }
+        if testClientStatus?.cleanupDetail != nil { return .disabled("Finish the retained local-client cleanup before launching another. Use Stop Test Client to retry.") }
+        if testClientStatus?.running == true { return .disabled("Stop the current local test client before launching another.") }
         if isTestClientOperationRunning {
             return .disabled(operations.active[.testClient]?.label
                 ?? "Wait for the current test-client operation to finish.")
@@ -1358,6 +1750,9 @@ final class StudioAppModel {
     ) -> StudioControlAvailability {
         let availability = testBootLaunchAvailability
         guard availability.isEnabled else { return availability }
+        if !clientOnlyTestBootLauncherAvailable, localTestBootCapabilities?.availableFirmware.contains(firmware) != true {
+            return .disabled(localTestBootCapabilities?.reasonsByFirmware[firmware] ?? "Register a reviewed provider for this firmware.")
+        }
         guard snapshot.activeBootMenu?.entries.contains(where: {
             $0.allowedFirmware.contains(firmware)
         }) == true else {
@@ -1367,14 +1762,16 @@ final class StudioAppModel {
         return availability
     }
     var testBootStopAvailability: StudioControlAvailability {
+        if isStoppingTestClient { return .disabled("Stopping the local test client and confirming cleanup…") }
+        if testClientLaunchTask != nil { return .enabled("Cancel launch and wait for the owned client and network cleanup.") }
         if isTestClientOperationRunning {
             return .disabled(operations.active[.testClient]?.label
                 ?? "Wait for the current test-client operation to finish.")
         }
-        guard testClientStatus?.running == true else {
-            return .disabled("No daemon-reported local test client is running.")
+        guard testClientStatus?.running == true || testClientStatus?.cleanupDetail != nil else {
+            return .disabled("No owned local test client is running.")
         }
-        return .enabled("Ask the daemon to stop the local QEMU test client and retain its evidence.")
+        return .enabled("Stop the app-owned QEMU client and its network bridge, retaining bounded evidence.")
     }
     var activeWorkCount: Int? {
         guard let authoritative = snapshot.authoritativeActiveWorkCount else { return nil }
@@ -1446,7 +1843,7 @@ final class StudioAppModel {
 
     var helperLifecycleDescription: String {
         helperRegistration.supportsAppManagedLifecycle
-            ? "Managed by PXEase"
+            ? "Managed by IPXease"
             : "Managed by local installer"
     }
 
@@ -1518,8 +1915,8 @@ final class StudioAppModel {
         if !canPrepareForUpdate {
             return "Stop PXE services and wait for all active work before checking for updates."
         }
-        if isAuthorizingUpdateCheck { return "PXEase is confirming that the privileged service is idle." }
-        if updateState == .checking { return "PXEase is checking the configured appcast." }
+        if isAuthorizingUpdateCheck { return "IPXease is confirming that the privileged service is idle." }
+        if updateState == .checking { return "IPXease is checking the configured appcast." }
         return "Check the configured HTTPS appcast for a newer release with an Ed25519-signed archive."
     }
 
@@ -1552,7 +1949,7 @@ final class StudioAppModel {
             } catch {
                 outcome = .failed(error.localizedDescription)
                 invalidateUpdateAdmission()
-                presentedError = "PXEase could not safely begin an update check: \(error.localizedDescription)"
+                presentedError = "IPXease could not safely begin an update check: \(error.localizedDescription)"
             }
         }
     }
@@ -1563,12 +1960,6 @@ final class StudioAppModel {
     }
 
     func toggleServer() {
-        guard !isQualificationCaptureRunning else {
-            qualificationCaptureLog(
-                "server-toggle-refused=qualification-capture-active phase=\(String(describing: snapshot.phase))"
-            )
-            return
-        }
         let shouldStop = shouldOfferServerStop
         if !shouldStop { refreshNetworkInterfaces() }
         guard canToggleServer else { return }
@@ -1591,6 +1982,9 @@ final class StudioAppModel {
             defer { finishOperation(.server, id: operationID, outcome: outcome) }
             do {
                 if shouldStop {
+                    if isQualificationCaptureRunning {
+                        qualificationCaptureLog("operator-stop-requested")
+                    }
                     snapshot.phase = .stopping
                     applySnapshot(try await service.stop())
                 } else {
@@ -1619,9 +2013,212 @@ final class StudioAppModel {
         guard !didProcessQualificationCaptureArguments else { return }
         didProcessQualificationCaptureArguments = true
         guard let request = QualificationCaptureLaunchRequest.parse(
-            arguments: ProcessInfo.processInfo.arguments
+            arguments: launchArguments
         ) else { return }
+        _ = beginQualificationCapture(request, operatorInitiated: false)
+    }
+
+    func physicalPCBootAvailability(profileID: UUID) -> StudioControlAvailability {
+        guard snapshot.phase == .offline else {
+            return .disabled("Stop the current server before starting one PC installation.")
+        }
+        guard activeOperations.isEmpty, canBeginPrivilegedOperation else {
+            return .disabled("Wait for the current operation to finish before starting a PC installation.")
+        }
+        guard hasPrivilegedServiceAuthority, hasPrivilegedRunnerAuthority else {
+            return .disabled("Reconnect the privileged helper and refresh its status before starting PXE.")
+        }
+        guard availableInterfaces.contains(where: { $0.name == interfaceName && $0.address == serverAddress }),
+              (try? PXECore.IPv4Address(serverAddress)) != nil else {
+            return .disabled("Select an active wired IPv4 interface in Network & Services.")
+        }
+        guard let profile = snapshot.profiles.first(where: { $0.id == profileID }),
+              let image = snapshot.images.first(where: { $0.id == profile.imageID }),
+              image.family.coreFamily == .windows else {
+            return .disabled("Choose a Windows installation profile with its imported ISO.")
+        }
+        guard profile.isEnabled else { return .disabled("Enable this profile before trying it on a PC.") }
+        guard profile.installMode == .manual else {
+            return .disabled("Choose Manual installation so Windows Setup asks you to select the target disk.")
+        }
+        guard profile.windowsSMBMode == .authenticatedSession else {
+            return .disabled("Choose Provider-managed authenticated SMB in this profile for its network installation source.")
+        }
+        if let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: image, sourceMode: profile.windowsSMBMode, customization: profile.customization
+        ) { return .disabled(reason) }
+        if let reason = StudioBootMenuPresentation.configurationUnavailableReason(
+            for: profile, images: snapshot.images
+        ) {
+            return .disabled(reason)
+        }
+        guard image.readiness == .ready else { return .disabled(image.readinessDetail) }
+        guard profile.allowedFirmware.contains(.uefiX64), image.supportedFirmware.contains(.uefiX64) else {
+            return .disabled("This PC installation requires a prepared UEFI x64 image and profile.")
+        }
+        guard windowsSMBProfileTokens.isReady(for: profileID) else {
+            return .disabled("Regenerate this profile's one-time SMB install token before starting another PC installation.")
+        }
+        return .enabled("Run preflight and offer only this attended profile to the selected PC for up to four hours.")
+    }
+
+    func physicalPCBootPresentation(profileID: UUID) -> StudioPhysicalPCBootPresentation {
+        guard let profile = snapshot.profiles.first(where: { $0.id == profileID }),
+              let image = snapshot.images.first(where: { $0.id == profile.imageID }),
+              image.readiness == .ready else {
+            return .init(title: "Prepare the installation ISO", detail: "Open Image Library and prepare this profile's ISO for PXE before starting a PC.", action: .prepareMedia)
+        }
+        if !profile.isEnabled {
+            return .init(title: "Enable this profile", detail: "Your profile is saved. Enable it, then use Try on a PC to start its first network installation.", action: .enableProfile)
+        }
+        if profile.installMode != .manual || profile.windowsSMBMode != .authenticatedSession
+            || !profile.allowedFirmware.contains(.uefiX64) || profile.customScript != nil {
+            return .init(title: "Choose network installation settings", detail: "Select Manual installation, Provider-managed authenticated SMB and UEFI x64. Windows Setup will ask you to choose the target disk.", action: .editProfile)
+        }
+        if !availableInterfaces.contains(where: { $0.name == interfaceName && $0.address == serverAddress }) {
+            return .init(title: "Select wired Ethernet", detail: "Choose the active wired interface in Network & Services. Connect the PC to the same network.", action: .selectNetwork)
+        }
+        if snapshot.phase != .offline {
+            return .init(title: "Server is running", detail: "Use the PC's IPv4 network boot menu. Stop the current server before starting a different profile.", action: .stopServer)
+        }
+        if !windowsSMBProfileTokens.isReady(for: profileID) {
+            return .init(title: "Refresh installation access", detail: "Generate this profile's next one-time source access token before starting another PC.", action: .regenerateToken)
+        }
+        if !hasPrivilegedServiceAuthority || !hasPrivilegedRunnerAuthority {
+            return .init(title: "Reconnect the helper", detail: "Refresh helper status or repair its installation in Settings before starting PXE.", action: .refreshHelper)
+        }
+        let availability = physicalPCBootAvailability(profileID: profileID)
+        if !availability.isEnabled {
+            return .init(title: "Finish the current step", detail: availability.help, action: .wait)
+        }
+        return .init(title: "Ready to try on a PC", detail: "Start this profile, then choose IPv4 network boot on your PC. Driver packages are optional and can be selected in Edit Profile.", action: .tryOnPC)
+    }
+
+    @discardableResult
+    func startPhysicalPCBoot(profileID: UUID, clientMAC: String? = nil) -> Bool {
+        let availability = physicalPCBootAvailability(profileID: profileID)
+        guard availability.isEnabled else {
+            presentedError = availability.help
+            return false
+        }
+        let binding: String?
+        if let clientMAC {
+            guard let canonical = StudioPhysicalPCBootPolicy.canonicalMAC(clientMAC) else {
+                presentedError = "Enter the PC's built-in Ethernet MAC address, for example 00:11:22:33:44:55."
+                return false
+            }
+            binding = canonical
+        } else {
+            // The scoped catalogue binds the protected source only after a
+            // live PXE client chooses this profile. The runtime independently
+            // resolves its remote IPv4 address to current IP/MAC telemetry.
+            binding = nil
+        }
+        guard let profile = snapshot.profiles.first(where: { $0.id == profileID }),
+              let imageID = profile.imageID else {
+            presentedError = "This profile no longer resolves to its Windows image. Refresh the profile before starting."
+            return false
+        }
+        return beginQualificationCapture(QualificationCaptureLaunchRequest(
+            imageID: imageID,
+            profileID: profileID,
+            firmware: .uefiX64,
+            configuration: currentConfiguration,
+            durationSeconds: QualificationCaptureLaunchRequest.maximumDurationSeconds,
+            windowsSMBMode: .authenticatedSession,
+            clientBinding: binding,
+            startupStabilizationSeconds: 0,
+            outerPreflightApprovalFile: nil
+        ), operatorInitiated: true)
+    }
+
+    func windowsServicingCandidateQualificationAvailability(
+        _ candidate: WindowsServicingCandidateReview
+    ) -> StudioControlAvailability {
+        do {
+            let facts = try windowsServicingCandidateCaptureFacts(candidate)
+            return physicalPCBootAvailability(profileID: facts.binding.profileID)
+        } catch {
+            return .disabled(error.localizedDescription)
+        }
+    }
+
+    @discardableResult
+    func startWindowsServicingCandidateQualification(
+        _ candidate: WindowsServicingCandidateReview
+    ) -> Bool {
+        do {
+            let facts = try windowsServicingCandidateCaptureFacts(candidate)
+            let availability = physicalPCBootAvailability(profileID: facts.binding.profileID)
+            guard availability.isEnabled else {
+                presentedError = availability.help
+                return false
+            }
+            let reference = WindowsServicingQualificationCandidateReference(
+                id: facts.binding.candidateID,
+                expectedOutputSHA256: facts.binding.outputWIMSHA256,
+                expectedReceiptSHA256: facts.binding.receiptSHA256
+            )
+            return beginQualificationCapture(QualificationCaptureLaunchRequest(
+                imageID: facts.binding.imageID,
+                profileID: facts.binding.profileID,
+                firmware: .uefiX64,
+                configuration: currentConfiguration,
+                durationSeconds: facts.remainingSeconds,
+                windowsSMBMode: .authenticatedSession,
+                clientBinding: nil,
+                startupStabilizationSeconds: 0,
+                outerPreflightApprovalFile: nil,
+                windowsServicingDerivative: reference
+            ), operatorInitiated: true)
+        } catch {
+            presentedError = error.localizedDescription
+            return false
+        }
+    }
+
+    /// Local immutable facts only. Receipt signatures and source descriptors
+    /// are independently authenticated by the runtime before capture starts.
+    func windowsServicingCandidateCaptureFacts(
+        _ candidate: WindowsServicingCandidateReview,
+        reference: WindowsServicingQualificationCandidateReference? = nil
+    ) throws -> (binding: WindowsServicingQualificationDerivativeBinding, remainingSeconds: Int) {
+        let binding = try WindowsServicingQualificationDerivativeBinding(candidate: candidate)
+        if let reference { try binding.validate(reference: reference) }
+        guard candidate.manifest.scope.target.architecture == .x86_64,
+              candidate.manifest.target.architecture == .x86_64,
+              let image = snapshot.images.first(where: { $0.id == binding.imageID }),
+              let profile = snapshot.profiles.first(where: { $0.id == binding.profileID }),
+              image.family == .windows, profile.imageID == image.id,
+              image.checksum == binding.sourceImageSHA256,
+              image.sizeBytes == binding.sourceImageByteCount,
+              profile.revision == binding.profileRevision else {
+            throw ServiceError.invalidConfiguration("The candidate's original image or profile changed. Prepare and review a new Windows driver candidate before testing it.")
+        }
+        let scope = candidate.manifest.scope
+        let observedAt = Date().timeIntervalSince1970
+        let now = Int64(observedAt)
+        // Whole-second capture durations must fit the actual remaining time,
+        // including the current fractional second, without rounding upward.
+        let durationStart = Int64(ceil(observedAt))
+        let (remaining, remainingOverflow) = scope.hardwareEvidenceExpiresAt.subtractingReportingOverflow(durationStart)
+        let (reviewLifetime, lifetimeOverflow) = scope.hardwareEvidenceExpiresAt.subtractingReportingOverflow(scope.hardwareEvidenceReviewedAt)
+        guard !remainingOverflow, !lifetimeOverflow, remaining >= 5,
+              scope.hardwareEvidenceReviewedAt > 0,
+              scope.hardwareEvidenceReviewedAt >= now - 3_600,
+              scope.hardwareEvidenceReviewedAt <= now + 60,
+              (1...3_600).contains(reviewLifetime) else {
+            throw ServiceError.invalidConfiguration("The reviewed hardware evidence has expired or has too little test time left. Prepare a fresh driver plan before testing this candidate.")
+        }
+        return (binding, Int(min(Int64(QualificationCaptureLaunchRequest.maximumDurationSeconds), remaining)))
+    }
+
+    private func beginQualificationCapture(
+        _ request: QualificationCaptureLaunchRequest,
+        operatorInitiated: Bool
+    ) -> Bool {
         qualificationCaptureActive = true
+        qualificationCaptureServerStarted = false
         qualificationCaptureLog(
             "launch-request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
             "source=\(request.windowsSMBMode?.rawValue ?? "profile") " +
@@ -1629,10 +2226,13 @@ final class StudioAppModel {
             "port=\(request.configuration.httpPort) duration=\(request.durationSeconds)"
         )
         qualificationCaptureLog("initial-phase=\(String(describing: snapshot.phase))")
+        if let reference = request.windowsServicingDerivative {
+            qualificationCaptureLog("windows-servicing-candidate=\(reference.id.uuidString) output-sha256=\(reference.expectedOutputSHA256) receipt-sha256=\(reference.expectedReceiptSHA256)")
+        }
         guard let diagnosticsOperationID = beginOperation(
             .diagnostics,
-            label: "Loading qualification profile…"
-        ) else { return }
+            label: operatorInitiated ? "Checking PC installation…" : "Loading qualification profile…"
+        ) else { return false }
         Task {
             var diagnosticsOutcome: StudioOperationOutcome = .succeeded
             defer {
@@ -1689,10 +2289,10 @@ final class StudioAppModel {
             )
             guard snapshot.phase == .offline else {
                 diagnosticsOutcome = .failed(
-                    "Qualification capture requires the existing PXEase server to be stopped first."
+                    "Qualification capture requires the existing IPXease server to be stopped first."
                 )
                 qualificationCaptureLog("refused-existing-phase=\(String(describing: snapshot.phase))")
-                presentedError = "Qualification capture requires the existing PXEase server to be stopped first."
+                presentedError = "Qualification capture requires the existing IPXease server to be stopped first."
                 return
             }
             let smbTokenProfileID: UUID?
@@ -1770,7 +2370,7 @@ final class StudioAppModel {
 
             guard let serverOperationID = beginOperation(
                 .server,
-                label: "Starting qualification capture…"
+                label: operatorInitiated ? "Starting PC installation…" : "Starting qualification capture…"
             ) else {
                 diagnosticsOutcome = .failed("The server operation could not be admitted after preflight.")
                 qualificationCaptureLog("server-start-refused=operation-admission")
@@ -1783,15 +2383,37 @@ final class StudioAppModel {
             do {
                 qualificationCaptureLog("preflight-approved server-start-begin")
                 snapshot.phase = .starting
-                applySnapshot(try await service.startQualificationCapture(
-                    configuration: request.configuration,
-                    imageID: request.imageID,
-                    profileID: request.profileID,
-                    firmware: request.firmware,
-                    durationSeconds: request.durationSeconds,
-                    windowsSMBMode: request.windowsSMBMode,
-                    clientBinding: request.clientBinding
-                ))
+                if let reference = request.windowsServicingDerivative {
+                    guard let profileID = request.profileID else { throw WindowsServicingError.invalidSelection }
+                    // Preflight may consume part of the review lifetime. Refresh
+                    // the retained record and cap this start against its fresh
+                    // remaining time instead of silently extending the expiry.
+                    let status = try await service.windowsServicingStatus()
+                    guard !status.isBusy,
+                          let candidate = status.candidates.first(where: { $0.id == reference.id }) else {
+                        throw WindowsServicingError.invalidSelection
+                    }
+                    let facts = try windowsServicingCandidateCaptureFacts(candidate, reference: reference)
+                    guard facts.binding.imageID == request.imageID,
+                          facts.binding.profileID == profileID else { throw WindowsServicingError.invalidSelection }
+                    applySnapshot(try await service.startWindowsServicingQualificationCapture(
+                        configuration: request.configuration,
+                        imageID: request.imageID,
+                        profileID: profileID,
+                        reference: reference,
+                        durationSeconds: min(request.durationSeconds, facts.remainingSeconds)
+                    ))
+                } else {
+                    applySnapshot(try await service.startQualificationCapture(
+                        configuration: request.configuration,
+                        imageID: request.imageID,
+                        profileID: request.profileID,
+                        firmware: request.firmware,
+                        durationSeconds: request.durationSeconds,
+                        windowsSMBMode: request.windowsSMBMode,
+                        clientBinding: request.clientBinding
+                    ))
+                }
                 qualificationCaptureServerStarted = true
                 qualificationCaptureLog(
                     "server-start-complete phase=\(String(describing: snapshot.phase)) " +
@@ -1816,6 +2438,7 @@ final class StudioAppModel {
                 presentedError = error.localizedDescription
             }
         }
+        return true
     }
 
     /// A capture-mode launch starts before the first authoritative helper
@@ -1954,7 +2577,7 @@ final class StudioAppModel {
     private func startImportedISOIfRequested() {
         guard !didProcessImportArguments else { return }
         didProcessImportArguments = true
-        let arguments = ProcessInfo.processInfo.arguments
+        let arguments = launchArguments
         guard let marker = arguments.firstIndex(of: "-PXEaseImportISO"),
               arguments.count > marker + 1 else { return }
         let url = URL(fileURLWithPath: arguments[marker + 1]).standardizedFileURL
@@ -2001,6 +2624,8 @@ final class StudioAppModel {
         importBatchTotal = uniqueURLs.count
         importBatchCompleted = 0
         importBatchCurrentFilename = nil
+        importCurrentFileStartedAt = nil
+        isCancellingImport = false
 
         importTask = Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -2011,12 +2636,15 @@ final class StudioAppModel {
                 importBatchTotal = 0
                 importBatchCompleted = 0
                 importBatchCurrentFilename = nil
+                importCurrentFileStartedAt = nil
+                isCancellingImport = false
                 finishOperation(.imageImport, id: operationID, outcome: outcome)
             }
             do {
                 for url in uniqueURLs {
                     try Task.checkCancellation()
                     importBatchCurrentFilename = url.lastPathComponent
+                    importCurrentFileStartedAt = currentDate()
                     defer {
                         importBatchCompleted += 1
                     }
@@ -2026,13 +2654,31 @@ final class StudioAppModel {
                     }
                     do {
                         try await refreshPrivilegedAuthorityBeforeMutation(action: "import an image")
-                        if applySnapshot(try await service.importImage(from: url)) {
-                            importedCount += 1
-                            selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                        let previousImageIDs = Set(snapshot.images.map(\.id))
+                        let response = try await service.importImage(from: url)
+                        _ = applySnapshot(response)
+                        // A newer heartbeat may already have observed this
+                        // commit. Snapshot arbitration does not undo a
+                        // successful import or change its returned identity.
+                        importedCount += 1
+                        let addedImages = response.images.filter { !previousImageIDs.contains($0.id) }
+                        let filenameMatches = addedImages.filter { $0.sourceFilename == url.lastPathComponent }
+                        let importedImage = addedImages.count == 1
+                            ? addedImages.first
+                            : (filenameMatches.count == 1 ? filenameMatches.first : nil)
+                        if let importedImage, snapshot.images.contains(where: { $0.id == importedImage.id }) {
+                            selectedImageIDs = [importedImage.id]
                         }
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
+                        // The descriptor-backed runtime returns cancellation
+                        // through its typed transport error, not Swift's error.
+                        if Task.isCancelled,
+                           let responseError = error as? PXECore.ServiceErrorDTO,
+                           responseError.code == "cancelled" {
+                            throw CancellationError()
+                        }
                         failures.append("\(url.lastPathComponent): \(mapServiceError(error, action: "import image"))")
                     }
                 }
@@ -2044,7 +2690,12 @@ final class StudioAppModel {
                     presentedError = "\(summary)\n\n\(failures.joined(separator: "\n"))"
                 }
             } catch is CancellationError {
-                outcome = .cancelled
+                if failures.isEmpty {
+                    outcome = .cancelled
+                } else {
+                    outcome = .failed(failures.joined(separator: "\n"))
+                    presentedError = "Import stopped. Completed imports remain in your library.\n\n\(failures.joined(separator: "\n"))"
+                }
             } catch {
                 outcome = .failed(error.localizedDescription)
                 presentedError = mapServiceError(error, action: "import image")
@@ -2084,7 +2735,9 @@ final class StudioAppModel {
     }
 
     func cancelImport() {
-        importTask?.cancel()
+        guard let importTask, !isCancellingImport else { return }
+        isCancellingImport = true
+        importTask.cancel()
     }
 
     func prepareReferencedImage(for imageID: UUID) {
@@ -2264,6 +2917,11 @@ final class StudioAppModel {
             presentedError = "The selected image no longer exists."
             return
         }
+        if isCompactInspectorPresented {
+            compactInspectorFollowUp = .imageLocations(imageID)
+            isCompactInspectorPresented = false
+            return
+        }
         managedCopyRemovalConfirmation = nil
         imageLocationManagerImageID = imageID
         guard canManageImageLocations else { return }
@@ -2376,7 +3034,7 @@ final class StudioAppModel {
         }
         guard let location = listing.locations.first(where: { $0.id == locationID }),
               canDeleteManagedCopy(location) else {
-            presentedError = "Only an available, nonprimary PXEase-managed copy can be deleted."
+            presentedError = "Only an available, nonprimary IPXease-managed copy can be deleted."
             return
         }
 
@@ -2458,7 +3116,7 @@ final class StudioAppModel {
             return
         }
         guard canDeleteManagedCopy(consequence.affectedLocation) else {
-            presentedError = "Only an available, nonprimary PXEase-managed copy can be deleted."
+            presentedError = "Only an available, nonprimary IPXease-managed copy can be deleted."
             return
         }
         guard admitPrivilegedOperation("delete a managed copy"),
@@ -2621,8 +3279,190 @@ final class StudioAppModel {
         Task { await refreshRecipePacks() }
     }
 
+    /// Private offline-servicing inputs/output never replace the original ISO,
+    /// enable a profile or start PXE. The backend retains its actual worker and
+    /// cleanup admission; this lease covers each owned physical frontend call.
+    var windowsWorkerExportAvailability: StudioControlAvailability {
+        guard canBeginPrivilegedOperation, !isPerformingCommand else {
+            return .disabled("Wait for the current operation or app maintenance to finish before exporting the worker.")
+        }
+        return .enabled("Export the bundled worker and guides into a new folder. Remote installation, enrollment and trust remain explicit.")
+    }
+
+    /// Own-code export needs no helper or management-owner authority. Its
+    /// bounded modal/file copy still owns lifecycle admission through return.
+    func exportWindowsWorker(
+        using export: @MainActor () throws -> StudioWindowsWorkerExportReceipt? = { try StudioWindowsWorkerExportPanel.export() }
+    ) throws -> StudioWindowsWorkerExportReceipt? {
+        let availability = windowsWorkerExportAvailability
+        guard availability.isEnabled else { throw ServiceError.invalidConfiguration(availability.help) }
+        let key = StudioOperationKey.windowsDriverSource(UUID())
+        guard let id = beginOperation(key, label: "Exporting the bundled Windows worker…") else { throw WindowsServicingError.busy }
+        var outcome: StudioOperationOutcome = .succeeded
+        defer { finishOperation(key, id: id, outcome: outcome) }
+        do { return try export() }
+        catch { outcome = .failed(error.localizedDescription); throw error }
+    }
+
+    private(set) var pendingExtractedDriverPackageHandoff: StudioExtractedDriverPackageHandoff?
+
+    func dismissExtractedDriverPackageHandoff(_ id: UUID) {
+        if pendingExtractedDriverPackageHandoff?.id == id { pendingExtractedDriverPackageHandoff = nil }
+    }
+
+    /// Re-materialize the exact selected closure first, then let the existing
+    /// importer own its normal physical lease. There is no suspension between
+    /// releasing preparation admission and acquiring importer admission.
+    func importExtractedWindowsDriverPayload(_ handoff: StudioExtractedDriverPackageHandoff) async throws -> WindowsDriverDeliveryReference {
+        guard pendingExtractedDriverPackageHandoff?.id == handoff.id,
+              handoff.matchesCurrentBindings(snapshot: snapshot),
+              admitPrivilegedOperation("review an extracted driver package"),
+              admitPrivilegedServiceAuthority("review an extracted driver package"),
+              !isAddingWindowsDriverSource else { throw WindowsServicingError.sourceChanged }
+        let key = StudioOperationKey.windowsDriverSource(UUID())
+        guard let operationID = beginOperation(key, label: "Verifying the retained extracted driver closure…") else { throw WindowsServicingError.busy }
+        let url: URL
+        do {
+            url = try await service.prepareExtractedWindowsDriverPackage(sourceID: handoff.selection.source.id,
+                expectedReceiptSHA256: handoff.selection.source.receiptSHA256,
+                infRelativePath: handoff.selection.infRelativePath)
+            try Task.checkCancellation()
+            guard pendingExtractedDriverPackageHandoff?.id == handoff.id,
+                  handoff.matchesCurrentBindings(snapshot: snapshot) else { throw WindowsServicingError.sourceChanged }
+            finishOperation(key, id: operationID, outcome: .succeeded)
+        } catch {
+            finishOperation(key, id: operationID, outcome: .failed(error.localizedDescription)); throw error
+        }
+        return try await importWindowsDriverPayload(from: url, extractedSelection: handoff.selection)
+    }
+
+    func makeWindowsServicingWorkflow() -> StudioWindowsServicingWorkflow {
+        let key = StudioOperationKey.windowsDriverSource(UUID())
+        var environment = StudioWindowsServicingEnvironment(
+            availability: { [weak self] in
+                guard let self else { return .disabled("Reopen IPXease to continue Windows preparation.") }
+                if !self.canBeginPrivilegedOperation || self.isAddingWindowsDriverSource {
+                    return .disabled("Wait for the current driver preparation or lifecycle maintenance to finish.")
+                }
+                if !self.hasPrivilegedServiceAuthority { return .disabled(self.recipePackManagementHelp) }
+                return .enabled("Explicit worker preparation creates a separate candidate; current PXE and source media are preserved.")
+            },
+            cleanupAvailability: { [weak self] in
+                guard let self else { return .disabled("Reopen IPXease to reconcile retained worker cleanup.") }
+                guard self.canBeginPrivilegedOperation, !self.isAddingWindowsDriverSource else {
+                    return .disabled("Wait for current driver work or lifecycle maintenance before reconciling cleanup.")
+                }
+                return .enabled("Confirm cleanup of this app's exact retained worker job; no result or publication authority is granted.")
+            },
+            beginOperation: { [weak self] label in
+                guard let self, self.admitPrivilegedOperation("prepare Windows"),
+                      self.admitPrivilegedServiceAuthority("prepare Windows"),
+                      !self.isAddingWindowsDriverSource,
+                      let id = self.beginOperation(key, label: label) else {
+                    throw WindowsServicingError.busy
+                }
+                return id
+            },
+            beginCleanupOperation: { [weak self] label in
+                guard let self, self.admitPrivilegedOperation("reconcile Windows worker cleanup"),
+                      !self.isAddingWindowsDriverSource,
+                      let id = self.beginOperation(key, label: label) else { throw WindowsServicingError.busy }
+                // Runtime authenticates the exact retained-job peer. Management
+                // owner changes cannot prevent cleanup of its already owned work.
+                return id
+            },
+            finishOperation: { [weak self] id, outcome in self?.finishOperation(key, id: id, outcome: outcome) },
+            choices: { [weak self] in
+                guard let self else { return [] }
+                return StudioWindowsServicingProfileChoice.choices(snapshot: self.snapshot)
+            },
+            catalogRevision: { [weak self] id in
+                guard let self else { throw WindowsServicingError.sourceChanged }
+                return try await self.service.listImageLocations(for: id).revision
+            },
+            status: { [weak self] in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                return try await self.service.windowsServicingStatus()
+            },
+            enroll: { [weak self] request in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                try await self.service.enrollWindowsServicingWorker(request)
+            },
+            prepare: { [weak self] request in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                return try await self.service.prepareWindowsServicingPlan(request)
+            },
+            start: { [weak self] id, digest in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                return try await self.service.startWindowsServicingPlan(planID: id, expectedManifestSHA256: digest)
+            },
+            cancel: { [weak self] in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                try await self.service.cancelWindowsServicing()
+            },
+            reconcile: { [weak self] in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                try await self.service.reconcileWindowsServicing()
+            },
+            candidateURL: { [weak self] id, digest in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                return try await self.service.windowsServicingCandidateURL(id: id, expectedSHA256: digest)
+            },
+            discardCandidate: { [weak self] id, digest in
+                guard let self else { throw WindowsServicingError.workerUnavailable }
+                try await self.service.discardWindowsServicingCandidate(id: id, expectedSHA256: digest)
+            },
+            reveal: { url in NSWorkspace.shared.activateFileViewerSelecting([url]) },
+            testCandidateAvailability: { [weak self] candidate in
+                guard let self else { return .disabled("Reopen IPXease to test the retained Windows candidate.") }
+                return self.windowsServicingCandidateQualificationAvailability(candidate)
+            },
+            testCandidate: { [weak self] candidate in
+                self?.startWindowsServicingCandidateQualification(candidate) ?? false
+            }
+        )
+        environment.prepareDriverArchive = { [weak self] request in
+            guard let self else { throw WindowsServicingError.workerUnavailable }
+            return try await self.service.prepareWindowsDriverArchiveExtraction(request)
+        }
+        environment.startDriverArchive = { [weak self] id, digest in
+            guard let self else { throw WindowsServicingError.workerUnavailable }
+            return try await self.service.startWindowsDriverArchiveExtraction(planID: id, expectedRequestSHA256: digest)
+        }
+        environment.adoptExtractedSource = { [weak self] id, digest in
+            guard let self else { throw WindowsServicingError.workerUnavailable }
+            let record = try await self.service.adoptExtractedWindowsDriverSource(sourceID: id, expectedReceiptSHA256: digest)
+            _ = self.windowsDriverSourceState.succeed(with: try await self.service.listWindowsDriverSources())
+            return record
+        }
+        environment.prepareExtractedPackage = { [weak self] id, digest, inf in
+            guard let self else { throw WindowsServicingError.workerUnavailable }
+            return try await self.service.prepareExtractedWindowsDriverPackage(sourceID: id, expectedReceiptSHA256: digest, infRelativePath: inf)
+        }
+        environment.discardExtractedSource = { [weak self] id, digest in
+            guard let self else { throw WindowsServicingError.workerUnavailable }
+            try await self.service.discardExtractedWindowsDriverSource(sourceID: id, expectedReceiptSHA256: digest)
+        }
+        environment.profileAttachmentChoices = { [weak self] in
+            guard let self else { return [] }
+            return self.snapshot.profiles.filter { profile in
+                self.snapshot.images.contains { $0.id == profile.imageID && $0.family == .windows }
+            }
+        }
+        environment.stageExtractedPackage = { [weak self] selection, profileID in
+            guard let self, self.canBeginPrivilegedOperation, self.hasPrivilegedServiceAuthority,
+                  !self.isAddingWindowsDriverSource,
+                  let profile = self.snapshot.profiles.first(where: { $0.id == profileID }),
+                  let image = self.snapshot.images.first(where: { $0.id == profile.imageID && $0.family == .windows }) else { return false }
+            self.pendingExtractedDriverPackageHandoff = .init(selection: selection, savedProfile: profile, image: image)
+            self.selectedProfileID = profile.id; self.destination = .profiles
+            return true
+        }
+        return StudioWindowsServicingWorkflow(environment: environment)
+    }
+
     func refreshWindowsDriverSources() async {
-        guard !isRefreshingWindowsDriverSources else { return }
+        guard !isRefreshingWindowsDriverSources, !isAddingWindowsDriverSource else { return }
         windowsDriverSourceState.beginLoading()
         do {
             let records = try await service.listWindowsDriverSources()
@@ -2639,39 +3479,194 @@ final class StudioAppModel {
     }
 
     func inspectAndAddWindowsDriverSource(from url: URL) {
-        guard canManageWindowsDriverSources else {
-            presentedError = "Stop PXE services and approve the privileged helper before adding a driver source."
+        // The picker may outlive the current helper evidence lease. As with
+        // ISO imports, admit stable prerequisites now and refresh authority
+        // immediately before committing the inspected metadata.
+        guard admitPrivilegedOperation("add a driver source"),
+              canBeginPrivilegedOperation,
+              admitPrivilegedMutationPrerequisites("add a driver source") else { return }
+        guard !isAddingWindowsDriverSource, !isRefreshingWindowsDriverSources else {
+            presentedError = windowsDriverSourceManagementHelp
             return
         }
+        let sourceID = UUID()
+        let operationKey = StudioOperationKey.windowsDriverSource(sourceID)
+        guard let operationID = beginOperation(operationKey, label: "Inspecting driver source…") else { return }
         let hasSecurityScope = url.startAccessingSecurityScopedResource()
         Task { @MainActor [weak self] in
             defer {
                 if hasSecurityScope { url.stopAccessingSecurityScopedResource() }
             }
             guard let self else { return }
+            var outcome: StudioOperationOutcome = .succeeded
+            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                let inspection = try WindowsDriverInventory.inspect(url: url)
+                // Inspection can enumerate thousands of files or hash a large
+                // executable. Keep that read-only work away from the UI actor
+                // while retaining the picker grant until it finishes.
+                let inspection = try await Task.detached(priority: .userInitiated) {
+                    try WindowsDriverInventory.inspect(url: url)
+                }.value
                 let record = inspection.reviewRecord(
-                    displayHint: url.lastPathComponent.isEmpty ? "Selected folder" : url.lastPathComponent
+                    displayHint: url.lastPathComponent.isEmpty ? "Selected folder" : url.lastPathComponent,
+                    id: sourceID
                 )
+                try await refreshPrivilegedAuthorityBeforeMutation(action: "add a driver source")
                 try await service.upsertWindowsDriverSource(record)
-                await refreshWindowsDriverSources()
+                // This operation owns inventory refresh until the committed
+                // source is visible. A passive refresh cannot steal its slot.
+                _ = windowsDriverSourceState.succeed(
+                    with: try await service.listWindowsDriverSources()
+                )
             } catch {
-                presentedError = "Could not add this driver source: \(error.localizedDescription)"
+                let message = "Could not add this driver source: \(mapServiceError(error, action: "add driver source"))"
+                outcome = .failed(message)
+                windowsDriverSourceState.fail(message)
+                presentedError = message
             }
         }
     }
 
+    func removeWindowsDriverSource(_ source: PXECore.WindowsDriverSourceRecord) async {
+        guard admitPrivilegedOperation("remove a driver inventory entry"),
+              canBeginPrivilegedOperation,
+              admitPrivilegedMutationPrerequisites("remove a driver inventory entry") else { return }
+        guard !isAddingWindowsDriverSource, !isRefreshingWindowsDriverSources else {
+            presentedError = windowsDriverSourceManagementHelp
+            return
+        }
+        guard windowsDriverSources.contains(source) else {
+            presentedError = "This driver inventory entry changed. Refresh the inventory and review it again."
+            return
+        }
+        guard StudioWindowsDriverSourcePresentation.linkedProfiles(
+            sourceID: source.id, profiles: snapshot.profiles
+        ).isEmpty else {
+            presentedError = "This driver source is linked to a boot profile. Remove its driver selection or reference from the profile first."
+            return
+        }
+        let operationKey = StudioOperationKey.windowsDriverSource(source.id)
+        guard let operationID = beginOperation(operationKey, label: "Removing driver inventory entry…") else { return }
+        removingWindowsDriverSourceID = source.id
+        var outcome: StudioOperationOutcome = .succeeded
+        defer {
+            removingWindowsDriverSourceID = nil
+            finishOperation(operationKey, id: operationID, outcome: outcome)
+        }
+        do {
+            try await refreshPrivilegedAuthorityBeforeMutation(action: "remove a driver inventory entry")
+            try Task.checkCancellation()
+            try await service.removeWindowsDriverSource(.init(id: source.id, expectedRevision: source.revision))
+            let confirmed = try await service.listWindowsDriverSources()
+            guard !confirmed.contains(where: { $0.id == source.id }) else {
+                throw ServiceError.invalidConfiguration("The inventory removal has not been confirmed. Refresh the inventory before trying again.")
+            }
+            _ = windowsDriverSourceState.succeed(with: confirmed)
+        } catch {
+            let message = mapServiceError(error, action: "remove driver inventory entry")
+            outcome = .failed(message)
+            windowsDriverSourceState.fail(message)
+            presentedError = message
+        }
+    }
+
+    /// Prepares only the operator-selected package. The returned reference
+    /// remains an unsaved profile choice; it grants no compatibility claim.
+    func importWindowsDriverPayload(from url: URL, extractedSelection: StudioExtractedDriverPackageSelection? = nil) async throws -> PXECore.WindowsDriverDeliveryReference {
+        guard canBeginPrivilegedOperation, hasPrivilegedServiceAuthority,
+              !isAddingWindowsDriverSource, !isRefreshingWindowsDriverSources,
+              let libraryRoot = service.managedLibraryURL else {
+            throw ServiceError.invalidConfiguration("Wait for the current operation and reconnect the app's managed library before adding this driver package.")
+        }
+        let sourceID = UUID()
+        let operationKey = StudioOperationKey.windowsDriverSource(sourceID)
+        guard let operationID = beginOperation(operationKey, label: "Preparing selected Windows drivers…") else {
+            throw ServiceError.invalidConfiguration("Another driver package is being prepared.")
+        }
+        let hasSecurityScope = url.startAccessingSecurityScopedResource()
+        var outcome: StudioOperationOutcome = .succeeded
+        defer {
+            if hasSecurityScope { url.stopAccessingSecurityScopedResource() }
+            finishOperation(operationKey, id: operationID, outcome: outcome)
+        }
+        do {
+            try Task.checkCancellation()
+            let existingRecords = try await service.listWindowsDriverSources()
+            try Task.checkCancellation()
+            let worker = Task.detached(priority: .userInitiated) {
+                let inventory = try WindowsDriverInventory.inspect(url: url)
+                let inspected = inventory.reviewRecord(displayHint: url.lastPathComponent, id: sourceID)
+                let matchingRecords = existingRecords.filter {
+                    $0.sourceKind == inspected.sourceKind
+                        && $0.sourceSHA256 == inspected.sourceSHA256
+                        && $0.sourceByteCount == inspected.sourceByteCount
+                        && $0.infRecordCount == inspected.infRecordCount
+                        && $0.executableRecordCount == inspected.executableRecordCount
+                        && $0.architectureCount == inspected.architectureCount
+                        && $0.hardwareIDCount == inspected.hardwareIDCount
+                }
+                let existing = matchingRecords.count == 1 ? matchingRecords.first : nil
+                let record = existing ?? inspected
+                let reference = try WindowsDriverPayloadImporter.importDirectory(
+                    url, sourceID: record.id, libraryRoot: libraryRoot
+                )
+                try Task.checkCancellation()
+                if let extractedSelection {
+                    let manifest = try WindowsDriverPayloadImporter.resolveAndValidate(reference, libraryRoot: libraryRoot)
+                    try extractedSelection.validateImportedManifest(manifest)
+                    try Task.checkCancellation()
+                }
+                return (reference, record, existing != nil)
+            }
+            let (reference, record, reusesExisting) = try await withTaskCancellationHandler {
+                try await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            // Join the owned physical worker before releasing folder access;
+            // late cancellation must not attach a prepared package to a draft.
+            try Task.checkCancellation()
+            try await refreshPrivilegedAuthorityBeforeMutation(action: "add a driver package")
+            try Task.checkCancellation()
+            if reusesExisting {
+                guard try await service.listWindowsDriverSources().contains(record) else {
+                    throw ServiceError.invalidConfiguration("The selected driver inventory changed while its package was prepared. Review the source and choose the package again.")
+                }
+            } else {
+                try await service.upsertWindowsDriverSource(record)
+            }
+            try Task.checkCancellation()
+            _ = windowsDriverSourceState.succeed(with: try await service.listWindowsDriverSources())
+            try Task.checkCancellation()
+            if let extractedSelection {
+                let status = try await service.windowsServicingStatus()
+                try Task.checkCancellation()
+                guard status.extractedSources.contains(where: { StudioExtractedDriverPackageSelection.matches($0, extractedSelection.source) }) else {
+                    throw WindowsServicingError.sourceChanged
+                }
+            }
+            return reference
+        } catch {
+            outcome = .failed(error.localizedDescription)
+            throw error
+        }
+    }
+
     func refreshDownloads() async {
-        guard !isRefreshingDownloads,
+        guard !Task.isCancelled, !isRefreshingDownloads,
               !operations.hasActiveOperation(in: .download) else { return }
         downloadState.beginLoading()
         do {
             let listing = try await service.listDownloads()
+            try Task.checkCancellation()
             if downloadState.succeed(with: listing, revision: listing.revision) {
                 downloadFailure = nil
             }
         } catch {
+            if Task.isCancelled || error is CancellationError {
+                downloadState.cancelLoading()
+                return
+            }
             let message = mapServiceError(error, action: "load downloads")
             downloadState.fail(message)
             downloadFailure = message
@@ -2827,6 +3822,41 @@ final class StudioAppModel {
         }
     }
 
+    func showCompletedDownloadInFinder(_ jobID: UUID) async {
+        guard revealingDownloadIDs.insert(jobID).inserted else { return }
+        defer { revealingDownloadIDs.remove(jobID) }
+        do {
+            let url = try await service.completedDownloadFileURL(for: jobID)
+            try Task.checkCancellation()
+            revealDownloadInFinder(url)
+        } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else { return }
+            presentedError = "Could not reveal this download: \(error.localizedDescription)"
+        }
+    }
+
+    func downloadedImageRevealAvailability(for jobID: UUID) -> StudioControlAvailability {
+        guard let job = downloadListing.jobs.first(where: { $0.id == jobID }),
+              job.state == .completed,
+              let imageID = job.imageID else {
+            return .disabled("This download has no imported library image.")
+        }
+        guard snapshot.images.contains(where: { $0.id == imageID }) else {
+            return .disabled("The imported image is no longer in the library.")
+        }
+        return .enabled("Select this download's imported image in the Image Library.")
+    }
+
+    func showDownloadedImageInLibrary(_ jobID: UUID) {
+        let availability = downloadedImageRevealAvailability(for: jobID)
+        guard availability.isEnabled,
+              let imageID = downloadListing.jobs.first(where: { $0.id == jobID })?.imageID else {
+            presentedError = availability.help
+            return
+        }
+        revealImage(imageID)
+    }
+
     func installRecipePack(from url: URL, activateAfterInstall: Bool = true) {
         let operationKey = StudioOperationKey.recipePack("install:\(url.lastPathComponent)")
         guard admitPrivilegedOperation("install a recipe pack"),
@@ -2894,6 +3924,91 @@ final class StudioAppModel {
         }
     }
 
+    /// Creating this editor dependency is inert. Identity/key access starts only
+    /// from its explicit controls, and a lease covers the whole physical call.
+    func makeLocalRecipeSigningWorkflow(
+        session: StudioRecipeAuthoringModel,
+        repository: any LocalRecipeSigningIdentityRepository = KeychainLocalRecipeSigningIdentityRepository()
+    ) -> StudioRecipeSigningWorkflow {
+        let key = StudioOperationKey.recipePack("local-authoring")
+        let environment = StudioRecipeSigningEnvironment(
+            availability: { [weak self] requiresOffline in
+                guard let self else { return .disabled("Reopen IPXease to continue authoring.") }
+                if !self.canBeginPrivilegedOperation || self.isRecipePackDomainBusy {
+                    return .disabled(self.recipePackManagementHelp)
+                }
+                if requiresOffline {
+                    guard self.hasPrivilegedServiceAuthority else { return .disabled(self.recipePackManagementHelp) }
+                    guard self.snapshot.phase == .offline, self.activeWorkCount == 0 else {
+                        return .disabled("Stop PXE services and wait for active preparation before changing local recipe trust or installation.")
+                    }
+                }
+                return .enabled(requiresOffline
+                    ? "Review and explicitly change this exact local recipe while PXE is stopped."
+                    : "Explicit local authoring; no automatic key creation, trust, installation or PXE Start.")
+            },
+            beginOperation: { [weak self] label, requiresOffline in
+                guard let self,
+                      self.admitPrivilegedOperation("continue local recipe authoring"),
+                      !self.isRecipePackDomainBusy else {
+                    throw ServiceError.invalidConfiguration("Wait for the current recipe operation to finish.")
+                }
+                if requiresOffline {
+                    guard self.admitPrivilegedServiceAuthority("change local recipe trust"),
+                          self.snapshot.phase == .offline, self.activeWorkCount == 0 else {
+                        throw LocalRecipeTrustError.stopRequired
+                    }
+                }
+                guard let id = self.beginOperation(key, label: label) else {
+                    throw ServiceError.invalidConfiguration("Another recipe operation is already running.")
+                }
+                return id
+            },
+            finishOperation: { [weak self] id, outcome in
+                self?.finishOperation(key, id: id, outcome: outcome)
+            },
+            listPacks: { [weak self] in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                return try await self.service.listRecipePacks()
+            },
+            listTrust: { [weak self] in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                return try await self.service.listLocalRecipeTrust()
+            },
+            approveTrust: { [weak self] request in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                return try await self.service.approveLocalRecipeTrust(request)
+            },
+            revokeTrust: { [weak self] request in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                let result = try await self.service.revokeLocalRecipeTrust(request)
+                if let refreshed = try? await self.service.refreshSnapshot() { self.applySnapshot(refreshed) }
+                return result
+            },
+            reapproveTrust: { [weak self] request in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                let result = try await self.service.reapproveLocalRecipeTrust(request)
+                if let refreshed = try? await self.service.refreshSnapshot() { self.applySnapshot(refreshed) }
+                return result
+            },
+            install: { [weak self] request in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                let result = try await self.service.installRecipePack(request)
+                self.applyRecipePackMutation(result)
+                return result
+            },
+            activate: { [weak self] request in
+                guard let self else { throw LocalRecipeTrustError.staleReview }
+                let result = try await self.service.activateRecipePack(request)
+                self.applyRecipePackMutation(result)
+                return result
+            }
+        )
+        let version = SemanticVersion(StudioBuildInfo().version) ?? SemanticVersion("0.1.0")!
+        return StudioRecipeSigningWorkflow(session: session, repository: repository,
+            context: .init(appVersion: version), environment: environment)
+    }
+
     private func performRecipePackMutation(
         targetID: String,
         action: String,
@@ -2933,6 +4048,22 @@ final class StudioAppModel {
         }
     }
 
+    func refreshCatalogOperations() async {
+        guard !Task.isCancelled, !isRefreshingCatalogOperations else { return }
+        catalogOperationsState.beginLoading()
+        do {
+            let records = try await service.listCatalogOperations()
+            try Task.checkCancellation()
+            _ = catalogOperationsState.succeed(with: records)
+        } catch {
+            if Task.isCancelled || error is CancellationError {
+                catalogOperationsState.cancelLoading()
+                return
+            }
+            catalogOperationsState.fail(mapServiceError(error, action: "load catalog operation history"))
+        }
+    }
+
     func refreshLibraryTaxonomy(presentsError: Bool = false) async {
         guard !isRefreshingLibraryTaxonomy,
               !isTaxonomyOperationRunning,
@@ -2968,8 +4099,195 @@ final class StudioAppModel {
         }
     }
 
+    private enum FolderLifecycleAction: Equatable { case start, reload, suspend }
+
+    var supportsFolderObservation: Bool { folderObservationService != nil }
+    func startFolderObservation() { _ = queueFolderLifecycle(.start) }
+    func refreshFolderObservationForVolumeChange() {
+        guard !folderObservationIsTerminating, !folderObservationDesiredSuspended else { return }
+        _ = queueFolderLifecycle(.reload)
+    }
+
+    @discardableResult
+    private func queueFolderLifecycle(_ action: FolderLifecycleAction) -> Task<Void, Never>? {
+        guard let folderObservationService, !folderObservationIsTerminating,
+              action == .suspend || !folderObservationDesiredSuspended else { return nil }
+        let previous = folderObservationLifecycleTask
+        let id = UUID()
+        folderObservationLifecycleID = id
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            defer { if self.folderObservationLifecycleID == id { self.folderObservationLifecycleTask = nil } }
+            guard !self.folderObservationIsTerminating,
+                  action == .suspend || !self.folderObservationDesiredSuspended else { return }
+            if action == .suspend {
+                self.folderObservationPollTask?.cancel()
+                self.folderObservationPollTask = nil
+                await folderObservationService.suspendFolderObservation()
+            } else {
+                do {
+                    if action == .start { try await folderObservationService.startFolderObservation() }
+                    else { try await folderObservationService.reloadCommittedFolderSources() }
+                    self.folderObservationNotice = nil
+                    self.startFolderObservationPolling()
+                } catch {
+                    self.folderObservationNotice = "Folder observation could not resume: \(error.localizedDescription)"
+                }
+            }
+            await self.refreshFolderObservationStatus()
+        }
+        folderObservationLifecycleTask = task
+        return task
+    }
+
+    private func startFolderObservationPolling() {
+        guard folderObservationPollTask == nil, folderObservationService != nil, !folderObservationIsTerminating else { return }
+        folderObservationPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, !self.folderObservationIsTerminating else { return }
+                await self.refreshFolderObservationStatus()
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+    }
+
+    func refreshFolderObservationStatus() async {
+        guard let folderObservationService, !folderObservationIsTerminating else { return }
+        let statuses = await folderObservationService.folderObservationStatuses()
+        guard !Task.isCancelled, !folderObservationIsTerminating else { return }
+        var observed: [UUID: PXECore.FolderSourceReconciliationStatus] = [:]
+        for status in statuses { observed[status.sourceID] = status }
+        folderObservationStatuses = observed
+        if statuses.contains(where: { status in
+            librarySources.first(where: { $0.id == status.sourceID })?.revision != status.sourceRevision
+        }) { await refreshLibrarySources() }
+        if let sourceID = folderBrowserSourceID, let source = librarySources.first(where: { $0.id == sourceID }) {
+            let representedRevision = folderPageWindow.request?.sourceRevision ?? folderPageWindow.page?.sourceRevision
+            if representedRevision != source.revision {
+                browseFolderSource(sourceID, query: folderPageWindow.request?.query ?? folderPageWindow.query)
+            }
+        }
+    }
+
+    private func reloadFolderObservationAfterCommit() async {
+        // A committed Save remains successful even if observation cannot reopen.
+        await queueFolderLifecycle(.reload)?.value
+    }
+
+    func applyFolderSourceDraft(_ draft: StudioFolderSourceDraft) async throws -> StudioLibrarySource {
+        guard !folderObservationIsTerminating, admitPrivilegedOperation("apply folder settings"),
+              admitPrivilegedServiceAuthority("apply folder settings"), !isRefreshingLibrarySources,
+              let current = librarySources.first(where: { $0.id == draft.baseline.id }) else {
+            throw PXECore.LibrarySourceContractError.invalid("The saved folder is unavailable. Refresh its listing and try again.")
+        }
+        let submitted = try draft.materialized(current: current, at: currentDate())
+        let key = StudioOperationKey.librarySource(current.id)
+        guard let operationID = beginOperation(key, label: "Applying folder settings…") else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        var outcome: StudioOperationOutcome = .succeeded
+        defer { finishOperation(key, id: operationID, outcome: outcome) }
+        do {
+            let listing = try await service.upsertLibrarySource(submitted)
+            guard let saved = listing.sources.first(where: { $0.id == submitted.id }) else {
+                throw PXECore.LibrarySourceContractError.invalid("The saved folder is missing from the commit receipt.")
+            }
+            applyLibrarySourceListing(listing)
+            await reloadFolderObservationAfterCommit()
+            return saved
+        } catch {
+            outcome = .failed(error.localizedDescription)
+            recordLibrarySourceFailure(error, phase: .saving, sourceID: current.id)
+            throw error
+        }
+    }
+
+    func cancelFolderSourceScan(_ sourceID: UUID) {
+        guard let status = folderObservationStatuses[sourceID], let generationID = status.generationID,
+              let folderObservationService else { return }
+        Task { @MainActor [weak self] in
+            _ = await folderObservationService.cancelFolderSource(sourceID: sourceID,
+                revision: status.sourceRevision, generationID: generationID)
+            await self?.refreshFolderObservationStatus()
+        }
+    }
+
+    func browseFolderSource(_ sourceID: UUID, query: String = "") {
+        guard !folderObservationIsTerminating,
+              let source = librarySources.first(where: { $0.id == sourceID }), folderObservationService != nil else { return }
+        folderBrowserSourceID = sourceID
+        requestFolderPage(folderPageWindow.first(sourceID: sourceID, revision: source.revision, query: query))
+    }
+    var folderPageMatchesCommittedSource: Bool {
+        guard folderPageWindow.isCurrentContext, let sourceID = folderBrowserSourceID,
+              let source = librarySources.first(where: { $0.id == sourceID }),
+              let page = folderPageWindow.page else { return false }
+        return page.sourceID == sourceID && page.sourceRevision == source.revision
+    }
+    var canGoNextFolderPage: Bool { folderPageMatchesCommittedSource && folderPageWindow.canGoNext }
+    var canGoPreviousFolderPage: Bool { folderPageMatchesCommittedSource && folderPageWindow.canGoPrevious }
+    func firstFolderPage() {
+        guard !folderObservationIsTerminating, let sourceID = folderBrowserSourceID else { return }
+        browseFolderSource(sourceID, query: folderPageWindow.request?.query ?? folderPageWindow.query)
+    }
+    func nextFolderPage() {
+        guard !folderObservationIsTerminating, canGoNextFolderPage, let request = folderPageWindow.next() else { return }
+        requestFolderPage(request)
+    }
+    func previousFolderPage() {
+        guard !folderObservationIsTerminating, canGoPreviousFolderPage, let request = folderPageWindow.previous() else { return }
+        requestFolderPage(request)
+    }
+    func retryFolderPage() {
+        guard !folderObservationIsTerminating, let sourceID = folderBrowserSourceID,
+              let source = librarySources.first(where: { $0.id == sourceID }),
+              let priorRequest = folderPageWindow.request else { return }
+        if priorRequest.sourceID != sourceID || priorRequest.sourceRevision != source.revision {
+            // Preserve visible results, but never retry an obsolete authority.
+            browseFolderSource(sourceID, query: priorRequest.query)
+            return
+        }
+        guard let request = folderPageWindow.retry() else { return }
+        requestFolderPage(request)
+    }
+    func closeFolderBrowser() {
+        folderPageTask?.cancel()
+        // Retain the physical read until it exits; a later request awaits it.
+        folderPageWindow.cancelPending()
+        folderBrowserSourceID = nil
+    }
+    private func requestFolderPage(_ request: StudioFolderPageRequest) {
+        guard !folderObservationIsTerminating else { return }
+        let previous = folderPageTask
+        previous?.cancel()
+        guard let folderObservationService else { return }
+        folderPageTask = Task { @MainActor [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, self?.folderObservationIsTerminating == false,
+                  self?.folderPageWindow.request == request else { return }
+            do {
+                let page = try await folderObservationService.folderObservationPage(sourceID: request.sourceID,
+                    revision: request.sourceRevision, cursor: request.cursor, query: request.query, limit: 256)
+                guard !Task.isCancelled, let self, !self.folderObservationIsTerminating else { return }
+                _ = self.folderPageWindow.accept(page, for: request)
+            } catch {
+                guard !Task.isCancelled, let self, !self.folderObservationIsTerminating else { return }
+                _ = self.folderPageWindow.fail(error.localizedDescription, for: request)
+            }
+        }
+    }
+    func folderObservation(_ id: UUID) -> StudioDiscoveredLibraryImage? {
+        if let page = folderPageWindow.page, let image = page.images.first(where: { $0.id == id }),
+           let source = librarySources.first(where: { $0.id == image.sourceID }), source.revision == page.sourceRevision {
+            return StudioDiscoveredLibraryImage(core: image, sourceName: source.name)
+        }
+        return discoveredLibraryImages.first(where: { $0.id == id })
+    }
+
     func upsertLibrarySource(from folderURL: URL, replacing existingID: UUID? = nil) {
-        guard admitPrivilegedOperation("save a library source"),
+        let pickerGrantedAt = currentDate()
+        guard !folderObservationIsTerminating, admitPrivilegedOperation("save a library source"),
               admitPrivilegedServiceAuthority("save a library source"),
               !isRefreshingLibrarySources else { return }
         guard let bookmark = try? folderURL.bookmarkData(
@@ -2994,6 +4312,7 @@ final class StudioAppModel {
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            guard !folderObservationIsTerminating else { return }
             do {
                 let listing = try await service.upsertLibrarySource(source)
                 guard let persistedSource = listing.sources.first(where: { $0.id == source.id }) else {
@@ -3002,20 +4321,14 @@ final class StudioAppModel {
                     )
                 }
                 applyLibrarySourceListing(listing)
-                guard persistedSource.isEnabled else { return }
+                await reloadFolderObservationAfterCommit()
+                guard !folderObservationIsTerminating, persistedSource.isEnabled, !persistedSource.isAccessReleased,
+                      persistedSource.accessPolicy == .askEveryTime, let folderObservationService else { return }
                 do {
-                    let result = try await LibrarySourceScanner().scan(
-                        persistedSource.asCore(),
-                        permitOneTimeAuthorization: true
-                    )
-                    applyLibrarySourceScanListing(
-                        try await service.commitLibrarySourceScan(result),
-                        sourceID: persistedSource.id
-                    )
-                    if result.outcome != .completed {
-                        outcome = .failed(result.errorMessage ?? "The source-folder scan did not complete.")
-                        recordLibrarySourceScanFailure(result)
-                    }
+                    let grant = PXECore.FolderOneTimeAuthorization(source: persistedSource.asCore(), grantedAt: pickerGrantedAt)
+                    _ = try await folderObservationService.refreshFolderSource(sourceID: persistedSource.id,
+                        revision: persistedSource.revision, oneTime: grant)
+                    await refreshFolderObservationStatus()
                 } catch {
                     outcome = .failed(error.localizedDescription)
                     recordLibrarySourceFailure(error, phase: .scanning, sourceID: source.id)
@@ -3040,6 +4353,8 @@ final class StudioAppModel {
             do {
                 let listing = try await service.removeLibrarySource(source)
                 applyLibrarySourceListing(listing)
+                if folderBrowserSourceID == sourceID { closeFolderBrowser() }
+                await reloadFolderObservationAfterCommit()
             } catch {
                 outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .removing, sourceID: sourceID)
@@ -3087,6 +4402,8 @@ final class StudioAppModel {
                 librarySourceCacheNotice = result.cacheWasPresent
                     ? "Pruned \(result.prunedFileCount) derived-cache file\(result.prunedFileCount == 1 ? "" : "s") (\(result.prunedByteCount) bytes)."
                     : "No derived cache was present for \(source.name)."
+                let storage = bootStorage
+                Task { await storage.refreshAfterCachePrune() }
             } catch {
                 outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .saving, sourceID: sourceID)
@@ -3156,6 +4473,7 @@ final class StudioAppModel {
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
                 applyLibrarySourceListing(try await service.upsertLibrarySource(source))
+                await reloadFolderObservationAfterCommit()
             } catch {
                 outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .saving, sourceID: sourceID)
@@ -3164,27 +4482,26 @@ final class StudioAppModel {
     }
 
     func scanLibrarySource(_ sourceID: UUID) {
-        guard admitPrivilegedOperation("scan a library source"),
-              admitPrivilegedServiceAuthority("scan a library source"),
-              !isRefreshingLibrarySources else { return }
-        guard let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
+        guard !folderObservationIsTerminating, admitPrivilegedOperation("scan a library source"),
+              admitPrivilegedServiceAuthority("scan a library source"), !isRefreshingLibrarySources,
+              let source = librarySources.first(where: { $0.id == sourceID }), source.isEnabled else { return }
         guard source.accessPolicy == .persistedBookmark else {
-            presentedError = "This source is set to Ask Every Time. Choose ‘Authorize & scan…’ first."
+            presentedError = "Choose Authorize & scan… to permit one scan of this folder."
             return
         }
-        let operationKey = StudioOperationKey.librarySource(sourceID)
-        guard let operationID = beginOperation(operationKey, label: "Scanning library source…") else { return }
-        Task {
+        guard let folderObservationService else {
+            presentedError = "Folder observation is unavailable through this service connection. Open the installed IPXease app."
+            return
+        }
+        let key = StudioOperationKey.librarySource(sourceID)
+        guard let operationID = beginOperation(key, label: "Requesting folder scan…") else { return }
+        Task { @MainActor in
             var outcome: StudioOperationOutcome = .succeeded
-            defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
+            defer { finishOperation(key, id: operationID, outcome: outcome) }
+            guard !folderObservationIsTerminating else { return }
             do {
-                let scanner = LibrarySourceScanner()
-                let result = try await scanner.scan(source.asCore())
-                let listing = try await service.commitLibrarySourceScan(result)
-                applyLibrarySourceScanListing(listing, sourceID: sourceID)
-                if result.outcome != .completed {
-                    recordLibrarySourceScanFailure(result)
-                }
+                _ = try await folderObservationService.refreshFolderSource(sourceID: sourceID, revision: source.revision, oneTime: nil)
+                await refreshFolderObservationStatus()
             } catch {
                 outcome = .failed(error.localizedDescription)
                 recordLibrarySourceFailure(error, phase: .scanning, sourceID: sourceID)
@@ -3196,7 +4513,7 @@ final class StudioAppModel {
         guard admitPrivilegedOperation("verify a discovered ISO"),
               admitPrivilegedServiceAuthority("verify a discovered ISO"),
               !isRefreshingLibrarySources,
-              let observation = discoveredLibraryImages.first(where: { $0.id == observationID }),
+              let observation = folderObservation(observationID),
               let source = librarySources.first(where: { $0.id == observation.sourceID }),
               source.isEnabled,
               observation.availability == .available || observation.availability == .changed else { return }
@@ -3214,6 +4531,7 @@ final class StudioAppModel {
                     observation: observation
                 )
                 applyLibrarySourceObservationReconciliation(result)
+                await refreshGemmaAssistancePolicyStatusAfterUse()
                 // A verification can upgrade a metadata-fast (pending) card
                 // in place; refresh the Image Library projection when the
                 // disposition changed canonical images.
@@ -3255,7 +4573,7 @@ final class StudioAppModel {
         guard admitPrivilegedOperation("add a referenced ISO to the library"),
               admitPrivilegedServiceAuthority("add a referenced ISO to the library"),
               !isRefreshingLibrarySources,
-              let observation = discoveredLibraryImages.first(where: { $0.id == observationID }),
+              let observation = folderObservation(observationID),
               observation.identity == nil,
               let source = librarySources.first(where: { $0.id == observation.sourceID }),
               source.isEnabled,
@@ -3312,7 +4630,7 @@ final class StudioAppModel {
         guard admitPrivilegedOperation("add a referenced ISO to the library"),
               admitPrivilegedServiceAuthority("add a referenced ISO to the library"),
               !isRefreshingLibrarySources,
-              let observation = discoveredLibraryImages.first(where: { $0.id == observationID }),
+              let observation = folderObservation(observationID),
               observation.identity?.state == .verifiedUnmatched,
               let source = librarySources.first(where: { $0.id == observation.sourceID }),
               source.isEnabled,
@@ -3332,6 +4650,7 @@ final class StudioAppModel {
                     preferMetadataVerification: false
                 )
                 applyLibrarySourceObservationReconciliation(result)
+                await refreshGemmaAssistancePolicyStatusAfterUse()
 
                 var projectionFailures: [String] = []
                 do {
@@ -3424,7 +4743,7 @@ final class StudioAppModel {
         let prior = existingID.flatMap { id in librarySources.first(where: { $0.id == id }) }
         return StudioLibrarySource(
             id: prior?.id ?? UUID(),
-            name: sourceName,
+            name: prior?.name ?? sourceName,
             isEnabled: prior?.isEnabled ?? true,
             bookmarkData: bookmark,
             bookmarkSHA256: PXECore.LibrarySource.digest(bookmark),
@@ -3783,7 +5102,7 @@ final class StudioAppModel {
                 return "The authenticated local account is not authorized for this operation."
             case "busy":
                 if let retry = responseError.retryAfterMilliseconds {
-                    return "PXEase is busy. Retry in \(max(retry, 1)) ms."
+                    return "IPXease is busy. Retry in \(max(retry, 1)) ms."
                 }
                 return responseError.message
             default:
@@ -3798,7 +5117,7 @@ final class StudioAppModel {
             case .catalogCorrupt(let message):
                 return "The catalog database is invalid: \(message)"
             case .busy(let retryAfterMilliseconds):
-                return "PXEase is busy. Retry in \(max(retryAfterMilliseconds, 1)) ms."
+                return "IPXease is busy. Retry in \(max(retryAfterMilliseconds, 1)) ms."
             default:
                 return serviceError.localizedDescription
             }
@@ -3827,9 +5146,10 @@ final class StudioAppModel {
         }
         if let studioError = error as? StudioServiceError {
             switch studioError {
-            case .helperUnavailable, .gemmaAssistanceUnavailable:
+            case .helperUnavailable, .gemmaAssistanceUnavailable, .gemmaImageIdentificationUnavailable,
+                 .bootStorageStatusUnavailable:
                 return .unavailable
-            case .invalidImage, .profileUnavailable:
+            case .invalidImage, .profileUnavailable, .completedDownloadAccessUnavailable:
                 return .operation
             }
         }
@@ -3867,7 +5187,14 @@ final class StudioAppModel {
     func setProfileEnabled(_ id: UUID, enabled: Bool) {
         let operationKey = StudioOperationKey.profile(id)
         guard canEditProfiles, !isProfileOrderRunning,
-              snapshot.profiles.contains(where: { $0.id == id }) else { return }
+              let profile = snapshot.profiles.first(where: { $0.id == id }) else { return }
+        if enabled, let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: snapshot.images.first { $0.id == profile.imageID },
+            sourceMode: profile.windowsSMBMode, customization: profile.customization
+        ) {
+            presentedError = reason
+            return
+        }
         let label = enabled ? "Enabling boot profile…" : "Disabling boot profile…"
         guard let operationID = beginOperation(operationKey, label: label) else { return }
         Task {
@@ -3885,7 +5212,14 @@ final class StudioAppModel {
     func makeDefaultProfile(_ id: UUID) {
         let operationKey = StudioOperationKey.profile(id)
         guard canEditProfiles, !isProfileOrderRunning,
-              snapshot.profiles.contains(where: { $0.id == id }) else { return }
+              let profile = snapshot.profiles.first(where: { $0.id == id }) else { return }
+        if let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: snapshot.images.first { $0.id == profile.imageID },
+            sourceMode: profile.windowsSMBMode, customization: profile.customization
+        ) {
+            presentedError = reason
+            return
+        }
         guard let operationID = beginOperation(
             operationKey,
             label: "Updating the default boot profile…"
@@ -3926,7 +5260,7 @@ final class StudioAppModel {
                       snapshot.profiles.contains(where: {
                           $0.id == profile.id && $0.revision >= confirmed.revision
                       }) else {
-                    let message = "PXEase could not confirm the saved profile in the latest service revision."
+                    let message = "IPXease could not confirm the saved profile in the latest service revision."
                     outcome = .failed(message)
                     presentedError = message
                     completion?(false)
@@ -4040,7 +5374,7 @@ final class StudioAppModel {
 
         let remediation: String? = switch helperStatus {
         case .requiresApproval:
-            "Approve PXEase in System Settings → General → Login Items."
+            "Approve IPXease in System Settings → General → Login Items."
         case .notFound:
             "Install or repair the supported \(packageName) for this app build."
         case .enabled, .notRegistered:
@@ -4377,7 +5711,7 @@ final class StudioAppModel {
 
     func startHeartbeatLoop() {
         guard heartbeatTask == nil else { return }
-        synchronizeGemmaAssistancePolicy()
+        restoreSavedGemmaAssistancePolicy()
         heartbeatLoopStartedAt = currentDate()
         // A snapshot that already carries availability evidence means the
         // connection was observed before supervision started (e.g. a refresh
@@ -4408,7 +5742,9 @@ final class StudioAppModel {
                 // Heartbeat only renews and observes the existing service; it
                 // does not republish or restart the capture.
                 let phase = self.snapshot.phase
-                if self.isOnline || phase == .starting || phase == .degraded
+                // Refresh idle evidence at the normal cadence too, before its
+                // TTL expires; stopped services still use the light read below.
+                if self.isOnline || phase == .starting || phase == .degraded || phase == .offline
                     || !self.hasCurrentConnectionEvidence {
                     if self.isOnline || phase == .starting || phase == .degraded {
                         do {
@@ -4442,7 +5778,7 @@ final class StudioAppModel {
                                 } else {
                                     self.snapshot.markConnectionStale(at: Date())
                                     if self.heartbeatFailureCount == 1 {
-                                        self.serviceObservationNotice = "Helper observation was interrupted. PXEase is reconnecting; retained values are not live."
+                                        self.serviceObservationNotice = "Helper observation was interrupted. IPXease is reconnecting; retained values are not live."
                                     }
                                 }
                             }
@@ -4481,7 +5817,7 @@ final class StudioAppModel {
                                 } else {
                                     self.snapshot.markConnectionStale(at: Date())
                                     if self.heartbeatFailureCount == 1 {
-                                        self.serviceObservationNotice = "Helper observation was interrupted. PXEase is reconnecting; retained values are not live."
+                                        self.serviceObservationNotice = "Helper observation was interrupted. IPXease is reconnecting; retained values are not live."
                                     }
                                 }
                             }
@@ -4515,6 +5851,8 @@ final class StudioAppModel {
     }
 
     func handleSystemSleep() {
+        folderObservationDesiredSuspended = true
+        _ = queueFolderLifecycle(.suspend)
         cancelGemmaAssistanceSynchronization()
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -4545,27 +5883,64 @@ final class StudioAppModel {
             return
         }
         do {
-            let status = try await service.launchTestClient(
-                interfaceName: interfaceName,
-                firmware: firmware,
-                diskMegabytes: diskMegabytes,
-                displayCocoa: displayCocoa
-            )
+            let service = self.service
+            let interface = interfaceName
+            let task = Task { @MainActor in
+                try await service.launchTestClient(interfaceName: interface, firmware: firmware,
+                    diskMegabytes: diskMegabytes, displayCocoa: displayCocoa)
+            }
+            testClientLaunchTask = task
+            defer { testClientLaunchTask = nil }
+            let status = try await task.value
+            if task.isCancelled { throw CancellationError() }
             testClientStatus = status
             presentedError = nil
             startTestClientPolling()
             finishOperation(.testClient, id: operationID, outcome: .succeeded)
         } catch {
             let detail = "The test boot could not start: \(error.localizedDescription)"
+            if let status = try? await service.testClientStatus() { testClientStatus = status }
             presentedError = detail
             finishOperation(.testClient, id: operationID, outcome: .failed(detail))
         }
+    }
+
+    func makeLocalTestProviderWorkflow() -> StudioLocalTestProviderWorkflow {
+        if let localTestProviderWorkflow { return localTestProviderWorkflow }
+        let root = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/PXEase/State/LocalTestProvider", isDirectory: true)
+        let guardian = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/IPXeaseLocalTestSupervisor")
+        let workflow = StudioLocalTestProviderWorkflow(registration: LocalTestClientProviderRegistration(
+            configurationRoot: root, trustedGuardianURL: guardian))
+        localTestProviderWorkflow = workflow
+        return workflow
+    }
+
+    func refreshLocalTestBootCapabilities() async {
+        guard !isRefreshingLocalTestBootCapabilities else { return }
+        isRefreshingLocalTestBootCapabilities = true
+        defer { isRefreshingLocalTestBootCapabilities = false }
+        do { localTestBootCapabilities = try await service.localTestBootCapabilities() }
+        catch { localTestBootCapabilities = .unavailable(error.localizedDescription) }
     }
 
     func stopTestBoot() async {
         let availability = testBootStopAvailability
         guard availability.isEnabled else {
             presentedError = availability.help
+            return
+        }
+        if let pendingLaunch = testClientLaunchTask {
+            isStoppingTestClient = true
+            defer { isStoppingTestClient = false }
+            pendingLaunch.cancel()
+            do {
+                testClientStatus = try await service.stopTestClient()
+                _ = await pendingLaunch.result
+            } catch {
+                if let status = try? await service.testClientStatus() { testClientStatus = status }
+                presentedError = "Client cleanup could not be confirmed: \(error.localizedDescription)"
+            }
             return
         }
         guard let operationID = beginOperation(.testClient, label: "Stopping local test client…") else {
@@ -4579,6 +5954,7 @@ final class StudioAppModel {
             finishOperation(.testClient, id: operationID, outcome: .succeeded)
         } catch {
             let detail = "The test boot could not be stopped: \(error.localizedDescription)"
+            if let status = try? await service.testClientStatus() { testClientStatus = status }
             presentedError = detail
             finishOperation(.testClient, id: operationID, outcome: .failed(detail))
         }
@@ -4600,6 +5976,8 @@ final class StudioAppModel {
     }
 
     func handleSystemWake() {
+        folderObservationDesiredSuspended = false
+        _ = queueFolderLifecycle(.reload)
         refreshNetworkInterfaces()
         startHeartbeatLoop()
         // The source catalog is independently authoritative from helper
@@ -4613,6 +5991,9 @@ final class StudioAppModel {
     }
 
     func prepareForApplicationTermination() {
+        testClientLaunchTask?.cancel()
+        localTestProviderWorkflow?.cancel()
+        bootStorage.stop()
         cancelGemmaAssistanceSynchronization()
         heartbeatTask?.cancel()
         heartbeatTask = nil
@@ -4654,6 +6035,7 @@ final class StudioAppModel {
                 httpPort: httpPort,
                 inspectorVisible: isInspectorPresented,
                 appearance: appearancePreference,
+                appIcon: appIconPreference,
                 gemmaAssistancePolicy: gemmaAssistanceRequestedPolicy
             )
         )
@@ -4668,6 +6050,14 @@ final class StudioAppModel {
     }
 
     func synchronizeGemmaAssistancePolicy() {
+        synchronizeGemmaAssistancePolicy(restoringSavedPreference: false)
+    }
+
+    func restoreSavedGemmaAssistancePolicy() {
+        synchronizeGemmaAssistancePolicy(restoringSavedPreference: true)
+    }
+
+    private func synchronizeGemmaAssistancePolicy(restoringSavedPreference: Bool) {
         let requestedPolicy = gemmaAssistanceRequestedPolicy
         gemmaAssistanceSyncGeneration &+= 1
         let generation = gemmaAssistanceSyncGeneration
@@ -4685,9 +6075,11 @@ final class StudioAppModel {
             }
             do {
                 let current: GemmaAssistanceStatus
-                if requestedPolicy == .disabled,
-                   let confirmedStatus = self.gemmaAssistanceStatus {
-                    current = confirmedStatus
+                if restoringSavedPreference || requestedPolicy == .disabled {
+                    // On-demand verification can advance revision independently
+                    // of this presentation; disabling observes its latest gate
+                    // without another readiness probe.
+                    current = try await self.service.gemmaAssistancePolicyStatus()
                 } else {
                     current = try await self.service.gemmaAssistanceStatus()
                 }
@@ -4703,10 +6095,16 @@ final class StudioAppModel {
                     return
                 }
 
-                let updated = try await self.service.setGemmaAssistancePolicy(.init(
+                let request = GemmaAssistancePolicyRequest(
                     policy: requestedPolicy,
                     expectedRevision: current.revision
-                ))
+                )
+                let updated: GemmaAssistanceStatus
+                if restoringSavedPreference {
+                    updated = try await self.service.restoreGemmaAssistancePolicy(request)
+                } else {
+                    updated = try await self.service.setGemmaAssistancePolicy(request)
+                }
                 try updated.validate()
                 try Task.checkCancellation()
                 guard generation == self.gemmaAssistanceSyncGeneration,
@@ -4716,7 +6114,7 @@ final class StudioAppModel {
                 guard updated.policy == requestedPolicy,
                       updated.revision > current.revision else {
                     throw GemmaAssistanceContractError.invalid(
-                        "The service returned an inconsistent Gemma assistance mutation status."
+                        "The service returned an inconsistent AI assistance mutation status."
                     )
                 }
                 self.gemmaAssistanceStatus = updated
@@ -4726,13 +6124,164 @@ final class StudioAppModel {
                 guard generation == self.gemmaAssistanceSyncGeneration else { return }
                 self.gemmaAssistanceStatus = observedStatus
                 self.gemmaAssistanceFailure =
-                    "PXEase could not confirm the on-device Gemma policy. "
+                    "IPXease could not confirm the on-device AI policy. "
                     + error.localizedDescription
             }
         }
     }
 
+    /// Observes post-use availability without preparing a model or hiding a
+    /// newer policy failure. Delayed results cannot reverse an operator toggle.
+    func refreshGemmaAssistancePolicyStatusAfterUse() async {
+        let generation = gemmaAssistanceSyncGeneration
+        let requestedPolicy = gemmaAssistanceRequestedPolicy
+        guard !isUpdatingGemmaAssistance else { return }
+        do {
+            let observed = try await service.gemmaAssistancePolicyStatus()
+            try observed.validate()
+            try Task.checkCancellation()
+            guard generation == gemmaAssistanceSyncGeneration,
+                  requestedPolicy == gemmaAssistanceRequestedPolicy,
+                  observed.policy == requestedPolicy,
+                  !isUpdatingGemmaAssistance else { return }
+            if let previous = gemmaAssistanceStatus {
+                guard observed.revision > previous.revision || observed == previous else { return }
+            }
+            gemmaAssistanceStatus = observed
+        } catch {
+            // Recognition is advisory. Preserve the last observation and any
+            // current policy error if this passive refresh is unavailable.
+        }
+    }
+
+    func gemmaImageIdentificationAvailability(for imageID: UUID) -> StudioControlAvailability {
+        guard let image = snapshot.images.first(where: { $0.id == imageID }) else {
+            return .disabled("Select a current library image.")
+        }
+        guard image.sizeBytes > 0, image.checksum.utf8.count == 64,
+              image.checksum.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            return .disabled("Verify this image’s full identity in ISO Folders before requesting recognition.")
+        }
+        guard !isIdentifyingImageWithGemma else {
+            return .disabled(isCancellingImageWithGemma
+                ? "Identification is cancelling. Wait for it to finish before starting another request."
+                : "Identification is already running. Cancel it or wait for the result.")
+        }
+        guard !isUpdatingGemmaAssistance else {
+            return .disabled("Wait for the AI recognition setting to finish updating.")
+        }
+        guard gemmaAssistanceRequestedPolicy == .enabled,
+              gemmaAssistanceStatus?.policy != .disabled else {
+            return .disabled("AI-assisted media recognition is off. Turn it on in Settings to identify this image.")
+        }
+        return .enabled("Ask the local model to identify this image. Results are suggestions to review and do not change boot readiness.")
+    }
+
+    func gemmaIdentificationResult(for imageID: UUID) -> PXECore.GemmaImageIdentificationResult? {
+        guard let result = gemmaIdentificationStoredResult, result.request.imageID == imageID,
+              let image = snapshot.images.first(where: { $0.id == imageID }),
+              image == gemmaIdentificationImageFacts,
+              image.checksum == result.request.expectedSHA256,
+              image.sizeBytes == result.request.expectedByteCount else { return nil }
+        if result.disposition == .assessment || result.disposition == .abstained {
+            guard gemmaAssistanceRequestedPolicy == .enabled,
+                  gemmaAssistanceStatus?.policy == .enabled,
+                  result.policyRevision == gemmaAssistanceStatus?.revision else { return nil }
+        }
+        return result
+    }
+
+    func gemmaIdentificationFailure(for imageID: UUID) -> String? {
+        guard gemmaIdentificationImageID == imageID,
+              snapshot.images.first(where: { $0.id == imageID }) == gemmaIdentificationImageFacts else { return nil }
+        return gemmaIdentificationStoredFailure
+    }
+
+    func identifyImageWithGemma(id imageID: UUID) {
+        let availability = gemmaImageIdentificationAvailability(for: imageID)
+        guard availability.isEnabled,
+              let image = snapshot.images.first(where: { $0.id == imageID }) else { return }
+        cancelGemmaImageIdentification(clearResult: true)
+        let generation = UUID()
+        gemmaIdentificationGeneration = generation
+        gemmaIdentificationActiveGeneration = generation
+        let policyGeneration = gemmaAssistanceSyncGeneration
+        let requestedPolicy = gemmaAssistanceRequestedPolicy
+        gemmaIdentificationImageID = imageID
+        gemmaIdentificationImageFacts = image
+        gemmaIdentificationWasCancelled = false
+        gemmaIdentificationStoredResult = nil
+        gemmaIdentificationStoredFailure = nil
+        isIdentifyingImageWithGemma = true
+        isCancellingImageWithGemma = false
+        gemmaIdentificationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.gemmaIdentificationActiveGeneration == generation {
+                    self.gemmaIdentificationActiveGeneration = nil
+                    self.gemmaIdentificationTask = nil
+                    self.isIdentifyingImageWithGemma = false
+                    self.isCancellingImageWithGemma = false
+                    if self.gemmaIdentificationWasCancelled {
+                        self.gemmaIdentificationStoredFailure = "Identification cancelled."
+                    }
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                let result = try await self.service.identifyImageWithGemma(
+                    imageID: imageID, expectedSHA256: image.checksum, expectedByteCount: image.sizeBytes
+                )
+                try result.validate()
+                try Task.checkCancellation()
+                await self.refreshGemmaAssistancePolicyStatusAfterUse()
+                try Task.checkCancellation()
+                guard self.gemmaIdentificationGeneration == generation,
+                      self.gemmaAssistanceSyncGeneration == policyGeneration,
+                      self.gemmaAssistanceRequestedPolicy == requestedPolicy,
+                      let current = self.snapshot.images.first(where: { $0.id == imageID }),
+                      current == image,
+                      result.request.imageID == imageID,
+                      result.request.expectedSHA256 == image.checksum,
+                      result.request.expectedByteCount == image.sizeBytes else { return }
+                if result.disposition == .assessment || result.disposition == .abstained {
+                    guard self.gemmaAssistanceStatus?.policy == .enabled,
+                          self.gemmaAssistanceStatus?.revision == result.policyRevision else { return }
+                }
+                self.gemmaIdentificationStoredResult = result
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.gemmaIdentificationGeneration == generation,
+                      self.gemmaAssistanceSyncGeneration == policyGeneration,
+                      self.gemmaAssistanceRequestedPolicy == requestedPolicy else { return }
+                self.gemmaIdentificationStoredFailure = error.localizedDescription
+            }
+        }
+    }
+
+    func cancelGemmaImageIdentification(clearResult: Bool = false) {
+        let wasRunning = isIdentifyingImageWithGemma
+        gemmaIdentificationGeneration = UUID()
+        gemmaIdentificationTask?.cancel()
+        // Revoking result authority does not complete the owned request. Keep
+        // admission closed until its service call has actually returned.
+        isCancellingImageWithGemma = wasRunning
+        if clearResult {
+            gemmaIdentificationImageID = nil
+            gemmaIdentificationImageFacts = nil
+            gemmaIdentificationWasCancelled = false
+            gemmaIdentificationStoredResult = nil
+            gemmaIdentificationStoredFailure = nil
+        } else if wasRunning {
+            gemmaIdentificationWasCancelled = true
+            gemmaIdentificationStoredFailure = "Cancelling identification…"
+            gemmaIdentificationStoredResult = nil
+        }
+    }
+
     private func cancelGemmaAssistanceSynchronization() {
+        cancelGemmaImageIdentification(clearResult: true)
         gemmaAssistanceSyncGeneration &+= 1
         gemmaAssistanceSyncTask?.cancel()
         gemmaAssistanceSyncTask = nil
@@ -4741,6 +6290,19 @@ final class StudioAppModel {
 
     @discardableResult
     func stopForApplicationTermination() async -> Bool {
+        folderObservationIsTerminating = true
+        bootStorage.stop()
+        folderObservationPollTask?.cancel()
+        folderObservationPollTask = nil
+        folderPageTask?.cancel()
+        await folderObservationLifecycleTask?.value
+        // The termination fence prevents the drained lifecycle from spawning
+        // another page. Join the latest retained physical read chain now.
+        let pageTask = folderPageTask
+        pageTask?.cancel()
+        await pageTask?.value
+        folderPageTask = nil
+        await folderObservationService?.stopFolderObservation()
         windowsSMBProfileTokens.dropAll()
         do {
             try await confirmCompositeServiceStopped()
@@ -4777,6 +6339,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     private var terminationInProgress = false
     private var willSleepObservation: NSObjectProtocol?
     private var didWakeObservation: NSObjectProtocol?
+    private var volumeObservations: [NSObjectProtocol] = []
     private var isObservingPowerEvents = false
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -4805,6 +6368,11 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
                 currentModel?.handleSystemWake()
             }
         }
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            volumeObservations.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in currentModel?.refreshFolderObservationForVolumeChange() }
+            })
+        }
         isObservingPowerEvents = true
     }
 
@@ -4818,6 +6386,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             center.removeObserver(didWakeObservation)
             self.didWakeObservation = nil
         }
+        for observation in volumeObservations { center.removeObserver(observation) }
+        volumeObservations.removeAll()
         isObservingPowerEvents = false
     }
 
@@ -4831,32 +6401,22 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         guard let model else { return .terminateCancel }
         if terminationInProgress { return .terminateLater }
 
-        if model.isQualificationCaptureRunning {
-            let alert = NSAlert()
-            alert.messageText = "Qualification capture is still running"
-            alert.informativeText = "Keep PXEase open until the bounded transaction ends. Quitting now would remove ProxyDHCP while the QEMU client is still using it."
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "Keep PXEase Open")
-            alert.runModal()
-            return .terminateCancel
-        }
-
         if model.isImporting {
             let alert = NSAlert()
             alert.messageText = "ISO import is still running"
-            alert.informativeText = "Wait for the managed copy and validation to finish before quitting PXEase."
+            alert.informativeText = "Wait for the managed copy and validation to finish before quitting IPXease."
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "Keep PXEase Open")
+            alert.addButton(withTitle: "Keep IPXease Open")
             alert.runModal()
             return .terminateCancel
         }
 
         if model.isPerformingCommand || model.isMaintainingHelper || model.isAuthorizingUpdateCheck {
             let alert = NSAlert()
-            alert.messageText = "PXEase is completing protected work"
+            alert.messageText = "IPXease is completing protected work"
             alert.informativeText = "Wait for the current command, helper maintenance, or update authorization to finish before quitting."
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "Keep PXEase Open")
+            alert.addButton(withTitle: "Keep IPXease Open")
             alert.runModal()
             return .terminateCancel
         }

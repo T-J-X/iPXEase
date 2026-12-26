@@ -60,6 +60,11 @@ struct RunnerRequestKindTableTests {
             .start,
             .stop,
             .heartbeat,
+            .localTestClientBridgeCapabilities,
+            .prepareLocalTestClientBridge,
+            .registerLocalTestClientBridge,
+            .revokeLocalTestClientBridge,
+            .localTestClientBridgeStatus,
             .launchTestClient,
             .stopTestClient,
             .testClientStatus,
@@ -72,9 +77,9 @@ struct RunnerRequestKindTableTests {
             .completeWindowsSMBSession,
             .revokeWindowsSMBSession,
         ])
-        #expect(lifecycleKinds.count == 9)
+        #expect(lifecycleKinds.count == 14)
         #expect(directDaemonKinds.count == 4)
-        #expect(intendedSupportedKinds.count == 13)
+        #expect(intendedSupportedKinds.count == 18)
         #expect(lifecycleKinds.isDisjoint(with: directDaemonKinds))
         #expect(lifecycleKinds.isDisjoint(with: deniedKinds))
         #expect(directDaemonKinds.isDisjoint(with: deniedKinds))
@@ -165,7 +170,7 @@ struct RunnerRequestKindTableTests {
             PrivilegedRunnerLifecycle.testBootUnavailableReason
         ))
         #expect(PrivilegedRunnerLifecycle.testBootUnavailableReason.contains(
-            "A reviewed client-only QEMU launcher does not exist"
+            "Use the app-owned Local Test Boot client"
         ))
         #expect(PrivilegedRunnerLifecycle.testBootUnavailableReason.contains(
             "qualification capture is a separate control-plane workflow"
@@ -180,7 +185,12 @@ struct RunnerRequestKindTableTests {
              .start,
              .stop,
              .heartbeat,
-             .launchTestClient,
+             .localTestClientBridgeCapabilities,
+            .prepareLocalTestClientBridge,
+            .registerLocalTestClientBridge,
+            .revokeLocalTestClientBridge,
+            .localTestClientBridgeStatus,
+            .launchTestClient,
              .stopTestClient,
              .testClientStatus,
              .installMiniTFTPPayload,
@@ -427,6 +437,24 @@ struct RunnerRequestKindTableTests {
                 id: identifier,
                 reason: "request-kind disposition table"
             ))
+        case .localTestClientBridgeCapabilities:
+            return .localTestClientBridgeCapabilities(.init(interfaceName: "en0", address: "192.0.2.2"))
+        case .prepareLocalTestClientBridge:
+            return .prepareLocalTestClientBridge(.init(sessionID: identifier,
+                deploymentRun: DeploymentRunIdentity(serviceInstanceID: otherIdentifier,
+                    publicationGenerationID: identifier, catalogRevision: 1),
+                network: .init(interfaceName: "en0", address: "192.0.2.2", network: "192.0.2.0",
+                    netmask: "255.255.255.0", prefixLength: 24, httpPort: 8080),
+                firmware: .uefiX64, maximumRuntimeSeconds: 30, providerID: digest,
+                expectedQEMUExecutablePath: "/opt/reviewed/qemu",
+                expectedQEMUCodeDirectoryHashHex: String(repeating: "a", count: 40), expectedQEMUArchitecture: "arm64"))
+        case .registerLocalTestClientBridge:
+            return .registerLocalTestClientBridge(.init(sessionID: identifier, bridgeID: otherIdentifier,
+                launchNonce: identifier, stage: .gatedChild, guardianPID: 101, qemuPID: 102))
+        case .revokeLocalTestClientBridge:
+            return .revokeLocalTestClientBridge(.init(sessionID: identifier))
+        case .localTestClientBridgeStatus:
+            return .localTestClientBridgeStatus(.init(sessionID: identifier))
         case .launchTestClient:
             return .launchTestClient(.init(
                 interfaceName: "en0",

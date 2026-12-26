@@ -46,13 +46,20 @@ for architecture in "${architecture_list[@]}"; do
 done
 verify_architectures() {
   local path="$1"
-  for architecture in "${architecture_list[@]}"; do
-    "$lipo_bin" -verify_arch "$architecture" "$path" >/dev/null 2>&1 || {
-      echo "The local-helper lane requires a universal payload ($architectures): $path" >&2
-      /usr/bin/file "$path" >&2 || true
-      exit 65
-    }
-  done
+  local actual_architectures
+  local -a actual_architecture_list
+  actual_architectures="$("$lipo_bin" -archs "$path")" || {
+    echo "Cannot inspect architecture slices in $path" >&2
+    exit 65
+  }
+  actual_architecture_list=("${(z)actual_architectures}")
+  if (( ${#actual_architecture_list[@]} != 2 )) ||
+     [[ " ${actual_architecture_list[*]} " != *" arm64 "* ||
+        " ${actual_architecture_list[*]} " != *" x86_64 "* ]]; then
+    echo "The local-helper lane requires exactly arm64+x86_64 (found: $actual_architectures): $path" >&2
+    /usr/bin/file "$path" >&2 || true
+    exit 65
+  fi
 }
 verify_required_architecture() {
   local path="$1"
@@ -90,12 +97,22 @@ require_command pkgbuild
 require_file "$project_root/project.yml"
 require_file "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements"
 require_file "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements"
+require_file "$project_root/Resources/Helper/PXELocalModelRunnerLocalAdHoc.entitlements"
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.plist"
 require_file "$project_root/Resources/Helper/dev.pxestudio.daemon.local.plist"
 require_file "$project_root/Scripts/verify-production-app-content.sh"
 require_file "$project_root/Scripts/verify-third-party-licenses.sh"
+require_file "$project_root/Scripts/verify-local-model.py"
+/usr/bin/python3 "$project_root/Scripts/verify-local-model.py" --source-root "$project_root"
 require_file "$project_root/Scripts/Installer/preinstall"
+require_file "$project_root/Scripts/installer-rendering.zsh"
+source "$project_root/Scripts/installer-rendering.zsh"
 require_file "$project_root/Scripts/LocalInstaller/postinstall"
+require_file "$project_root/Scripts/product-migration.zsh"
+require_file "$project_root/Scripts/rollback-product-rename.sh"
+require_file "$project_root/Scripts/installed-product.zsh"
+require_file "$project_root/Scripts/build-product-migration-native.sh"
+require_file "$project_root/Scripts/InstallerNative/product-migration-native.c"
 require_file "$project_root/Scripts/LocalInstaller/components.plist"
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$project_root/Resources/App/ThirdParty"
@@ -105,6 +122,7 @@ for forbidden in SIGN_IDENTITY TEAM_ID INSTALLER_SIGN_IDENTITY; do
 done
 [[ "$build_number" =~ '^[1-9][0-9]*$' ]] || { echo "BUILD_NUMBER must be a positive integer." >&2; exit 64; }
 
+/usr/bin/python3 "$project_root/Scripts/verify-runtime-inputs.py"
 /bin/mkdir -p "$output_root/archives" "$output_root/backups"
 # macOS 27's pkgbuild can reject an otherwise valid bundle component when its
 # disposable payload is below a TCC-protected Documents directory. Keep every
@@ -119,7 +137,54 @@ staging_mode="$(/usr/bin/stat -f '%Lp' "$staging_root")"
   echo "The private local-helper staging root has an unexpected identity." >&2
   exit 65
 }
+package_publish_root=""
+package_publish_identity=""
+
+# Build on internal storage; publish only a complete byte-identical package.
+# An exclusive same-volume rename creates the final name atomically and
+# refuses every existing destination; no overwriting fallback is allowed.
+publish_completed_package() {
+  local completed_source="$1" completed_destination="$2"
+  if [[ ! -f "$completed_source" || -L "$completed_source" ]]; then
+    echo "The completed local-helper package is not a regular file." >&2
+    return 65
+  fi
+  package_publish_root="$(/usr/bin/mktemp -d "${completed_destination:h}/.ipxease-package-publish.XXXXXX")" || return
+  /bin/chmod 0700 "$package_publish_root" || return
+  package_publish_identity="$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$package_publish_root")" || return
+  local staged_copy="$package_publish_root/completed.pkg"
+  /bin/cp -p "$completed_source" "$staged_copy" || return
+  if [[ ! -f "$staged_copy" || -L "$staged_copy" ]] ||
+     ! /usr/bin/cmp -s "$completed_source" "$staged_copy"; then
+    echo "The local-helper package copy is incomplete or differs from its completed source." >&2
+    return 65
+  fi
+  /usr/bin/python3 - "$staged_copy" "$completed_destination" <<'PYTHON_PACKAGE_PUBLISH'
+import ctypes
+import os
+import sys
+
+# Match the established Darwin publication primitive in verify-local-model.py.
+# RENAME_EXCL is 0x00000004 in Darwin sys/stdio.h; existing work is never replaced.
+libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+rename = libc.renamex_np
+rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+rename.restype = ctypes.c_int
+if rename(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0x00000004):
+    code = ctypes.get_errno()
+    raise OSError(code, os.strerror(code), sys.argv[2])
+PYTHON_PACKAGE_PUBLISH
+}
+
 cleanup() {
+  if [[ -n "$package_publish_root" ]]; then
+    if [[ -d "$package_publish_root" && ! -L "$package_publish_root" &&
+          "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$package_publish_root" 2>/dev/null || true)" == "$package_publish_identity" ]]; then
+      /bin/rm -rf -- "$package_publish_root"
+    else
+      echo "Refusing to remove replaced package publication staging: $package_publish_root" >&2
+    fi
+  fi
   case "$staging_root" in
     /private/tmp/pxease-local-helper.*)
       if [[ -d "$staging_root" && ! -L "$staging_root" &&
@@ -137,9 +202,10 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-temporary_archive="$staging_root/PXEStudio.xcarchive"
-derived_data="$staging_root/DerivedData"
-archived_app="$temporary_archive/Products/Applications/PXE Studio.app"
+temporary_archive="$staging_root/IPXease.xcarchive"
+derived_data="${XCODE_DERIVED_DATA_PATH:-$staging_root/DerivedData}"
+[[ "$derived_data" == /* ]] || { echo "XCODE_DERIVED_DATA_PATH must be absolute." >&2; exit 64; }
+archived_app="$temporary_archive/Products/Applications/IPXease.app"
 cd "$project_root"
 env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   xcodegen generate --spec "$project_root/project.yml"
@@ -150,18 +216,21 @@ if ! /usr/bin/git -C "$project_root" diff --quiet HEAD -- \
 fi
 env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   "$xcodebuild_bin" archive \
-  -project "$project_root/PXEStudio.xcodeproj" -scheme "PXE Studio" \
+  -project "$project_root/PXEStudio.xcodeproj" -scheme "IPXease" \
   -configuration "$configuration" -archivePath "$temporary_archive" \
-  -derivedDataPath "$derived_data" SKIP_INSTALL=NO ARCHS="$architectures" \
+  -derivedDataPath "$derived_data" ARCHS="$architectures" \
+  -packageAuthorizationProvider netrc \
   ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=26.0 \
   MARKETING_VERSION="$marketing_version" CURRENT_PROJECT_VERSION="$build_number" \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=
 
 for artifact in \
-  "$archived_app/Contents/MacOS/PXE Studio" \
+  "$archived_app/Contents/MacOS/IPXease" \
+  "$archived_app/Contents/MacOS/IPXeaseLocalTestSupervisor" \
   "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" \
-  "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"; do
+  "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer" \
+  "$archived_app/Contents/Library/LaunchServices/PXELocalModelRunner"; do
   require_file "$artifact"
   verify_architectures "$artifact"
 done
@@ -173,6 +242,8 @@ verify_required_architecture \
   "$archived_app/Contents/Frameworks/PXEServiceKit.framework/Versions/A/PXEServiceKit"
 verify_required_architecture \
   "$archived_app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"
+verify_required_architecture \
+  "$archived_app/Contents/Frameworks/llama.framework/Versions/A/llama"
 require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
 qualification_root="$archived_app/Contents/Resources/QualificationBundle"
@@ -225,6 +296,8 @@ fi
   "$archived_app/Contents/Resources/ThirdParty/THIRD_PARTY_NOTICES.md"
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$archived_app/Contents/Resources/ThirdParty"
+/usr/bin/python3 "$project_root/Scripts/verify-runtime-inputs.py" \
+  --staged-root "$archived_app/Contents/Resources/ThirdParty"
 
 # This exception is local-only. Fixed rpaths, root ownership, and the exact
 # per-build pair manifest keep the framework graph inside the sealed app;
@@ -244,6 +317,16 @@ fi
   --entitlements "$project_root/Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements" \
   "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
 /usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier dev.pxestudio.local-test-supervisor \
+  "$archived_app/Contents/MacOS/IPXeaseLocalTestSupervisor"
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier org.ggml.llama \
+  "$archived_app/Contents/Frameworks/llama.framework"
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
+  --identifier dev.pxestudio.localmodelrunner \
+  --entitlements "$project_root/Resources/Helper/PXELocalModelRunnerLocalAdHoc.entitlements" \
+  "$archived_app/Contents/Library/LaunchServices/PXELocalModelRunner"
+/usr/bin/codesign --force --sign - --timestamp=none --options runtime \
   --identifier dev.pxestudio.dnsmasq \
   "$archived_app/Contents/Resources/ThirdParty/dnsmasq"
 
@@ -252,6 +335,9 @@ signed_dnsmasq_sha="$(/usr/bin/shasum -a 256 "$archived_app/Contents/Resources/T
   "$archived_app/Contents/Resources/ThirdParty/manifest.json"
 /usr/bin/swift "$project_root/Scripts/validate-runtime-manifest.swift" \
   --check --root "$archived_app/Contents/Resources/ThirdParty"
+/usr/bin/python3 "$project_root/Scripts/verify-runtime-inputs.py" \
+  --staged-root "$archived_app/Contents/Resources/ThirdParty" \
+  --signed-dnsmasq-sha256 "$signed_dnsmasq_sha"
 /usr/bin/codesign --force --sign - --timestamp=none --options runtime \
   --identifier dev.pxestudio.app \
   --entitlements "$project_root/Resources/App/PXEStudioLocalAdHoc.entitlements" \
@@ -261,6 +347,11 @@ signed_dnsmasq_sha="$(/usr/bin/shasum -a 256 "$archived_app/Contents/Resources/T
 verify_local_signature "$archived_app" dev.pxestudio.app
 verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" dev.pxestudio.daemon
 verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer" dev.pxestudio.http
+verify_local_signature "$archived_app/Contents/Library/LaunchServices/PXELocalModelRunner" dev.pxestudio.localmodelrunner
+verify_local_signature "$archived_app/Contents/MacOS/IPXeaseLocalTestSupervisor" dev.pxestudio.local-test-supervisor
+verify_local_signature "$archived_app/Contents/Frameworks/llama.framework" org.ggml.llama
+/usr/bin/python3 "$project_root/Scripts/verify-local-model.py" \
+  --app "$archived_app" --signed --smoke
 "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon" --help >/dev/null
 
 application_arm64_cdhash="$(extract_cdhash_for_architecture "$archived_app" arm64)"
@@ -299,7 +390,7 @@ pair_manifest="$staging_root/peer-pair.plist"
 payload_root="$staging_root/payload"
 /bin/mkdir -p "$payload_root/Applications" "$payload_root/Library/Application Support/PXEase" \
   "$payload_root/Library/LaunchDaemons"
-/usr/bin/ditto --norsrc --noextattr "$archived_app" "$payload_root/Applications/PXE Studio.app"
+/usr/bin/ditto --norsrc --noextattr "$archived_app" "$payload_root/Applications/IPXease.app"
 /usr/bin/ditto --norsrc --noextattr "$pair_manifest" "$payload_root/Library/Application Support/PXEase/peer-pair.plist"
 /usr/bin/ditto --norsrc --noextattr \
   "$project_root/Resources/Helper/dev.pxestudio.daemon.local.plist" \
@@ -321,18 +412,39 @@ payload_root="$staging_root/payload"
 
 package_scripts="$staging_root/package-scripts"
 /bin/mkdir -p "$package_scripts"
-/usr/bin/ditto "$project_root/Scripts/Installer/preinstall" "$package_scripts/preinstall"
 /usr/bin/ditto "$project_root/Scripts/LocalInstaller/postinstall" "$package_scripts/postinstall"
-/bin/chmod 0755 "$package_scripts/preinstall" "$package_scripts/postinstall"
-package_path="$output_root/PXEStudio-local-helper-${marketing_version}-${build_number}-${timestamp}.pkg"
+/usr/bin/ditto "$project_root/Scripts/product-migration.zsh" "$package_scripts/product-migration.zsh"
+/usr/bin/ditto "$project_root/Scripts/rollback-product-rename.sh" "$package_scripts/rollback-product-rename.sh"
+/usr/bin/ditto "$project_root/Scripts/installed-product.zsh" "$package_scripts/installed-product.zsh"
+/bin/chmod 0555 "$package_scripts/postinstall" \
+  "$package_scripts/product-migration.zsh" "$package_scripts/rollback-product-rename.sh" "$package_scripts/installed-product.zsh"
+"$project_root/Scripts/build-product-migration-native.sh" --output "$package_scripts"
+pxe_installer_catalog_reader "$archived_app"
+incoming_catalog_reader="$REPLY"
+pxe_installer_native_digest "$package_scripts/product-migration-native"
+packaged_native_sha256="$REPLY"
+pxe_render_installer_script "$project_root/Scripts/Installer/preinstall" "" \
+  "$incoming_catalog_reader" "$packaged_native_sha256" > "$package_scripts/preinstall"
+/bin/chmod 0555 "$package_scripts/preinstall"
+package_filename="IPXease-local-helper-${marketing_version}-${build_number}-${timestamp}.pkg"
+package_path="$output_root/$package_filename"
+staged_package_path="$staging_root/$package_filename"
 pkgbuild_raw_log="$output_root/pkgbuild-${timestamp}.raw.log"
+if [[ -e "$package_path" || -L "$package_path" ||
+      -e "$pkgbuild_raw_log" || -L "$pkgbuild_raw_log" ]]; then
+  echo "Refusing to overwrite an existing local-helper package or raw diagnostic log." >&2
+  exit 65
+fi
 set +e
+(
+set -o noclobber
 /usr/bin/pkgbuild --root "$payload_root" --install-location / --ownership recommended \
   --identifier dev.pxestudio.local-helper.component --version "$build_number" \
   --component-plist "$project_root/Scripts/LocalInstaller/components.plist" \
   --filter '(^|/)[.]_.*$' --filter '(^|/)[.]DS_Store$' \
   --filter '(^|/)(CVS|[.]svn)(/|$)' \
-  --scripts "$package_scripts" "$package_path" >"$pkgbuild_raw_log" 2>&1
+  --scripts "$package_scripts" "$staged_package_path" >"$pkgbuild_raw_log" 2>&1
+)
 pkgbuild_status=$?
 set -e
 
@@ -365,9 +477,11 @@ if [[ -n "$pkgbuild_permission_lines" ]]; then
   echo "pkgbuild: classified $known_pkgbuild_permission_lines non-fatal BOM AppleDouble com.apple.provenance write diagnostics; all lines are retained above and in $pkgbuild_raw_log"
 fi
 
-published_app="$output_root/PXE Studio.app"
+publish_completed_package "$staged_package_path" "$package_path" || exit $?
+
+published_app="$output_root/IPXease.app"
 if [[ -e "$published_app" || -L "$published_app" ]]; then
-  /bin/mv "$published_app" "$output_root/backups/PXE Studio-${timestamp}.app"
+  /bin/mv "$published_app" "$output_root/backups/IPXease-${timestamp}.app"
 fi
 /usr/bin/ditto --norsrc --noextattr "$archived_app" "$published_app"
 /usr/bin/ditto --norsrc --noextattr "$pair_manifest" "$output_root/peer-pair.plist"

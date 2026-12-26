@@ -37,6 +37,9 @@ public actor BootScriptPublisher {
     private let qualificationCaptureProfileID: UUID?
     private let qualificationCaptureFirmware: PXECore.FirmwareMode?
     private let qualificationCaptureSourceMode: PXECore.WindowsSMBProfileMode?
+    private var qualificationDerivative: VerifiedWindowsServicingCandidate?
+    private var qualificationDerivativeBinding: WindowsServicingQualificationDerivativeBinding?
+    private var derivativeAdmissionInProgress = false
     private var publicationSourceURLs: [UUID: URL] = [:]
     /// Non-nil only while `publishCatalogue` performs one synchronous build.
     /// Actor isolation prevents another publication from observing the mode.
@@ -56,6 +59,7 @@ public actor BootScriptPublisher {
     private var preparedGenerations: [UUID: PreparedGenerationRecord] = [:]
     private var preparedGenerationPins: [UUID: Int] = [:]
     private var storageMutationInProgress = false
+    private var preparedSelectionInProgress = false
     private static let maximumPreparedGenerationCount = 8
 
     public init(
@@ -189,6 +193,47 @@ public actor BootScriptPublisher {
         self.qualificationCaptureSourceMode = qualificationCaptureSourceMode
     }
 
+    /// The current hosted runtime supplies a descriptor-backed factory result;
+    /// a decoded binding or UI path cannot select a replacement boot asset.
+    func setWindowsServicingQualificationDerivative(_ candidate: VerifiedWindowsServicingCandidate) async throws {
+        guard qualificationDerivative == nil, !derivativeAdmissionInProgress else {
+            throw WindowsServicingError.busy
+        }
+        derivativeAdmissionInProgress = true
+        defer { derivativeAdmissionInProgress = false }
+        let binding = try WindowsServicingQualificationDerivativeBinding(candidate: candidate.review)
+        guard qualificationCaptureImageID == binding.imageID,
+              qualificationCaptureProfileID == binding.profileID,
+              qualificationCaptureFirmware == .uefiX64,
+              qualificationCaptureSourceMode == .authenticatedSession else {
+            throw WindowsServicingError.invalidSelection
+        }
+        try await candidate.validate()
+        try Task.checkCancellation()
+        qualificationDerivative = candidate
+        qualificationDerivativeBinding = binding
+    }
+
+    private func requireDerivativeScope(catalog: ImageCatalog, profiles: [PXECore.BootProfile]?) throws {
+        guard let binding = qualificationDerivativeBinding else { return }
+        guard qualificationDerivative != nil,
+              qualificationCaptureImageID == binding.imageID,
+              qualificationCaptureProfileID == binding.profileID,
+              qualificationCaptureFirmware == .uefiX64,
+              qualificationCaptureSourceMode == .authenticatedSession,
+              catalog.revision == binding.catalogRevision,
+              let image = catalog.images.first(where: { $0.id == binding.imageID }),
+              image.sha256 == binding.sourceImageSHA256, image.byteCount == binding.sourceImageByteCount,
+              image.state == .ready, image.classification.family.coreFamily == .windows,
+              let profiles, profiles.count == 1, let profile = profiles.first,
+              profile.id == binding.profileID, profile.imageID == binding.imageID,
+              profile.revision == binding.profileRevision, profile.isEnabled,
+              profile.installMode == .manual, profile.windowsSMBMode == .authenticatedSession,
+              profile.allowedFirmware.contains(.uefiX64) else {
+            throw ServiceError.invalidConfiguration("The derived Windows boot image is restricted to its unchanged explicit test profile and installation source.")
+        }
+    }
+
     private func readinessValidator() -> BootReadinessValidator {
         BootReadinessValidator(
             manifest: recipeManifest,
@@ -208,7 +253,7 @@ public actor BootScriptPublisher {
         return recipeManifest.recipes.first { $0.id == recipeID }
     }
 
-    private nonisolated func catalogueBootImage(
+    private func catalogueBootImage(
         _ image: ManagedBootImage
     ) throws -> PXECore.BootImage {
         guard let sha256 = image.sha256 else {
@@ -231,6 +276,9 @@ public actor BootScriptPublisher {
         }).sorted { $0.rawValue < $1.rawValue }
         let assets = try image.classification.requiredRelativePaths.map { path in
             let integrity = image.extractedAssetIntegrity?.first { $0.relativePath == path }
+            let derivative = qualificationDerivativeBinding.flatMap {
+                $0.imageID == image.id && path == "sources/boot.wim" ? $0 : nil
+            }
             let lower = path.lowercased()
             let kind: PXECore.BootAssetKind
             if lower.contains("vmlinuz") { kind = .kernel }
@@ -244,8 +292,8 @@ public actor BootScriptPublisher {
                 relativePath: try PXECore.ManagedRelativePath(
                     "Assets/\(image.id.uuidString)/\(path)"
                 ),
-                byteCount: integrity?.byteCount,
-                sha256: integrity?.sha256
+                byteCount: derivative?.outputWIMByteCount ?? integrity?.byteCount,
+                sha256: derivative?.outputWIMSHA256 ?? integrity?.sha256
             )
         }
         return PXECore.BootImage(
@@ -342,10 +390,14 @@ public actor BootScriptPublisher {
         catalogueGenerationID: UUID,
         capabilityToken: String
     ) throws -> PXECore.BootCatalogueEntry {
-        let selection = try publicationStore().activeCatalogueSelection(
+        let store = try publicationStore()
+        let selection = try store.activeCatalogueSelection(
             token: capabilityToken,
             verificationCache: BootPublicationVerificationCache()
         )
+        let selectedGeneration = try store.snapshot(for: selection.generationID)
+        try Self.validateWindowsDerivativeManifestAuthority(selectedGeneration.manifest,
+            verifiedCaptureBinding: qualificationDerivativeBinding)
         guard selection.generationID == catalogueGenerationID else {
             throw ServiceError.invalidConfiguration(
                 "The catalogue selection generation is no longer active."
@@ -391,10 +443,65 @@ public actor BootScriptPublisher {
         )
     }
 
+    /// An explicitly requested, unqualified hardware-test catalogue. The
+    /// immutable actor capture scope admits exactly one profile; the runtime
+    /// retains the test lease and supplies the real remote client MAC later.
+    /// Catalogue/on-demand manifest kinds alone do not establish qualification.
+    @discardableResult
+    public func publishQualificationCaptureCatalogue(
+        catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile],
+        sources: [PXECore.LibrarySource] = [],
+        discoveries: [PXECore.DiscoveredLibraryImage] = [],
+        serverAddress: String,
+        httpPort: Int,
+        operationID: UUID? = nil
+    ) async throws -> BootPublication {
+        try requireDerivativeScope(catalog: catalog, profiles: profiles)
+        try await qualificationDerivative?.validate()
+        try Task.checkCancellation()
+        guard let imageID = qualificationCaptureImageID,
+              let profileID = qualificationCaptureProfileID,
+              let firmware = qualificationCaptureFirmware,
+              qualificationCaptureSourceMode == .authenticatedSession,
+              sources.isEmpty, discoveries.isEmpty,
+              catalog.images.count == 1,
+              let image = catalog.images.first,
+              image.id == imageID, image.state == .ready,
+              image.classification.family.coreFamily == .windows,
+              profiles.count == 1,
+              var profile = profiles.first,
+              profile.id == profileID, profile.imageID == imageID,
+              profile.isEnabled, profile.windowsSMBMode == .authenticatedSession,
+              profile.allowedFirmware.contains(firmware) else {
+            throw ServiceError.invalidConfiguration(
+                "The hardware-test catalogue must match one explicit Windows profile, image, firmware and authenticated source."
+            )
+        }
+        profile.allowedFirmware = [firmware]
+        catalogueBuildDiscoveries = []
+        catalogueBuildSources = []
+        defer {
+            catalogueBuildDiscoveries = nil
+            catalogueBuildSources = nil
+        }
+        return try publish(
+            catalog: catalog,
+            profiles: [profile],
+            serverAddress: serverAddress,
+            httpPort: httpPort,
+            operationID: operationID,
+            minimumFreeSpaceReserve: 0
+        )
+    }
+
     /// Conservative capacity needed when APFS cloning is unavailable and all
     /// immutable payload snapshots must be copied. Callers should hold this in
     /// addition to their configured free-space reserve through publication.
-    public nonisolated static func worstCaseSnapshotByteCount(for catalog: ImageCatalog) throws -> Int64 {
+    public nonisolated static func worstCaseSnapshotByteCount(
+        for catalog: ImageCatalog,
+        windowsServicingDerivative: WindowsServicingQualificationDerivativeBinding? = nil
+    ) throws -> Int64 {
         var total: Int64 = 0
         for image in catalog.images where image.state == .ready {
             guard image.byteCount > 0 else {
@@ -415,6 +522,29 @@ public actor BootScriptPublisher {
                 }
                 total = assetTotal
             }
+        }
+        if let derivative = windowsServicingDerivative {
+            try derivative.validate()
+            guard catalog.revision == derivative.catalogRevision,
+                  let image = catalog.images.first(where: { $0.id == derivative.imageID }),
+                  image.state == .ready,
+                  image.sha256 == derivative.sourceImageSHA256,
+                  image.byteCount == derivative.sourceImageByteCount,
+                  image.extractedAssetIntegrity?.contains(where: {
+                      $0.relativePath == "sources/boot.wim" &&
+                      $0.sha256 == derivative.inputWIMSHA256 &&
+                      $0.byteCount == derivative.inputWIMByteCount
+                  }) == true else {
+                throw ServiceError.invalidConfiguration("Derived boot snapshot capacity must match the original verified source.")
+            }
+            // Keep the original conservative estimate when servicing shrinks
+            // the WIM; reserve the full increase when it grows.
+            let increase = max(0, derivative.outputWIMByteCount - derivative.inputWIMByteCount)
+            let (withDerivative, overflow) = total.addingReportingOverflow(increase)
+            guard !overflow else {
+                throw ServiceError.invalidConfiguration("Derived boot snapshot capacity exceeds the supported range.")
+            }
+            total = withDerivative
         }
         return total
     }
@@ -613,6 +743,8 @@ public actor BootScriptPublisher {
         operationID: UUID? = nil,
         minimumFreeSpaceReserve: Int64 = ImportOptions().minimumFreeSpaceReserve
     ) throws -> BootPublication {
+        guard !preparedSelectionInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 250) }
+        try requireDerivativeScope(catalog: catalog, profiles: profiles)
         guard catalog.schemaVersion == ImageCatalog.currentSchemaVersion else {
             throw ServiceError.invalidConfiguration("The image catalog schema is unsupported for boot publication.")
         }
@@ -817,6 +949,28 @@ public actor BootScriptPublisher {
         minimumFreeSpaceReserve: Int64 = ImportOptions().minimumFreeSpaceReserve,
         now: Date = Date()
     ) async throws -> PreparedBootSelection {
+        guard !preparedSelectionInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 250) }
+        preparedSelectionInProgress = true
+        defer { preparedSelectionInProgress = false }
+        let admittedDerivative = qualificationDerivative
+        try requireDerivativeScope(catalog: catalog, profiles: [selectedProfile])
+        try await qualificationDerivative?.validate()
+        try Task.checkCancellation()
+        var selectedProfile = selectedProfile
+        if let captureImageID = qualificationCaptureImageID {
+            guard qualificationCaptureProfileID == selectedProfile.id,
+                  captureImageID == selectedProfile.imageID,
+                  let firmware = qualificationCaptureFirmware,
+                  qualificationCaptureSourceMode == .authenticatedSession,
+                  selectedProfile.isEnabled,
+                  selectedProfile.windowsSMBMode == .authenticatedSession,
+                  selectedProfile.allowedFirmware.contains(firmware) else {
+                throw ServiceError.invalidConfiguration(
+                    "The selected profile is outside the explicit hardware-test scope."
+                )
+            }
+            selectedProfile.allowedFirmware = [firmware]
+        }
         guard clientBinding.count == 12,
               clientBinding.allSatisfy({
                   ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
@@ -827,8 +981,8 @@ public actor BootScriptPublisher {
         }
         let store = try publicationStore()
         try store.prepareRoots()
-        let publicationLock = try store.acquireExclusivePublicationLock()
-        defer { _ = publicationLock }
+        var publicationLock: BootPublicationLock? = try store.acquireExclusivePublicationLock()
+        defer { publicationLock = nil }
         let pointers = try store.pointerState()
         guard pointers.active == catalogueGenerationID else {
             throw ServiceError.invalidConfiguration(
@@ -836,6 +990,10 @@ public actor BootScriptPublisher {
             )
         }
         let active = try store.snapshot(for: catalogueGenerationID)
+        try Self.validateWindowsDerivativeManifestAuthority(active.manifest,
+            verifiedCaptureBinding: qualificationDerivativeBinding)
+        let admittedWindowsContexts = windowsPublicationContexts
+        let admittedSourceURLs = publicationSourceURLs
         guard active.manifest.publicationKind == .catalogue,
               let entry = active.manifest.catalogueSnapshot?.entries.first(where: {
                   $0.selectionPath.map { "/\($0.rawValue)" } == capabilityRoute
@@ -900,7 +1058,9 @@ public actor BootScriptPublisher {
             revision: catalog.revision,
             images: [image]
         )
-        let logicalByteCount = try Self.worstCaseSnapshotByteCount(for: exactCatalog)
+        let logicalByteCount = try Self.worstCaseSnapshotByteCount(
+            for: exactCatalog, windowsServicingDerivative: qualificationDerivativeBinding
+        )
         try evictPreparedGenerations(
             requiring: logicalByteCount,
             store: store,
@@ -923,6 +1083,9 @@ public actor BootScriptPublisher {
                 pointers: pointers,
                 now: now
             )
+            // Never suspend this actor while holding a blocking flock: a
+            // heartbeat can reenter and need the same publication lock.
+            publicationLock = nil
             storageReservation = try await bootPayloadStorageBudget.reserve(
                 ownerID: storageOwnerID,
                 chargeID: generationID.uuidString.lowercased(),
@@ -932,6 +1095,11 @@ public actor BootScriptPublisher {
                 ),
                 now: now
             )
+            try Task.checkCancellation()
+            publicationLock = try store.acquireExclusivePublicationLock()
+            try revalidatePreparedTransaction(store: store, pointers: pointers,
+                activeManifest: active.manifest, windowsContexts: admittedWindowsContexts,
+                sourceURLs: admittedSourceURLs, derivative: admittedDerivative)
         }
         try ensureSnapshotCapacity(
             for: exactCatalog,
@@ -976,6 +1144,23 @@ public actor BootScriptPublisher {
                 revalidateCatalog: true
             )
             try store.synchronizeGeneration(at: stagingURL)
+            if let admittedDerivative {
+                // Current-library and signed-receipt checks may hash large
+                // media. Keep the staged generation private while they run.
+                onDemandBuildContext = nil
+                publicationLock = nil
+                try await admittedDerivative.validate()
+                try Task.checkCancellation()
+                publicationLock = try store.acquireExclusivePublicationLock()
+                try revalidatePreparedTransaction(store: store, pointers: pointers,
+                    activeManifest: active.manifest, windowsContexts: admittedWindowsContexts,
+                    sourceURLs: admittedSourceURLs, derivative: admittedDerivative)
+                onDemandBuildContext = OnDemandBuildContext(
+                    catalogueGenerationID: catalogueGenerationID, capabilityRoute: capabilityRoute)
+                try validateGeneration(at: stagingURL, expectedManifest: manifest,
+                    catalog: catalog, revalidateCatalog: true)
+            }
+            try Task.checkCancellation()
             let generationURL = try store.commit(
                 stagingURL: stagingURL,
                 generationID: generationID
@@ -1019,6 +1204,9 @@ public actor BootScriptPublisher {
             )
             return selection
         } catch {
+            // Reacquire before removing only this transaction's private stage.
+            // If the lock is unavailable, retain it for stale-stage recovery.
+            if publicationLock == nil { publicationLock = try? store.acquireExclusivePublicationLock() }
             if let storageReservation {
                 bootPayloadStorageBudget?.cancel(storageReservation)
             }
@@ -1028,13 +1216,28 @@ public actor BootScriptPublisher {
                 ownerID: storageOwnerID,
                 chargeID: generationID.uuidString.lowercased()
             )
-            if let committedURL {
+            if let committedURL, publicationLock != nil {
                 try? store.removeGeneration(at: committedURL)
-            } else if stagingExists {
+            } else if stagingExists, publicationLock != nil {
                 try? store.removeStagingDirectory(at: stagingURL)
             }
             throw error
         }
+    }
+
+    private func revalidatePreparedTransaction(store: BootPublicationStore,
+        pointers: BootPublicationPointerState, activeManifest: BootGenerationManifest,
+        windowsContexts: [UUID: WindowsBootPublicationContext], sourceURLs: [UUID: URL],
+        derivative: VerifiedWindowsServicingCandidate?) throws {
+        guard try store.pointerState() == pointers,
+              try store.snapshot(for: activeManifest.generationID).manifest == activeManifest,
+              windowsPublicationContexts == windowsContexts, publicationSourceURLs == sourceURLs,
+              qualificationDerivative === derivative else {
+            throw ServiceError.invalidConfiguration("The selected catalogue or client-bound source changed while preparation was awaiting authority.")
+        }
+        try Self.validateWindowsDerivativeManifestAuthority(activeManifest,
+            verifiedCaptureBinding: qualificationDerivativeBinding)
+        try derivative?.validateDerivedFileIdentity()
     }
 
     private func preparedSelectionIdentity(
@@ -1052,6 +1255,7 @@ public actor BootScriptPublisher {
             let clientBinding: String
             let serverAddress: String
             let httpPort: Int
+            let windowsServicingDerivative: WindowsServicingQualificationDerivativeBinding?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -1061,7 +1265,8 @@ public actor BootScriptPublisher {
             profile: profile,
             clientBinding: clientBinding,
             serverAddress: serverAddress,
-            httpPort: httpPort
+            httpPort: httpPort,
+            windowsServicingDerivative: qualificationDerivativeBinding
         ))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -1329,6 +1534,7 @@ public actor BootScriptPublisher {
     /// and asset recorded by its immutable manifest.
     @discardableResult
     public func rollbackToPreviousGeneration() throws -> BootPublication {
+        guard !preparedSelectionInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 250) }
         let store = try publicationStore()
         try store.prepareRoots()
         let publicationLock = try store.acquireExclusivePublicationLock()
@@ -1396,6 +1602,7 @@ public actor BootScriptPublisher {
         catalogSHA256: String,
         stagingURL: URL
     ) throws -> BootGenerationManifest {
+        try requireDerivativeScope(catalog: catalog, profiles: profiles)
         let imageScriptsRoot = stagingURL.appendingPathComponent("Images", isDirectory: true)
         let payloadRoot = stagingURL.appendingPathComponent("Payloads", isDirectory: true)
         try createPrivateDirectory(at: imageScriptsRoot)
@@ -1441,7 +1648,13 @@ public actor BootScriptPublisher {
                       contentSHA256.count == 64,
                       contentSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
                       image.byteCount > 0,
-                      recipe(for: image)?.readinessTier == .ready else { continue }
+                      recipe(for: image)?.readinessTier == .ready
+                        || (recipe(for: image)?.id == WindowsMediaQualificationResolver.inspectedRecipeID
+                            && image.classification.windowsMedia?.inspectedSource != nil
+                            && WindowsMediaQualificationResolver.resolve(
+                                image: image,
+                                historicalQualifications: windowsMediaQualifications
+                            ) != nil) else { continue }
                 let coreImage = try catalogueBootImage(image)
                 let media: PXECore.BootCatalogueVerifiedMediaIdentity
                 let sourceIsCurrentlyAvailable: Bool
@@ -1493,8 +1706,8 @@ public actor BootScriptPublisher {
                     : .unavailable(reason: "The verified source is not currently available.")
                 let entry = try PXECore.BootCatalogueEntry(
                     profile: reference,
-                    title: profile.name,
-                    subtitle: image.classification.version,
+                    title: captureTitle(for: profile),
+                    subtitle: captureSubtitle(for: image),
                     cacheState: cacheState,
                     selectionCapability: capability
                 )
@@ -1535,7 +1748,8 @@ public actor BootScriptPublisher {
                         imageID: image.id
                     ))
                 }
-                if publicationBlockReasonForFamily(image.classification.family.coreFamily) != nil {
+                if qualificationCaptureImageID == nil,
+                   publicationBlockReasonForFamily(image.classification.family.coreFamily) != nil {
                     for firmware in profile.allowedFirmware {
                         guard let admission = try qualificationAdmission(
                             for: profile,
@@ -1589,7 +1803,7 @@ public actor BootScriptPublisher {
                 entries.append(try PXECore.BootCatalogueEntry(
                     discovery: discovery,
                     title: observation.filename,
-                    subtitle: "Add/verify in PXEase"
+                    subtitle: "Add/verify in IPXease"
                 ))
             }
             profileIDs = publishedProfileIDs
@@ -1674,13 +1888,20 @@ public actor BootScriptPublisher {
                     for: profile,
                     generationRoot: stagingURL
                 )
+                let driverResources = try collectWindowsDriverPublicationAssets(
+                    for: image,
+                    profile: profile,
+                    context: windowsContext,
+                    sourceMode: windowsSourceMode,
+                    generationRoot: stagingURL
+                )
                 guard readiness.isReady,
                       let bootEntry = try BootImageScriptFactory.makeBootEntry(
                           image,
                           endpoint: endpoint,
                           libraryRoot: libraryRoot,
                           id: entryID,
-                          title: profile.name,
+                          title: captureTitle(for: profile),
                           kernelArguments: profile.kernelArguments,
                           recipe: recipe(for: image),
                           unattended: profile.installMode == .automated,
@@ -1688,13 +1909,16 @@ public actor BootScriptPublisher {
                           windowsSetupProfileID: windowsSourceMode != nil && resolvedSetupPayload != nil
                               ? profile.id
                               : nil,
-                          windowsSourceMode: windowsSourceMode ?? .authenticatedSession
+                          windowsSourceMode: windowsSourceMode ?? .authenticatedSession,
+                          windowsDriverFiles: driverResources.files,
+                          windowsInstallScriptProfileID: driverResources.installScriptProfileID
                       ) else {
                     throw ServiceError.invalidConfiguration(
                         "Boot profile \(profile.name) does not resolve to a publishable Ready image."
                     )
                 }
                 assets.append(contentsOf: unattendedAssets)
+                assets.append(contentsOf: driverResources.assets)
                 if collectedImageIDs.insert(image.id).inserted {
                     assets.append(contentsOf: try collectAssets(
                         for: image,
@@ -1768,8 +1992,8 @@ public actor BootScriptPublisher {
                 ))
                 let menuEntry = try PXECore.IPXEMenuEntry(
                     id: entryID,
-                    title: profile.name,
-                    subtitle: image.classification.version,
+                    title: captureTitle(for: profile),
+                    subtitle: captureSubtitle(for: image),
                     allowedFirmware: profile.allowedFirmware,
                     scriptPath: PXECore.ManagedRelativePath("boot/profile/\(filename)")
                 )
@@ -1895,7 +2119,7 @@ public actor BootScriptPublisher {
             menu = try PXECore.IPXEScriptRenderer.renderMenu(
                 endpoint: endpoint,
                 entries: menuEntries,
-                title: "PXEase",
+                title: "IPXease",
                 defaultEntryID: defaultEntryID,
                 timeoutMilliseconds: timeoutMilliseconds
             )
@@ -1943,6 +2167,7 @@ public actor BootScriptPublisher {
                 .sorted { $0.uuidString < $1.uuidString },
             qualificationAdmissions: qualificationAdmissions,
             catalogueSnapshot: catalogueSnapshot,
+            windowsServicingDerivative: qualificationDerivativeBinding,
             scripts: scripts,
             assets: assets
         )
@@ -1977,6 +2202,7 @@ public actor BootScriptPublisher {
             var discoveries: [PXECore.DiscoveredLibraryImage]
             var catalogueGenerationID: UUID?
             var capabilityRoute: String?
+            var windowsServicingDerivative: WindowsServicingQualificationDerivativeBinding?
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -1993,7 +2219,8 @@ public actor BootScriptPublisher {
                 return lhs.id.uuidString < rhs.id.uuidString
             },
             catalogueGenerationID: onDemandBuildContext?.catalogueGenerationID,
-            capabilityRoute: onDemandBuildContext?.capabilityRoute
+            capabilityRoute: onDemandBuildContext?.capabilityRoute,
+            windowsServicingDerivative: qualificationDerivativeBinding
         ))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -2165,11 +2392,24 @@ public actor BootScriptPublisher {
         )
     }
 
+    private func captureTitle(for profile: BootProfile) -> String {
+        if qualificationDerivativeBinding?.profileID == profile.id { return "Test derived: \(profile.name)" }
+        return qualificationCaptureProfileID == profile.id ? "Test: \(profile.name)" : profile.name
+    }
+
+    private func captureSubtitle(for image: ManagedBootImage) -> String? {
+        qualificationDerivativeBinding?.imageID == image.id
+            ? "Serviced boot WIM — unqualified; original installation source"
+            : image.classification.version
+    }
+
     private func ensureSnapshotCapacity(
         for catalog: ImageCatalog,
         minimumFreeSpaceReserve: Int64
     ) throws {
-        let snapshotBytes = try Self.worstCaseSnapshotByteCount(for: catalog)
+        let snapshotBytes = try Self.worstCaseSnapshotByteCount(
+            for: catalog, windowsServicingDerivative: qualificationDerivativeBinding
+        )
         let (required, overflow) = snapshotBytes.addingReportingOverflow(max(0, minimumFreeSpaceReserve))
         guard !overflow else {
             throw ServiceError.invalidConfiguration("Boot publication capacity exceeds the supported range.")
@@ -2303,18 +2543,34 @@ public actor BootScriptPublisher {
                     )
                 }
                 let snapshotPath = "Payloads/\(image.id.uuidString)/assets/\(relativePath)"
+                var snapshotSource = url
+                var snapshotBytes = Int64(metadata.st_size)
+                var snapshotDigest = digest
+                if let derivative = qualificationDerivative,
+                   let binding = qualificationDerivativeBinding,
+                   binding.imageID == image.id, relativePath == "sources/boot.wim" {
+                    guard expected.sha256 == binding.inputWIMSHA256,
+                          expected.byteCount == binding.inputWIMByteCount else {
+                        throw WindowsServicingError.sourceChanged
+                    }
+                    try derivative.validateDerivedFileIdentity()
+                    snapshotSource = derivative.derivedURL
+                    snapshotBytes = binding.outputWIMByteCount
+                    snapshotDigest = binding.outputWIMSHA256
+                }
                 try snapshotFile(
-                    url,
+                    snapshotSource,
                     relativePath: snapshotPath,
                     generationRoot: generationRoot,
-                    expectedByteCount: Int64(metadata.st_size),
-                    expectedSHA256: digest
+                    expectedByteCount: snapshotBytes,
+                    expectedSHA256: snapshotDigest
                 )
+                if snapshotSource != url { try qualificationDerivative?.validateDerivedFileIdentity() }
                 result.append(BootGenerationAsset(
                     route: "/assets/\(image.id.uuidString)/\(relativePath)",
                     relativePath: snapshotPath,
-                    byteCount: Int64(metadata.st_size),
-                    sha256: digest
+                    byteCount: snapshotBytes,
+                    sha256: snapshotDigest
                 ))
             default:
                 throw ServiceError.invalidConfiguration(
@@ -2327,9 +2583,14 @@ public actor BootScriptPublisher {
         for requiredPath in image.classification.requiredRelativePaths {
             guard let asset = result.first(where: {
                 $0.route == "/assets/\(image.id.uuidString)/\(requiredPath)"
-            }), let expected = recorded[requiredPath],
-            asset.byteCount == expected.byteCount,
-            asset.sha256 == expected.sha256 else {
+            }), let expected = recorded[requiredPath] else {
+                throw ServiceError.invalidConfiguration("A required boot asset is absent from the staged generation.")
+            }
+            let derivative = qualificationDerivativeBinding.flatMap {
+                $0.imageID == image.id && requiredPath == "sources/boot.wim" ? $0 : nil
+            }
+            guard asset.byteCount == (derivative?.outputWIMByteCount ?? expected.byteCount),
+                  asset.sha256 == (derivative?.outputWIMSHA256 ?? expected.sha256) else {
                 throw ServiceError.invalidConfiguration(
                     "A required boot asset changed while its generation was staged."
                 )
@@ -2485,17 +2746,8 @@ public actor BootScriptPublisher {
                     hideOnlineAccountScreens: true,
                     hideWirelessSetupInOOBE: true,
                     autoLogon: false,
-                    compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(
-                        bypassTPMCheck: true,
-                        bypassSecureBootCheck: true,
-                        bypassRAMCheck: true,
-                        bypassStorageCheck: true,
-                        bypassCPUCheck: true,
-                        preventDeviceEncryption: true
-                    ),
-                    firstLogonCommands: [
-                        "cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt"
-                    ]
+                    compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(),
+                    firstLogonCommands: []
                 )
             )
             return qualificationCapturePayload(
@@ -2532,6 +2784,82 @@ public actor BootScriptPublisher {
 
     private static let qualificationGuestShutdownCommand =
         #"shutdown.exe /s /t 600 /d p:0:0 /c "PXEase unattended qualification complete""#
+
+    private struct WindowsDriverPublicationResources {
+        var files: [PXECore.WIMBootFile] = []
+        var assets: [BootGenerationAsset] = []
+        var installScriptProfileID: UUID?
+    }
+
+    private func collectWindowsDriverPublicationAssets(
+        for image: ManagedBootImage,
+        profile: PXECore.BootProfile,
+        context: WindowsBootPublicationContext?,
+        sourceMode: PXECore.WindowsSMBProfileMode?,
+        generationRoot: URL
+    ) throws -> WindowsDriverPublicationResources {
+        guard let reference = profile.customization?.windowsDriverPayload else {
+            return WindowsDriverPublicationResources()
+        }
+        // /InstallDrivers is supported when Setup starts from WinPE beginning
+        // with Windows 11 24H2. The script executes X:\setup.exe from boot.wim,
+        // whose version is independent of the install.wim being applied.
+        guard image.classification.family == .windows11,
+              image.classification.windowsMedia?.supportsSetupDriverDelivery == true,
+              sourceMode == .authenticatedSession,
+              let context, context.imageID == image.id,
+              profile.customization?.driverSourceID == nil
+                || profile.customization?.driverSourceID == reference.sourceID else {
+            throw ServiceError.invalidConfiguration(
+                "The selected Windows driver package requires a matching authenticated Windows 11 install profile and inspected Windows PE 24H2 or later boot media. Recheck older media metadata before attaching drivers."
+            )
+        }
+        let manifest = try WindowsDriverPayloadImporter.resolveAndValidate(
+            reference,
+            libraryRoot: libraryRoot
+        )
+        var resources = WindowsDriverPublicationResources(
+            files: try WindowsDriverBootPreparation.wimBootFiles(
+                imageID: image.id,
+                profileID: profile.id,
+                manifest: manifest
+            ),
+            installScriptProfileID: profile.id
+        )
+        for file in manifest.files {
+            let source = try WindowsDriverPayloadImporter.validatedURL(
+                file: file,
+                reference: reference,
+                libraryRoot: libraryRoot
+            )
+            let path = "Payloads/\(image.id.uuidString)/assets/drivers/\(profile.id.uuidString)/\(file.filename)"
+            try snapshotFile(
+                source,
+                relativePath: path,
+                generationRoot: generationRoot,
+                expectedByteCount: file.byteCount,
+                expectedSHA256: file.sha256
+            )
+            resources.assets.append(BootGenerationAsset(
+                route: "/assets/\(image.id.uuidString)/drivers/\(profile.id.uuidString)/\(file.filename)",
+                relativePath: path,
+                byteCount: file.byteCount,
+                sha256: file.sha256
+            ))
+        }
+        let script = try WindowsDriverBootPreparation.installScript(
+            base: context.installScript,
+            profileID: profile.id,
+            manifest: manifest
+        )
+        resources.assets.append(try writeGeneratedAsset(
+            script,
+            route: "/assets/\(image.id.uuidString)/session/install-\(profile.id.uuidString).bat",
+            relativePath: "Payloads/\(image.id.uuidString)/assets/session/install-\(profile.id.uuidString).bat",
+            generationRoot: generationRoot
+        ))
+        return resources
+    }
 
     func collectWindowsPublicationAssets(
         for image: ManagedBootImage,
@@ -2686,12 +3014,12 @@ public actor BootScriptPublisher {
             "for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist \"%%D:\\setup.exe\" if exist \"%%D:\\sources\\install.esd\" set \"PXE_SOURCE=%%D:\"",
             "for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist \"%%D:\\setup.exe\" if exist \"%%D:\\sources\\install.swm\" set \"PXE_SOURCE=%%D:\"",
             "if not defined PXE_SOURCE (",
-            "  echo PXEase could not find the local Windows ISO source.",
+            "  echo IPXease could not find the local Windows ISO source.",
             "  pause",
             "  wpeutil reboot",
             "  exit /b 1",
             ")",
-            "echo PXEase local Windows source: %PXE_SOURCE%",
+            "echo IPXease local Windows source: %PXE_SOURCE%",
         ]
         batch.append(contentsOf: WindowsSetupDiagnosticsBatch.preparationLines)
         if unattendedPayload != nil {
@@ -2699,7 +3027,7 @@ public actor BootScriptPublisher {
                 "set \"PXE_UNATTEND=\"",
                 "for %%F in (X:\\unattend.xml X:\\Windows\\System32\\unattend.xml) do if exist \"%%F\" set \"PXE_UNATTEND=%%F\"",
                 "if not defined PXE_UNATTEND (",
-                "  echo PXEase could not find the profile-bound Windows answer file.",
+                "  echo IPXease could not find the profile-bound Windows answer file.",
                 "  pause",
                 "  exit /b 2",
                 ")",
@@ -3034,6 +3362,8 @@ public actor BootScriptPublisher {
               BootGenerationManifest.supportedSchemaVersions.contains(decodedManifest.schemaVersion) else {
             throw ServiceError.invalidConfiguration("The staged boot-generation manifest changed before activation.")
         }
+        try Self.validateWindowsDerivativeManifestAuthority(decodedManifest,
+            verifiedCaptureBinding: qualificationDerivativeBinding)
         if let catalog, decodedManifest.catalogSchemaVersion != catalog.schemaVersion {
             throw ServiceError.invalidConfiguration("The boot generation has the wrong catalog schema version.")
         }
@@ -3086,6 +3416,30 @@ public actor BootScriptPublisher {
                     )
                 }
             }
+        }
+    }
+
+    /// A facts-only manifest cannot grant capture authority. Ordinary publishers
+    /// and rollback therefore reject derivative-bearing generations even if
+    /// their files and digest are intact.
+    static func validateWindowsDerivativeManifestAuthority(_ manifest: BootGenerationManifest,
+        verifiedCaptureBinding: WindowsServicingQualificationDerivativeBinding?) throws {
+        guard let binding = manifest.windowsServicingDerivative else { return }
+        try binding.validate()
+        guard manifest.schemaVersion >= 6, verifiedCaptureBinding == binding,
+              manifest.publicationKind == .catalogue || manifest.publicationKind == .onDemandSelection
+                  || manifest.publicationKind == .qualificationCapture,
+              manifest.imageIDs == [binding.imageID], manifest.profileIDs == [binding.profileID],
+              manifest.catalogRevision == binding.catalogRevision,
+              manifest.qualificationAdmissions?.isEmpty == true,
+              manifest.qualificationRequiredProfileIDs?.isEmpty == true else {
+            throw ServiceError.invalidConfiguration("An unqualified derived Windows generation needs its exact active verified capture authority.")
+        }
+        if manifest.publicationKind != .catalogue {
+            guard manifest.assets.contains(where: {
+                $0.route == "/assets/\(binding.imageID.uuidString)/sources/boot.wim"
+                    && $0.sha256 == binding.outputWIMSHA256 && $0.byteCount == binding.outputWIMByteCount
+            }) else { throw WindowsServicingError.invalidOutput }
         }
     }
 

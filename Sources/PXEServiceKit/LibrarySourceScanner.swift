@@ -338,8 +338,8 @@ public struct LibrarySourceScanner: Sendable {
             let filename = candidate.lastPathComponent
             guard (try? ManagedRelativePath(relativePath)) != nil,
                   filename.lowercased().hasSuffix(".iso"),
-                  matchesAny(filename, patterns: source.includePatterns),
-                  !matchesAny(filename, patterns: source.excludePatterns),
+                  Self.matchesAny(filename, patterns: source.includePatterns),
+                  !Self.matchesAny(filename, patterns: source.excludePatterns),
                   let fileSize = values.fileSize, fileSize > 0,
                   let modificationDate = values.contentModificationDate else {
                 skipped += 1
@@ -359,14 +359,14 @@ public struct LibrarySourceScanner: Sendable {
                 )
             }
             images.append(DiscoveredLibraryImage(
-                id: stableID(sourceID: source.id, relativePath: relativePath),
+                id: Self.stableID(sourceID: source.id, relativePath: relativePath),
                 sourceID: source.id,
                 relativePath: relativePath,
                 filename: filename,
                 byteCount: Int64(fileSize),
                 modificationDate: modificationDate,
-                fileResourceIdentifier: archiveIdentifier(values.fileResourceIdentifier),
-                volumeIdentifier: archiveIdentifier(values.volumeIdentifier),
+                fileResourceIdentifier: Self.archiveIdentifier(values.fileResourceIdentifier),
+                volumeIdentifier: Self.archiveIdentifier(values.volumeIdentifier),
                 discoveredAt: now()
             ))
         }
@@ -441,11 +441,11 @@ public struct LibrarySourceScanner: Sendable {
         )
     }
 
-    private func matchesAny(_ value: String, patterns: [String]) -> Bool {
+    static func matchesAny(_ value: String, patterns: [String]) -> Bool {
         patterns.contains { globMatches(value.lowercased(), pattern: $0.lowercased()) }
     }
 
-    private func globMatches(_ value: String, pattern: String) -> Bool {
+    private static func globMatches(_ value: String, pattern: String) -> Bool {
         let value = Array(value)
         let pattern = Array(pattern)
         var valueIndex = 0
@@ -473,7 +473,7 @@ public struct LibrarySourceScanner: Sendable {
         return patternIndex == pattern.count
     }
 
-    private func stableID(sourceID: UUID, relativePath: String) -> UUID {
+    static func stableID(sourceID: UUID, relativePath: String) -> UUID {
         let digest = SHA256.hash(data: Data("\(sourceID.uuidString):\(relativePath.lowercased())".utf8))
         var bytes = Array(digest.prefix(16))
         bytes[6] = (bytes[6] & 0x0F) | 0x50
@@ -484,7 +484,7 @@ public struct LibrarySourceScanner: Sendable {
         ))
     }
 
-    private func archiveIdentifier(_ identifier: (any NSCopying & NSSecureCoding & NSObjectProtocol)?) -> Data? {
+    static func archiveIdentifier(_ identifier: (any NSCopying & NSSecureCoding & NSObjectProtocol)?) -> Data? {
         guard let identifier else { return nil }
         let data = try? NSKeyedArchiver.archivedData(withRootObject: identifier, requiringSecureCoding: true)
         guard let data, data.count <= 4_096 else { return nil }

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import PXECore
 
 enum StudioLibrarySourcesPresentation {
     case library
@@ -35,6 +36,16 @@ struct StudioLibrarySourcesManager: View {
             }
 
             sourceListing
+
+            if let notice = model.folderObservationNotice {
+                Label(notice, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if presentation != .onboarding, let sourceID = model.folderBrowserSourceID {
+                StudioFolderObservationBrowser(sourceID: sourceID)
+                    .id(sourceID)
+            }
 
             if showsAddControl {
                 ViewThatFits(in: .horizontal) {
@@ -73,7 +84,7 @@ struct StudioLibrarySourcesManager: View {
             Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
                 .accessibilityIdentifier(StudioControlID.LibrarySources.removalCancel)
         } message: {
-            Text("PXEase removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
+            Text("IPXease removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
         }
         .confirmationDialog(
             "Release access to this folder?",
@@ -89,7 +100,7 @@ struct StudioLibrarySourcesManager: View {
             Button("Cancel", role: .cancel) { sourcePendingRelease = nil }
                 .accessibilityIdentifier(StudioControlID.LibrarySources.releaseCancel)
         } message: {
-            Text("PXEase stops using this folder and keeps its catalog history. The source is not deleted; choose it again to relink.")
+            Text("IPXease stops using this folder and keeps its catalog history. The source is not deleted; choose it again to relink.")
         }
         .onAppear(perform: refreshSourcesIfNeeded)
     }
@@ -206,31 +217,10 @@ struct StudioLibrarySourcesManager: View {
     private var fullSourceListing: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
             ForEach(Array(model.librarySources.enumerated()), id: \.element.id) { index, source in
-                StudioLibrarySourceRow(
-                    source: source,
-                    isRunning: model.isLibrarySourceOperationRunning(source.id),
-                    canManage: model.canManageLibrarySources,
-                    canScan: model.canRunManualScan,
-                    managementHelp: model.librarySourceManagementHelp,
-                    canMoveEarlier: index > model.librarySources.startIndex,
-                    canMoveLater: index < model.librarySources.index(before: model.librarySources.endIndex),
-                    setEnabled: { model.setLibrarySourceEnabled(source.id, enabled: $0) },
-                    setRecursive: { model.setLibrarySourceRecursive(source.id, recursive: $0) },
-                    setAccessPolicy: { model.setLibrarySourceAccessPolicy(source.id, policy: $0) },
-                    setPatterns: { include, exclude in
-                        model.setLibrarySourcePatterns(
-                            source.id,
-                            includePatterns: include,
-                            excludePatterns: exclude
-                        )
-                    },
-                    moveEarlier: { model.moveLibrarySource(source.id, by: -1) },
-                    moveLater: { model.moveLibrarySource(source.id, by: 1) },
-                    scan: { model.scanLibrarySource(source.id) },
-                    pruneCache: { model.pruneLibrarySourceDerivedCache(source.id) },
+                StudioLibrarySourceRow(source: source, index: index,
+                    sourceCount: model.librarySources.count,
                     release: { sourcePendingRelease = source },
-                    remove: { sourcePendingRemoval = source }
-                )
+                    remove: { sourcePendingRemoval = source })
                 if source.id != model.librarySources.last?.id {
                     Divider()
                 }
@@ -254,7 +244,7 @@ struct StudioLibrarySourcesManager: View {
                 .studioControlAvailability(
                     model.isRefreshingLibrarySources
                         ? .disabled("Wait for the source-folder refresh to finish.")
-                        : .enabled("Retry the current source-folder listing through the privileged helper.")
+                        : .enabled("Reload the saved source folders.")
                 )
                 .accessibilityIdentifier(retryIdentifier)
             }
@@ -299,335 +289,292 @@ struct StudioLibrarySourcesManager: View {
 }
 
 private struct StudioLibrarySourceRow: View {
+    @Environment(StudioAppModel.self) private var model
     let source: StudioLibrarySource
-    let isRunning: Bool
-    let canManage: Bool
-    let canScan: Bool
-    let managementHelp: String
-    let canMoveEarlier: Bool
-    let canMoveLater: Bool
-    let setEnabled: (Bool) -> Void
-    let setRecursive: (Bool) -> Void
-    let setAccessPolicy: (StudioLibrarySourceAccessPolicy) -> Void
-    let setPatterns: ([String], [String]) -> Void
-    let moveEarlier: () -> Void
-    let moveLater: () -> Void
-    let scan: () -> Void
-    let pruneCache: () -> Void
+    let index: Int
+    let sourceCount: Int
     let release: () -> Void
     let remove: () -> Void
+    @State private var draft: StudioFolderSourceDraft
+    @State private var settingsExpanded = false
+    @State private var isApplying = false
+    @State private var draftError: String?
 
-    @State private var isPatternEditorExpanded = false
-    @State private var includePatternsText: String
-    @State private var excludePatternsText: String
-    @State private var patternError: String?
-
-    init(
-        source: StudioLibrarySource,
-        isRunning: Bool,
-        canManage: Bool,
-        canScan: Bool,
-        managementHelp: String,
-        canMoveEarlier: Bool,
-        canMoveLater: Bool,
-        setEnabled: @escaping (Bool) -> Void,
-        setRecursive: @escaping (Bool) -> Void,
-        setAccessPolicy: @escaping (StudioLibrarySourceAccessPolicy) -> Void,
-        setPatterns: @escaping ([String], [String]) -> Void,
-        moveEarlier: @escaping () -> Void,
-        moveLater: @escaping () -> Void,
-        scan: @escaping () -> Void,
-        pruneCache: @escaping () -> Void,
-        release: @escaping () -> Void,
-        remove: @escaping () -> Void
-    ) {
+    init(source: StudioLibrarySource, index: Int, sourceCount: Int,
+         release: @escaping () -> Void, remove: @escaping () -> Void) {
         self.source = source
-        self.isRunning = isRunning
-        self.canManage = canManage
-        self.canScan = canScan
-        self.managementHelp = managementHelp
-        self.canMoveEarlier = canMoveEarlier
-        self.canMoveLater = canMoveLater
-        self.setEnabled = setEnabled
-        self.setRecursive = setRecursive
-        self.setAccessPolicy = setAccessPolicy
-        self.setPatterns = setPatterns
-        self.moveEarlier = moveEarlier
-        self.moveLater = moveLater
-        self.scan = scan
-        self.pruneCache = pruneCache
+        self.index = index
+        self.sourceCount = sourceCount
         self.release = release
         self.remove = remove
-        _includePatternsText = State(initialValue: source.includePatterns.joined(separator: "\n"))
-        _excludePatternsText = State(initialValue: source.excludePatterns.joined(separator: "\n"))
+        _draft = State(initialValue: StudioFolderSourceDraft(source: source))
     }
-
+    private var status: FolderSourceReconciliationStatus? { model.folderObservationStatuses[source.id] }
+    private var hasActiveScan: Bool {
+        status.map { [.queued, .opening, .scanning, .cancelling].contains($0.phase) } ?? false
+    }
+    private var canChangeSavedSource: Bool {
+        !draft.hasChanges && !isApplying && model.canManageLibrarySources && !model.isLibrarySourceOperationRunning(source.id)
+    }
+    private var phaseTitle: String {
+        guard let status else { return source.availability.displayTitle }
+        switch status.phase {
+        case .disabled: return "Scanning off"
+        case .authorizationRequired: return "Permission on request"
+        case .queued: return "Queued"
+        case .opening: return "Opening folder"
+        case .scanning: return "Scanning"
+        case .cancelling: return "Cancelling"
+        case .idle: return status.observationMode == .eventHistory ? "Watching" : "Waiting"
+        case .offline: return "Folder unavailable"
+        case .failed: return "Scan needs attention"
+        case .suspended: return "Paused for sleep"
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            HStack {
-                Text(source.name).font(.headline)
-                Spacer()
-                StudioStatusPill(
-                    text: availabilityTitle,
-                    symbol: source.availability == .available
-                        ? "checkmark.seal.fill"
-                        : "exclamationmark.triangle.fill",
-                    color: source.availability.toneColor
-                )
+            HStack(alignment: .firstTextBaseline) {
+                Label(source.name, systemImage: "folder.fill").font(.headline)
+                Spacer(minLength: 8)
+                Text(phaseTitle).font(.caption.weight(.medium)).foregroundStyle(.secondary)
             }
-            Text(source.folderDisplayHint)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
-            if let errorMessage = source.errorMessage, !errorMessage.isEmpty {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(StudioPalette.rose)
-            }
-            if let errorCode = source.errorCode, !errorCode.isEmpty {
-                Text("Error code: \(errorCode)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.large) {
-                    sourceToggles
+            Text(source.folderDisplayHint).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+            if hasActiveScan {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(status?.phase == .cancelling ? "Releasing folder resources…" :
+                        "\(status?.progress.visitedEntries ?? 0) entries checked · \(status?.progress.discoveredImages ?? 0) ISO files")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    sourceToggles
-                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(StudioControlID.LibrarySources.control("scanProgress", id: source.id))
+            } else if let completed = status?.lastCompletedAt ?? source.lastScanSucceededAt {
+                HStack(spacing: 3) {
+                    Text("Last completed").font(.caption2)
+                    Text(completed, style: .relative).font(.caption2)
+                }.foregroundStyle(.secondary)
             }
-            .toggleStyle(.switch)
-            .studioControlAvailability(
-                mutationAvailability("Change this source folder's scan policy.")
-            )
-
-            Text(source.isRecursive
-                 ? "Scans safe regular ISO files in this folder and its subfolders."
-                 : "Scans ISO files immediately inside this folder only.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            DisclosureGroup("File patterns", isExpanded: $isPatternEditorExpanded) {
-                patternEditor
+            if let status, status.observationMode == .polling {
+                Text("This drive uses periodic rescans.").font(.caption2).foregroundStyle(.secondary)
             }
-            .font(.caption.weight(.semibold))
-            .studioControlAvailability(
-                mutationAvailability("Edit bounded filename include and exclude patterns.")
-            )
-            .accessibilityIdentifier(StudioControlID.LibrarySources.control("patterns", id: source.id))
-
-            ViewThatFits(in: .horizontal) {
+            if let detail = status?.detail ?? source.errorMessage, !detail.isEmpty {
+                Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Button {
+                settingsExpanded.toggle()
+            } label: {
                 HStack(spacing: StudioSpacing.small) {
-                    sourceActionButtons
+                    Image(systemName: settingsExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 12)
+                        .accessibilityHidden(true)
+                    Text("Folder settings")
+                    Spacer(minLength: 0)
                 }
-                VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    sourceActionButtons
-                }
+                .contentShape(.rect)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Folder settings")
+            .accessibilityValue(settingsExpanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier(StudioControlID.LibrarySources.control("settings", id: source.id))
+
+            if settingsExpanded {
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    TextField("Folder name", text: $draft.name).textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("name", id: source.id))
+                    // One editable control tree at every window size.
+                    Toggle("Scan this folder", isOn: $draft.isEnabled)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("enabled", id: source.id))
+                    Toggle("Include subfolders", isOn: $draft.isRecursive)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("recursive", id: source.id))
+                    Picker("Folder access", selection: $draft.accessPolicy) {
+                        Text("Remember this folder").tag(StudioLibrarySourceAccessPolicy.persistedBookmark)
+                        Text("Ask Every Time").tag(StudioLibrarySourceAccessPolicy.askEveryTime)
+                    }
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("accessPolicy", id: source.id))
+                    Text("Remembered folders can update automatically. Ask Every Time permits one scan after you select the folder.")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("Include patterns").font(.caption.weight(.semibold))
+                    TextEditor(text: $draft.includeText).font(.caption.monospaced()).frame(height: 66)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("includePatterns", id: source.id))
+                    Text("Exclude patterns").font(.caption.weight(.semibold))
+                    TextEditor(text: $draft.excludeText).font(.caption.monospaced()).frame(height: 66)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("excludePatterns", id: source.id))
+                    Text("One filename pattern per line; * and ? are supported. Settings take effect after Apply.")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !draft.savedConfigurationMatches(source) {
+                        Text("The saved settings changed. Cancel to load them before applying your edits.")
+                            .font(.caption).foregroundStyle(StudioPalette.amber)
+                    }
+                    if let draftError {
+                        Text(draftError).font(.caption).foregroundStyle(StudioPalette.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack {
+                        Button(isApplying ? "Applying…" : "Apply", action: applyDraft)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!draft.hasChanges || isApplying || !model.canManageLibrarySources)
+                            .accessibilityIdentifier(StudioControlID.LibrarySources.control("apply", id: source.id))
+                        Button("Cancel") {
+                            draft = StudioFolderSourceDraft(source: source)
+                            draftError = nil
+                        }
+                        .disabled(isApplying || (!draft.hasChanges && draftError == nil))
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("cancelDraft", id: source.id))
+                    }
+                    if !model.canManageLibrarySources {
+                        Text(model.librarySourceManagementHelp).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(isApplying)
+                .padding(.top, StudioSpacing.small)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), alignment: .leading)], alignment: .leading, spacing: 8) {
+                if hasActiveScan {
+                    Button("Cancel scan") { model.cancelFolderSourceScan(source.id) }
+                        .disabled(status?.phase == .cancelling)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("cancelScan", id: source.id))
+                } else if source.accessPolicy == .askEveryTime {
+                    StudioLibrarySourcePickerButton(title: "Authorize & scan…", systemImage: "person.badge.key", replacingSourceID: source.id)
+                        .disabled(!canChangeSavedSource || !source.isEnabled || source.isAccessReleased)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("authorizeAndScan", id: source.id))
+                } else {
+                    Button("Scan now") { model.scanLibrarySource(source.id) }
+                        .disabled(!canChangeSavedSource || !model.canRunManualScan || !source.isEnabled || source.isAccessReleased)
+                        .accessibilityIdentifier(StudioControlID.LibrarySources.control("scan", id: source.id))
+                }
+                Button("Browse ISO files") { model.browseFolderSource(source.id) }
+                    .disabled(!model.supportsFolderObservation)
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("browse", id: source.id))
+                StudioLibrarySourcePickerButton(title: "Reconnect folder…", systemImage: "folder.badge.gearshape", replacingSourceID: source.id)
+                    .disabled(!canChangeSavedSource)
+                Button("Move earlier") { model.moveLibrarySource(source.id, by: -1) }
+                    .disabled(!canChangeSavedSource || index == 0)
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("moveEarlier", id: source.id))
+                Button("Move later") { model.moveLibrarySource(source.id, by: 1) }
+                    .disabled(!canChangeSavedSource || index + 1 == sourceCount)
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("moveLater", id: source.id))
+                Button("Prune derived cache") { model.pruneLibrarySourceDerivedCache(source.id) }
+                    .disabled(!canChangeSavedSource)
+                    .help("Remove disposable discovery and unpinned derived PXE cache for this folder. Active payloads and source ISOs are preserved.")
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("pruneCache", id: source.id))
+                Button("Release access", role: .destructive, action: release).disabled(!canChangeSavedSource || source.isAccessReleased)
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("release", id: source.id))
+                Button("Remove", role: .destructive, action: remove).disabled(!canChangeSavedSource)
+                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("remove", id: source.id))
+            }.buttonStyle(.bordered)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(StudioControlID.LibrarySources.row(id: source.id))
         .onChange(of: source.revision) { _, _ in
-            includePatternsText = source.includePatterns.joined(separator: "\n")
-            excludePatternsText = source.excludePatterns.joined(separator: "\n")
-            patternError = nil
+            if !draft.hasChanges && !isApplying { draft = StudioFolderSourceDraft(source: source) }
         }
     }
+    private func applyDraft() {
+        isApplying = true
+        draftError = nil
+        let submittedDraft = draft
+        Task { @MainActor in
+            defer { isApplying = false }
+            do { draft = StudioFolderSourceDraft(source: try await model.applyFolderSourceDraft(submittedDraft)) }
+            catch { draftError = error.localizedDescription }
+        }
+    }
+}
 
-    private var patternEditor: some View {
+private struct StudioFolderObservationBrowser: View {
+    @Environment(StudioAppModel.self) private var model
+    let sourceID: UUID
+    @State private var query = ""
+    private var window: StudioFolderPageWindow { model.folderPageWindow }
+    private var source: StudioLibrarySource? { model.librarySources.first { $0.id == sourceID } }
+    private var canUsePage: Bool {
+        !window.isLoading && window.isCurrentContext && window.page?.sourceID == sourceID && window.page?.sourceRevision == source?.revision &&
+            source?.isEnabled == true && source?.isAccessReleased == false && model.canManageLibrarySources
+    }
+    var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            Text("One filename pattern per line. * and ? are supported; paths and character classes are rejected.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            TextField("Include patterns (for example, *.iso)", text: $includePatternsText, axis: .vertical)
-                .lineLimit(1...3)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier(StudioControlID.LibrarySources.control("includePatterns", id: source.id))
-
-            TextField("Exclude patterns (optional)", text: $excludePatternsText, axis: .vertical)
-                .lineLimit(1...3)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier(StudioControlID.LibrarySources.control("excludePatterns", id: source.id))
-
-            if let patternError {
-                Label(patternError, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(StudioPalette.amber)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Label("ISO files in \(source?.name ?? "selected folder")", systemImage: "opticaldisc").font(.headline)
+                Spacer(minLength: 8)
+                Button("Close") { model.closeFolderBrowser() }
             }
-
-            HStack(spacing: StudioSpacing.small) {
-                Button("Save patterns", action: savePatterns)
-                    .buttonStyle(.bordered)
-                    .studioControlAvailability(
-                        mutationAvailability("Validate and save these bounded filename patterns.")
-                    )
-                    .accessibilityIdentifier(StudioControlID.LibrarySources.control("savePatterns", id: source.id))
-                Text("Scan now to apply the new patterns.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            TextField("Search filenames or paths", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { model.browseFolderSource(sourceID, query: query) }
+                .accessibilityIdentifier("librarySources.browser.search")
+            HStack {
+                Button("Search") { model.browseFolderSource(sourceID, query: query) }
+                Button("First page") { model.firstFolderPage() }
+                if window.isLoading { ProgressView().controlSize(.small) }
+            }.buttonStyle(.bordered)
+            if let failure = window.failure {
+                Text(failure).font(.caption).foregroundStyle(StudioPalette.amber)
+                Button("Retry page") { model.retryFolderPage() }
             }
-        }
-        .padding(.top, StudioSpacing.xSmall)
-    }
-
-    private func savePatterns() {
-        guard let parsed = StudioLibrarySourcePatternPresentation.parse(
-            includeText: includePatternsText,
-            excludeText: excludePatternsText
-        ) else {
-            patternError = StudioLibrarySourcePatternPresentation.validationError(
-                includeText: includePatternsText,
-                excludeText: excludePatternsText
-            )
-            return
-        }
-        patternError = nil
-        setPatterns(parsed.include, parsed.exclude)
-        isPatternEditorExpanded = false
-    }
-
-    @ViewBuilder
-    private var sourceToggles: some View {
-        Toggle(
-            "Scan source",
-            isOn: Binding(
-                get: { source.isEnabled },
-                set: { isEnabled in setEnabled(isEnabled) }
-            )
-        )
-        .accessibilityIdentifier(StudioControlID.LibrarySources.control("enabled", id: source.id))
-        Toggle(
-            "Include subfolders",
-            isOn: Binding(
-                get: { source.isRecursive },
-                set: { isRecursive in setRecursive(isRecursive) }
-            )
-        )
-        .accessibilityIdentifier(StudioControlID.LibrarySources.control("recursive", id: source.id))
-        Toggle(
-            "Ask Every Time",
-            isOn: Binding(
-                get: { source.accessPolicy == .askEveryTime },
-                set: { asksEveryTime in
-                    setAccessPolicy(asksEveryTime ? .askEveryTime : .persistedBookmark)
+            if let page = window.page {
+                let pageSourceName = model.librarySources.first { $0.id == page.sourceID }?.name ?? "Retained folder"
+                let summary: LocalizedStringKey = page.totalCount == 1
+                    ? "1 ISO file in \(pageSourceName) · Page \(window.pageNumber)"
+                    : "\(page.totalCount) ISO files in \(pageSourceName) · Page \(window.pageNumber)"
+                Text(summary)
+                    .font(.caption).foregroundStyle(.secondary)
+                if window.isLoading || !model.folderPageMatchesCommittedSource {
+                    Text("Showing retained results from the previous selection while this request is unresolved.")
+                        .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-            )
-        )
-        .accessibilityIdentifier(StudioControlID.LibrarySources.control("askEveryTime", id: source.id))
-    }
-
-    @ViewBuilder
-    private var sourceActionButtons: some View {
-        Button(action: moveEarlier) {
-            Label("Move earlier", systemImage: "chevron.up")
-                .labelStyle(.iconOnly)
+                if page.images.isEmpty {
+                    Text(window.query.isEmpty ? "No ISO files have been recorded for this folder." : "No ISO files match this search.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            ForEach(page.images, id: \.id) { image in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "opticaldisc").foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(image.filename).font(.callout.weight(.medium))
+                                        Text(image.relativePath).font(.caption2).foregroundStyle(.secondary)
+                                            .lineLimit(2).truncationMode(.middle)
+                                        Text(image.availability.rawValue.capitalized).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    VStack(alignment: .trailing, spacing: 4) {
+                                        Button("Verify") { model.reconcileLibrarySourceObservation(image.id) }
+                                            .disabled(!canUsePage || !isAvailable(image))
+                                        if image.identity == nil {
+                                            Button("Add to Library") { model.fastAddLibrarySourceObservationAsReference(image.id) }
+                                                .disabled(!canUsePage || !isAvailable(image))
+                                        } else if image.identity?.state == .verifiedUnmatched {
+                                            Button("Add reference") { model.addLibrarySourceObservationAsReference(image.id) }
+                                                .disabled(!canUsePage || !isAvailable(image))
+                                        }
+                                    }.buttonStyle(.bordered).controlSize(.small)
+                                }
+                                .accessibilityElement(children: .contain)
+                                Divider()
+                            }
+                        }
+                    }.frame(minHeight: 140, maxHeight: 360)
+                }
+                HStack {
+                    Button("Previous") { model.previousFolderPage() }.disabled(!model.canGoPreviousFolderPage)
+                    Button("Next") { model.nextFolderPage() }.disabled(!model.canGoNextFolderPage)
+                    Spacer(minLength: 8)
+                    Text("Up to 256 files per page").font(.caption2).foregroundStyle(.secondary)
+                }.buttonStyle(.bordered)
+            } else if window.isLoading {
+                Label("Loading ISO records…", systemImage: "clock").font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .studioControlAvailability(
-            conditionalMutationAvailability(
-                canMoveEarlier,
-                unavailableReason: "This folder is already first.",
-                enabledHelp: "Move this folder earlier in deterministic scan order."
-            )
-        )
-        .accessibilityLabel("Move \(source.name) earlier")
-        .accessibilityIdentifier(StudioControlID.LibrarySources.control("moveEarlier", id: source.id))
-        Button(action: moveLater) {
-            Label("Move later", systemImage: "chevron.down")
-                .labelStyle(.iconOnly)
-        }
-        .studioControlAvailability(
-            conditionalMutationAvailability(
-                canMoveLater,
-                unavailableReason: "This folder is already last.",
-                enabledHelp: "Move this folder later in deterministic scan order."
-            )
-        )
-        .accessibilityLabel("Move \(source.name) later")
-        .accessibilityIdentifier(StudioControlID.LibrarySources.control("moveLater", id: source.id))
-        if source.accessPolicy == .askEveryTime {
-            StudioLibrarySourcePickerButton(
-                title: "Authorize & scan…",
-                systemImage: "person.badge.key",
-                replacingSourceID: source.id
-            )
-            .studioControlAvailability(
-                sourceUseAvailability(
-                    requiresScanAuthority: false,
-                    enabledHelp: "Authorize this Ask Every Time source and run one bounded scan."
-                )
-            )
-            .accessibilityIdentifier(StudioControlID.LibrarySources.control("authorizeAndScan", id: source.id))
-        } else {
-            Button("Scan now", action: scan)
-                .studioControlAvailability(
-                    sourceUseAvailability(
-                        requiresScanAuthority: true,
-                        enabledHelp: "Scan this enabled folder for safe regular ISO files now."
-                    )
-                )
-                .accessibilityIdentifier(StudioControlID.LibrarySources.control("scan", id: source.id))
-        }
-        StudioLibrarySourcePickerButton(
-            title: source.bookmarkIsStale ? "Repair bookmark…" : "Replace folder…",
-            systemImage: "folder.badge.gearshape",
-            replacingSourceID: source.id
-        )
-        .studioControlAvailability(mutationAvailability("Choose a replacement folder for this source identity."))
-        Button("Release access", role: .destructive, action: release)
-            .studioControlAvailability(
-                conditionalMutationAvailability(
-                    !source.isAccessReleased,
-                    unavailableReason: "Access to this folder has already been released.",
-                    enabledHelp: "Review release of this folder grant while retaining catalog history."
-                )
-            )
-            .accessibilityIdentifier(StudioControlID.LibrarySources.control("release", id: source.id))
-        Button("Prune derived cache", action: pruneCache)
-            .studioControlAvailability(mutationAvailability("Remove only disposable discovery cache derived from this folder."))
-            .accessibilityIdentifier(StudioControlID.LibrarySources.control("pruneCache", id: source.id))
-        Button("Remove", role: .destructive, action: remove)
-            .studioControlAvailability(mutationAvailability("Review removal of this folder grant and its discovery records."))
-            .accessibilityIdentifier(StudioControlID.LibrarySources.control("remove", id: source.id))
+        .padding(StudioSpacing.medium)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityIdentifier("librarySources.browser")
     }
-
-    private var availabilityTitle: String {
-        source.availability.displayTitle
-    }
-
-    private func mutationAvailability(_ enabledHelp: String) -> StudioControlAvailability {
-        if isRunning { return .disabled("Wait for the current operation on this source folder to finish.") }
-        if !canManage { return .disabled(managementHelp) }
-        return .enabled(enabledHelp)
-    }
-
-    private func conditionalMutationAvailability(
-        _ condition: Bool,
-        unavailableReason: String,
-        enabledHelp: String
-    ) -> StudioControlAvailability {
-        let base = mutationAvailability(enabledHelp)
-        guard base.isEnabled else { return base }
-        return condition ? base : .disabled(unavailableReason)
-    }
-
-    private func sourceUseAvailability(
-        requiresScanAuthority: Bool,
-        enabledHelp: String
-    ) -> StudioControlAvailability {
-        if isRunning { return .disabled("Wait for the current operation on this source folder to finish.") }
-        if requiresScanAuthority, !canScan { return .disabled(managementHelp) }
-        if !requiresScanAuthority, !canManage { return .disabled(managementHelp) }
-        if !source.isEnabled { return .disabled("Enable scanning for this source before using it.") }
-        if source.isAccessReleased { return .disabled("Replace or reauthorize this folder before scanning it.") }
-        return .enabled(enabledHelp)
+    private func isAvailable(_ image: DiscoveredLibraryImage) -> Bool {
+        image.availability == .available || image.availability == .changed
     }
 }
 

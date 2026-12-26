@@ -1176,7 +1176,7 @@ struct WindowsInstallTests {
         #expect(localBatch.contains("profile-bound Windows answer file"))
         #expect(localBatch.contains("/copylogs %PXE_COPY_LOGS%"))
         #expect(localBatch.contains(#"set "PXE_SETUP_EXIT_CODE=%errorlevel%""#))
-        #expect(localBatch.contains("PXEase Windows Setup exit code:"))
+        #expect(localBatch.contains("IPXease Windows Setup exit code:"))
 
         // Check boot entry contains unattend.xml
         let entry = try #require(try BootImageScriptFactory.makeBootEntry(
@@ -1231,6 +1231,72 @@ struct WindowsInstallTests {
         #expect(attendedFiles.contains { $0.source.rawValue.hasSuffix("/session/\(attendedFilename)") })
     }
 
+    @Test("Windows publication keeps reviewed overrides but legacy missing payloads cannot enable them", arguments: [true, false])
+    func windowsPublicationFallbackKeepsOverridesOptIn(_ hasReviewedPayload: Bool) async throws {
+        var fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let assessment = fixture.validator.assess(
+            image: fixture.image, libraryRoot: fixture.root,
+            endpoint: fixture.endpoint, requireRecordedIntegrity: false
+        )
+        #expect(assessment.isReady)
+        fixture.image.sourceIntegrity = assessment.sourceIntegrity
+        fixture.image.sourceIntegrityState = .verified
+        fixture.image.extractedAssetIntegrity = assessment.assetIntegrity
+        fixture.image.extractedAssetIntegrityState = .verified
+
+        let reference = try RecipePackManifest.builtInWindowsUnattendedQualificationReference()
+        let reviewed = UnattendedInstallPayload.windowsUnattend(WindowsUnattendConfiguration(
+            imageName: fixture.image.classification.displayName,
+            localAccountUsername: "ReviewedUser", localAccountPassword: "", autoLogon: false,
+            compatibilityOverrides: WindowsCompatibilityOverrides(
+                bypassTPMCheck: true, preventDeviceEncryption: true
+            ),
+            firstLogonCommands: ["cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\reviewed-marker.txt"]
+        ))
+        let profile = BootProfile(
+            name: "Windows default policy", imageID: fixture.image.id, isDefault: true,
+            allowedFirmware: [.uefiX64], installMode: .automated,
+            windowsSMBMode: .notRequired, automatedInstall: reference,
+            unattendedPayload: hasReviewedPayload ? reviewed : nil
+        )
+        let wimboot = fixture.root.appendingPathComponent("wimboot")
+        try Data("verified-wimboot".utf8).write(to: wimboot)
+        let publisher = BootScriptPublisher(
+            libraryRoot: fixture.root, faultInjector: { _, _ in },
+            availableCapacity: { _ in 100 * 1_024 * 1_024 * 1_024 },
+            recipeManifest: .builtIn, recipePackID: reference.recipePack.packID,
+            recipePackVersion: reference.recipePack.version.description,
+            recipePackManifestSHA256: reference.recipePackManifestSHA256,
+            windowsWimbootURL: wimboot,
+            windowsMediaQualifications: [fixture.qualification],
+            publicationBlockReasonForFamily: { _ in nil }
+        )
+        let publication = try await publisher.publish(
+            catalog: ImageCatalog(revision: 1, images: [fixture.image]), profiles: [profile],
+            serverAddress: fixture.endpoint.address.rawValue, httpPort: fixture.endpoint.port
+        )
+        let sealed = try Data(contentsOf: publication.generationURL.appendingPathComponent(
+            "Payloads/\(fixture.image.id.uuidString)/assets/session/unattend-\(profile.id.uuidString).xml"
+        ))
+        let xml = try #require(String(data: sealed, encoding: .utf8))
+        if hasReviewedPayload {
+            let expected = try #require(UnattendedPayloadSerializer.serialize(payload: reviewed, file: "unattend.xml"))
+            #expect(sealed == expected, "Reviewed Setup flags and commands must reach the sealed publication unchanged")
+        } else {
+            for flag in ["BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck",
+                         "BypassStorageCheck", "BypassCPUCheck", "PreventDeviceEncryption"] {
+                #expect(!xml.contains(flag))
+            }
+            #expect(!xml.contains("PXE_LAB_UNATTENDED_COMPLETE"))
+            #expect(!xml.contains("PXE_INSTALL_SUCCESS"))
+            #expect(xml.contains("<Name>Admin</Name>"))
+            #expect(!xml.contains("<AutoLogon>"))
+        }
+        #expect(!xml.contains("shutdown.exe /s /t 600"))
+        #expect(profile.unattendedPayload == (hasReviewedPayload ? reviewed : nil))
+    }
+
     @Test("Windows qualification capture shuts down only its exact automated guest")
     func windowsQualificationCaptureScopesGracefulShutdown() async throws {
         var fixture = try WindowsPublicationFixture()
@@ -1250,6 +1316,16 @@ struct WindowsInstallTests {
         let reference = try PXECore.RecipePackManifest.builtInWindowsUnattendedQualificationReference()
         let wimboot = fixture.root.appendingPathComponent("wimboot")
         try Data("verified-wimboot".utf8).write(to: wimboot)
+        let labPayload = UnattendedInstallPayload.windowsUnattend(WindowsUnattendConfiguration(
+            imageName: fixture.image.classification.displayName,
+            localAccountPassword: "", autoLogon: false,
+            compatibilityOverrides: WindowsCompatibilityOverrides(
+                bypassTPMCheck: true, bypassSecureBootCheck: true,
+                bypassRAMCheck: true, bypassStorageCheck: true,
+                bypassCPUCheck: true, preventDeviceEncryption: true
+            ),
+            firstLogonCommands: ["cmd /c echo PXE_LAB_UNATTENDED_COMPLETE > C:\\pxease-lab-installed.txt"]
+        ))
         let profile = PXECore.BootProfile(
             name: "Exact Windows unattended capture",
             imageID: fixture.image.id,
@@ -1257,7 +1333,8 @@ struct WindowsInstallTests {
             allowedFirmware: [.uefiX64],
             installMode: .automated,
             windowsSMBMode: .notRequired,
-            automatedInstall: reference
+            automatedInstall: reference,
+            unattendedPayload: labPayload
         )
         let answerRelativePath =
             "Payloads/\(fixture.image.id.uuidString)/assets/session/unattend-\(profile.id.uuidString).xml"
@@ -1524,7 +1601,7 @@ struct WindowsInstallTests {
         #expect(installScript.contains(#"/copylogs %PXE_COPY_LOGS%"#))
         #expect(installScript.contains(#"set "PXE_SETUP_EXIT_CODE=%errorlevel%""#))
         #expect(installScript.contains(#"Windows Setup exited with error %PXE_SETUP_EXIT_CODE%."#))
-        #expect(installScript.contains(#"> \\.\COM1 echo PXEase Windows Setup exit code:"#))
+        #expect(installScript.contains(#"> \\.\COM1 echo IPXease Windows Setup exit code:"#))
         #expect(installScript.contains(#"call :pxease_retain_setup_diagnostics"#))
         #expect(installScript.contains(#"set "PXE_DIAGNOSTIC_DESTINATION=%~1\PXEaseSetupLogs""#))
         #expect(installScript.contains(#"%PXE_DIAGNOSTIC_DESTINATION%\PXEaseSetupExitCode.txt"#))

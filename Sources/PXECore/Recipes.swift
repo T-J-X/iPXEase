@@ -466,6 +466,10 @@ private enum Glob {
 }
 
 public extension BootRecipeManifest {
+    static let inspectedWindowsRecipeID = "org.pxestudio.windows.x64"
+    static let inspectedWindowsMetadataKey = "windowsWIMInspection"
+    static let inspectedWindowsMetadataValue = "x64-client-v1"
+
     static let builtIn = BootRecipeManifest(recipes: [
         BootRecipe(
             id: "org.pxestudio.windows11.ltsc2024",
@@ -500,6 +504,40 @@ public extension BootRecipeManifest {
             ],
             priority: 110,
             notes: "Publication is additionally gated by an exact full-ISO digest qualification. The local Windows Admin account is independent from SMB source credentials."
+        ),
+        BootRecipe(
+            id: inspectedWindowsRecipeID,
+            displayName: "Inspected Windows 10 and Windows 11 x64 installation media",
+            family: .windows,
+            architectures: [.x86_64],
+            supportedFirmware: [.legacyBIOS, .uefiX64],
+            secureBootPolicy: .unsupported,
+            strategy: .windowsWIM,
+            detection: RecipeDetectionRule(
+                requiredPathPatterns: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+                requiredMetadataPatterns: [inspectedWindowsMetadataKey: [inspectedWindowsMetadataValue]]
+            ),
+            assets: [
+                RecipeAssetRule(role: "bcd", kind: .windowsBCD, candidatePaths: ["boot/bcd"]),
+                RecipeAssetRule(role: "boot-sdi", kind: .windowsBootSDI, candidatePaths: ["boot/boot.sdi"]),
+                RecipeAssetRule(role: "boot-wim", kind: .windowsBootWIM, candidatePaths: ["sources/boot.wim"]),
+            ],
+            readinessTier: .experimental,
+            installationSourceStrategy: .sessionReadOnlySMB,
+            pathCasePolicy: .insensitive,
+            extractionPolicy: RecipeExtractionPolicy(
+                maximumAssetCount: 3,
+                maximumTotalBytes: 1_024 * 1_024 * 1_024
+            ),
+            fixtureIDs: ["inspected-windows10-x64-wim-layout", "inspected-windows11-x64-wim-layout"],
+            limitations: [
+                "Preparation requires source-bound inspection of x64 Windows PE, client installation WIM metadata, and complete setup files; filenames and boot-file presence alone are insufficient.",
+                "Prepared boot assets do not qualify installation media for a particular PC. Client network, storage drivers, installation and lifecycle results require separate validation.",
+                "Secure Boot remains unsupported until the entire loaded chain is qualified.",
+                "The existing network installation source uses a session-scoped authenticated read-only SMB share. ESD and split SWM installation sources require conversion to a single WIM."
+            ],
+            priority: 120,
+            notes: "Install and WinPE builds are inspected independently. The metadata marker selects this layout only after the service validates the complete source binding; synthetic fixtures do not establish physical boot or installation qualification."
         ),
         BootRecipe(
             id: "org.pxestudio.ubuntu.lts",

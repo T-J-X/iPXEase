@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>PXEase</string>
+    <string>IPXease</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -13,13 +13,15 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>PXEase</string>
+    <string>IPXease</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>IPXeaseCatalogSchemaVersion</key>
+    <integer>28</integer>
     <key>PXEStudioReleaseChannel</key>
     <string>$(PXE_STUDIO_RELEASE_CHANNEL)</string>
     <key>PXEaseReleaseChannel</key>
@@ -33,9 +35,9 @@
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>NSHumanReadableCopyright</key>
-    <string>Copyright © 2026 PXEase.</string>
+    <string>Copyright © 2026 IPXease.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>PXEase discovers boot clients and serves operating-system installation files on your selected local network.</string>
+    <string>IPXease discovers boot clients and serves operating-system installation files on your selected local network.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_pxestudio._tcp</string>

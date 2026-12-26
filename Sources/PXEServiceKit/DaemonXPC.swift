@@ -42,6 +42,11 @@ public enum DaemonXPCRequestKind: String, Codable, Sendable, CaseIterable {
     case revokeQualificationEvidence
     case acceptQualificationCampaign
     case revokeQualificationCampaign
+    case localTestClientBridgeCapabilities
+    case prepareLocalTestClientBridge
+    case registerLocalTestClientBridge
+    case revokeLocalTestClientBridge
+    case localTestClientBridgeStatus
     case launchTestClient
     case stopTestClient
     case testClientStatus
@@ -291,6 +296,11 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
     case revokeQualificationEvidence(DaemonQualificationEvidenceRevokePayload)
     case acceptQualificationCampaign(DaemonQualificationCampaignAcceptPayload)
     case revokeQualificationCampaign(DaemonQualificationCampaignRevokePayload)
+    case localTestClientBridgeCapabilities(LocalTestClientBridgeCapabilitiesRequest)
+    case prepareLocalTestClientBridge(LocalTestClientBridgePrepareRequest)
+    case registerLocalTestClientBridge(LocalTestClientBridgeRegisterRequest)
+    case revokeLocalTestClientBridge(LocalTestClientBridgeReference)
+    case localTestClientBridgeStatus(LocalTestClientBridgeReference)
     case launchTestClient(DaemonTestClientLaunchPayload)
     case stopTestClient(DaemonTestClientStopPayload)
     case testClientStatus(DaemonTestClientStatusRequest)
@@ -342,6 +352,11 @@ public enum DaemonXPCRequestPayload: Codable, Sendable, Equatable {
         case .revokeQualificationEvidence: .revokeQualificationEvidence
         case .acceptQualificationCampaign: .acceptQualificationCampaign
         case .revokeQualificationCampaign: .revokeQualificationCampaign
+        case .localTestClientBridgeCapabilities: .localTestClientBridgeCapabilities
+        case .prepareLocalTestClientBridge: .prepareLocalTestClientBridge
+        case .registerLocalTestClientBridge: .registerLocalTestClientBridge
+        case .revokeLocalTestClientBridge: .revokeLocalTestClientBridge
+        case .localTestClientBridgeStatus: .localTestClientBridgeStatus
         case .launchTestClient: .launchTestClient
         case .stopTestClient: .stopTestClient
         case .testClientStatus: .testClientStatus
@@ -412,6 +427,11 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
     case qualificationEvidenceRevoked(PXECore.QualificationEvidenceRecord)
     case qualificationCampaignAccepted(PXECore.QualificationCampaignRecord)
     case qualificationCampaignRevoked(PXECore.QualificationCampaignRecord)
+    case localTestClientBridgeCapabilities(LocalTestClientBridgeCapabilities)
+    case localTestClientBridgePrepared(LocalTestClientBridgeGrant)
+    case localTestClientBridgeRegistered(LocalTestClientBridgeStatus)
+    case localTestClientBridgeRevoked(LocalTestClientBridgeStatus)
+    case localTestClientBridgeStatus(LocalTestClientBridgeStatus)
     case testClientLaunched(PXECore.TestClientStatus)
     case testClientStopped(PXECore.TestClientStatus)
     case testClientStatus(PXECore.TestClientStatus)
@@ -463,6 +483,11 @@ public enum DaemonXPCResponsePayload: Codable, Sendable, Equatable {
         case .qualificationEvidenceRevoked: .revokeQualificationEvidence
         case .qualificationCampaignAccepted: .acceptQualificationCampaign
         case .qualificationCampaignRevoked: .revokeQualificationCampaign
+        case .localTestClientBridgeCapabilities: .localTestClientBridgeCapabilities
+        case .localTestClientBridgePrepared: .prepareLocalTestClientBridge
+        case .localTestClientBridgeRegistered: .registerLocalTestClientBridge
+        case .localTestClientBridgeRevoked: .revokeLocalTestClientBridge
+        case .localTestClientBridgeStatus: .localTestClientBridgeStatus
         case .testClientLaunched: .launchTestClient
         case .testClientStopped: .stopTestClient
         case .testClientStatus: .testClientStatus
@@ -588,6 +613,11 @@ public struct DaemonXPCRequest: Codable, Sendable, Equatable {
         case .setPrimaryImageLocation(let request): try request.validate()
         case .preflightImageRemoval(let request): try request.validate()
         case .removeImage(let request): try request.validate()
+        case .localTestClientBridgeCapabilities(let payload): try payload.validate()
+        case .prepareLocalTestClientBridge(let payload): try payload.validate()
+        case .registerLocalTestClientBridge(let payload): try payload.validate()
+        case .revokeLocalTestClientBridge(let payload): try payload.validate()
+        case .localTestClientBridgeStatus(let payload): try payload.validate()
         case .diagnostics(let payload): try payload.validate()
         case .migrateDataRoot(let payload): try payload.validate()
         case .installMiniTFTPPayload(let payload): try payload.validateForPersistence()
@@ -865,7 +895,7 @@ private extension DaemonDataRootMigrationPayload {
               targetRoot.standardizedFileURL == targetRoot,
               targetRoot.lastPathComponent == "PXEase" else {
             throw ServiceError.invalidConfiguration(
-                "The data-root migration target must be an absolute standardized PXEase root for a non-root user."
+                "The data-root migration target must be an absolute standardized IPXease root for a non-root user."
             )
         }
     }
@@ -1063,6 +1093,31 @@ public struct DaemonXPCResponse: Codable, Sendable, Equatable {
                 try result.validate(commandID: request.commandID, imageID: mutationRequest.imageID)
                 try validateImageLocationMutationResult {
                     try result.validate(commandID: request.commandID, for: mutationRequest)
+                }
+            case (.localTestClientBridgeCapabilities(let submitted), .localTestClientBridgeCapabilities(let result)):
+                try result.validate()
+                guard result.supported == result.availableInterfaces.contains(submitted.interfaceName) else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+            case (.prepareLocalTestClientBridge(let submitted), .localTestClientBridgePrepared(let result)):
+                try result.validate()
+                guard result.sessionID == submitted.sessionID, result.deploymentRun == submitted.deploymentRun,
+                      result.network == submitted.network else { throw DaemonXPCContractError.kindMismatch }
+            case (.registerLocalTestClientBridge(let submitted), .localTestClientBridgeRegistered(let result)):
+                try result.validate()
+                guard result.sessionID == submitted.sessionID, result.bridgeID == submitted.bridgeID,
+                      result.launchNonce == submitted.launchNonce,
+                      result.supervisorIdentity?.processIdentifier == submitted.guardianPID,
+                      result.physicalClientIdentity?.processIdentifier == submitted.qemuPID,
+                      result.state == (submitted.stage == .gatedChild ? .gatedChild : .active) else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+            case (.revokeLocalTestClientBridge(let submitted), .localTestClientBridgeRevoked(let result)),
+                 (.localTestClientBridgeStatus(let submitted), .localTestClientBridgeStatus(let result)):
+                try result.validate()
+                guard result.sessionID == submitted.sessionID,
+                      submitted.bridgeID == nil || result.bridgeID == submitted.bridgeID else {
+                    throw DaemonXPCContractError.kindMismatch
                 }
             case (
                 .prepareWindowsSMBSession(let preparationRequest),
@@ -1632,7 +1687,7 @@ final class DaemonXPCExportedService: NSObject, PXEDaemonXPCProtocol, @unchecked
         let retry = controller.retryAfterMilliseconds
         return PXECore.ServiceErrorDTO(
             code: "busy",
-            message: "PXEase is busy; retry after \(retry) ms.",
+            message: "IPXease is busy; retry after \(retry) ms.",
             recoverySuggestion: "Retry this operation after \(retry) milliseconds.",
             retryAfterMilliseconds: retry
         )
@@ -1716,6 +1771,9 @@ extension DaemonXPCRequestKind {
     var workClass: XPCWorkClass {
         switch self {
         case .stop: .shutdown
+        case .revokeLocalTestClientBridge: .clientCleanup
+        case .localTestClientBridgeCapabilities, .localTestClientBridgeStatus: .control
+        case .prepareLocalTestClientBridge, .registerLocalTestClientBridge: .mutation
         case .snapshot, .listServiceEvents, .listLibrarySources, .listRecipePacks, .listDownloads,
              .listImageLocations, .listCatalogMetadata, .listQualificationAuthority,
              .heartbeat: .control

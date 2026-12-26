@@ -6,8 +6,11 @@ struct ReleaseToolingTests {
     @Test("release and installer scripts are valid zsh")
     func scriptsParse() throws {
         let relativeScripts = [
+            "Scripts/check.sh",
+            "Scripts/verify-third-party-licenses.sh",
             "Scripts/build-app.sh",
             "Scripts/release-security.sh",
+            "Scripts/installer-rendering.zsh",
             "Scripts/notarize.sh",
             "Scripts/generate-appcast.sh",
             "Scripts/build-installer.sh",
@@ -19,6 +22,11 @@ struct ReleaseToolingTests {
             "Scripts/Installer/preinstall",
             "Scripts/Installer/postinstall",
             "Scripts/LocalInstaller/postinstall",
+            "Scripts/product-migration.zsh",
+            "Scripts/rollback-product-rename.sh",
+            "Scripts/installed-product.zsh",
+            "Scripts/PXEStudio",
+            "Scripts/build-product-migration-native.sh",
             "Scripts/run-phase0-evidence.sh",
             "Scripts/qualify-swift64.sh",
             "Scripts/q0-capture-process-pids.sh",
@@ -85,7 +93,7 @@ struct ReleaseToolingTests {
         ]
         let stagingRoot = try temporaryDirectory(named: "release-scripts-parse")
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
-        let scripts = try relativeScripts.map { relativePath -> String in
+        for relativePath in relativeScripts {
             let source = repositoryRoot.appendingPathComponent(relativePath)
             let staged = stagingRoot.appendingPathComponent(relativePath)
             try FileManager.default.createDirectory(
@@ -95,16 +103,77 @@ struct ReleaseToolingTests {
             // Avoid clonefileat: the Xcode-hosted test sandbox can block the
             // copy-on-write fast path even when ordinary file I/O is allowed.
             try Data(contentsOf: source).write(to: staged, options: .atomic)
-            return staged.path
+            // zsh treats arguments after the first script as its positional
+            // parameters. Each installer and launcher needs its own parse.
+            let result = try run(
+                executable: URL(fileURLWithPath: "/bin/zsh"),
+                arguments: ["-fn", staged.path],
+                environment: [:],
+                timeout: 10
+            )
+            #expect(result.status == 0, Comment(rawValue: "\(relativePath): \(result.output)"))
+        }
+    }
+
+    @Test("XcodeGen keeps the distributed notification exception on the UI test runner only")
+    func uiTestEntitlementsContract() throws {
+        let project = try scriptSource("project.yml")
+        let path = "Resources/Tests/PXEStudioUITests.entitlements"
+        let target = try #require(project.range(of: "\n  PXEStudioUITests:\n"))
+        let settings = project[target.upperBound...].split(separator: "\n").prefix {
+            $0.hasPrefix("    ")
+        }
+        #expect(settings.contains { $0.trimmingCharacters(in: .whitespaces) == "CODE_SIGN_ENTITLEMENTS: \(path)" })
+        #expect(project.components(separatedBy: path).count == 2)
+
+        let data = try Data(contentsOf: repositoryRoot.appendingPathComponent(path))
+        let values = try PropertyListDecoder().decode([String: [String]].self, from: data)
+        #expect(values == [
+            "com.apple.security.temporary-exception.sbpl": ["(allow distributed-notification-post)"]
+        ])
+    }
+
+    @Test("private library exceptions and test permissions stay out of distribution entitlements")
+    func productionEntitlementsContract() throws {
+        func read(_ path: String) throws -> [String: Any] {
+            let data = try Data(contentsOf: repositoryRoot.appendingPathComponent("Resources/" + path))
+            let decoded = try PropertyListSerialization.propertyList(from: data, format: nil)
+            return try #require(decoded as? [String: Any])
         }
 
-        let result = try run(
-            executable: URL(fileURLWithPath: "/bin/zsh"),
-            arguments: ["-n"] + scripts,
-            environment: [:]
-        )
+        let disableValidation = "com.apple.security.cs.disable-library-validation"
+        let lookup = "com.apple.security.temporary-exception.mach-lookup.global-name"
+        let app = try read("App/PXEStudio.entitlements")
+        let allowed: Set<String> = [
+            "com.apple.security.app-sandbox",
+            "com.apple.security.files.user-selected.read-only",
+            "com.apple.security.network.client",
+            "com.apple.security.network.server",
+            lookup,
+        ]
+        #expect(Set(app.keys).isSubset(of: allowed))
+        #expect(app[lookup] as? [String] == ["dev.pxestudio.daemon"])
 
-        #expect(result.status == 0, Comment(rawValue: result.output))
+        var localApp = try read("App/PXEStudioLocalAdHoc.entitlements")
+        let privateException = localApp.removeValue(forKey: disableValidation) as? Bool
+        #expect(privateException == true)
+        #expect(NSDictionary(dictionary: app).isEqual(to: localApp))
+
+        let daemon = try read("Helper/PXEStudioDaemon.entitlements")
+        #expect(daemon as? [String: Bool] == [disableValidation: false])
+        let local = try read("Helper/PXEStudioDaemonLocalAdHoc.entitlements")
+        #expect(local as? [String: Bool] == [disableValidation: true])
+        let modelRunner = try read("Helper/PXELocalModelRunnerLocalAdHoc.entitlements")
+        #expect(modelRunner as? [String: Bool] == [disableValidation: true])
+
+        let project = try scriptSource("project.yml")
+        let distribution = try scriptSource("Scripts/build-app.sh")
+        for path in ["Resources/App/PXEStudio.entitlements", "Resources/Helper/PXEStudioDaemon.entitlements"] {
+            #expect(project.contains("CODE_SIGN_ENTITLEMENTS: " + path))
+            #expect(distribution.contains("--entitlements \"$project_root/" + path + "\""))
+        }
+        #expect(!project.contains("LocalAdHoc.entitlements"))
+        #expect(!distribution.contains("LocalAdHoc.entitlements"))
     }
 
     @Test("qualification-only TPM notices remain separate and hash bound")
@@ -151,6 +220,9 @@ struct ReleaseToolingTests {
         #expect(source.contains(#"retain_result_bundle_if_present "$test_result_staged" "$test_result""#))
         #expect(!source.contains(#"derived_data="$evidence_dir/DerivedData""#))
         #expect(testInvocation.contains("-project \"$qualification_project_root/PXEStudio.xcodeproj\""))
+        #expect(source.contains("-only-testing:IPXeaseLocalTestSupervisorTests"))
+        #expect(source.contains("Tests/IPXeaseLocalTestSupervisorTests"))
+        #expect(testInvocation.contains(#""${targets_to_test[@]}""#))
         #expect(testInvocation.contains("-collect-test-diagnostics never"))
         #expect(testInvocation.contains("-resultBundlePath \"$test_result_staged\""))
         #expect(testInvocation.contains("-parallel-testing-enabled NO"))
@@ -590,13 +662,15 @@ struct ReleaseToolingTests {
         #expect(wholePackageInstaller.contains("99b99e41d0ce09ff0c2d1979213d948c9378c79ac7b9e87407ae636cb0d1ac3f"))
         #expect(wholePackageInstaller.contains("receipt_version\" == 115 && \"$installed_build\" == 115"))
         #expect(wholePackageInstaller.contains("538a2dbbadcf907fb3910aa69e11b7c80d333950731809ade67129eda80c9a7a"))
-        #expect(!convenienceRunner.contains("sleep 90"))
-        #expect(!unattendedConvenienceRunner.contains("sleep 90"))
-        #expect(convenienceRunner.contains("exec \"$project_root/Scripts/run-pass10-windows-attended-smb-build115.sh\""))
-        #expect(unattendedConvenienceRunner.contains("exec \"$project_root/Scripts/run-pass10-windows-unattended-smb-build115.sh\""))
-        #expect(convenienceRunner.contains("PXEStudio-local-helper-0.1.0-115-20260902T044234Z.pkg"))
+        #expect(wholePackageInstaller.contains("pkgutil --pkgs"))
+        #expect(wholePackageInstaller.contains("/Applications/IPXease.app"))
+        #expect(convenienceRunner.contains(#"exec "$project_root/Scripts/launch-installed-pxease.command" "$@""#))
+        #expect(!convenienceRunner.contains("run-pass"))
+        #expect(!convenienceRunner.contains("/usr/sbin/installer"))
+        #expect(!unattendedConvenienceRunner.contains("/usr/sbin/installer"))
+        #expect(unattendedConvenienceRunner.contains("export PXE_PASS10_BUILD=115"))
+        #expect(unattendedConvenienceRunner.contains(#"exec "$project_root/Scripts/run-pass10-windows-unattended-smb-build115.sh""#))
         #expect(unattendedConvenienceRunner.contains("PXEStudio-local-helper-0.1.0-115-20260902T044234Z.pkg"))
-        #expect(convenienceRunner.contains("99b99e41d0ce09ff0c2d1979213d948c9378c79ac7b9e87407ae636cb0d1ac3f"))
         #expect(unattendedConvenienceRunner.contains("99b99e41d0ce09ff0c2d1979213d948c9378c79ac7b9e87407ae636cb0d1ac3f"))
         #expect(!convenienceRunner.contains("pkill"))
         #expect(!unattendedConvenienceRunner.contains("pkill"))
@@ -1335,7 +1409,8 @@ struct ReleaseToolingTests {
         #expect(appModel.contains("serviceReadinessTimedOut"))
         #expect(appModel.contains("service-started phase="))
         #expect(appModel.contains("isQualificationCaptureRunning"))
-        #expect(appModel.contains("server-toggle-refused=qualification-capture-active"))
+        // An explicit capture retains the operator's Stop control.
+        #expect(!appModel.contains("server-toggle-refused=qualification-capture-active"))
         #expect(!appModel.contains("if self.qualificationCaptureActive {"))
         #expect(appModel.contains("it still needs the ordinary observation heartbeat"))
     }
@@ -1537,9 +1612,9 @@ struct ReleaseToolingTests {
     func latestLocalLauncherIncludesXcodeProducts() throws {
         let source = try scriptSource("Scripts/open-latest-local-app.sh")
 
-        #expect(source.contains(".build/xcode-*/Build/Products/*/'PXE Studio.app'"))
+        #expect(source.contains(".build/xcode-*/Build/Products/*/\"$product.app\""))
         #expect(source.contains("Contents/Info.plist"))
-        #expect(source.contains("Contents/MacOS/PXE Studio"))
+        #expect(source.contains("Contents/MacOS/$product"))
         #expect(source.contains("setopt null_glob"))
     }
 
@@ -1592,6 +1667,9 @@ struct ReleaseToolingTests {
         let buildApp = try scriptSource("Scripts/build-app.sh")
 
         #expect(buildApp.contains("if ! archive_app; then"))
+        let publisher = try scriptSource("Scripts/publish-update.sh")
+        #expect(publisher.contains(#"ARCHS="arm64 x86_64" IPXEASE_REQUIRE_UNIVERSAL=1"#))
+        #expect(buildApp.contains("IPXEASE_REQUIRE_UNIVERSAL"))
         #expect(buildApp.contains("Universal archive failed; retrying the supported arm64 archive lane."))
         #expect(buildApp.contains("build_settings[1]=\"ARCHS=$architectures\""))
         #expect(buildApp.contains("build_settings[2]=\"ONLY_ACTIVE_ARCH=YES\""))
@@ -1652,7 +1730,7 @@ struct ReleaseToolingTests {
         #expect(notarizeApp.components(separatedBy: "pxe_verify_app_identity").count == 3)
         #expect(buildInstaller.contains("pxe_verify_package_contents"))
         #expect(buildInstaller.contains("pre-notarization.sha256"))
-        #expect(buildInstaller.contains("staged_app=\"$work_root/PXE Studio.app\""))
+        #expect(buildInstaller.contains("staged_app=\"$work_root/IPXease.app\""))
         #expect(buildInstaller.contains("--component \"$staged_app\""))
         #expect(!buildInstaller.contains("--component \"$app_bundle\""))
         #expect(postinstall.contains("expected_team_identifier=\"__PXE_STUDIO_TEAM_ID__\""))
@@ -1731,7 +1809,7 @@ struct ReleaseToolingTests {
         #expect(localPostinstall.contains("/usr/bin/codesign --verify --deep --strict"))
         #expect(localPostinstall.contains("Signature=adhoc"))
         #expect(localPostinstall.contains("TeamIdentifier=not set"))
-        #expect(localPostinstall.contains("--help"))
+        #expect(localPostinstall.contains("helper-help"))
         #expect(localPostinstall.contains("validate_cdhash_dictionary_shape"))
         #expect(localPostinstall.contains("--all-architectures -R="))
         #expect(localComponents?.count == 1)
@@ -1771,15 +1849,48 @@ struct ReleaseToolingTests {
         let packagedScripts = fixtureRoot.appendingPathComponent("Scripts")
         try FileManager.default.createDirectory(at: packagePayload, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: packagedScripts, withIntermediateDirectories: true)
-        try Data("payload".utf8).write(to: packagePayload.appendingPathComponent("payload.txt"))
+        let fixtureApp = packagePayload.appendingPathComponent("IPXease.app")
+        let fixtureContents = fixtureApp.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: fixtureContents, withIntermediateDirectories: true)
+        let fixtureInfo = fixtureContents.appendingPathComponent("Info.plist")
+        func writeReaderSchema(_ element: String?) throws {
+            let schema = element.map { "<key>IPXeaseCatalogSchemaVersion</key>" + $0 } ?? ""
+            try """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>dev.pxestudio.app</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            \(schema)</dict></plist>
+            """.write(to: fixtureInfo, atomically: true, encoding: .utf8)
+        }
+        try writeReaderSchema("<integer>25</integer>")
 
         let expectedScripts = repositoryRoot.appendingPathComponent("Scripts/Installer")
         let packagedPreinstall = packagedScripts.appendingPathComponent("preinstall")
         let packagedPostinstall = packagedScripts.appendingPathComponent("postinstall")
-        try FileManager.default.copyItem(
-            at: expectedScripts.appendingPathComponent("preinstall"),
-            to: packagedPreinstall
-        )
+        for companion in ["product-migration.zsh", "rollback-product-rename.sh", "installed-product.zsh"] {
+            let packaged = packagedScripts.appendingPathComponent(companion)
+            try FileManager.default.copyItem(at: expectedScripts.deletingLastPathComponent().appendingPathComponent(companion), to: packaged)
+            try setExecutable(packaged)
+        }
+        // This fixture exercises expanded lifecycle bytes and payload metadata.
+        // Only native identity admission is overridden; the inert native fixture
+        // is hashed but never executed. This is not signed-package qualification.
+        let fixtureNative = packagedScripts.appendingPathComponent("product-migration-native")
+        let fixtureNativeBytes = Data("inert native signed-byte stand-in\n".utf8)
+        try fixtureNativeBytes.write(to: fixtureNative)
+        try setExecutable(fixtureNative)
+        let nativeDigest = try sha256(fixtureNative)
+        let renderedPreinstall = try String(contentsOf: expectedScripts.appendingPathComponent("preinstall"), encoding: .utf8)
+            .replacingOccurrences(of: "__PXE_STUDIO_TEAM_ID__", with: "ABCDE12345")
+            .replacingOccurrences(of: "__IPXEASE_RELEASE_BUILD__", with: "1")
+            .replacingOccurrences(of: "__IPXEASE_CATALOG_SCHEMA_VERSION__", with: "25")
+            .replacingOccurrences(of: "__IPXEASE_MIGRATION_NATIVE_SHA256__", with: nativeDigest)
+        try renderedPreinstall.write(to: packagedPreinstall, atomically: true, encoding: .utf8)
+        let scriptAdmissionCommand = #"source "$1"; pxe_verify_migration_native_identity() { [[ -f "$1" && ! -L "$1" && -x "$1" ]]; }; pxe_verify_installer_scripts "$2" "$3" "$4" "$2/Payload/IPXease.app""#
+
         let renderedPostinstall = try String(
             contentsOf: expectedScripts.appendingPathComponent("postinstall"),
             encoding: .utf8
@@ -1797,10 +1908,69 @@ struct ReleaseToolingTests {
             expansion: exactExpansion
         )
         let exact = try runReleaseSecurity(
-            command: #"source "$1"; pxe_verify_installer_scripts "$2" "$3" "$4""#,
+            command: scriptAdmissionCommand,
             arguments: [exactExpansion.path, "ABCDE12345", expectedScripts.path]
         )
         #expect(exact.status == 0, Comment(rawValue: exact.output))
+
+        func expandedAdmission(_ name: String) throws -> (status: Int32, output: String) {
+            let package = fixtureRoot.appendingPathComponent("\(name).pkg")
+            let expansion = fixtureRoot.appendingPathComponent("\(name)-expanded")
+            try buildAndExpandComponentPackage(
+                payload: packagePayload, scripts: packagedScripts,
+                package: package, expansion: expansion
+            )
+            return try runReleaseSecurity(
+                command: scriptAdmissionCommand,
+                arguments: [expansion.path, "ABCDE12345", expectedScripts.path]
+            )
+        }
+        let invalidSchemas: [(String, String?)] = [
+            ("missing-schema", nil),
+            ("string-schema", "<string>25</string>"),
+            ("boolean-schema", "<true/>"),
+            ("real-schema", "<real>25.0</real>"),
+            ("zero-schema", "<integer>0</integer>"),
+            ("negative-schema", "<integer>-1</integer>"),
+            ("overflow-schema", "<integer>2147483648</integer>"),
+        ]
+        for (name, element) in invalidSchemas {
+            try writeReaderSchema(element)
+            let invalid = try expandedAdmission(name)
+            #expect(invalid.status == 65, Comment(rawValue: name + ": " + invalid.output))
+            #expect(invalid.output.contains("no valid integer IPXeaseCatalogSchemaVersion"))
+        }
+        try writeReaderSchema("<integer>26</integer>")
+        let mismatchedReader = try expandedAdmission("different-reader")
+        #expect(mismatchedReader.status == 65)
+        #expect(mismatchedReader.output.contains("preinstall script does not match"))
+        try writeReaderSchema("<integer>25</integer>")
+
+        try renderedPreinstall.replacingOccurrences(of: "incoming_release_build='1'", with: "incoming_release_build='2'")
+            .write(to: packagedPreinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPreinstall)
+        let mismatchedBuild = try expandedAdmission("different-build")
+        #expect(mismatchedBuild.status == 65)
+        #expect(mismatchedBuild.output.contains("preinstall script does not match"))
+        try renderedPreinstall.write(to: packagedPreinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPreinstall)
+
+        try Data("substituted native bytes\n".utf8).write(to: fixtureNative)
+        try setExecutable(fixtureNative)
+        let substitutedNative = try expandedAdmission("substituted-native")
+        #expect(substitutedNative.status == 65)
+        #expect(substitutedNative.output.contains("preinstall script does not match"))
+        try fixtureNativeBytes.write(to: fixtureNative)
+        try setExecutable(fixtureNative)
+
+        try renderedPreinstall.replacingOccurrences(of: nativeDigest, with: String(repeating: "0", count: 64))
+            .write(to: packagedPreinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPreinstall)
+        let differentPin = try expandedAdmission("different-native-pin")
+        #expect(differentPin.status == 65)
+        #expect(differentPin.output.contains("preinstall script does not match"))
+        try renderedPreinstall.write(to: packagedPreinstall, atomically: true, encoding: .utf8)
+        try setExecutable(packagedPreinstall)
 
         try (renderedPostinstall + "\n# unexpected package mutation\n")
             .write(to: packagedPostinstall, atomically: true, encoding: .utf8)
@@ -1814,7 +1984,7 @@ struct ReleaseToolingTests {
             expansion: mutatedExpansion
         )
         let mutated = try runReleaseSecurity(
-            command: #"source "$1"; pxe_verify_installer_scripts "$2" "$3" "$4""#,
+            command: scriptAdmissionCommand,
             arguments: [mutatedExpansion.path, "ABCDE12345", expectedScripts.path]
         )
         #expect(mutated.status == 65)
@@ -1833,7 +2003,7 @@ struct ReleaseToolingTests {
             expansion: extraExpansion
         )
         let extra = try runReleaseSecurity(
-            command: #"source "$1"; pxe_verify_installer_scripts "$2" "$3" "$4""#,
+            command: scriptAdmissionCommand,
             arguments: [extraExpansion.path, "ABCDE12345", expectedScripts.path]
         )
         #expect(extra.status == 65)
@@ -1875,7 +2045,7 @@ struct ReleaseToolingTests {
         #expect(valid.status == 0, Comment(rawValue: valid.output))
         let invalid = try runReleaseSecurity(command: command, arguments: [invalidBOM.path])
         #expect(invalid.status == 65)
-        #expect(invalid.output.contains("payload outside the PXEase application payload"))
+        #expect(invalid.output.contains("payload outside the IPXease application payload"))
     }
 
     @Test("release archive staging makes a digest-bound private copy")
@@ -1952,7 +2122,7 @@ struct ReleaseToolingTests {
             arguments: [distribution.path, packageInfo.path, payload.path]
         )
         #expect(rejected.status == 65)
-        #expect(rejected.output.contains("do not identify the same PXEase build"))
+        #expect(rejected.output.contains("do not identify the same IPXease build"))
     }
 
     @Test("package signature inspection failures are rejected explicitly")
@@ -2021,6 +2191,8 @@ struct ReleaseToolingTests {
         let fixtureRoot = try temporaryDirectory(named: "release-archive-structure")
         defer { try? FileManager.default.removeItem(at: fixtureRoot) }
         let validArchive = fixtureRoot.appendingPathComponent("valid.zip")
+        let modernArchive = fixtureRoot.appendingPathComponent("modern.zip")
+        let mixedArchive = fixtureRoot.appendingPathComponent("mixed.zip")
         let traversalArchive = fixtureRoot.appendingPathComponent("traversal.zip")
         let collisionArchive = fixtureRoot.appendingPathComponent("collision.zip")
         try writeStoredZip(
@@ -2030,6 +2202,14 @@ struct ReleaseToolingTests {
             ],
             to: validArchive
         )
+        try writeStoredZip(entries: [
+            ("IPXease.app/Contents/Info.plist", Data("plist".utf8)),
+            ("IPXease.app/Contents/MacOS/IPXease", Data("binary".utf8)),
+        ], to: modernArchive)
+        try writeStoredZip(entries: [
+            ("IPXease.app/Contents/Info.plist", Data("modern".utf8)),
+            ("PXE Studio.app/Contents/Info.plist", Data("previous".utf8)),
+        ], to: mixedArchive)
         try writeStoredZip(
             entries: [
                 ("PXE Studio.app/Contents/../escape", Data("escape".utf8)),
@@ -2047,6 +2227,10 @@ struct ReleaseToolingTests {
         let command = #"source "$1"; pxe_verify_release_archive_structure "$2""#
         let valid = try runReleaseSecurity(command: command, arguments: [validArchive.path])
         #expect(valid.status == 0, Comment(rawValue: valid.output))
+        let modern = try runReleaseSecurity(command: command, arguments: [modernArchive.path])
+        #expect(modern.status == 0, Comment(rawValue: modern.output))
+        let mixed = try runReleaseSecurity(command: command, arguments: [mixedArchive.path])
+        #expect(mixed.status == 65, Comment(rawValue: mixed.output))
 
         let traversal = try runReleaseSecurity(command: command, arguments: [traversalArchive.path])
         #expect(traversal.status == 65)
@@ -2260,7 +2444,7 @@ struct ReleaseToolingTests {
         // output for the caller's assertion and diagnostics.
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("PXEStudio-release-tooling-\(UUID().uuidString).log")
-        FileManager.default.createFile(atPath: outputURL.path, contents: nil)
+        try Data().write(to: outputURL, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: outputURL) }
         let output = try FileHandle(forWritingTo: outputURL)
         defer { try? output.close() }

@@ -31,7 +31,7 @@ enum StudioNativePlanReference: String, CaseIterable, Identifiable, Sendable {
     var scope: String {
         switch self {
         case .trial:
-            "Begins only after future server authority confirms the first activation; PXEase does not start a local trial timer."
+            "Begins only after future server authority confirms the first activation; IPXease does not start a local trial timer."
         case .personal:
             "Perpetual for the purchased major version, with 12 months of updates; it is not lifetime access to future majors."
         case .pro:
@@ -61,7 +61,7 @@ enum StudioNativeAccountAction: String, CaseIterable, Identifiable, Sendable {
         case .signInGoogle: "Sign in with Google"
         case .signInApple: "Sign in with Apple"
         case .signInEmail: "Sign in with Email"
-        case .recognizePurchase: "Recognize Website Purchase"
+        case .recognizePurchase: "Recognize Purchase"
         case .refreshEntitlement: "Refresh Status"
         case .activateLicence: "Activate Licence"
         case .viewPlans: "View Plans"
@@ -104,25 +104,25 @@ enum StudioNativeAccountAction: String, CaseIterable, Identifiable, Sendable {
     var unavailableReason: String {
         switch self {
         case .signInGoogle:
-            "Google sign-in is not configured by the website account service."
+            "Google sign-in is unavailable in this build."
         case .signInApple:
-            "Apple sign-in is not configured by the website account service."
+            "Apple sign-in is unavailable in this build."
         case .signInEmail:
-            "Native email sign-in requires the reviewed OAuth runtime and redirect registration."
+            "Email sign-in is unavailable in this build."
         case .recognizePurchase:
-            "Website purchases cannot be recognized until an authenticated native entitlement projection is enabled."
+            "The account service is unavailable. Purchases cannot be verified."
         case .refreshEntitlement:
-            "There is no enabled native account or licence refresh service."
+            "The account service is unavailable. Licence status cannot be refreshed."
         case .activateLicence:
-            "Licence activation requires the reviewed native activation service and verification-key contract."
+            "Licence activation is unavailable in this build."
         case .viewPlans:
-            "No approved website origin is configured for the plans handoff."
+            "Online plan selection is unavailable in this build."
         case .changePlan:
-            "Plan changes require an authoritative server capability and fresh-auth review."
+            "Changing plans requires an active account connection."
         case .manageSubscription:
-            "Subscription management requires an authenticated, allowlisted server handoff."
+            "Managing a subscription requires an active account connection."
         case .cancelSubscription:
-            "Cancellation requires the authoritative server preview and confirmation ceremony."
+            "Cancelling a subscription requires an active account connection and confirmation."
         }
     }
 }
@@ -132,6 +132,7 @@ struct StudioNativeAccountShellState: Equatable, Sendable {
     let serviceStatus = "Account services unavailable"
     let entitlementStatus = "Not verified"
     let recognizedPlan: StudioNativePlanReference? = nil
+    var planReadout: String { recognizedPlan?.title ?? "No verified plan" }
     let maskedLicenceKey: String? = nil
 
     static let unavailable = Self()
@@ -143,11 +144,8 @@ struct StudioNativeAccountShellState: Equatable, Sendable {
 
 struct StudioSettingsView: View {
     @Environment(StudioAppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
     @AppStorage(PXEasePreferenceKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(PXEasePreferenceKeys.onboardingStep) private var onboardingStep = 0
     @State private var selection: SettingsSection = .general
@@ -157,19 +155,10 @@ struct StudioSettingsView: View {
     @State private var isConfirmingHelperRemoval = false
     @State private var recipePackPendingRemoval: PXECore.RecipePackRecord?
     @State private var isConfirmingRecipeRollback = false
+    @State private var isShowingRecipeAuthoring = false
+    @State private var recipeAuthoring = StudioRecipeAuthoringModel()
+    @State private var recipeSigning: StudioRecipeSigningWorkflow?
     private let buildInfo = StudioBuildInfo()
-
-    private var effectiveReduceMotion: Bool {
-        accessibilityOverrides.reduceMotion ?? reduceMotion
-    }
-
-    private var effectiveReduceTransparency: Bool {
-        accessibilityOverrides.reduceTransparency ?? reduceTransparency
-    }
-
-    private var increasedContrast: Bool {
-        accessibilityOverrides.increasedContrast ?? (contrast == .increased)
-    }
 
     enum SettingsSection: String, CaseIterable, Identifiable {
         case general
@@ -275,7 +264,13 @@ struct StudioSettingsView: View {
             Group {
                 switch selection {
                 case .general: generalSettings
-                case .account: accountSettings
+                case .account:
+                    StudioAccountSettingsPage(
+                        account: .unavailable,
+                        buildInfo: buildInfo,
+                        openLibrarySettings: { selection = .storage },
+                        openNetworkSettings: { selection = .network }
+                    )
                 case .storage: storageSettings
                 case .aiFeatures: aiFeaturesSettings
                 case .network: networkSettings
@@ -283,9 +278,13 @@ struct StudioSettingsView: View {
                 case .recipes: recipeSettings
                 case .security: securitySettings
                 case .updates: updateSettings
-                case .appearance: appearanceSettings
+                case .appearance:
+                    StudioAppearanceSettingsPage(
+                        preference: binding(\.appearancePreference),
+                        appIcon: binding(\.appIconPreference)
+                    )
                 case .advanced: advancedSettings
-                case .about: aboutSettings
+                case .about: StudioAboutSettingsPage(buildInfo: buildInfo)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -308,12 +307,17 @@ struct StudioSettingsView: View {
             }
         }
         .alert(
-            "PXEase couldn’t complete that action",
+            "IPXease couldn’t complete that action",
             isPresented: Binding(
                 get: { model.presentedError != nil },
                 set: { if !$0 { model.presentedError = nil } }
             )
         ) {
+            Button("Open Diagnostics") {
+                model.presentedError = nil
+                openWorkspace(.diagnostics)
+            }
+            .accessibilityIdentifier("settings.alert.openDiagnostics")
             Button("OK", role: .cancel) { model.presentedError = nil }
                 .accessibilityIdentifier(StudioControlID.Settings.alertOK)
         } message: {
@@ -322,121 +326,18 @@ struct StudioSettingsView: View {
     }
 
     private var generalSettings: some View {
-        Form {
-            Section("App behavior") {
-                Toggle("Show PXEase in the menu bar", isOn: binding(\.showMenuBarItem))
-                    .accessibilityIdentifier(StudioControlID.Settings.menuBarItem)
-                LabeledContent("Crash diagnostics", value: "Off · not configured")
-                Text("Closing the main window keeps the menu-bar service running. Quitting PXEase stops all listeners and temporary shares.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Unavailable capability") {
-                Text("Anonymous crash sharing stays off until a production privacy policy, transport, retention policy, and explicit consent flow exist.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .studioSettingsFormSurface()
-    }
-
-    private var accountSettings: some View {
-        let account = StudioNativeAccountShellState.unavailable
-
-        return Form {
-            Section("Account") {
-                LabeledContent("Connection", value: account.accountStatus)
-                    .accessibilityIdentifier(StudioControlID.Settings.accountConnection)
-                LabeledContent("Service", value: account.serviceStatus)
-                    .accessibilityIdentifier(StudioControlID.Settings.accountService)
-                Text("PXEase has no enabled native sign-in service. It cannot recognize a website purchase or infer account access from a browser return.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    accountActionButton(.signInGoogle, account: account)
-                    accountActionButton(.signInApple, account: account)
-                    accountActionButton(.signInEmail, account: account)
-                }
-            }
-
-            Section("Licence & entitlement") {
-                LabeledContent("Entitlement", value: account.entitlementStatus)
-                    .accessibilityIdentifier(StudioControlID.Settings.accountEntitlement)
-                LabeledContent(
-                    "Recognized plan",
-                    value: account.recognizedPlan?.title ?? "No recognized website entitlement"
-                )
-                .accessibilityIdentifier(StudioControlID.Settings.accountPlan)
-                LabeledContent(
-                    "Licence key",
-                    value: account.maskedLicenceKey ?? "Unavailable"
-                )
-                .accessibilityIdentifier(StudioControlID.Settings.accountLicenceKey)
-
-                Text("No plan is assumed. Trial begins only from future server authority, and PXEase never stores or asks for a full licence key in this unavailable state.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: StudioSpacing.small) {
-                    accountActionButton(.recognizePurchase, account: account)
-                    accountActionButton(.refreshEntitlement, account: account)
-                    accountActionButton(.activateLicence, account: account)
-                }
-            }
-
-            Section("Website plan guide") {
-                ForEach(StudioNativePlanReference.allCases) { plan in
-                    LabeledContent(plan.title) {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(plan.price)
-                            Text(plan.scope)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.trailing)
-                                .frame(maxWidth: 390, alignment: .trailing)
-                        }
-                    }
-                }
-
-                Text("Plan information is reference-only. Checkout and account handoff remain unavailable until an approved website origin and authenticated native service are configured.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: StudioSpacing.small) {
-                    accountActionButton(.viewPlans, account: account)
-                    accountActionButton(.changePlan, account: account)
-                }
-            }
-
-            Section("Subscription") {
-                LabeledContent("Management", value: "Unavailable")
-                Text("Business billing is managed by the organisation unless a future verified organisation context grants authority.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack(spacing: StudioSpacing.small) {
-                    accountActionButton(.manageSubscription, account: account)
-                    accountActionButton(.cancelSubscription, account: account)
-                }
-            }
-
-            Section("Installed app") {
-                LabeledContent("Version", value: buildInfo.version)
-                LabeledContent("Build", value: buildInfo.build)
-                LabeledContent("Release channel", value: buildInfo.releaseChannel)
-                Text("These values describe this local application build only; they do not prove an account, purchase, entitlement, update right, or subscription.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .studioSettingsFormSurface()
+        StudioGeneralSettingsPage(
+            showMenuBarItem: binding(\.showMenuBarItem),
+            hasCompletedGuidedSetup: hasCompletedOnboarding,
+            reviewGuidedSetup: showGuidedAppSetup,
+            openWorkspace: openWorkspace
+        )
     }
 
     private var storageSettings: some View {
         Form {
             Section("Managed library") {
-                LabeledContent("Location") {
+                LabeledContent("Configured location") {
                     Text(model.libraryLocation)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -447,8 +348,10 @@ struct StudioSettingsView: View {
                     Text(ByteCountFormatter.string(fromByteCount: model.snapshot.libraryBytes, countStyle: .file))
                         .monospacedDigit()
                 }
-                LabeledContent("Ownership", value: "Managed by privileged helper")
+                LabeledContent("Ownership", value: "Managed by IPXease")
             }
+
+            StudioBootStorageStatusSection(monitor: model.bootStorage)
 
             Section("Library sources") {
                 StudioLibrarySourcesManager(presentation: .settings)
@@ -456,7 +359,7 @@ struct StudioSettingsView: View {
             windowsDriverSourcesSection
             StudioLibraryOrganizationSettings()
             Section {
-                Text("Changing the managed-library location is not part of the current helper contract. PXEase never serves files outside this library.")
+                Text("Managed boot files stay in this location. Add Library Sources to find ISOs on other drives while keeping your originals in place.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -466,7 +369,7 @@ struct StudioSettingsView: View {
 
     private var windowsDriverSourcesSection: some View {
         Section("Windows driver sources") {
-            Text("Review-only inventory summaries for RST/VMD and extracted INF folders. PXEase stores no path authority here and does not extract, inject, or publish these sources.")
+            Text("Add extracted INF folders in Drivers to review packages, including RST/VMD. To deliver a package, select its folder in a Windows boot profile; IPXease verifies the copied bytes and Windows checks signatures and device compatibility. Original files remain intact.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -481,7 +384,7 @@ struct StudioSettingsView: View {
                 ContentUnavailableView(
                     "No reviewed driver sources",
                     systemImage: "cpu",
-                    description: Text(model.windowsDriverSourceFailure ?? "Add a bounded source review in a future WinPE workflow.")
+                    description: Text(model.windowsDriverSourceFailure ?? "Open Drivers and choose Add Driver Source… to inspect an extracted folder containing INF packages.")
                 )
             } else {
                 ForEach(model.windowsDriverSources) { source in
@@ -496,6 +399,8 @@ struct StudioSettingsView: View {
             }
 
             HStack {
+                Button("Open Drivers", systemImage: "cpu") { openWorkspace(.drivers) }
+                    .accessibilityIdentifier(StudioControlID.Settings.openDrivers)
                 Button("Refresh") { model.refreshWindowsDriverSources() }
                     .studioControlAvailability(
                         model.isRefreshingWindowsDriverSources
@@ -529,8 +434,8 @@ struct StudioSettingsView: View {
                 StudioPropertyRow(title: "Display hint", value: source.displayHint)
                 Label(
                     source.disposition == .requiresExtraction
-                        ? "Extraction is not implemented; this source cannot be used for injection."
-                        : "Inventory facts are advisory until a qualified WinPE workflow binds them to a target.",
+                        ? "Extract this package first, then choose the folder containing its INF and companion files in the boot profile."
+                        : "Inventory records are advisory. Explicit profile package selection binds the bytes delivered to Windows PE and Setup; compatibility is checked by Windows.",
                     systemImage: "lock.shield"
                 )
                 .font(.caption)
@@ -575,20 +480,47 @@ struct StudioSettingsView: View {
                     .font(.body.monospaced())
                     .studioControlAvailability(networkConfigurationAvailability)
                     .accessibilityIdentifier(StudioControlID.Settings.networkAddress)
-                TextField("HTTP port", value: binding(\.httpPort), format: .number)
+                TextField("HTTP port", value: binding(\.httpPort), format: .number.grouping(.never))
                     .font(.body.monospaced())
                     .studioControlAvailability(networkConfigurationAvailability)
                     .accessibilityIdentifier(StudioControlID.Settings.networkHTTPPort)
                 LabeledContent("Address allocation", value: "Router only (ProxyDHCP)")
             }
 
-            Section {
-                Label(
-                    model.shouldOfferServerStop ? "Binding settings are locked until every service is offline." : "ProxyDHCP is the only supported addressing mode.",
-                    systemImage: model.shouldOfferServerStop ? "lock.fill" : "checkmark.shield.fill"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            Section("Connection guidance") {
+                LabeledContent("Service status", value: model.shellStatus.title)
+                    .accessibilityIdentifier("settings.network.serviceStatus")
+                if model.shouldOfferServerStop {
+                    Label(networkBindingLockDetail, systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("settings.network.bindingLockReason")
+                } else if model.availableInterfaces.isEmpty {
+                    Label("Connect Ethernet, then refresh to choose a wired interface.", systemImage: "cable.connector.slash")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Your router assigns IP addresses. IPXease provides network boot through proxyDHCP.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: StudioSpacing.small) {
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        model.refreshNetworkInterfaces()
+                        model.reconcileServiceState()
+                    }
+                    .help("Refresh wired interfaces and service observations.")
+                    .accessibilityIdentifier("settings.network.refresh")
+                    Button("Open Network", systemImage: "network") {
+                        openWorkspace(.network)
+                    }
+                    .help("Review services and preflight checks in the main workspace.")
+                    .accessibilityIdentifier("settings.network.openWorkspace")
+                }
+                Button("Open Diagnostics", systemImage: "stethoscope") {
+                    openWorkspace(.diagnostics)
+                }
+                .accessibilityIdentifier("settings.network.openDiagnostics")
             }
         }
         .studioSettingsFormSurface()
@@ -596,6 +528,13 @@ struct StudioSettingsView: View {
 
     private var recipeSettings: some View {
         Form {
+            Section("Create a Linux recipe") {
+                Text("Define exact media paths, validate a script preview, and save a draft. The editor offers explicit local signing, exact-archive approval and inactive installation. Activation and client qualification remain separate actions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Open Recipe Editor…", action: openRecipeEditor)
+                    .accessibilityIdentifier("settings.recipes.author")
+            }
             Section("Installed packs") {
                 if let failure = model.recipePackFailure,
                    !model.recipePackListing.records.isEmpty {
@@ -612,7 +551,7 @@ struct StudioSettingsView: View {
                     ContentUnavailableView(
                         "No recipe packs available",
                         systemImage: "shippingbox",
-                        description: Text(model.recipePackFailure ?? "Enable the helper and establish the management owner, then refresh.")
+                        description: Text(model.recipePackFailure ?? "Refresh to check for installed packs. Browse the bundled recipe catalog below.")
                     )
                 } else {
                     ForEach(model.recipePackListing.records) { record in
@@ -697,7 +636,9 @@ struct StudioSettingsView: View {
                         .accessibilityIdentifier(StudioControlID.Settings.recipeRefresh)
                     if model.recipePackListing.previous != nil {
                         Button("Roll Back…", role: .destructive) { isConfirmingRecipeRollback = true }
-                            .studioControlAvailability(model.recipePackManagementControlAvailability)
+                            .studioControlAvailability(recipePackOperationAvailability("rollback",
+                                help: "Review activation of the recorded previous signed pack.",
+                                requiresOffline: localRecipeRollbackRequiresOffline))
                             .accessibilityIdentifier(StudioControlID.Settings.recipeRollback)
                     }
                     Spacer()
@@ -705,13 +646,18 @@ struct StudioSettingsView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                Text("PXEase accepts only bounded declarative packs whose canonical manifest, publisher signature, compatibility range, fixtures, and support-asset hashes all verify. Activating a pack republishes boot scripts and demotes images that no longer satisfy an exact Ready recipe.")
+                Text("IPXease accepts only bounded declarative packs whose canonical manifest, publisher signature, compatibility range, fixtures, and support-asset hashes all verify. Activating a pack republishes boot scripts and demotes images that no longer satisfy an exact Ready recipe.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .studioSettingsFormSurface()
         .onAppear { model.refreshRecipePacks() }
+        .sheet(isPresented: $isShowingRecipeAuthoring) {
+            if let recipeSigning {
+                StudioRecipeAuthoringView(session: recipeAuthoring, signing: recipeSigning)
+            }
+        }
         .confirmationDialog(
             "Roll back the active recipe pack?",
             isPresented: $isConfirmingRecipeRollback,
@@ -721,11 +667,14 @@ struct StudioSettingsView: View {
                 isConfirmingRecipeRollback = false
                 model.rollbackRecipePack()
             }
+            .studioControlAvailability(recipePackOperationAvailability("rollback",
+                help: "Restore the recorded previous pack under its current trust.",
+                requiresOffline: localRecipeRollbackRequiresOffline))
             .accessibilityIdentifier(StudioControlID.Settings.recipeRollbackConfirm)
             Button("Cancel", role: .cancel) { isConfirmingRecipeRollback = false }
                 .accessibilityIdentifier(StudioControlID.Settings.recipeRollbackCancel)
         } message: {
-            Text("PXEase will activate the recorded previous signed pack, republish boot scripts, and reevaluate image readiness against exact recipe identities.")
+            Text("IPXease will activate the recorded previous signed pack, republish boot scripts, and reevaluate image readiness against exact recipe identities.")
         }
         .confirmationDialog(
             "Remove this installed recipe pack?",
@@ -825,7 +774,7 @@ struct StudioSettingsView: View {
                     .foregroundStyle(record.state == .active ? StudioPalette.mint : .secondary)
             }
 
-            Text(record.releaseNotes)
+            Text(StudioBrand.displayReleaseNotes(record.releaseNotes))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -841,32 +790,43 @@ struct StudioSettingsView: View {
                 Spacer()
                 if record.state == .installed {
                     Button("Activate") { model.activateRecipePack(record) }
-                        .studioControlAvailability(recipePackOperationAvailability(record.id, help: "Activate this exact signed pack and republish against its recipe identities."))
+                        .studioControlAvailability(recipePackOperationAvailability(record.id, help: "Activate this exact signed pack under its current trust and reevaluate media readiness.", requiresOffline: LocalRecipePackScope.isLocal(record.packID)))
                         .accessibilityIdentifier(StudioControlID.Settings.recipe("activate", id: record.id))
                     Button("Remove…", role: .destructive) { recipePackPendingRemoval = record }
                         .studioControlAvailability(recipePackOperationAvailability(record.id, help: "Review removal of this inactive installed recipe pack."))
                         .accessibilityIdentifier(StudioControlID.Settings.recipe("remove", id: record.id))
                 } else if record.state == .previous {
                     Button("Roll Back…") { isConfirmingRecipeRollback = true }
-                        .studioControlAvailability(recipePackOperationAvailability("rollback", help: "Review activation of the recorded previous signed pack."))
+                        .studioControlAvailability(recipePackOperationAvailability("rollback", help: "Review activation of the recorded previous signed pack.", requiresOffline: localRecipeRollbackRequiresOffline))
                         .accessibilityIdentifier(StudioControlID.Settings.recipeRollback)
                 }
             }
             .font(.caption)
+            if LocalRecipePackScope.isLocal(record.packID) {
+                Button("Review Local Trust…", action: openRecipeEditor)
+                    .help("List current exact-archive approvals in the editor, then explicitly review, revoke or trust the same installed archive again.")
+                    .accessibilityIdentifier("settings.recipes.trust.\(record.id)")
+                Text("Custom recipes remain experimental. Approval is scoped to the exact signed archive and key; it does not qualify media or start PXE.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, StudioSpacing.xSmall)
     }
 
     private var securitySettings: some View {
         Form {
-            Section("Privileged data-plane runner") {
+            Section("Network helper") {
                 LabeledContent("Status", value: model.helperStatusTitle)
-                LabeledContent("Lifecycle", value: model.helperLifecycleDescription)
-                LabeledContent("Service mode", value: model.serviceModeDescription)
                 StudioHelperApprovalControl()
-                Text("Registration and server start are separate explicit actions. Launching the GUI never opens a listener.")
+                Text("The helper handles network work that needs administrator access. Enabling it or opening IPXease does not start the server.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Button("Refresh Helper Status", systemImage: "arrow.clockwise") {
+                    model.refreshHelperStatus()
+                    model.reconcileServiceState()
+                }
+                .help("Check approval and current service status without starting the network.")
+                .accessibilityIdentifier("settings.security.refreshHelper")
                 if model.helperStatus == .enabled && !model.helperRegistrationIsInstallerManaged {
                     HStack {
                         Button("Repair Registration") { model.repairHelper() }
@@ -880,7 +840,7 @@ struct StudioSettingsView: View {
                     }
                 }
                 if model.helperStatus == .enabled && model.helperRegistrationIsInstallerManaged {
-                    Text("This local runner is owned by the administrator-approved package. Reinstall the package to repair it; stop the runner before using the package uninstall command.")
+                    Text("This helper was installed with IPXease. To repair it, stop network services and reinstall the paired IPXease installer package.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -897,14 +857,14 @@ struct StudioSettingsView: View {
                     )
                 }
             }
-            Section("Management owner") {
-                Text("PXEase uses in-process local user management for library, catalog, and boot profiles.")
+            Section("Workspace access") {
+                Text("Manage images and boot profiles using your local Mac account. Online sign-in is not required for the local workspace.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
-                    Text("Authority")
+                    Text("Account")
                     Spacer()
-                    Text("Local User Account")
+                    Text("Your local Mac account")
                         .foregroundStyle(StudioPalette.mint)
                 }
             }
@@ -912,6 +872,12 @@ struct StudioSettingsView: View {
                 Label("ProxyDHCP only", systemImage: "checkmark.shield.fill")
                 Label("Managed-library content root", systemImage: "folder.badge.gearshape")
                 Label("Explicit Start and Stop", systemImage: "power")
+            }
+            Section {
+                DisclosureGroup("Technical details") {
+                    LabeledContent("Helper lifecycle", value: model.helperLifecycleDescription)
+                    LabeledContent("Service mode", value: model.serviceModeDescription)
+                }
             }
         }
         .studioSettingsFormSurface()
@@ -928,21 +894,20 @@ struct StudioSettingsView: View {
             }
             .accessibilityIdentifier(StudioControlID.Settings.helperRemovalCancel)
         } message: {
-            Text("PXEase will unregister the stopped runner. The in-process catalog, managed library, profiles, and imported images are retained.")
+            Text("IPXease will unregister the stopped runner. The in-process catalog, managed library, profiles, and imported images are retained.")
         }
     }
 
     private var updateSettings: some View {
         Form {
             Section("Secure updates") {
-                LabeledContent("Update checks", value: model.updateState.title)
-                LabeledContent("Release channel", value: buildInfo.releaseChannel)
+                LabeledContent("Update status", value: model.updateState.title)
+                LabeledContent("Release channel", value: buildInfo.releaseChannel == "Unspecified" ? "Stable" : buildInfo.releaseChannel)
                 LabeledContent("Current version", value: buildInfo.version)
                 LabeledContent("Build", value: buildInfo.build)
-                if let feedHost = model.updateConfiguration.feedHost {
-                    LabeledContent("HTTPS feed", value: feedHost)
-                }
+                LabeledContent("HTTPS feed", value: model.updateConfiguration.feedHost ?? "github.com")
                 Button("Check for Updates…") { model.checkForUpdates() }
+                    .buttonStyle(.borderedProminent)
                     .studioControlAvailability(model.updateCheckControlAvailability)
                     .accessibilityIdentifier(StudioControlID.Settings.updateCheck)
                 if model.canRetryUpdateInstallation {
@@ -967,34 +932,6 @@ struct StudioSettingsView: View {
         .studioSettingsFormSurface()
     }
 
-    private var appearanceSettings: some View {
-        Form {
-            Section("Appearance") {
-                Picker("PXEase appearance", selection: binding(\.appearancePreference)) {
-                    ForEach(StudioAppearancePreference.allCases) { preference in
-                        Text(preference.title).tag(preference)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier(StudioControlID.Settings.appearance)
-
-                LabeledContent("Current appearance", value: colorScheme == .dark ? "Dark" : "Light")
-                LabeledContent("Policy", value: model.appearancePreference.title)
-            }
-            Section("Accessibility") {
-                LabeledContent("Reduce Motion", value: effectiveReduceMotion ? "On" : "Off")
-                LabeledContent("Reduce Transparency", value: effectiveReduceTransparency ? "On" : "Off")
-                LabeledContent("Increase Contrast", value: increasedContrast ? "On" : "Off")
-            }
-            Section {
-                Text("System follows the current macOS appearance. Light and Dark apply only to PXEase; accessibility settings always continue to follow macOS.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .studioSettingsFormSurface()
-    }
-
     private var aiFeaturesSettings: some View {
         let presentation = StudioGemmaAssistancePresentation.resolve(
             requestedPolicy: model.gemmaAssistanceRequestedPolicy,
@@ -1002,24 +939,25 @@ struct StudioSettingsView: View {
             isUpdating: model.isUpdatingGemmaAssistance,
             failure: model.gemmaAssistanceFailure
         )
+        let setupAvailability = StudioSystemSetupAdviceGenerator().availability
 
         return Form {
-            Section("On-device assistance") {
-                Toggle("Use Gemma assistance", isOn: Binding(
+            Section("Media recognition") {
+                Toggle("AI-assisted media recognition", isOn: Binding(
                     get: { model.isGemmaAssistanceRequested },
                     set: { model.setGemmaAssistanceRequested($0) }
                 ))
                 .help(StudioGemmaAssistancePresentation.toggleHelp)
-                .accessibilityLabel("Use Gemma assistance")
+                .accessibilityLabel("AI-assisted media recognition")
                 .accessibilityValue(model.isGemmaAssistanceRequested ? "On" : "Off")
                 .accessibilityHint(StudioGemmaAssistancePresentation.toggleHelp)
                 .accessibilityIdentifier(StudioControlID.Settings.gemmaAssistance)
 
-                LabeledContent("Model status") {
+                LabeledContent("Local model") {
                     Label(presentation.statusTitle, systemImage: presentation.symbol)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Gemma model status: \(presentation.statusTitle)")
+                .accessibilityLabel("Local model status: \(presentation.statusTitle)")
                 .accessibilityHint(presentation.statusDetail)
                 .accessibilityIdentifier(StudioControlID.Settings.gemmaStatus)
 
@@ -1029,16 +967,49 @@ struct StudioSettingsView: View {
                     .accessibilityIdentifier(StudioControlID.Settings.gemmaStatusDetail)
             }
 
-            Section("Advisory only") {
-                Text(StudioGemmaAssistancePresentation.capabilityDetail)
+            Section("Setup Assistant") {
+                Text("Choose media, review setup checks, and create a disabled profile draft for the Profile Editor. Guided setup works without AI.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                LabeledContent("Apple on-device advice") {
+                    Label(setupAvailability.title, systemImage: setupAvailability.isAvailable ? "sparkles" : "info.circle")
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Setup Assistant advice: \(setupAvailability.title)")
+                .accessibilityHint(setupAvailability.detail)
+                .accessibilityIdentifier("settings.aiFeatures.setupAssistantStatus")
+                Text(setupAvailability.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings.aiFeatures.setupAssistantStatusDetail")
+                Button("Open Setup Assistant", systemImage: "sparkles") {
+                    Task { @MainActor in
+                        activateMainWorkspace()
+                        await Task.yield()
+                        model.presentSetupAssistant()
+                    }
+                }
+                .help("Open guided setup in the main workspace. Advice is generated only when you request it.")
+                .accessibilityIdentifier("settings.aiFeatures.openSetupAssistant")
             }
 
-            Section {
-                Text(StudioGemmaAssistancePresentation.deterministicFallbackDetail)
-                    .font(.caption)
+            Section("Privacy and scope") {
+                Label("Private, on-device suggestions", systemImage: "lock.shield")
+                    .font(.headline)
+                Text("The local model helps recognize ISO media separately from Setup Assistant. Optional Apple on-device advice explains verified setup facts on this Mac. Neither feature starts services or publishes a profile.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
+                DisclosureGroup("How assistance works") {
+                    Text(StudioGemmaAssistancePresentation.capabilityDetail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(StudioGemmaAssistancePresentation.deterministicFallbackDetail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("settings.aiFeatures.details")
             }
         }
         .studioSettingsFormSurface()
@@ -1047,82 +1018,19 @@ struct StudioSettingsView: View {
     private var advancedSettings: some View {
         Form {
             Section("Diagnostics") {
-                LabeledContent("Service logging", value: "Helper-managed default")
+                LabeledContent("Service logging", value: "Default")
                 Button("Copy Diagnostic Summary") { copyDiagnosticSummary() }
                     .studioControlAvailability(diagnosticCopyAvailability)
                     .accessibilityIdentifier(StudioControlID.Settings.copyDiagnostics)
             }
             Section("Onboarding") {
-                Button(hasCompletedOnboarding ? "Show Setup Assistant Again" : "Resume Setup Assistant") {
-                    if hasCompletedOnboarding { onboardingStep = 0 }
-                    hasCompletedOnboarding = false
-                    model.isShowingOnboarding = true
-                }
-                .help("Open the resumable setup assistant without starting services automatically.")
+                Button(hasCompletedOnboarding ? "Review Guided App Setup" : "Resume Guided App Setup", action: showGuidedAppSetup)
+                .help("Open guided app setup. The profile Setup Assistant is available separately under AI features.")
                 .accessibilityIdentifier(StudioControlID.Settings.onboarding)
-            }
-            Section("Power Features") {
-                Toggle("Enable Advanced Mode", isOn: Binding(
-                    get: { model.isAdvancedModeEnabled },
-                    set: { model.isAdvancedModeEnabled = $0 }
-                ))
-                .accessibilityIdentifier(StudioControlID.Settings.advancedMode)
-                Text("Enables authoritative first-party Swift DHCP server options, raw capture diagnostic lanes, and power-user network overrides.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             Section("Service adapter") {
                 LabeledContent("Current mode", value: model.serviceModeDescription)
                 LabeledContent("Snapshot revision", value: "\(model.snapshot.revision)")
-            }
-        }
-        .studioSettingsFormSurface()
-    }
-
-    private var aboutSettings: some View {
-        Form {
-            Section {
-                HStack(alignment: .top, spacing: StudioSpacing.large) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: 78, height: 78)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                        Text(StudioBrand.displayName)
-                            .font(StudioTypography.screenTitle)
-                            .accessibilityIdentifier("settings.about.name")
-                        Text("Version \(buildInfo.versionAndBuild)")
-                            .font(StudioTypography.body)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("settings.about.version")
-                        Link("@\(StudioBrand.githubUsername)", destination: StudioBrand.githubProfileURL)
-                            .font(StudioTypography.body)
-                            .accessibilityLabel("\(StudioBrand.githubUsername) on GitHub")
-                            .help("Open the developer profile in your default browser")
-                            .accessibilityIdentifier(StudioControlID.Settings.aboutGitHub)
-                        Text("Made in \(StudioBrand.creationYear)")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("settings.about.made")
-                    }
-                }
-                .padding(.vertical, StudioSpacing.small)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("settings.about.identity")
-
-                LabeledContent("Release channel", value: buildInfo.releaseChannel)
-                LabeledContent("Platform", value: "Native SwiftUI for macOS")
-                Text("A safe proxyDHCP control room for validated x86 network-boot media.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Section("Third-party licences") {
-                Text("dnsmasq · iPXE · wimboot · SwiftNIO · Sparkle")
-                Text("Exact notices and licence texts are bundled in the application resources and documented in the repository.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
         .studioSettingsFormSurface()
@@ -1188,17 +1096,6 @@ struct StudioSettingsView: View {
         }
     }
 
-    private func accountActionButton(
-        _ action: StudioNativeAccountAction,
-        account: StudioNativeAccountShellState
-    ) -> some View {
-        Button(action.title, systemImage: action.symbol) {
-            model.presentedError = action.unavailableReason
-        }
-        .studioControlAvailability(account.availability(for: action))
-        .accessibilityIdentifier(action.controlID)
-    }
-
     private func moveSettingsSelection(_ direction: MoveCommandDirection) {
         let nextSection = switch direction {
         case .up: SettingsSection.moved(from: selection, offset: -1)
@@ -1249,18 +1146,64 @@ struct StudioSettingsView: View {
 
     private var networkConfigurationAvailability: StudioControlAvailability {
         model.shouldOfferServerStop
-            ? .disabled("Stop PXE services and wait for the daemon to report Offline before changing its binding.")
+            ? .disabled(networkBindingLockDetail)
             : .enabled("Change the wired interface or local bind endpoint and invalidate prior preflight evidence.")
+    }
+
+    private var networkBindingLockDetail: String {
+        let hasObservedRunningService = model.snapshot.services.contains {
+            model.presentedServiceAvailability(for: $0) == .available
+                && [.running, .starting, .stopping].contains($0.lifecycle)
+        }
+        if hasObservedRunningService {
+            return "Stop PXE services in Network before changing this connection."
+        }
+        return "Service status is unconfirmed. Refresh observations before changing this connection. If it remains unavailable, open Diagnostics."
+    }
+
+    private func openWorkspace(_ destination: StudioDestination) {
+        model.navigate(to: destination)
+        activateMainWorkspace()
+    }
+
+    private func showGuidedAppSetup() {
+        activateMainWorkspace()
+        if hasCompletedOnboarding { onboardingStep = 0 }
+        hasCompletedOnboarding = false
+        model.isShowingOnboarding = true
+    }
+
+    private func activateMainWorkspace() {
+        if !StudioMainWindowFocus.activateExistingWorkspace() {
+            openWindow(id: "main")
+            NSApp.activate()
+        }
+    }
+
+    private func openRecipeEditor() {
+        if recipeSigning == nil {
+            recipeSigning = model.makeLocalRecipeSigningWorkflow(session: recipeAuthoring)
+        }
+        isShowingRecipeAuthoring = true
+    }
+
+    private var localRecipeRollbackRequiresOffline: Bool {
+        [model.recipePackListing.active, model.recipePackListing.previous]
+            .compactMap { $0 }.contains { LocalRecipePackScope.isLocal($0.packID) }
     }
 
     private func recipePackOperationAvailability(
         _ targetID: String,
-        help: String
+        help: String,
+        requiresOffline: Bool = false
     ) -> StudioControlAvailability {
         if model.isRecipePackOperationRunning(targetID) {
             return .disabled("Wait for the current recipe-pack operation to finish.")
         }
         if !model.canManageRecipePacks { return .disabled(model.recipePackManagementHelp) }
+        if requiresOffline && (model.snapshot.phase != .offline || model.activeWorkCount != 0) {
+            return .disabled("Stop PXE and wait for active preparation before activating or rolling back a local recipe.")
+        }
         return .enabled(help)
     }
 
@@ -1287,7 +1230,7 @@ struct StudioSettingsView: View {
         let panel = NSOpenPanel()
         panel.title = "Install signed recipe pack"
         panel.message = "Choose a bounded .pxerecipepack archive. It will be verified before installation."
-        panel.allowedContentTypes = [.pxeRecipePack]
+        panel.allowedContentTypes = [StudioRecipePackDocument.contentType]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -1327,7 +1270,7 @@ private final class StudioSettingsUnifiedToolbarView: NSView {
     }
 }
 
-private extension View {
+extension View {
     func studioSettingsFormSurface() -> some View {
         formStyle(.grouped)
             .scrollContentBackground(.hidden)

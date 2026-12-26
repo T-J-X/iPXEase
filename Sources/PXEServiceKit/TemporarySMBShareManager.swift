@@ -81,7 +81,7 @@ public actor TemporarySMBShareManager {
     /// the actual macOS share record.
     public func adoptReservation(named name: String, directory: URL) throws -> TemporarySMBShare {
         guard isOwnedName(name), shares[name] == nil else {
-            throw ServiceError.invalidConfiguration("Refusing to adopt an invalid or duplicate PXEase SMB reservation.")
+            throw ServiceError.invalidConfiguration("Refusing to adopt an invalid or duplicate IPXease SMB reservation.")
         }
         let canonical = directory.standardizedFileURL.resolvingSymlinksInPath()
         try validateContainedDirectory(canonical)
@@ -100,7 +100,7 @@ public actor TemporarySMBShareManager {
     /// This is the only method in this actor that changes the external registry.
     public func activateShare(named name: String) async throws -> TemporarySMBShare {
         guard let reserved = shares[name], !reserved.isActive, isOwnedName(name) else {
-            throw ServiceError.invalidConfiguration("Refusing to activate an unknown or active PXEase SMB reservation.")
+            throw ServiceError.invalidConfiguration("Refusing to activate an unknown or active IPXease SMB reservation.")
         }
         if !canMutateExternalShares {
             // When running in non-root in-process user lane (e.g. qualification capture harness),
@@ -136,7 +136,7 @@ public actor TemporarySMBShareManager {
                   !listed.guestAccess,
                   listed.requiresEncryption else {
                 throw ServiceError.invalidConfiguration(
-                    "macOS did not create the requested read-only, guest-disabled, encrypted PXEase SMB share."
+                    "macOS did not create the requested read-only, guest-disabled, encrypted IPXease SMB share."
                 )
             }
             let active = TemporarySMBShare(
@@ -168,7 +168,7 @@ public actor TemporarySMBShareManager {
 
     public func removeShare(named name: String) async throws {
         guard name.hasPrefix(prefix), shares[name] != nil else {
-            throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXEase.")
+            throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by IPXease.")
         }
         try await removeKnownShare(named: name)
     }
@@ -248,7 +248,7 @@ public actor TemporarySMBShareManager {
 
     private func removeKnownShare(named name: String) async throws {
         guard let ownedShare = shares[name], isOwnedName(name) else {
-                throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by PXEase.")
+                throw ServiceError.invalidConfiguration("Refusing to remove an SMB share not owned by IPXease.")
         }
         // Even an inactive reservation may have reached `sharing -a` before
         // a crash or verification failure. `removeExternalShare` is exact and
@@ -269,7 +269,7 @@ public actor TemporarySMBShareManager {
 
             let canonicalExpected = expectedDirectory.standardizedFileURL.resolvingSymlinksInPath()
             guard listed.directory == canonicalExpected, listed.smbName == name else {
-                throw ServiceError.invalidConfiguration("Refusing to remove an SMB record that no longer matches PXEase's ledger.")
+                throw ServiceError.invalidConfiguration("Refusing to remove an SMB record that no longer matches IPXease's ledger.")
             }
         } else {
             return

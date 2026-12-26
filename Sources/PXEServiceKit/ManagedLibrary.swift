@@ -119,6 +119,12 @@ public actor ManagedLibrary {
     private let faultInjector: @Sendable (ManagedLibraryFaultPoint) throws -> Void
     private let availableCapacity: @Sendable (URL) throws -> Int64?
     private var cachedCatalog: ImageCatalog?
+    private struct LocalRecipeConfigurationFailure {
+        let pack: RecipePackVersionReference
+        let manifestSHA256: String
+        let message: String
+    }
+    private var localRecipeConfigurationFailure: LocalRecipeConfigurationFailure?
     private var startupReconciled = false
     private var catalogMutationInProgress = false
     private struct ManagedRemovalLocationSnapshot: Hashable {
@@ -210,6 +216,7 @@ public actor ManagedLibrary {
         gemmaAuditRecorder: (any GemmaAdvisoryAuditRecording)? = nil,
         faultInjector: @escaping @Sendable (ManagedLibraryFaultPoint) throws -> Void = { _ in },
         availableCapacity: @escaping @Sendable (URL) throws -> Int64?,
+        storageBudget: BootPayloadStorageBudget? = nil,
         recipePackTrustStore: RecipePackTrustStore = .init(),
         appVersion: SemanticVersion = SemanticVersion("0.1.0")!,
         expectedOwnerUID: uid_t? = nil,
@@ -221,6 +228,11 @@ public actor ManagedLibrary {
         let expectedOwner = expectedOwnerUID ?? geteuid()
         let alternateOwner = alternateOwnerUID
         let canonicalRoot = root.standardizedFileURL
+        if let storageBudget, storageBudget.capacityRoot.path != canonicalRoot.path {
+            throw ServiceError.invalidConfiguration(
+                "The boot payload storage budget must belong to the exact managed library root."
+            )
+        }
         let canonicalImages = canonicalRoot.appendingPathComponent("Images", isDirectory: true)
         let canonicalAssets = canonicalRoot.appendingPathComponent("Assets", isDirectory: true)
         let canonicalSourceCache = canonicalRoot.appendingPathComponent("SourceCache", isDirectory: true)
@@ -245,7 +257,7 @@ public actor ManagedLibrary {
         self.operationJournalURL = canonicalState.appendingPathComponent("library-operations.json")
         self.catalogStore = CatalogStore(catalogURL: canonicalRoot.appendingPathComponent("catalog.sqlite3"))
         self.operationJournal = try LibraryOperationJournal(journalURL: self.operationJournalURL)
-        let bootPayloadStorageBudget = try BootPayloadStorageBudget.shared(
+        let bootPayloadStorageBudget = try storageBudget ?? BootPayloadStorageBudget.shared(
             for: canonicalRoot
         )
         self.bootPayloadStorageBudget = bootPayloadStorageBudget
@@ -296,6 +308,22 @@ public actor ManagedLibrary {
             return try await catalogStore.load()
         }
         try await ensureBuiltInRecipePack()
+        if cachedCatalog == nil,
+           let active = try await catalogStore.activeRecipePackManifest(),
+           LocalRecipePackScope.isLocal(active.manifest.packID),
+           try await localRecipeTrustBlocker(includeLastFileFailure: false) == nil {
+            do { _ = try await requireActiveRecipePack() }
+            catch {
+                guard Self.scopedLocalRecipeFailure(error) != nil else { throw error }
+                return try await catalogStore.load()
+            }
+        }
+        if try await localRecipeTrustBlocker() != nil {
+            // Trust revocation is a configuration blocker, not corruption of
+            // source media. Keep read-only recovery/navigation available and
+            // do not run readiness repair or publication while it is blocked.
+            return try await catalogStore.load()
+        }
         try await reconcileLocalOperationsIfNeeded()
         if let cachedCatalog { return cachedCatalog }
         var catalog = try await catalogStore.load()
@@ -424,22 +452,95 @@ public actor ManagedLibrary {
         return try await requireActiveRecipePack()
     }
 
+    /// Passive durable approval status only. This does not hash files, infer
+    /// readiness or approve use; activeRecipePack performs full verification.
+    public func localRecipeTrustBlocker(includeLastFileFailure: Bool = true) async throws -> String? {
+        let packs = try await catalogStore.listRecipePacks()
+        guard let active = packs.active, LocalRecipePackScope.isLocal(active.packID) else { return nil }
+        let trust = try await catalogStore.listLocalRecipeTrust()
+        let exact = trust.approvals.filter {
+            $0.packID == active.packID && $0.version == active.version
+                && $0.manifestSHA256 == active.manifestSHA256 && $0.keyID == active.keyID
+                && $0.publisherID == active.publisherID
+        }
+        if exact.contains(where: { !$0.isRevoked }) {
+            if includeLastFileFailure, let failure = localRecipeConfigurationFailure,
+               failure.pack == RecipePackVersionReference(packID: active.packID, version: active.version),
+               failure.manifestSHA256 == active.manifestSHA256 { return failure.message }
+            return nil
+        }
+        return (exact.isEmpty ? LocalRecipeTrustError.approvalRequired : LocalRecipeTrustError.revoked).localizedDescription
+    }
+
+    public func listLocalRecipeTrust() async throws -> LocalRecipeTrustListing {
+        try await ensureBuiltInRecipePack()
+        return try await catalogStore.listLocalRecipeTrust()
+    }
+
+    public func approveLocalRecipeTrust(_ request: LocalRecipeTrustApprovalRequest,
+                                       commandID: UUID) async throws -> LocalRecipeTrustMutationResult {
+        try request.validate()
+        try await ensureBuiltInRecipePack()
+        try Task.checkCancellation()
+        return try await catalogStore.approveLocalRecipeTrust(request,
+            context: recipePackVerificationContext, commandID: commandID)
+    }
+
+    public func revokeLocalRecipeTrust(_ request: LocalRecipeTrustRevocationRequest,
+                                      commandID: UUID) async throws -> LocalRecipeTrustMutationResult {
+        try request.validate()
+        try await ensureBuiltInRecipePack()
+        try Task.checkCancellation()
+        return try await catalogStore.revokeLocalRecipeTrust(request, commandID: commandID)
+    }
+
+    public func reapproveLocalRecipeTrust(_ request: LocalRecipeTrustReapprovalRequest,
+                                         commandID: UUID) async throws -> LocalRecipeTrustMutationResult {
+        try request.validate()
+        try await ensureBuiltInRecipePack()
+        let trust = try await catalogStore.listLocalRecipeTrust()
+        let packs = try await catalogStore.listRecipePacks()
+        guard trust.revision == request.expectedTrustRevision,
+              packs.revision == request.expectedRecipePackRevision else { throw LocalRecipeTrustError.staleReview }
+        guard let old = trust.approvals.first(where: { $0.id == request.approvalID }), old.isRevoked,
+              let record = packs.records.first(where: { $0.packID == old.packID && $0.version == old.version }) else {
+            throw LocalRecipeTrustError.invalidApproval
+        }
+        let authority = try localRecipeArchiveAuthority(record: record, trustRevision: trust.revision)
+        _ = try LocalRecipeTrustValidation.verify(authority.archive, approval: old,
+            context: recipePackVerificationContext, allowRevoked: true)
+        try Task.checkCancellation()
+        let result = try await catalogStore.reapproveLocalRecipeTrust(request, authority: authority, commandID: commandID)
+        localRecipeConfigurationFailure = nil
+        return result
+    }
+
     @discardableResult
     public func installRecipePack(
         _ request: RecipePackInstallRequest,
         commandID: UUID
     ) async throws -> RecipePackMutationResult {
         try request.validate()
-        let verified = try RecipePackVerifier.verify(
-            request.archive,
-            trustStore: recipePackTrustStore,
-            context: recipePackVerificationContext
-        )
+        let manifest = try RecipePackCanonicalizer.decode(request.archive.canonicalManifest)
+        let localTrust: LocalRecipeTrustListing?
+        let verified: VerifiedRecipePack
+        if LocalRecipePackScope.isLocal(manifest.packID) {
+            try await ensureBuiltInRecipePack()
+            let trust = try await catalogStore.listLocalRecipeTrust()
+            verified = try LocalRecipeTrustValidation.approved(request.archive,
+                currentTrust: trust, context: recipePackVerificationContext)
+            localTrust = trust
+        } else {
+            verified = try RecipePackVerifier.verify(request.archive,
+                trustStore: recipePackTrustStore, context: recipePackVerificationContext)
+            localTrust = nil
+        }
         let result = try await persistRecipePack(
             verified,
             activateAfterInstall: request.activateAfterInstall,
             expectedRevision: request.expectedRevision,
-            commandID: commandID
+            commandID: commandID,
+            localTrust: localTrust
         )
         if !result.demotedImageIDs.isEmpty { cachedCatalog = nil }
         return result
@@ -451,7 +552,9 @@ public actor ManagedLibrary {
         commandID: UUID
     ) async throws -> RecipePackMutationResult {
         try await ensureBuiltInRecipePack()
-        let result = try await catalogStore.activateRecipePack(request, commandID: commandID)
+        let authority = try await localRecipeAuthorityForInstalled(packID: request.packID, version: request.version)
+        let result = try await catalogStore.activateRecipePack(request, commandID: commandID,
+            localTrustAuthority: authority)
         if !result.demotedImageIDs.isEmpty { cachedCatalog = nil }
         return result
     }
@@ -462,7 +565,13 @@ public actor ManagedLibrary {
         commandID: UUID
     ) async throws -> RecipePackMutationResult {
         try await ensureBuiltInRecipePack()
-        let result = try await catalogStore.rollbackRecipePack(request, commandID: commandID)
+        let listing = try await catalogStore.listRecipePacks()
+        guard let previous = listing.previous else {
+            throw ServiceError.invalidConfiguration("No previous recipe pack is available for rollback.")
+        }
+        let authority = try await localRecipeAuthorityForInstalled(packID: previous.packID, version: previous.version)
+        let result = try await catalogStore.rollbackRecipePack(request, commandID: commandID,
+            localTrustAuthority: authority)
         if !result.demotedImageIDs.isEmpty { cachedCatalog = nil }
         return result
     }
@@ -485,28 +594,76 @@ public actor ManagedLibrary {
     }
 
     private func ensureBuiltInRecipePack() async throws {
-        let listing = try await catalogStore.listRecipePacks()
+        var listing = try await catalogStore.listRecipePacks()
         if let active = listing.active {
-            guard active.packID == RecipePackManifest.builtInCore.packID,
-                  active.version < RecipePackManifest.builtInCore.version else { return }
+            guard active.packID == RecipePackManifest.builtInCore.packID else { return }
+            if active.version >= RecipePackManifest.builtInCore.version {
+                if active.version == RecipePackManifest.builtInCore.version {
+                    // Resume a verified upgrade that reached activation before
+                    // its image revalidation finished, without touching images
+                    // blocked for another reason.
+                    let pending = try await pendingBuiltInUpgradeDemotions()
+                    if !pending.isEmpty {
+                        cachedCatalog = nil
+                        try await revalidateImagesAfterBuiltInRecipePackUpgrade(pending)
+                    }
+                }
+                return
+            }
         }
-        let archive = try RecipePackArchive.bundled(.builtInCore)
-        var context = recipePackVerificationContext
-        context.bundledManifestDigests[RecipePackManifest.builtInCore.packID] = archive.manifestSHA256
-        let verified = try RecipePackVerifier.verify(
-            archive,
-            trustStore: recipePackTrustStore,
-            context: context
-        )
-        let result = try await persistRecipePack(
-            verified,
-            activateAfterInstall: true,
-            expectedRevision: listing.revision,
-            commandID: UUID()
-        )
-        if !result.demotedImageIDs.isEmpty {
-            cachedCatalog = nil
-            try await revalidateImagesAfterBuiltInRecipePackUpgrade(result.demotedImageIDs)
+        var stages = [RecipePackManifest.builtInCore]
+        if let active = listing.active, active.version == SemanticVersion("1.2.0") {
+            // The catalog requires the declared immediate predecessor. Retain
+            // that policy while moving an older installation through its exact
+            // 1.3 record before the new bundled pack.
+            stages.insert(.builtInCoreV13, at: 0)
+        }
+        var demotedImageIDs: Set<UUID> = []
+        for (index, manifest) in stages.enumerated() {
+            if index > 0 {
+                guard listing.active?.packID == manifest.packID,
+                      listing.active?.version == stages[index - 1].version else {
+                    throw ServiceError.invalidConfiguration("The active recipe pack changed during its bundled upgrade.")
+                }
+            }
+            let archive = try RecipePackArchive.bundled(manifest)
+            if manifest.version == RecipePackManifest.builtInCoreV13.version {
+                guard archive.manifestSHA256 == RecipePackManifest.builtInCoreV13ManifestSHA256 else {
+                    throw ServiceError.invalidConfiguration("The retained recipe-pack upgrade bridge changed its exact identity.")
+                }
+            }
+            var context = recipePackVerificationContext
+            context.bundledManifestDigests[manifest.packID] = archive.manifestSHA256
+            let verified = try RecipePackVerifier.verify(
+                archive, trustStore: recipePackTrustStore, context: context
+            )
+            let result = try await persistRecipePack(
+                verified, activateAfterInstall: true, expectedRevision: listing.revision, commandID: UUID()
+            )
+            if !result.demotedImageIDs.isEmpty {
+                demotedImageIDs.formUnion(result.demotedImageIDs)
+                cachedCatalog = nil
+            }
+            listing = try await catalogStore.listRecipePacks()
+        }
+        demotedImageIDs.formUnion(try await pendingBuiltInUpgradeDemotions())
+        if !demotedImageIDs.isEmpty {
+            try await revalidateImagesAfterBuiltInRecipePackUpgrade(
+                demotedImageIDs.sorted { $0.uuidString < $1.uuidString }
+            )
+        }
+    }
+
+    private func pendingBuiltInUpgradeDemotions() async throws -> [UUID] {
+        let catalog = try await catalogStore.load()
+        return catalog.images.compactMap { image in
+            guard image.state == .actionRequired,
+                  image.statusMessage == "The active recipe pack no longer validates this image.",
+                  image.classification.recipePackID == RecipePackManifest.builtInCore.packID,
+                  let text = image.classification.recipePackVersion,
+                  let oldVersion = SemanticVersion(text),
+                  oldVersion < RecipePackManifest.builtInCore.version else { return nil }
+            return image.id
         }
     }
 
@@ -572,7 +729,35 @@ public actor ManagedLibrary {
         guard let active = try await catalogStore.activeRecipePackManifest() else {
             throw ServiceError.invalidConfiguration("No verified recipe pack is active.")
         }
+        if LocalRecipePackScope.isLocal(active.manifest.packID) {
+            do {
+                let listing = try await catalogStore.listRecipePacks()
+                guard let record = listing.active, record.packID == active.manifest.packID,
+                      record.version == active.manifest.version,
+                      record.manifestSHA256 == active.manifestSHA256 else { throw LocalRecipeTrustError.staleReview }
+                let trust = try await catalogStore.listLocalRecipeTrust()
+                let authority = try localRecipeArchiveAuthority(record: record, trustRevision: trust.revision)
+                _ = try LocalRecipeTrustValidation.approved(authority.archive,
+                    currentTrust: trust, context: recipePackVerificationContext)
+                try await catalogStore.validateActiveLocalRecipeUse(authority, expectedRecipePackRevision: listing.revision)
+                localRecipeConfigurationFailure = nil
+            } catch {
+                if let message = Self.scopedLocalRecipeFailure(error) {
+                    localRecipeConfigurationFailure = LocalRecipeConfigurationFailure(
+                        pack: .init(packID: active.manifest.packID, version: active.manifest.version),
+                        manifestSHA256: active.manifestSHA256, message: message)
+                }
+                throw error
+            }
+        }
         return active
+    }
+
+    private nonisolated static func scopedLocalRecipeFailure(_ error: Error) -> String? {
+        if let failure = error as? LocalRecipeTrustError { return failure.localizedDescription }
+        if let failure = error as? RecipePackError { return failure.localizedDescription }
+        if error is DecodingError { return "The installed local recipe metadata changed. Restore the reviewed archive or roll back to another trusted recipe pack." }
+        return nil
     }
 
     private func classifyISO(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
@@ -587,6 +772,353 @@ public actor ManagedLibrary {
             packVersion: active.manifest.version.description,
             manifestSHA256: active.manifestSHA256
         ).classify(sourceFilename: sourceFilename, mountedAt: root)
+    }
+
+    /// The mounted classifier recognizes a family; actual Windows installation
+    /// facts come from the WIM records and setup files. AI advice and filenames
+    /// cannot grant this preparation path or supply its source binding.
+    private func applyWindowsMediaInspection(
+        to original: ISOClassification,
+        mountedAt mountedRoot: URL,
+        sourceSHA256: String,
+        sourceByteCount: Int64,
+        deadline: Date = .distantFuture,
+        forceSourceInspection: Bool = false
+    ) async throws -> ISOClassification {
+        try Self.checkCancellationAndDeadline(deadline)
+        if !forceSourceInspection, let historical = WindowsMediaQualificationCatalog.match(
+            sha256: sourceSHA256, byteCount: sourceByteCount
+        ) {
+            // Preserve the byte-exact historical record and its old recipe.
+            try historical.validateMountedLayout(at: mountedRoot)
+            try Self.checkCancellationAndDeadline(deadline)
+            if configuredClassifier == nil {
+                let active = try await requireActiveRecipePack()
+                return historical.classification(
+                    recipePackID: active.manifest.packID,
+                    recipePackVersion: active.manifest.version.description,
+                    recipePackManifestSHA256: active.manifestSHA256
+                )
+            }
+            return historical.classification()
+        }
+        // A conflicting mounted Linux/Windows identity remains unsupported.
+        // Do not override the classifier's veto merely because a WIM exists.
+        guard original.family == .windows10 || original.family == .windows11 else { return original }
+
+        let inspection: WindowsMediaInspection
+        do {
+            inspection = try WindowsMediaInspector.inspect(
+                mountedAt: mountedRoot,
+                isoSHA256: sourceSHA256,
+                isoByteCount: sourceByteCount,
+                interruptionCheck: { try Self.checkCancellationAndDeadline(deadline) }
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch DaemonXPCContractError.deadlineExceeded {
+            throw DaemonXPCContractError.deadlineExceeded
+        } catch {
+            // Keep the verified source ISO available for remediation, but do
+            // not extract or advertise an incompletely inspected Windows image.
+            var blocked = original
+            blocked.architecture = .unknown
+            blocked.supportedFirmware = []
+            blocked.requiredRelativePaths = []
+            blocked.recipeID = nil
+            blocked.kernelArguments = nil
+            blocked.recipePackID = nil
+            blocked.recipePackVersion = nil
+            blocked.recipePackManifestSHA256 = nil
+            blocked.windowsMedia = nil
+            blocked.recommendation = "Windows preparation needs attention: \(error.localizedDescription)"
+            return blocked
+        }
+        try Self.checkCancellationAndDeadline(deadline)
+        let descriptor = inspection.descriptor
+        let family: OperatingSystemFamily = descriptor.metadata.build >= 22_000 ? .windows11 : .windows10
+        if configuredClassifier == nil {
+            let active = try await requireActiveRecipePack()
+            try Self.checkCancellationAndDeadline(deadline)
+            return descriptor.classification(
+                recipePackID: active.manifest.packID,
+                recipePackVersion: active.manifest.version.description,
+                recipePackManifestSHA256: active.manifestSHA256,
+                recipeID: "org.pxestudio.windows.x64",
+                family: family,
+                supportedFirmware: inspection.supportedFirmware
+            )
+        }
+        return descriptor.classification(
+            recipeID: "org.pxestudio.windows.x64", family: family,
+            supportedFirmware: inspection.supportedFirmware
+        )
+    }
+
+    /// Explicit recognition of a current catalog image. The source descriptor
+    /// stays open across inference; only a transient advisory result is returned.
+    /// No mount, extraction, catalog update or publication is performed.
+    public func identifyImageWithGemma(
+        _ request: PXECore.GemmaImageIdentificationRequest,
+        attemptID: UUID = UUID(),
+        validateReadAuthorization: @Sendable () async throws -> Void = {}
+    ) async throws -> PXECore.GemmaImageIdentificationResult {
+        try request.validate()
+        try Task.checkCancellation()
+        let image = try await gemmaIdentificationImage(request)
+        guard let controller = gemmaClassifier as? any GemmaAdvisoryExecutionControlling else {
+            try await validateReadAuthorization()
+            _ = try await gemmaIdentificationImage(request)
+            try Task.checkCancellation()
+            return .init(request: request, disposition: .unavailable)
+        }
+        if let policyController = controller as? GemmaAssistanceController {
+            let status = try await policyController.policyStatus()
+            if status.policy == .disabled {
+                try await validateReadAuthorization()
+                _ = try await gemmaIdentificationImage(request)
+                try Task.checkCancellation()
+                guard controller.advisoryExecutionBinding.assistanceStatusRevision == status.revision else {
+                    throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+                }
+                return .init(request: request, disposition: .off, policyRevision: status.revision)
+            }
+        }
+        let admittedBinding = controller.advisoryExecutionBinding
+        guard let binding = try await controller.prepareAdvisoryExecutionBinding() else {
+            let disposition: PXECore.GemmaImageIdentificationDisposition
+            var resultRevision = controller.advisoryExecutionBinding.assistanceStatusRevision
+            if let policyController = controller as? GemmaAssistanceController {
+                let status = try await policyController.policyStatus()
+                resultRevision = status.revision
+                disposition = status.policy == .disabled ? .off
+                    : status.availability == .incompatible ? .incompatible
+                    : status.availability == .unavailable ? .unavailable : .failed
+            } else {
+                disposition = .unavailable
+            }
+            try await validateReadAuthorization()
+            _ = try await gemmaIdentificationImage(request)
+            try Task.checkCancellation()
+            guard controller.advisoryExecutionBinding.assistanceStatusRevision == resultRevision else {
+                throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+            }
+            return .init(request: request, disposition: disposition, policyRevision: resultRevision)
+        }
+        // A first-use payload check may advance an unknown status exactly once.
+        // A disable/re-enable cycle must never admit this older request anew.
+        let preparationKeptPermission = binding == admittedBinding
+            || (!admittedBinding.permitsModelInvocation
+                && admittedBinding.assistanceStatusRevision.map { $0 < UInt64(Int64.max)
+                    && binding.assistanceStatusRevision == $0 + 1 } == true)
+        guard preparationKeptPermission,
+              let modelIdentity = validatedGemmaAdvisoryModelIdentity(binding.modelIdentitySHA256),
+              let policyRevision = binding.assistanceStatusRevision,
+              gemmaExecutionBindingIsCurrent(binding, for: controller) else {
+            throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+        }
+        let locations = try await catalogStore.listImageLocations(for: request.imageID)
+        guard locations.revision == request.expectedCatalogRevision,
+              let location = locations.locations.first(where: { $0.availability == .available && $0.hasManagedCopy })
+                ?? locations.locations.first(where: { $0.availability == .available && $0.ownership == .referenced }) else {
+            throw ServiceError.invalidConfiguration("No readable copy of this image is available. Reconnect its ISO folder or choose the source again.")
+        }
+        let sourceURL: URL
+        var scopedSource: URL?
+        if location.hasManagedCopy, let filename = location.storedFilename {
+            sourceURL = imagesDirectory.appendingPathComponent(filename)
+            try validateManagedRemovalTarget(sourceURL, root: imagesDirectory, expectedType: S_IFREG)
+        } else if let bookmark = location.bookmarkData {
+            sourceURL = try Self.resolveSourceObservationBookmark(bookmark)
+            guard sourceURL.startAccessingSecurityScopedResource() else {
+                throw ServiceError.invalidConfiguration("The image bookmark no longer grants read access. Choose the source again.")
+            }
+            scopedSource = sourceURL
+        } else {
+            throw ServiceError.invalidConfiguration("The image has no retained source access. Choose the source again.")
+        }
+        defer { scopedSource?.stopAccessingSecurityScopedResource() }
+        let descriptor = open(sourceURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            throw ServiceError.invalidConfiguration("The image could not be opened safely. Reconnect or choose its source again.")
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? handle.close() }
+        let verification: ReadOnlyISODescriptorVerifier.Verification
+        if let bookmark = location.bookmarkData, !location.hasManagedCopy {
+            verification = try await ReadOnlyISODescriptorVerifier.verifySecurityScopedFileBookmark(
+                descriptor: descriptor, bookmarkData: bookmark,
+                expectedByteCount: request.expectedByteCount, expectedSHA256: request.expectedSHA256,
+                label: "selected ISO", bookmarkLabel: "selected ISO",
+                staleRecoveryInstruction: "Choose the source again."
+            )
+        } else {
+            verification = try await ReadOnlyISODescriptorVerifier.verify(
+                descriptor: descriptor, expectedByteCount: request.expectedByteCount,
+                expectedSHA256: request.expectedSHA256, label: "selected managed ISO"
+            )
+        }
+        try Task.checkCancellation()
+        let bundle = try VerifiedWindowsRecognitionEvidence.extract(
+            from: handle, filename: image.originalFilename, image: image, verification: verification
+        )
+        try await validateGemmaIdentificationSource(request, location: location, sourceURL: sourceURL,
+                                                  descriptor: descriptor, seal: verification.seal)
+        let cacheKey = GemmaEnrichmentCache.key(for: bundle, modelIdentity: modelIdentity)
+        let cached = cacheKey.flatMap { gemmaCache.entry(forKey: $0) }
+        var modelWasInvoked = false
+        var terminalAuditCommitted = false
+        var verdict: GemmaEvidenceVerdict?
+        var candidate: GemmaAdvisoryAuditBindingCandidate
+        do {
+            if let cached {
+                verdict = cached
+                candidate = .cacheApplied
+            } else {
+                // Hashing and payload preparation can outlive read authorization.
+                // Recheck it immediately before entering the physical model gate.
+                try await validateReadAuthorization()
+                try Task.checkCancellation()
+                guard gemmaExecutionBindingIsCurrent(binding, for: controller) else {
+                    throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+                }
+                let execution = await controller.classify(bundle, boundTo: binding)
+                modelWasInvoked = execution.modelWasInvoked
+                switch execution {
+                case .invokedSuccess(let value):
+                    verdict = value
+                    candidate = .modelApplied
+                case .invokedAbstained:
+                    candidate = .modelAbstained
+                case .notAdmitted, .notInvoked, .capacityBeforeInvocation,
+                     .invokedResultInvalidated, .invokedFailure:
+                    terminalAuditCommitted = await recordGemmaAdvisoryAudit(
+                        attemptID: attemptID, subject: .image(imageID: request.imageID),
+                        result: .failedClosed(modelWasInvoked: modelWasInvoked), modelIdentity: modelIdentity
+                    )
+                    try Task.checkCancellation()
+                    try await validateReadAuthorization()
+                    try await validateGemmaIdentificationSource(request, location: location, sourceURL: sourceURL,
+                                                              descriptor: descriptor, seal: verification.seal)
+                    guard gemmaExecutionBindingIsCurrent(binding, for: controller) else {
+                        throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+                    }
+                    return .init(request: request,
+                                 disposition: execution == .capacityBeforeInvocation ? .busy : .failed,
+                                 modelWasInvoked: modelWasInvoked, policyRevision: policyRevision)
+                }
+            }
+            try Task.checkCancellation()
+            var assessment = verdict.flatMap {
+                GemmaVerdictEnrichment.apply(verdict: $0, to: image.classification,
+                                            bundle: bundle, modelIdentity: modelIdentity).gemmaAssessment
+            }
+            assessment?.requiresUserReview = true
+            assessment?.filledFields = []
+            if assessment == nil {
+                // A persisted cache entry can become unusable after host validation.
+                // Do not mislabel cache validation as a newly invoked abstention.
+                if cached != nil {
+                    terminalAuditCommitted = await recordGemmaAdvisoryAudit(
+                        attemptID: attemptID, subject: .image(imageID: request.imageID),
+                        result: .failedClosed(modelWasInvoked: false), modelIdentity: modelIdentity
+                    )
+                    try Task.checkCancellation()
+                    try await validateReadAuthorization()
+                    try await validateGemmaIdentificationSource(request, location: location, sourceURL: sourceURL,
+                                                              descriptor: descriptor, seal: verification.seal)
+                    guard gemmaExecutionBindingIsCurrent(binding, for: controller) else {
+                        throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+                    }
+                    return .init(request: request, disposition: .failed, policyRevision: policyRevision)
+                }
+                candidate = .modelAbstained
+            }
+            try await validateReadAuthorization()
+            try await validateGemmaIdentificationSource(request, location: location, sourceURL: sourceURL,
+                                                      descriptor: descriptor, seal: verification.seal)
+            guard gemmaExecutionBindingIsCurrent(binding, for: controller) else {
+                throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+            }
+            let selection = await commitGemmaAdvisoryAuditCandidate(
+                .init(attemptID: attemptID, subject: .image(imageID: request.imageID),
+                      operation: .evidenceClassification, candidate: candidate, executionBinding: binding),
+                classifier: controller
+            )
+            // A validated nonnil receipt owns this attempt's single terminal
+            // event, including a failed-closed selection. Never append again later.
+            terminalAuditCommitted = selection != nil
+            try Task.checkCancellation()
+            try await validateReadAuthorization()
+            try await validateGemmaIdentificationSource(request, location: location, sourceURL: sourceURL,
+                                                      descriptor: descriptor, seal: verification.seal)
+            guard gemmaExecutionBindingIsCurrent(binding, for: controller) else {
+                throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+            }
+            guard selection == .bindingCurrent else {
+                return .init(request: request, disposition: .failed,
+                             modelWasInvoked: modelWasInvoked, policyRevision: policyRevision)
+            }
+            if assessment != nil, cached == nil, let cacheKey, let verdict {
+                gemmaCache.store(verdict, forKey: cacheKey)
+            }
+            let result = PXECore.GemmaImageIdentificationResult(
+                request: request, disposition: assessment == nil ? .abstained : .assessment,
+                assessment: assessment, modelWasInvoked: modelWasInvoked,
+                usedValidatedCache: cached != nil, policyRevision: policyRevision
+            )
+            try result.validate()
+            return result
+        } catch {
+            // Physical execution or validated cache use must not disappear
+            // from history when later media, permission or cancellation fails.
+            if !terminalAuditCommitted, modelWasInvoked || cached != nil {
+                _ = await recordGemmaAdvisoryAudit(
+                    attemptID: attemptID, subject: .image(imageID: request.imageID),
+                    result: .failedClosed(modelWasInvoked: modelWasInvoked), modelIdentity: modelIdentity
+                )
+            }
+            throw error
+        }
+    }
+
+    private func gemmaIdentificationImage(
+        _ request: PXECore.GemmaImageIdentificationRequest
+    ) async throws -> ManagedBootImage {
+        try Task.checkCancellation()
+        let catalog = try await catalogStore.load()
+        guard catalog.revision == request.expectedCatalogRevision,
+              let image = catalog.images.first(where: { $0.id == request.imageID }),
+              image.sha256 == request.expectedSHA256,
+              image.byteCount == request.expectedByteCount else {
+            throw ServiceError.invalidConfiguration("The selected image changed. Refresh and try again.")
+        }
+        return image
+    }
+
+    private func validateGemmaIdentificationSource(
+        _ request: PXECore.GemmaImageIdentificationRequest,
+        location: PXECore.ImageLocation, sourceURL: URL,
+        descriptor: Int32, seal: DescriptorSeal
+    ) async throws {
+        try Task.checkCancellation()
+        _ = try await gemmaIdentificationImage(request)
+        let locations = try await catalogStore.listImageLocations(for: request.imageID)
+        guard locations.revision == request.expectedCatalogRevision,
+              locations.locations.contains(location) else {
+            throw ServiceError.invalidConfiguration("The selected image or source changed during identification. Refresh and try again.")
+        }
+        if location.hasManagedCopy {
+            try validateManagedRemovalTarget(sourceURL, root: imagesDirectory, expectedType: S_IFREG)
+        }
+        var pathMetadata = stat()
+        guard try Self.descriptorSeal(descriptor, failureMessage: "The selected ISO is no longer readable.") == seal,
+              lstat(sourceURL.path, &pathMetadata) == 0,
+              pathMetadata.st_mode & S_IFMT == S_IFREG,
+              Self.descriptorSeal(pathMetadata) == seal else {
+            throw ServiceError.invalidConfiguration("The selected ISO changed during identification. Verify it and try again.")
+        }
+        try Task.checkCancellation()
     }
 
     /// Mounted-evidence classification for the full content-verification path
@@ -700,9 +1232,8 @@ public actor ManagedLibrary {
             )
             return .deterministic(classification)
         }
-        let executionBinding = executionController.advisoryExecutionBinding
-        let modelIdentity = validatedGemmaAdvisoryModelIdentity(
-            executionBinding.modelIdentitySHA256
+        var modelIdentity = validatedGemmaAdvisoryModelIdentity(
+            executionController.advisoryExecutionBinding.modelIdentitySHA256
         )
         var metadata = stat()
         guard lstat(sourceFileURL.path, &metadata) == 0 else {
@@ -721,6 +1252,18 @@ public actor ManagedLibrary {
                 from: handle,
                 filename: sourceFilename,
                 byteCount: metadata.st_size
+            )
+            guard let executionBinding = try await executionController.prepareAdvisoryExecutionBinding() else {
+                _ = await recordGemmaAdvisoryAudit(
+                    attemptID: auditAttemptID,
+                    subject: auditSubject,
+                    result: .failedClosed(modelWasInvoked: false),
+                    modelIdentity: nil
+                )
+                return .deterministic(classification)
+            }
+            modelIdentity = validatedGemmaAdvisoryModelIdentity(
+                executionBinding.modelIdentitySHA256
             )
             let key = GemmaEnrichmentCache.key(
                 for: bundle,
@@ -1042,6 +1585,43 @@ public actor ManagedLibrary {
         )
     }
 
+    private func localRecipeAuthorityForInstalled(packID: String, version: SemanticVersion) async throws -> LocalRecipeArchiveAuthority? {
+        guard LocalRecipePackScope.isLocal(packID) else { return nil }
+        let listing = try await catalogStore.listRecipePacks()
+        guard let record = listing.records.first(where: { $0.packID == packID && $0.version == version }) else {
+            throw LocalRecipeTrustError.invalidApproval
+        }
+        let trust = try await catalogStore.listLocalRecipeTrust()
+        let authority = try localRecipeArchiveAuthority(record: record, trustRevision: trust.revision)
+        _ = try LocalRecipeTrustValidation.approved(authority.archive, currentTrust: trust,
+            context: recipePackVerificationContext)
+        return authority
+    }
+
+    private func localRecipeArchiveAuthority(record: RecipePackRecord, trustRevision: UInt64) throws -> LocalRecipeArchiveAuthority {
+        let reader = LocalRecipeArchiveReader(root: recipePacksDirectory,
+            expectedOwner: expectedOwnerUID, alternateOwner: alternateOwnerUID)
+        let archive = try reader.load(record)
+        let digest = try LocalRecipeTrustArchiveIdentity.sha256(archive)
+        return LocalRecipeArchiveAuthority(archive: archive, trustRevision: trustRevision,
+            context: recipePackVerificationContext) {
+            try Task.checkCancellation()
+            guard try LocalRecipeTrustArchiveIdentity.sha256(reader.load(record)) == digest else {
+                throw LocalRecipeTrustError.staleReview
+            }
+        }
+    }
+
+    private func localRecipeRecord(_ pack: VerifiedRecipePack) -> RecipePackRecord {
+        RecipePackRecord(packID: pack.manifest.packID, version: pack.manifest.version,
+            manifestSHA256: pack.manifestSHA256, publisherID: pack.manifest.publisherID,
+            provenance: pack.manifest.provenance, trustPolicy: pack.manifest.trustPolicy,
+            signatureAlgorithm: pack.signatureAlgorithm, keyID: pack.keyID, state: .installed,
+            recipeCount: pack.manifest.recipes.count, supportAssetCount: pack.assets.count,
+            supportAssetBytes: pack.assets.reduce(Int64(0)) { $0 + Int64($1.data.count) },
+            releaseNotes: pack.manifest.releaseNotes, installedAt: Date())
+    }
+
     private struct RecipePackFileTrust: Codable {
         var publisherID: String
         var trustPolicy: RecipePackTrustPolicy
@@ -1054,7 +1634,8 @@ public actor ManagedLibrary {
         _ pack: VerifiedRecipePack,
         activateAfterInstall: Bool,
         expectedRevision: UInt64,
-        commandID: UUID
+        commandID: UUID,
+        localTrust: LocalRecipeTrustListing? = nil
     ) async throws -> RecipePackMutationResult {
         let packRoot = recipePacksDirectory.appendingPathComponent(pack.manifest.packID, isDirectory: true)
         let destination = packRoot.appendingPathComponent(pack.manifest.version.description, isDirectory: true)
@@ -1078,11 +1659,19 @@ public actor ManagedLibrary {
                 try synchronizeDirectory(at: packRoot)
                 try faultInjector(.recipePackFilesCommitted)
             }
+            let authority: LocalRecipeArchiveAuthority?
+            if LocalRecipePackScope.isLocal(pack.manifest.packID) {
+                guard let localTrust else { throw LocalRecipeTrustError.approvalRequired }
+                authority = try localRecipeArchiveAuthority(record: localRecipeRecord(pack), trustRevision: localTrust.revision)
+            } else {
+                authority = nil
+            }
             let result = try await catalogStore.installRecipePack(
                 pack,
                 activateAfterInstall: activateAfterInstall,
                 expectedRevision: expectedRevision,
-                commandID: commandID
+                commandID: commandID,
+                localTrustAuthority: authority
             )
             return result
         } catch {
@@ -1594,22 +2183,13 @@ public actor ManagedLibrary {
                         mountedAt: mounted.mountPoint
                     )
                     try Self.checkCancellationAndDeadline(deadline)
-                    if let qualification = WindowsMediaQualificationCatalog.match(
-                        sha256: digest,
-                        byteCount: request.expectedByteCount
-                    ) {
-                        try qualification.validateMountedLayout(at: mounted.mountPoint)
-                        if configuredClassifier == nil {
-                            let active = try await requireActiveRecipePack()
-                            classification = qualification.classification(
-                                recipePackID: active.manifest.packID,
-                                recipePackVersion: active.manifest.version.description,
-                                recipePackManifestSHA256: active.manifestSHA256
-                            )
-                        } else {
-                            classification = qualification.classification()
-                        }
-                    }
+                    classification = try await applyWindowsMediaInspection(
+                        to: classification,
+                        mountedAt: mounted.mountPoint,
+                        sourceSHA256: digest,
+                        sourceByteCount: request.expectedByteCount,
+                        deadline: deadline
+                    )
                     if classification.family != .unknown {
                         extractedByteCount = try await extractRequiredAssets(
                             classification.requiredRelativePaths,
@@ -1629,6 +2209,15 @@ public actor ManagedLibrary {
                         try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
                     }
                     throw CancellationError()
+                } catch DaemonXPCContractError.deadlineExceeded {
+                    if let mountedImage {
+                        if (try? await mounter.unmount(mountedImage)) != nil {
+                            try? mountLedger.clear()
+                        }
+                    } else {
+                        try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+                    }
+                    throw DaemonXPCContractError.deadlineExceeded
                 } catch let capacityError as ImportCapacityReservationError {
                     if let mountedImage {
                         if (try? await mounter.unmount(mountedImage)) != nil {
@@ -2317,6 +2906,60 @@ public actor ManagedLibrary {
         try await catalogStore.listDiscoveredLibraryImages(sourceID: sourceID, limit: limit)
     }
 
+    public func folderCheckpoint(sourceID: UUID) async throws -> PXECore.FolderReconciliationCheckpoint? {
+        try await catalogStore.sourceReconciliationCheckpoint(sourceID: sourceID)
+    }
+
+    public func folderRunningGeneration(sourceID: UUID) async throws -> PXECore.FolderScanGeneration? {
+        try await catalogStore.runningSourceGeneration(sourceID: sourceID)
+    }
+
+    public func folderGeneration(id: UUID) async throws -> PXECore.FolderScanGeneration? {
+        try await catalogStore.sourceGeneration(id)
+    }
+
+    public func folderObservationPage(sourceID: UUID, revision: UInt64, cursor: PXECore.FolderObservationPageCursor?,
+                                      query: String, limit: Int) async throws -> PXECore.FolderObservationPage {
+        try await catalogStore.sourceObservationPage(sourceID: sourceID, expectedSourceRevision: revision,
+                                                     cursor: cursor, query: query, limit: limit)
+    }
+
+    public func beginFolderGeneration(_ generation: PXECore.FolderScanGeneration, oneTime: Bool) async throws -> PXECore.FolderScanGeneration {
+        guard !catalogMutationInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 500) }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        return try await catalogStore.beginSourceGeneration(generation, permitOneTimeAuthorization: oneTime)
+    }
+
+    public func appendFolderPage(_ page: PXECore.FolderScanPage) async throws -> PXECore.FolderScanGeneration {
+        guard !catalogMutationInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 500) }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        return try await catalogStore.appendSourcePage(page)
+    }
+
+    /// The database is authoritative. Large generations use bounded database
+    /// pages and their durable receipt instead of materializing the legacy
+    /// 2,048-image JSON cache. Existing cache files retain their old revision and
+    /// remain disposable metadata; source media is never a cleanup target.
+    public func finishFolderGeneration(_ id: UUID, authority: PXECore.FolderSourceAuthority,
+                                       at: Date) async throws -> (receipt: PXECore.FolderScanCompletionReceipt, didCommit: Bool) {
+        guard !catalogMutationInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 500) }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        let wasRunning = try await catalogStore.runningSourceGeneration(sourceID: authority.sourceID)?.id == id
+        let receipt = try await catalogStore.finishSourceGeneration(id, currentAuthority: authority, completedAt: at)
+        if wasRunning { cachedCatalog = nil }
+        return (receipt, wasRunning)
+    }
+
+    public func abortFolderGeneration(_ id: UUID, reason: PXECore.FolderScanTerminalReason) async throws {
+        guard !catalogMutationInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 500) }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        try await catalogStore.abortSourceGeneration(id, reason: reason)
+    }
+
     public func upsertLibrarySource(_ source: PXECore.LibrarySource) async throws {
         guard !catalogMutationInProgress else {
             throw ServiceError.busy(retryAfterMilliseconds: 500)
@@ -2873,8 +3516,9 @@ public actor ManagedLibrary {
         let summaries = await operationJournal.records().map {
             catalogOperationSummary($0, retainedImageIDs: retainedImageIDs)
         }
+        let existingSummaries = try await catalogStore.catalogOperations(ids: summaries.map(\.id))
         var changed = false
-        for summary in summaries where try await catalogStore.catalogOperation(id: summary.id) != summary {
+        for summary in summaries where existingSummaries[summary.id] != summary {
             _ = try await catalogStore.applyCatalogMetadataMutation(.upsertOperation(summary))
             changed = true
         }
@@ -2911,17 +3555,23 @@ public actor ManagedLibrary {
         let kind: PXECore.CatalogOperationKind = switch record.kind {
         case .importImage: .importImage
         case .prepareReferencedImage: .prepareReferencedImage
+        case .reinspectManagedWindowsImage: .reinspectManagedWindowsImage
         case .removeImage: .removeImage
         }
         let hasRetryFailure = record.lastFailure?.isRetriable == true
         let wasCancelled = record.terminalDisposition == .cancelled
-        let phase: PXECore.CatalogOperationPhase = switch record.stage {
-        case .requested: .queued
-        case .publicationPending where hasRetryFailure,
-             .cleanupPending where hasRetryFailure: .awaitingAction
-        case .staged, .validated, .catalogCommitted, .publicationPending, .published, .cleanupPending: .running
-        case .complete: .complete
-        case .failed: wasCancelled ? .cancelled : .failed
+        let phase: PXECore.CatalogOperationPhase
+        if hasRetryFailure, !record.stage.isTerminal {
+            // A stopped inspection or ambiguous commit can require review
+            // before publication/cleanup. All such receipts use a retry phase.
+            phase = .awaitingAction
+        } else {
+            phase = switch record.stage {
+            case .requested: .queued
+            case .staged, .validated, .catalogCommitted, .publicationPending, .published, .cleanupPending: .running
+            case .complete: .complete
+            case .failed: wasCancelled ? .cancelled : .failed
+            }
         }
         let stageProgress: [LibraryOperationStage: Int64] = [
             .requested: 0,
@@ -2951,7 +3601,8 @@ public actor ManagedLibrary {
             progressTotal: 7,
             message: record.lastFailure?.message ?? record.history.last?.message,
             failureCode: failureCode,
-            isRetryable: phase == .awaitingAction || record.lastFailure?.isRetriable == true
+            isRetryable: phase == .awaitingAction
+                || (phase == .failed && record.lastFailure?.isRetriable == true)
         )
     }
 
@@ -3039,6 +3690,441 @@ public actor ManagedLibrary {
         )
     }
 
+    /// Prepares an uninspected Windows source, or refreshes missing boot-version
+    /// facts on a Ready source while retaining its existing prepared files.
+    @discardableResult
+    public func reinspectManagedWindowsImage(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64,
+        operationID: UUID = UUID(),
+        options: ImportOptions = ImportOptions(),
+        publicationRequired: Bool = false,
+        deadline: Date = .distantFuture,
+        progress: ProgressHandler? = nil
+    ) async throws -> ManagedBootImage {
+        try Self.checkCancellationAndDeadline(deadline)
+        guard !publicationRequired, options.inspectMountedContents, let mounter else {
+            throw ServiceError.invalidConfiguration("Windows reinspection requires read-only media inspection while PXE is stopped.")
+        }
+        try await reconcileLocalOperationsIfNeeded()
+        guard !catalogMutationInProgress else { throw ServiceError.busy(retryAfterMilliseconds: 500) }
+        catalogMutationInProgress = true
+        defer { catalogMutationInProgress = false }
+        if let replay = await operationJournal.record(operationID) {
+            guard replay.kind == .reinspectManagedWindowsImage, replay.imageID == imageID,
+                  replay.managedWindowsReinspection?.requestedCatalogRevision == expectedCatalogRevision else {
+                throw ServiceError.invalidConfiguration("The command ID belongs to a different library operation.")
+            }
+            let catalog = try await catalogStore.load()
+            let committed = try await queryOperationCommitVisibility(replay, in: catalog)
+            if replay.stage == .failed {
+                guard !committed else { throw ServiceError.catalogCorrupt("A failed reinspection conflicts with its committed result.") }
+                throw ServiceError.importFailed("The previous reinspection ended before commit; start a new operation to retry.")
+            }
+            if committed, let image = catalog.images.first(where: { $0.id == imageID }) {
+                cachedCatalog = catalog
+                await progress?(ImportProgress(phase: .complete, bytesCopied: image.byteCount, totalBytes: image.byteCount))
+                return image
+            }
+            guard !replay.stage.isTerminal else { throw ServiceError.catalogCorrupt("The reinspection receipt has no matching catalog result.") }
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        try await requireNoPendingOperation()
+        var catalog = try await catalogStore.load()
+        guard expectedCatalogRevision > 0, expectedCatalogRevision < UInt64.max,
+              catalog.revision == expectedCatalogRevision,
+              let imageIndex = catalog.images.firstIndex(where: { $0.id == imageID }) else {
+            throw ServiceError.invalidConfiguration("The image library changed. Refresh it before reinspecting this ISO.")
+        }
+        let original = catalog.images[imageIndex]
+        let metadataRefresh = original.state == .ready
+        guard original.classification.family == .windows10 || original.classification.family == .windows11,
+              original.sourceIntegrityState == .verified,
+              let digest = original.sha256, original.byteCount > 0,
+              original.sourceIntegrity?.sha256 == digest,
+              original.sourceIntegrity?.byteCount == original.byteCount,
+              original.storedFilename == imageID.uuidString + ".iso" else {
+            throw ServiceError.invalidConfiguration("Reinspection needs a verified managed Windows ISO; damaged or referenced media needs its own repair workflow.")
+        }
+        let originalInspectionSHA256: String?
+        let originalAssetIntegritySHA256: String?
+        if metadataRefresh {
+            guard let qualification = WindowsMediaQualificationResolver.resolve(image: original),
+                  original.classification.windowsMedia?.bootBuild == nil,
+                  original.extractedAssetIntegrityState == .verified,
+                  let assets = original.extractedAssetIntegrity, !assets.isEmpty else {
+                throw ServiceError.invalidConfiguration("This Ready image already has boot-version facts, or its preparation evidence needs repair before metadata can be refreshed.")
+            }
+            originalInspectionSHA256 = try Self.managedWindowsInspectionSHA256(image: original, qualification: qualification)
+            originalAssetIntegritySHA256 = try Self.managedWindowsAssetIntegritySHA256(assets)
+        } else {
+            guard original.state == .actionRequired,
+                  original.classification.recipeID == nil, original.classification.windowsMedia == nil,
+                  original.extractedAssetIntegrity?.isEmpty != false else {
+                throw ServiceError.invalidConfiguration("Preparation supports an unprepared managed Windows ISO. Existing partial or damaged boot files need their own repair workflow.")
+            }
+            originalInspectionSHA256 = nil
+            originalAssetIntegritySHA256 = nil
+        }
+        let contentRoot = try ManagedContentRoot(url: root)
+        try Self.validateExistingManagedDirectory(root)
+        try Self.validateExistingManagedDirectory(imagesDirectory)
+        try Self.validateExistingManagedDirectory(assetsDirectory)
+        let sourceURL = try contentRoot.resolve(ManagedRelativePath(rawValue: "Images/\(imageID.uuidString).iso"))
+        guard sourceURL.path == imagesDirectory.appendingPathComponent(imageID.uuidString + ".iso").path else {
+            throw ServiceError.unsafePath("The managed ISO path changed or became a symbolic link.")
+        }
+        let assetDestination = assetsDirectory.appendingPathComponent(imageID.uuidString, isDirectory: true)
+        var assetMetadata = stat()
+        let preservedAssets: LibraryOperationTarget?
+        if metadataRefresh {
+            try Self.validateExistingManagedDirectory(assetDestination)
+            preservedAssets = try LibraryOperationTarget.capture(
+                role: .extractedAssets, originalURL: assetDestination, stagedURL: assetDestination
+            )
+        } else {
+            guard lstat(assetDestination.path, &assetMetadata) != 0, errno == ENOENT else {
+                throw ServiceError.invalidConfiguration("This image already has an extraction destination; reinspection will not overwrite it.")
+            }
+            preservedAssets = nil
+        }
+        let descriptor = open(sourceURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw ServiceError.importFailed("The managed Windows ISO could not be opened read-only.") }
+        let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? input.close() }
+        await progress?(ImportProgress(phase: .validating, totalBytes: original.byteCount))
+        let verification = try await ReadOnlyISODescriptorVerifier.verify(
+            descriptor: descriptor, expectedByteCount: original.byteCount,
+            expectedSHA256: digest, label: "managed Windows ISO"
+        )
+        try Self.checkCancellationAndDeadline(deadline)
+        try Self.revalidateManagedWindowsSource(input, at: sourceURL, seal: verification.seal)
+        let sourceBinding = try LibraryOperationTarget.capturePrehashedRegularFile(
+            role: .managedISO, originalURL: sourceURL, stagedURL: sourceURL,
+            byteCount: original.byteCount, sha256: digest
+        )
+        let endpoint = try PXECore.HTTPServerEndpoint(address: PXECore.IPv4Address("192.0.2.1"), port: 8080)
+        let validator = try await activeReadinessValidator { try Self.checkCancellationAndDeadline(deadline) }
+        if metadataRefresh {
+            let baseline = await Self.assessReadiness(
+                validator: validator, image: original, libraryRoot: root,
+                endpoint: endpoint, requireRecordedIntegrity: true
+            )
+            try Self.checkCancellationAndDeadline(deadline)
+            guard baseline.isReady else {
+                throw ServiceError.importFailed(baseline.message ?? "Existing Windows boot files need repair; metadata refresh preserves them.")
+            }
+            try preservedAssets?.verifyCurrentTarget(at: assetDestination)
+        }
+        let reserve = max(options.minimumFreeSpaceReserve, 10 * 1_024 * 1_024 * 1_024)
+        try ensureAdditionalCapacity(for: 0, reserve: reserve, purpose: "prepare Windows boot files")
+        let stagingRoot = root.appendingPathComponent(".ImportStaging/\(operationID.uuidString)", isDirectory: true)
+        let assetStaging = stagingRoot.appendingPathComponent("assets", isDirectory: true)
+        try await operationJournal.begin(LibraryOperationRecord(
+            id: operationID, kind: .reinspectManagedWindowsImage, imageID: imageID,
+            sourceFilename: original.originalFilename,
+            managedWindowsReinspection: ManagedWindowsReinspectionJournalBinding(
+                source: sourceBinding, requestedCatalogRevision: expectedCatalogRevision,
+                metadataRefresh: metadataRefresh ? true : nil,
+                originalInspectionSHA256: originalInspectionSHA256,
+                originalAssetIntegritySHA256: originalAssetIntegritySHA256,
+                preservedAssets: preservedAssets
+            ),
+            workingPaths: metadataRefresh ? [] : [stagingRoot.path], publicationRequired: false,
+            expectedCatalogRevision: expectedCatalogRevision + 1, reservedCapacityBytes: reserve
+        ))
+        var mounted: MountedDiskImage?
+        var catalogCommitAttempted = false
+        do {
+            try faultInjector(.requestedPersisted)
+            try Self.checkCancellationAndDeadline(deadline)
+            try mountLedger.recordProvisional(imageURL: sourceURL)
+            let attached = try await mounter.mountReadOnly(imageURL: sourceURL)
+            mounted = attached
+            try mountLedger.recordAttached(imageURL: sourceURL, mounted: attached)
+            _ = try await operationJournal.transition(operationID, to: .staged)
+            try Self.checkCancellationAndDeadline(deadline)
+            try Self.revalidateManagedWindowsSource(input, at: sourceURL, seal: verification.seal)
+            await progress?(ImportProgress(phase: .inspecting, totalBytes: original.byteCount))
+            var classification = try await classifyISO(sourceFilename: original.originalFilename, mountedAt: attached.mountPoint)
+            classification = try await applyWindowsMediaInspection(
+                to: classification, mountedAt: attached.mountPoint,
+                sourceSHA256: digest, sourceByteCount: original.byteCount, deadline: deadline,
+                forceSourceInspection: metadataRefresh
+            )
+            guard classification.family == .windows10 || classification.family == .windows11,
+                  classification.recipeID != nil,
+                  let inspectionSHA256 = classification.windowsMedia?.inspectedSource?.inspectionSHA256,
+                  !classification.requiredRelativePaths.isEmpty else {
+                throw ServiceError.importFailed(classification.recommendation ?? "This Windows ISO does not contain a supported installation layout.")
+            }
+            classification.partitionLayout = original.classification.partitionLayout
+                ?? (try? ISOPartitionLayoutInspector.inspect(fileURL: sourceURL))
+            if metadataRefresh {
+                guard let freshMetadata = classification.windowsMedia,
+                      freshMetadata.bootBuild != nil,
+                      let priorMetadata = original.classification.windowsMedia,
+                      freshMetadata.build == priorMetadata.build,
+                      freshMetadata.servicingBuild == priorMetadata.servicingBuild,
+                      freshMetadata.bootIndex == priorMetadata.bootIndex,
+                      freshMetadata.language == priorMetadata.language,
+                      freshMetadata.editions == priorMetadata.editions,
+                      classification.requiredRelativePaths == original.classification.requiredRelativePaths,
+                      classification.supportedFirmware == original.classification.supportedFirmware,
+                      inspectionSHA256 != originalInspectionSHA256 else {
+                    throw ServiceError.importFailed("Fresh Windows inspection conflicts with the existing preparation facts; the original source and boot files are preserved.")
+                }
+                if let priorEvidence = priorMetadata.inspectedSource {
+                    guard freshMetadata.inspectedSource?.requiredFiles == priorEvidence.requiredFiles else {
+                        throw ServiceError.importFailed("Windows source files differ from the existing inspection evidence; metadata refresh will not replace prepared files.")
+                    }
+                }
+                guard let preservedRecords = original.extractedAssetIntegrity else {
+                    throw ServiceError.importFailed("Existing boot files do not match the freshly inspected source; metadata refresh preserves them for repair.")
+                }
+                for asset in preservedRecords {
+                    guard let inspected = freshMetadata.inspectedSource?.requiredFiles.first(where: {
+                        $0.relativePath == asset.relativePath && $0.byteCount == asset.byteCount
+                    }), inspected.sha256 == nil || inspected.sha256 == asset.sha256 else {
+                        throw ServiceError.importFailed("Existing boot files do not match the freshly inspected source; metadata refresh preserves them for repair.")
+                    }
+                    // WIM metadata inspection intentionally avoids hashing the
+                    // large streams. Refresh independently proves that the
+                    // retained boot WIM is the same stream in this exact ISO.
+                    if inspected.sha256 == nil {
+                        try await Self.verifyMountedWindowsBootAsset(asset, mountedAt: attached.mountPoint, deadline: deadline)
+                    }
+                }
+                classification.displayName = original.classification.displayName
+            } else {
+                let extractedBytes = try await extractRequiredAssets(
+                    classification.requiredRelativePaths, mountedAt: attached.mountPoint,
+                    destinationRoot: assetStaging, reserve: reserve, deadline: deadline
+                )
+                _ = try await operationJournal.updateCapacityReservation(
+                    operationID, reservedCapacityBytes: capacityReservation(isoBytes: 0, extractedBytes: extractedBytes, reserve: reserve)
+                )
+            }
+            // A Ready commit must not leave its inspection mount attached.
+            try await mounter.unmount(attached)
+            mounted = nil
+            try mountLedger.clear()
+            try Self.checkCancellationAndDeadline(deadline)
+            try Self.revalidateManagedWindowsSource(input, at: sourceURL, seal: verification.seal)
+            if !metadataRefresh {
+                let target = try LibraryOperationTarget.capture(
+                    role: .extractedAssets, originalURL: assetStaging, stagedURL: assetDestination
+                )
+                _ = try await operationJournal.setPreparedTargets(operationID, targets: [target])
+                try validateManagedWindowsReinspectionPaths(
+                    requireOperationRecord(operationID, await operationJournal.record(operationID))
+                )
+                guard lstat(assetDestination.path, &assetMetadata) != 0, errno == ENOENT else {
+                    throw ServiceError.invalidConfiguration("The Windows extraction destination changed during inspection.")
+                }
+                try FileManager.default.moveItem(at: assetStaging, to: assetDestination)
+                try synchronizeMove(from: assetStaging.deletingLastPathComponent(), to: assetDestination.deletingLastPathComponent())
+                try target.verifyCurrentTarget(at: assetDestination)
+                try faultInjector(.importAssetsMoved)
+            }
+            var prepared = original
+            prepared.classification = classification
+            if !metadataRefresh { prepared.extractedAssetIntegrityState = .failed }
+            let assessment = await Self.assessReadiness(
+                validator: validator, image: prepared, libraryRoot: root,
+                endpoint: endpoint, requireRecordedIntegrity: metadataRefresh
+            )
+            try Self.checkCancellationAndDeadline(deadline)
+            let integrity = assessment.assetIntegrity
+            guard assessment.isReady, !integrity.isEmpty,
+                  assessment.sourceIntegrity?.sha256 == digest,
+                  assessment.sourceIntegrity?.byteCount == original.byteCount else {
+                throw ServiceError.importFailed(assessment.message ?? "Windows boot preparation did not pass its integrity checks.")
+            }
+            prepared.state = .ready
+            prepared.statusMessage = nil
+            prepared.sourceIntegrity = metadataRefresh ? original.sourceIntegrity : assessment.sourceIntegrity
+            prepared.sourceIntegrityState = .verified
+            prepared.extractedAssetIntegrity = metadataRefresh ? original.extractedAssetIntegrity : integrity
+            prepared.extractedAssetIntegrityState = .verified
+            _ = try await operationJournal.recordManagedWindowsReinspectionEvidence(
+                operationID, inspectionSHA256: inspectionSHA256,
+                assetIntegritySHA256: Self.managedWindowsAssetIntegritySHA256(integrity)
+            )
+            _ = try await operationJournal.transition(operationID, to: .validated)
+            try faultInjector(.validatedPersisted)
+            try Self.checkCancellationAndDeadline(deadline)
+            try Self.revalidateManagedWindowsSource(input, at: sourceURL, seal: verification.seal)
+            try preservedAssets?.verifyCurrentTarget(at: assetDestination)
+            try validateManagedWindowsReinspectionPaths(
+                requireOperationRecord(operationID, await operationJournal.record(operationID))
+            )
+            let latest = try await catalogStore.load()
+            guard latest.revision == expectedCatalogRevision,
+                  latest.images.first(where: { $0.id == imageID }) == original else {
+                throw ServiceError.invalidConfiguration("The image library changed during reinspection. Refresh and try again.")
+            }
+            catalog = latest
+            catalog.images[imageIndex] = prepared
+            catalog.revision = expectedCatalogRevision + 1
+            await progress?(ImportProgress(phase: .cataloging, bytesCopied: original.byteCount, totalBytes: original.byteCount))
+            try Self.checkCancellationAndDeadline(deadline)
+            try Self.revalidateManagedWindowsSource(input, at: sourceURL, seal: verification.seal)
+            try preservedAssets?.verifyCurrentTarget(at: assetDestination)
+            catalogCommitAttempted = true
+            try await catalogStore.save(catalog)
+            try faultInjector(.catalogSaved)
+            cachedCatalog = catalog
+            _ = try await operationJournal.transition(operationID, to: .catalogCommitted, catalogRevision: catalog.revision)
+            try faultInjector(.catalogCommittedPersisted)
+            _ = try await operationJournal.transition(operationID, to: .publicationPending)
+            _ = try await operationJournal.transition(operationID, to: .published, message: "Offline preparation; the next explicit Start publishes it.")
+            let cleanup = try await operationJournal.transition(operationID, to: .cleanupPending)
+            try faultInjector(.cleanupPendingPersisted)
+            try removeImportWorkingPaths(cleanup)
+            try faultInjector(.cleanupCompleted)
+            _ = try await operationJournal.transition(operationID, to: .complete)
+            await progress?(ImportProgress(phase: .complete, bytesCopied: original.byteCount, totalBytes: original.byteCount))
+            return prepared
+        } catch {
+            if catalogCommitAttempted {
+                do {
+                    let authoritative = try await catalogStore.load()
+                    let record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+                    if try await queryOperationCommitVisibility(record, in: authoritative),
+                       let prepared = authoritative.images.first(where: { $0.id == imageID }) {
+                        cachedCatalog = authoritative
+                        _ = try? await ensurePostCommitJournalState(operationID: operationID, catalogRevision: expectedCatalogRevision + 1, error: error)
+                        await progress?(ImportProgress(phase: .complete, bytesCopied: original.byteCount, totalBytes: original.byteCount))
+                        return prepared
+                    }
+                } catch let outcomeError {
+                    _ = try? await operationJournal.noteRetry(operationID, message: "Reinspection commit outcome is unknown; cleanup is paused: \(outcomeError.localizedDescription)")
+                    throw ServiceError.importFailed("The reinspection commit outcome could not be established. Recovery will preserve the ISO and prepared files.")
+                }
+            }
+            do {
+                if let mounted {
+                    try await mounter.unmount(mounted)
+                    try mountLedger.clear()
+                } else {
+                    try await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+                }
+                var record = try requireOperationRecord(operationID, await operationJournal.record(operationID))
+                try validateManagedWindowsReinspectionPaths(record)
+                if record.stage != .cleanupPending { record = try await operationJournal.transition(operationID, to: .cleanupPending) }
+                try removeImportedTargets(record.targets)
+                try removeImportWorkingPaths(record)
+                if error is CancellationError { _ = try await operationJournal.recordCancellation(operationID) }
+                else { _ = try await operationJournal.recordFailure(operationID, message: error.localizedDescription) }
+            } catch let cleanupError {
+                _ = try? await operationJournal.noteRetry(operationID, message: "Reinspection recovery remains pending: \(cleanupError.localizedDescription)")
+            }
+            throw error
+        }
+    }
+
+    private nonisolated static func revalidateManagedWindowsSource(
+        _ input: FileHandle, at sourceURL: URL, seal: DescriptorSeal
+    ) throws {
+        var metadata = stat()
+        guard try descriptorSeal(input.fileDescriptor, failureMessage: "The managed ISO changed type.") == seal,
+              lstat(sourceURL.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFREG,
+              descriptorSeal(metadata) == seal else {
+            throw ServiceError.invalidConfiguration("The managed Windows ISO changed during reinspection.")
+        }
+    }
+
+    private nonisolated static func managedWindowsAssetIntegritySHA256(
+        _ records: [ExtractedAssetIntegrityRecord]
+    ) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(records.sorted { $0.relativePath < $1.relativePath })
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private nonisolated static func verifyMountedWindowsBootAsset(
+        _ asset: ExtractedAssetIntegrityRecord, mountedAt root: URL, deadline: Date
+    ) async throws {
+        try checkCancellationAndDeadline(deadline)
+        let descriptor = try openMountedWindowsBootAsset(asset.relativePath, beneath: root)
+        defer { close(descriptor) }
+        let verification = try await ReadOnlyISODescriptorVerifier.verify(
+            descriptor: descriptor, expectedByteCount: asset.byteCount,
+            expectedSHA256: asset.sha256, label: "Windows source boot file"
+        )
+        try checkCancellationAndDeadline(deadline)
+        let current = try openMountedWindowsBootAsset(asset.relativePath, beneath: root)
+        defer { close(current) }
+        guard try descriptorSeal(current, failureMessage: "The Windows source boot file changed.") == verification.seal,
+              try descriptorSeal(descriptor, failureMessage: "The Windows source boot file changed.") == verification.seal else {
+            throw ServiceError.importFailed("The Windows source boot file changed during metadata refresh.")
+        }
+    }
+
+    private nonisolated static func openMountedWindowsBootAsset(_ path: String, beneath root: URL) throws -> Int32 {
+        _ = try PXECore.ManagedRelativePath(path)
+        let components = path.split(separator: "/").map(String.init)
+        guard let filename = components.last else { throw ServiceError.unsafePath("A Windows boot path is empty.") }
+        var directories: [Int32] = []
+        defer { directories.forEach { _ = close($0) } }
+        let rootDescriptor = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard rootDescriptor >= 0 else { throw ServiceError.unsafePath("The Windows inspection mount is unavailable.") }
+        directories.append(rootDescriptor)
+        var directory = rootDescriptor
+        for component in components.dropLast() {
+            let child = openat(directory, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            guard child >= 0 else { throw ServiceError.unsafePath("A Windows boot path contains an unavailable directory or link.") }
+            directories.append(child)
+            directory = child
+        }
+        let descriptor = openat(directory, filename, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { throw ServiceError.unsafePath("The Windows source boot file could not be opened read-only.") }
+        return descriptor
+    }
+
+    private nonisolated static func managedWindowsInspectionSHA256(
+        image: ManagedBootImage, qualification: WindowsMediaQualification
+    ) throws -> String {
+        try WindowsMediaQualificationResolver.recordInspection(
+            metadata: qualification.metadata, isoSHA256: qualification.isoSHA256,
+            isoByteCount: qualification.isoByteCount, requiredFiles: qualification.requiredFiles,
+            supportedFirmware: image.classification.supportedFirmware
+        ).inspectionSHA256
+    }
+
+    private func validateManagedWindowsReinspectionPaths(_ record: LibraryOperationRecord) throws {
+        guard record.kind == .reinspectManagedWindowsImage,
+              let binding = record.managedWindowsReinspection,
+              binding.source.originalPath == imagesDirectory.appendingPathComponent(record.imageID.uuidString + ".iso").path,
+              binding.source.stagedPath == binding.source.originalPath else {
+            throw LibraryOperationJournalError.unsafeTarget("Reinspection source does not match its owned image.")
+        }
+        if binding.metadataRefresh == true {
+            guard record.targets.isEmpty, record.workingPaths.isEmpty,
+                  let assets = binding.preservedAssets,
+                  assets.role == .extractedAssets, assets.identity.type == .directory,
+                  assets.originalPath == assetsDirectory.appendingPathComponent(record.imageID.uuidString, isDirectory: true).path,
+                  assets.stagedPath == assets.originalPath else {
+                throw LibraryOperationJournalError.unsafeTarget("Metadata refresh must preserve existing boot files without owning cleanup targets.")
+            }
+        } else {
+            guard record.workingPaths == [root.appendingPathComponent(".ImportStaging/\(record.id.uuidString)", isDirectory: true).path],
+                  record.targets.allSatisfy({ target in
+                      target.role == .extractedAssets && target.identity.type == .directory
+                        && target.originalPath == root.appendingPathComponent(".ImportStaging/\(record.id.uuidString)/assets", isDirectory: true).path
+                        && target.stagedPath == assetsDirectory.appendingPathComponent(record.imageID.uuidString, isDirectory: true).path
+                  }) else {
+                throw LibraryOperationJournalError.unsafeTarget("Reinspection recovery paths do not match their owned image and operation.")
+            }
+        }
+        try Self.validateExistingManagedDirectory(root)
+        _ = try ManagedContentRoot(url: root)
+        try Self.validateExistingManagedDirectory(imagesDirectory)
+        try Self.validateExistingManagedDirectory(assetsDirectory)
+    }
+
     /// Imports from an already-authorized descriptor. The helper never resolves a client-supplied source path.
     @discardableResult
     public func importISO(
@@ -3117,10 +4203,14 @@ public actor ManagedLibrary {
             try synchronizeDirectory(at: imagesDirectory)
             try faultInjector(.importCopySynchronized)
             try Task.checkCancellation()
-            var exactTargets = [try LibraryOperationTarget.capture(
+            // Bind the synchronized copy's digest, then independently verify
+            // the actual destination bytes with the full post-move check below.
+            var exactTargets = [try LibraryOperationTarget.capturePrehashedRegularFile(
                 role: .managedISO,
                 originalURL: temporaryURL,
-                stagedURL: destinationURL
+                stagedURL: destinationURL,
+                byteCount: totalBytes,
+                sha256: digest
             )]
             _ = try await operationJournal.setPreparedTargets(
                 operationID,
@@ -3170,22 +4260,12 @@ public actor ManagedLibrary {
                     throw error
                 }
                 classification = try await classifyISO(sourceFilename: safeFilename, mountedAt: mounted.mountPoint)
-                if let qualification = WindowsMediaQualificationCatalog.match(
-                    sha256: digest,
-                    byteCount: totalBytes
-                ) {
-                    try qualification.validateMountedLayout(at: mounted.mountPoint)
-                    if configuredClassifier == nil {
-                        let active = try await requireActiveRecipePack()
-                        classification = qualification.classification(
-                            recipePackID: active.manifest.packID,
-                            recipePackVersion: active.manifest.version.description,
-                            recipePackManifestSHA256: active.manifestSHA256
-                        )
-                    } else {
-                        classification = qualification.classification()
-                    }
-                }
+                classification = try await applyWindowsMediaInspection(
+                    to: classification,
+                    mountedAt: mounted.mountPoint,
+                    sourceSHA256: digest,
+                    sourceByteCount: totalBytes
+                )
                 if classification.family != .unknown {
                     extractedByteCount = try await extractRequiredAssets(
                         classification.requiredRelativePaths,
@@ -3201,6 +4281,13 @@ public actor ManagedLibrary {
                     try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
                 }
                 throw CancellationError()
+            } catch DaemonXPCContractError.deadlineExceeded {
+                if let mountedImage {
+                    if (try? await mounter.unmount(mountedImage)) != nil { try? mountLedger.clear() }
+                } else {
+                    try? await mountLedger.cleanOrphan(awaitProvisionalAttachment: false)
+                }
+                throw DaemonXPCContractError.deadlineExceeded
             } catch let capacityError as ImportCapacityReservationError {
                 if let mountedImage {
                     if (try? await mounter.unmount(mountedImage)) != nil { try? mountLedger.clear() }
@@ -3534,7 +4621,7 @@ public actor ManagedLibrary {
                 )
             }
             if exactLocation.ownership != .managed {
-                blockers.append("Only a normalized PXEase-managed copy can be deleted selectively.")
+                blockers.append("Only a normalized IPXease-managed copy can be deleted selectively.")
             }
             if exactLocation.isPrimary {
                 blockers.append("Select another available managed copy as primary before deleting this copy.")
@@ -3994,10 +5081,19 @@ public actor ManagedLibrary {
         publish: PublicationHandler?
     ) async throws {
         var record = try requireOperationRecord(original.id, await operationJournal.record(original.id))
+        if record.kind == .reinspectManagedWindowsImage {
+            try validateManagedWindowsReinspectionPaths(record)
+            try await mountLedger.cleanOrphan()
+        }
         // Read catalog truth only after this operation has entered the shared
         // mutation lane. A snapshot captured before an in-flight commit must
         // never authorize destructive rollback of that commit's files.
         let catalog = try await catalogStore.load()
+        if record.kind == .reinspectManagedWindowsImage,
+           record.stage == .cleanupPending, record.catalogRevision == nil,
+           try await queryOperationCommitVisibility(record, in: catalog) {
+            throw ServiceError.catalogCorrupt("Pre-commit cleanup conflicts with committed Windows evidence; recovery will preserve the prepared files.")
+        }
         if record.stage == .requested || record.stage == .staged || record.stage == .validated {
             if try await queryOperationCommitVisibility(record, in: catalog) {
                 if record.stage == .requested {
@@ -4057,7 +5153,7 @@ public actor ManagedLibrary {
                 switch record.kind {
                 case .removeImage:
                     try restoreRemovalTargets(record.targets)
-                case .importImage, .prepareReferencedImage:
+                case .importImage, .prepareReferencedImage, .reinspectManagedWindowsImage:
                     try removeImportedTargets(record.targets)
                     try removeImportWorkingPaths(record)
                 }
@@ -4118,7 +5214,7 @@ public actor ManagedLibrary {
                 switch record.kind {
                 case .removeImage:
                     try restoreRemovalTargets(record.targets)
-                case .importImage, .prepareReferencedImage:
+                case .importImage, .prepareReferencedImage, .reinspectManagedWindowsImage:
                     try removeImportedTargets(record.targets)
                     try removeImportWorkingPaths(record)
                 }
@@ -4129,7 +5225,7 @@ public actor ManagedLibrary {
                 return
             }
             switch record.kind {
-            case .importImage, .prepareReferencedImage:
+            case .importImage, .prepareReferencedImage, .reinspectManagedWindowsImage:
                 try removeImportWorkingPaths(record)
             case .removeImage:
                 if record.publicationRequired, !record.targets.isEmpty,
@@ -4171,6 +5267,46 @@ public actor ManagedLibrary {
                 byteCount: iso.identity.byteCount,
                 minimumCatalogRevision: minimumCatalogRevision
             )
+        case .reinspectManagedWindowsImage:
+            try validateManagedWindowsReinspectionPaths(operation)
+            guard let binding = operation.managedWindowsReinspection,
+                  let image = catalog.images.first(where: { $0.id == operation.imageID }),
+                  image.storedFilename == operation.imageID.uuidString + ".iso",
+                  image.sha256 == binding.source.identity.sha256,
+                  image.byteCount == binding.source.identity.byteCount else {
+                throw ServiceError.catalogCorrupt("The reinspection source binding no longer matches its catalog image; recovery is paused.")
+            }
+            // The image existed before this operation. Only its newly bound
+            // inspection and extracted-file evidence prove an in-place commit.
+            if let inspection = binding.inspectionSHA256,
+               let assetDigest = binding.assetIntegritySHA256,
+               let metadata = image.classification.windowsMedia,
+               let evidence = metadata.inspectedSource,
+               evidence.inspectionSHA256 == inspection,
+               try WindowsMediaQualificationResolver.recordInspection(
+                   metadata: metadata, isoSHA256: binding.source.identity.sha256,
+                   isoByteCount: binding.source.identity.byteCount, requiredFiles: evidence.requiredFiles,
+                   supportedFirmware: evidence.supportedFirmware
+               ) == evidence,
+               let assets = image.extractedAssetIntegrity,
+               try Self.managedWindowsAssetIntegritySHA256(assets) == assetDigest {
+                return true
+            }
+            if binding.metadataRefresh == true {
+                guard let qualification = WindowsMediaQualificationResolver.resolve(image: image),
+                      try Self.managedWindowsInspectionSHA256(image: image, qualification: qualification) == binding.originalInspectionSHA256,
+                      let assets = image.extractedAssetIntegrity,
+                      try Self.managedWindowsAssetIntegritySHA256(assets) == binding.originalAssetIntegritySHA256 else {
+                    throw ServiceError.catalogCorrupt("Metadata refresh found different source or preparation facts; recovery will preserve existing boot files.")
+                }
+                return false
+            }
+            guard image.classification.recipeID == nil,
+                  image.classification.windowsMedia == nil,
+                  image.extractedAssetIntegrity?.isEmpty != false else {
+                throw ServiceError.catalogCorrupt("Reinspection recovery found different preparation evidence; it will preserve the source and assets.")
+            }
+            return false
         case .removeImage:
             if operation.catalogRecordRemovalRequested {
                 return !catalog.images.contains(where: { $0.id == operation.imageID })

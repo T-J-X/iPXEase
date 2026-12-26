@@ -3,366 +3,85 @@ import PXECore
 import SwiftUI
 
 struct StudioOverviewView: View {
-    static let offlineStatusDetail = "Review current readiness evidence, then advertise only boot entries backed by the immutable Active publication. PXEase never replaces router DHCP."
+    static let offlineStatusDetail = "Add boot media, choose your wired network, and review readiness evidence before starting. IPXease keeps your router in charge of DHCP."
 
     @Environment(StudioAppModel.self) private var model
     @State private var testBootFirmware: PXECore.FirmwareMode = .uefiX64
     @State private var testBootDiskMB = 65_536
     @State private var isPresentingTestBoot = false
-
-    private var blockers: [StudioDiagnosticCheck] {
-        model.snapshot.diagnostics
-            .filter { $0.status == .failed || $0.status == .warning }
-            .sorted { $0.status.priority < $1.status.priority }
-    }
+    @State private var isPresentingProvider = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioPageHeader(
                     title: "Overview",
-                    subtitle: "Readiness, immutable publication, live deployments, and current blockers.",
+                    subtitle: "Your network boot workspace.",
                     symbol: StudioDestination.overview.symbol,
                     accessibilityIdentifier: "screen.overview"
                 )
 
-                serviceStatus
-
-                if let blocker = blockers.first {
-                    StudioNotice(
-                        title: blocker.title,
-                        detail: blocker.remediation ?? blocker.detail,
-                        symbol: blocker.status == .failed
-                            ? "xmark.octagon.fill"
-                            : "exclamationmark.triangle.fill",
-                        tint: StudioPalette.diagnosticColor(blocker.status),
-                        actionTitle: "Open Diagnostics",
-                        action: { model.navigate(to: .diagnostics) },
-                        actionAccessibilityIdentifier: StudioControlID.Overview.blockerDiagnostics
-                    )
-                }
+                StudioOverviewHero()
 
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: StudioSpacing.large) {
-                        readinessGroup.frame(maxWidth: .infinity)
-                        publicationGroup.frame(width: 370)
+                        StudioOverviewSetupGuide()
+                            .frame(minWidth: 440, maxWidth: .infinity)
+                        StudioOverviewBootMenu()
+                            .frame(width: 320)
                     }
                     VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                        readinessGroup
-                        publicationGroup
+                        StudioOverviewSetupGuide()
+                        StudioOverviewBootMenu()
                     }
                 }
 
-                liveDeploymentsGroup
+                StudioOverviewClients()
+                StudioOverviewWorkHistory()
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: StudioSpacing.large) {
-                        operationsGroup.frame(maxWidth: .infinity)
-                        localTestClientGroup.frame(maxWidth: .infinity)
-                    }
-                    VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                        operationsGroup
-                        localTestClientGroup
-                    }
+                if !model.snapshot.activity.isEmpty {
+                    StudioOverviewActivity(events: Array(model.snapshot.activity.prefix(3)))
                 }
 
-                recentActivityGroup
+                DisclosureGroup("Service details") {
+                    StudioOverviewServiceDetails()
+                        .padding(.top, StudioSpacing.small)
+                }
+                .font(StudioTypography.caption)
+                .accessibilityIdentifier("overview.serviceDetails")
+
+                localTestClientGroup
             }
             .studioContentWidth(1_220)
-            .padding(StudioSpacing.xLarge)
+            .padding(StudioSpacing.page)
         }
-        .sheet(isPresented: $isPresentingTestBoot) {
-            testBootSheet
-        }
-    }
-
-    private var serviceStatus: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: StudioSpacing.large) {
-                serviceStatusIdentity
-                Spacer(minLength: StudioSpacing.large)
-                serviceStatusEvidence
-            }
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                serviceStatusIdentity
-                Divider()
-                serviceStatusEvidence
+        .sheet(isPresented: $isPresentingTestBoot) { testBootSheet }
+        .sheet(isPresented: $isPresentingProvider) {
+            StudioLocalTestProviderView(workflow: model.makeLocalTestProviderWorkflow()) {
+                await model.refreshLocalTestBootCapabilities()
             }
         }
-        .padding(.vertical, StudioSpacing.medium)
-        .overlay(alignment: .bottom) { Divider() }
-        .accessibilityIdentifier("overview.serviceStatus")
-    }
-
-    private var serviceStatusIdentity: some View {
-        HStack(alignment: .top, spacing: StudioSpacing.medium) {
-            StudioStatusPill(
-                text: model.shellStatus.title,
-                symbol: model.shellStatus.symbol,
-                color: StudioPalette.shellStatusColor(model.shellStatus)
-            )
-            VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                Text(statusHeadline)
-                    .font(.title3.weight(.semibold))
-                Text(statusDetail)
-                    .font(StudioTypography.body)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 640, alignment: .leading)
-            }
-        }
-    }
-
-    private var serviceStatusEvidence: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-            Label(model.snapshot.interfaceLabel, systemImage: "cable.connector")
-                .lineLimit(2)
-            if let instanceID = model.snapshot.serviceInstanceID {
-                Label(instanceID.uuidString, systemImage: "server.rack")
-                    .monospaced()
-                    .textSelection(.enabled)
-            } else {
-                Label("Service instance not reported", systemImage: "questionmark.circle")
-                    .foregroundStyle(.secondary)
-            }
-            Text("Snapshot \(model.snapshot.revision) · \(model.snapshot.generatedAt.formatted(date: .abbreviated, time: .standard))")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-        .font(StudioTypography.caption)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var readinessGroup: some View {
-        StudioOverviewGroup(
-            title: "Boot readiness",
-            subtitle: "Each gate remains independently authoritative.",
-            symbol: "checklist",
-            actionTitle: "Open Network",
-            actionIdentifier: StudioControlID.Overview.readinessNetwork
-        ) {
-            model.navigate(to: .network)
-        } content: {
-            VStack(spacing: 0) {
-                readinessRow(
-                    title: "Privileged data-plane runner",
-                    value: model.usesPrivilegedRunner ? model.helperStatusTitle : "Not required",
-                    state: helperReadiness
-                )
-                Divider()
-                readinessRow(
-                    title: "Switch-facing interface",
-                    value: interfaceReadinessValue,
-                    state: interfaceReadiness
-                )
-                Divider()
-                readinessRow(
-                    title: "Boot media",
-                    value: "\(model.readyImageCount) ready · \(model.snapshot.images.count) in library",
-                    state: model.readyImageCount > 0 ? .ready : .attention
-                )
-                Divider()
-                readinessRow(
-                    title: "Preflight",
-                    value: preflightValue,
-                    state: preflightReadiness
-                )
-            }
-        }
-        .accessibilityIdentifier("overview.readiness")
-    }
-
-    private var publicationGroup: some View {
-        let publication = model.snapshot.activeBootMenu
-        return StudioOverviewGroup(
-            title: "Active publication",
-            subtitle: "Read from the immutable Active generation.",
-            symbol: "rectangle.stack.badge.play",
-            actionTitle: "Open Profiles",
-            actionIdentifier: StudioControlID.Overview.publicationProfiles
-        ) {
-            model.navigate(to: .profiles)
-        } content: {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                publicationStatus(publication)
-
-                if let generationID = publication?.generationID {
-                    StudioPropertyRow(
-                        title: "Generation",
-                        value: generationID.uuidString,
-                        symbol: "number",
-                        monospaced: true
-                    )
-                } else {
-                    StudioPropertyRow(
-                        title: "Generation",
-                        value: "Not reported",
-                        symbol: "questionmark.circle"
-                    )
-                }
-                StudioPropertyRow(
-                    title: "Catalog revision",
-                    value: publication?.catalogRevision.map(String.init) ?? "Not reported",
-                    symbol: "arrow.trianglehead.2.clockwise.rotate.90",
-                    monospaced: true
-                )
-                StudioPropertyRow(
-                    title: "Entries",
-                    value: publication.map { "\($0.entries.count)" } ?? "Unavailable",
-                    symbol: "list.bullet.rectangle"
-                )
-                StudioPropertyRow(
-                    title: "Desired matches Active",
-                    value: publicationMatchValue(publication),
-                    symbol: "equal.circle"
-                )
-            }
-        }
-        .accessibilityIdentifier("overview.publication")
-    }
-
-    private var liveDeploymentsGroup: some View {
-        StudioOverviewGroup(
-            title: "Live deployments",
-            subtitle: deploymentSubtitle,
-            symbol: "laptopcomputer.and.arrow.down",
-            actionTitle: "Open Deployments",
-            actionIdentifier: StudioControlID.Overview.deploymentsOpen
-        ) {
-            model.navigate(to: .devices)
-        } content: {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                HStack(spacing: StudioSpacing.xLarge) {
-                    evidenceValue(
-                        title: "Active clients",
-                        value: model.presentedActiveSessionCountText,
-                        availability: model.presentedSessionTelemetryAvailability
-                    )
-                    Divider().frame(height: 34)
-                    evidenceValue(
-                        title: model.presentedTransferMetricTitle,
-                        value: model.presentedTransferMetricValue,
-                        availability: model.protectedWindowsSMBIsReady
-                            ? .available
-                            : model.presentedThroughputTelemetryAvailability
-                    )
-                    Divider().frame(height: 34)
-                    evidenceValue(
-                        title: "Active operations",
-                        value: model.presentedActiveWorkCount.map(String.init) ?? availabilityText(
-                            model.presentedActiveTransferTelemetryAvailability
-                        ),
-                        availability: model.presentedActiveTransferTelemetryAvailability
-                    )
-                    Spacer(minLength: 0)
-                }
-
-                Divider()
-
-                switch model.presentedSessionTelemetryAvailability {
-                case .unavailable:
-                    telemetryUnavailable(
-                        title: "Client telemetry unavailable",
-                        detail: model.snapshot.sessionTelemetryMessage
-                            ?? "The daemon has not supplied authoritative client-session evidence."
-                    )
-                case .stale:
-                    telemetryUnavailable(
-                        title: "Client telemetry stale",
-                        detail: "Retained sessions are context only. Reconnect before treating them as live."
-                    )
-                case .available:
-                    if model.snapshot.activeSessions.isEmpty {
-                        telemetryUnavailable(
-                            title: "No active clients",
-                            detail: model.isConfirmedOnline
-                                ? "The service is online and awaiting a client on the selected wired interface."
-                                : "Start the service only after readiness and publication evidence are current."
-                        )
-                    } else {
-                        VStack(spacing: 0) {
-                            ForEach(Array(model.snapshot.activeSessions.prefix(5).enumerated()), id: \.element.id) { index, session in
-                                if index > 0 { Divider() }
-                                Button {
-                                    model.selectedSessionID = session.id
-                                    model.navigate(to: .devices)
-                                } label: {
-                                    deploymentRow(session)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier(
-                                    StudioControlID.Dynamic.session("inspect", id: session.id)
-                                )
-                                .accessibilityHint("Open this client in Deployments & Clients.")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("overview.deployments")
-    }
-
-    private var operationsGroup: some View {
-        let operations = model.activeOperations.isEmpty
-            ? Array(model.operations.history.prefix(4))
-            : Array(model.activeOperations.prefix(4))
-        return StudioOverviewGroup(
-            title: model.activeOperations.isEmpty ? "Recent operations" : "Active operations",
-            subtitle: model.activeOperations.isEmpty
-                ? "Completed app-side command history."
-                : "Commands still owned by this app session.",
-            symbol: "clock.arrow.circlepath",
-            actionTitle: "Show All",
-            actionIdentifier: StudioControlID.Overview.operationsOpen
-        ) {
-            model.presentOperations()
-        } content: {
-            if operations.isEmpty {
-                telemetryUnavailable(
-                    title: "No operations yet",
-                    detail: "Imports, diagnostics, publication, and service commands appear here when invoked."
-                )
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(operations.enumerated()), id: \.element.id) { index, operation in
-                        if index > 0 { Divider() }
-                        HStack(spacing: StudioSpacing.medium) {
-                            Image(systemName: operation.isActive ? "progress.indicator" : operationSymbol(operation.outcome))
-                                .foregroundStyle(operationColor(operation.outcome))
-                                .frame(width: 18)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(operation.label).font(StudioTypography.groupTitle)
-                                Text(operation.updatedAt.formatted(date: .abbreviated, time: .standard))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: StudioSpacing.small)
-                            Text(operationOutcomeTitle(operation.outcome))
-                                .font(StudioTypography.status)
-                                .foregroundStyle(operationColor(operation.outcome))
-                        }
-                        .padding(.vertical, StudioSpacing.small)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("overview.operations")
     }
 
     private var localTestClientGroup: some View {
-        StudioOverviewGroup(
-            title: "Local test client",
-            subtitle: "Uses the running immutable Active generation; it never starts or republishes services.",
-            symbol: "display.and.arrow.down"
-        ) {
+        DisclosureGroup("Local test client") {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                if let status = model.testClientStatus, status.running {
-                    Label("QEMU client running", systemImage: "play.circle.fill")
+                HStack {
+                    Button("Set Up Provider…") { isPresentingProvider = true }
+                    Button(model.isRefreshingLocalTestBootCapabilities ? "Checking…" : "Refresh Availability") {
+                        Task { await model.refreshLocalTestBootCapabilities() }
+                    }.disabled(model.isRefreshingLocalTestBootCapabilities)
+                }
+                if model.isTestClientOperationRunning {
+                    ProgressView("Preparing or stopping local test client…")
+                    Button("Cancel Launch") { Task { await model.stopTestBoot() } }
+                        .studioControlAvailability(model.testBootStopAvailability)
+                }
+                if let status = model.testClientStatus, status.running || status.cleanupDetail != nil {
+                    Label(status.cleanupDetail == nil ? "QEMU client running" : "Client cleanup needs attention", systemImage: "play.circle.fill")
                         .font(StudioTypography.groupTitle)
                         .foregroundStyle(StudioPalette.mint)
+                    if let detail = status.cleanupDetail { Text(detail).foregroundStyle(.secondary) }
                     if let evidenceRoot = status.evidenceRoot {
                         Text(evidenceRoot)
                             .font(StudioTypography.log)
@@ -377,66 +96,21 @@ struct StudioOverviewView: View {
                     .studioControlAvailability(model.testBootStopAvailability)
                     .accessibilityIdentifier(StudioControlID.Overview.testBootStop)
                 } else {
-                    Text(model.testBootLaunchAvailability.help)
+                    Text("Test the running boot menu with a local virtual machine. Physical client and Secure Boot checks are separate.")
                         .font(StudioTypography.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Configure Test Boot…") {
-                        isPresentingTestBoot = true
-                    }
-                    .studioControlAvailability(model.testBootLaunchAvailability)
-                    .accessibilityIdentifier(StudioControlID.Overview.testBootConfigure)
+                    Button("Configure Test Boot…") { isPresentingTestBoot = true }
+                        .accessibilityIdentifier(StudioControlID.Overview.testBootConfigure)
+                    Text(model.testBootLaunchAvailability.help)
+                        .font(StudioTypography.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .padding(.top, StudioSpacing.small)
         }
+        .font(StudioTypography.body)
         .accessibilityIdentifier("overview.testBoot")
-    }
-
-    private var recentActivityGroup: some View {
-        StudioOverviewGroup(
-            title: "Recent activity",
-            subtitle: "Latest daemon and library events; timestamps are absolute.",
-            symbol: "waveform.path.ecg.rectangle",
-            actionTitle: "Open Activity",
-            actionIdentifier: StudioControlID.Overview.activityOpen
-        ) {
-            model.navigate(to: .activity)
-        } content: {
-            if model.snapshot.activity.isEmpty {
-                telemetryUnavailable(
-                    title: "No activity reported",
-                    detail: "The current service snapshot contains no activity events."
-                )
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(model.snapshot.activity.prefix(5).enumerated()), id: \.element.id) { index, event in
-                        if index > 0 { Divider() }
-                        HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                            Image(systemName: event.symbol)
-                                .foregroundStyle(StudioPalette.activityColor(event.level))
-                                .frame(width: 18)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(event.title).font(StudioTypography.groupTitle)
-                                    Spacer(minLength: StudioSpacing.medium)
-                                    Text(event.date.formatted(date: .abbreviated, time: .standard))
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                }
-                                Text(event.detail)
-                                    .font(StudioTypography.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .padding(.vertical, StudioSpacing.small)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("overview.activity")
     }
 
     private var testBootSheet: some View {
@@ -444,7 +118,7 @@ struct StudioOverviewView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Text("Configure Test Boot")
                     .font(.title2.weight(.semibold))
-                Text("This launches only a local QEMU client against the already-running immutable Active generation. It does not start services, republish a menu, qualify a physical laptop, or provide Secure Boot proof.")
+                Text("Launch a local virtual machine against the running boot menu. Services must already be running. Physical client and Secure Boot checks are separate.")
                     .font(StudioTypography.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -461,14 +135,13 @@ struct StudioOverviewView: View {
                     Text("Legacy BIOS (SeaBIOS)").tag(PXECore.FirmwareMode.legacyBIOS)
                 }
                 .pickerStyle(.segmented)
-                .studioControlAvailability(model.testBootLaunchAvailability)
                 .accessibilityIdentifier(StudioControlID.Overview.testBootFirmware)
 
-                Toggle("Create a 64 GB install disk", isOn: Binding(
+                Toggle("Create a temporary 64 GB install disk", isOn: Binding(
                     get: { testBootDiskMB > 0 },
                     set: { testBootDiskMB = $0 ? 65_536 : 0 }
                 ))
-                .studioControlAvailability(model.testBootLaunchAvailability)
+                .help("The test disk is removed after the client stops.")
                 .accessibilityIdentifier(StudioControlID.Overview.testBootDisk)
             }
             .formStyle(.grouped)
@@ -503,141 +176,291 @@ struct StudioOverviewView: View {
         .frame(minWidth: 480, idealWidth: 520)
     }
 
-    private func readinessRow(
-        title: String,
-        value: String,
-        state: OverviewReadinessState
-    ) -> some View {
-        HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: state.symbol)
-                .foregroundStyle(state.color)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(StudioTypography.groupTitle)
-            Spacer(minLength: StudioSpacing.medium)
-            Text(value)
-                .font(StudioTypography.caption)
-                .foregroundStyle(state.color)
-                .multilineTextAlignment(.trailing)
-        }
-        .padding(.vertical, StudioSpacing.small)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(value)")
+}
+
+
+private struct StudioOverviewHero: View {
+    @Environment(StudioAppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
+
+    private var nextAction: StudioOverviewNextAction {
+        .resolve(
+            status: model.shellStatus,
+            readyImageCount: model.readyImageCount,
+            hasSelectedNetwork: !model.interfaceName.isEmpty && !model.serverAddress.isEmpty,
+            canImport: model.importImageControlAvailability.isEnabled,
+            canRunChecks: model.diagnosticsControlAvailability.isEnabled,
+            canStart: model.serverControlAvailability.isEnabled,
+            workIsRunning: model.isServerCommandRunning || model.isImporting || model.isDiagnosticsRunning
+        )
     }
 
-    private func publicationStatus(
-        _ publication: PXECore.BootMenuPublicationSnapshot?
-    ) -> some View {
-        let presentation = StudioActiveBootMenuPresentation.resolve(publication)
-        let state: OverviewReadinessState = switch presentation.state {
-        case .active where publication?.desiredMatchesActive != false: .ready
-        case .active: .attention
-        case .none: .attention
-        case .unavailable: .unavailable
-        }
-        return HStack(alignment: .top, spacing: StudioSpacing.medium) {
-            Image(systemName: state.symbol)
-                .foregroundStyle(state.color)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(presentation.title).font(StudioTypography.groupTitle)
-                Text(presentation.detail)
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var headline: String {
+        switch model.shellStatus {
+        case .offline:
+            switch nextAction {
+            case .importMedia: "Your next boot starts here"
+            case .configureNetwork: "Choose where your clients connect"
+            case .startServer: "Ready for your next client"
+            case .runChecks: "One check before you start"
+            case .openOperations: "Work is in progress"
+            default: "Prepare your next boot"
             }
+        case .online: "Network boot is online"
+        case .starting: "Bringing boot services online"
+        case .stopping: "Closing boot services safely"
+        case .attention: "Let’s resolve the service issue"
+        case .stale: "Refresh before your next boot"
+        case .disconnected: "Reconnect your boot services"
         }
-        .accessibilityElement(children: .combine)
     }
 
-    private func evidenceValue(
-        title: String,
-        value: String,
-        availability: StudioObservationAvailability
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(StudioTypography.caption)
+    private var detail: String {
+        switch model.shellStatus {
+        case .offline:
+            switch nextAction {
+            case .importMedia: "Add an ISO, create a boot profile, and prepare your wired network."
+            case .configureNetwork: "Select the Ethernet connection shared by this Mac and your clients."
+            case .startServer: "Your current checks passed. Start when you’re ready to connect a client."
+            case .runChecks: "Check your selected network and enabled profiles before starting services."
+            case .openOperations: model.lastCommandLabel ?? "Work is in progress. Follow it in Operations."
+            default: model.serverControlAvailability.help
+            }
+        case .online: "Clients can reach the published boot menu. Your router continues to provide DHCP."
+        case .starting: model.lastCommandLabel ?? "Checking the network, boot menu, and service dependencies."
+        case .stopping: "Keep IPXease open while listeners and temporary shares are closed."
+        case .attention:
+            model.snapshot.diagnostics.first(where: { $0.status == .failed || $0.status == .warning })?.remediation
+                ?? "Review current checks to see what needs attention before retrying."
+        case .stale: "The last service observation is out of date. Refresh it before relying on client activity."
+        case .disconnected: "Service status is unavailable. Review the connection and network helper."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: StudioSpacing.page) {
+                    identity
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    action
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    identity
+                    action
+                }
+            }
+            Divider()
+            StudioOverviewMetrics()
+        }
+        .padding(StudioSpacing.xLarge)
+        .background {
+            RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
+                .fill(StudioPalette.groupedSurface)
+                .overlay {
+                    LinearGradient(
+                        colors: [
+                            StudioPalette.indigo.opacity(effectiveReduceTransparency ? 0 : colorScheme == .dark ? 0.13 : 0.05),
+                            .clear,
+                            StudioPalette.cyan.opacity(effectiveReduceTransparency ? 0 : colorScheme == .dark ? 0.065 : 0.025),
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
+                }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("overview.serviceStatus")
+    }
+
+    private var effectiveReduceTransparency: Bool {
+        accessibilityOverrides.reduceTransparency ?? reduceTransparency
+    }
+
+    private var identity: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            StudioStatusPill(
+                text: model.shellStatus.title,
+                symbol: model.shellStatus.symbol,
+                color: StudioPalette.shellStatusColor(model.shellStatus)
+            )
+            Text(headline)
+                .font(.system(size: 24, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(detail)
+                .font(StudioTypography.body)
                 .foregroundStyle(.secondary)
-            Text(value)
-                .font(StudioTypography.metric)
-                .foregroundStyle(availabilityColor(availability))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 650, alignment: .leading)
         }
-        .accessibilityElement(children: .combine)
     }
 
-    private func deploymentRow(_ session: StudioClientSession) -> some View {
-        HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: session.stage.symbol)
-                .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(session.deviceName).font(StudioTypography.groupTitle)
-                Text("\(session.macAddress) · \(session.ipAddress)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: StudioSpacing.medium)
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(session.stage.rawValue)
-                    .font(StudioTypography.status)
-                    .foregroundStyle(StudioPalette.sessionColor(session.stage))
-                Text(session.lastSeen.formatted(date: .omitted, time: .standard))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+    private var action: some View {
+        Button(nextAction.title, systemImage: nextAction.symbol) {
+            switch nextAction {
+            case .importMedia: model.presentImporter()
+            case .configureNetwork: model.navigate(to: .network)
+            case .runChecks: model.runDiagnostics()
+            case .reviewChecks: model.navigate(to: .diagnostics)
+            case .startServer: model.toggleServer()
+            case .openClients: model.navigate(to: .devices)
+            case .openOperations: model.presentOperations()
+            case .refreshStatus:
+                model.refreshHelperStatus()
+                model.reconcileServiceState()
             }
         }
-        .padding(.vertical, StudioSpacing.small)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.glassProminent)
+        .controlSize(.large)
+        .studioControlAvailability(actionAvailability)
+        .accessibilityIdentifier("overview.nextAction")
     }
 
-    private func telemetryUnavailable(title: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: StudioSpacing.medium) {
-            Image(systemName: "info.circle")
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(StudioTypography.groupTitle)
-                Text(detail)
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private var actionAvailability: StudioControlAvailability {
+        switch nextAction {
+        case .importMedia: model.importImageControlAvailability
+        case .runChecks: model.diagnosticsControlAvailability
+        case .startServer: model.serverControlAvailability
+        default: .enabled(nextAction.title)
+        }
+    }
+}
+
+private struct StudioOverviewMetrics: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: StudioSpacing.large) {
+                media
+                profiles
+                network
+                clients
+            }
+            VStack(spacing: StudioSpacing.large) {
+                HStack(alignment: .top, spacing: StudioSpacing.large) { media; profiles }
+                HStack(alignment: .top, spacing: StudioSpacing.large) { network; clients }
             }
         }
-        .padding(.vertical, StudioSpacing.small)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("overview.metrics")
     }
 
-    private var helperReadiness: OverviewReadinessState {
-        if !model.usesPrivilegedRunner { return .ready }
-        return switch model.helperStatus {
-        case .enabled: .ready
-        case .requiresApproval, .notRegistered: .attention
-        case .notFound: .unavailable
+    private var media: some View {
+        StudioWorkspaceMetric(
+            title: "Prepared media",
+            value: "\(model.readyImageCount)",
+            detail: "\(model.snapshot.images.count) in your library",
+            symbol: "opticaldisc",
+            availability: model.librarySourcesAreStale ? .stale : .available
+        )
+    }
+
+    private var profiles: some View {
+        StudioWorkspaceMetric(
+            title: "Enabled profiles",
+            value: "\(model.snapshot.profiles.filter(\.isEnabled).count)",
+            detail: "Configured boot choices",
+            symbol: "list.bullet.rectangle",
+            availability: .available
+        )
+    }
+
+    private var network: some View {
+        StudioWorkspaceMetric(
+            title: model.isConfirmedOnline ? "Serving network" : "Selected network",
+            value: model.isConfirmedOnline
+                ? model.snapshot.selectedInterface
+                : model.interfaceName.isEmpty ? "Not selected" : model.interfaceName,
+            detail: model.isConfirmedOnline
+                ? model.snapshot.serverAddress
+                : model.serverAddress.isEmpty ? "Choose Ethernet" : model.serverAddress,
+            symbol: "cable.connector",
+            availability: .available
+        )
+    }
+
+    private var clients: some View {
+        StudioWorkspaceMetric(
+            title: "Active clients",
+            value: model.presentedSessionTelemetryAvailability == .unavailable
+                ? "Not observed" : model.presentedActiveSessionCountText,
+            detail: model.presentedSessionTelemetryAvailability == .available
+                ? "Latest observed activity" : "Open Clients for details",
+            symbol: "laptopcomputer",
+            availability: model.presentedSessionTelemetryAvailability
+        )
+    }
+}
+
+private struct StudioOverviewSetupGuide: View {
+    @Environment(StudioAppModel.self) private var model
+
+    private var serverStep: StudioOverviewServerStepPresentation {
+        .resolve(status: model.shellStatus, commandAvailability: model.serverControlAvailability)
+    }
+
+    var body: some View {
+        StudioOverviewCard(title: "Boot setup", symbol: "checklist") {
+            GlassEffectContainer(spacing: 0) {
+                VStack(spacing: 0) {
+                    StudioOverviewSetupStep(
+                        number: 1, title: "Boot media",
+                        detail: "\(model.readyImageCount) prepared · \(model.snapshot.images.count) in library",
+                        state: model.readyImageCount > 0 ? .ready : .attention
+                    ) {
+                        Button("Add ISO…", systemImage: "plus", action: model.presentImporter)
+                            .buttonStyle(.glass)
+                            .studioControlAvailability(model.importImageControlAvailability)
+                            .accessibilityIdentifier("overview.setup.addMedia")
+                    }
+                    Divider()
+                    StudioOverviewSetupStep(
+                        number: 2, title: "Wired network",
+                        detail: model.interfaceName.isEmpty || model.serverAddress.isEmpty
+                            ? "Choose an Ethernet connection"
+                            : "Selected: \(model.interfaceName) · \(model.serverAddress)",
+                        state: model.interfaceName.isEmpty || model.serverAddress.isEmpty ? .attention : .ready
+                    ) {
+                        Button("Network…") { model.navigate(to: .network) }
+                            .buttonStyle(.glass)
+                            .accessibilityIdentifier(StudioControlID.Overview.readinessNetwork)
+                    }
+                    Divider()
+                    StudioOverviewSetupStep(
+                        number: 3, title: "Preflight checks",
+                        detail: model.preflightState.title,
+                        state: preflightState
+                    ) {
+                        Button(model.isDiagnosticsRunning ? "Checking…" : "Run Checks", action: model.runDiagnostics)
+                            .buttonStyle(.glass)
+                            .studioControlAvailability(model.diagnosticsControlAvailability)
+                            .accessibilityIdentifier("overview.setup.runChecks")
+                    }
+                    Divider()
+                    StudioOverviewSetupStep(
+                        number: 4, title: serverStep.title,
+                        detail: serverStep.detail,
+                        state: serverStep.state
+                    ) {
+                        StudioServerToggle(minimumWidth: 88)
+                            .accessibilityIdentifier("overview.setup.server")
+                    }
+                }
+                .controlSize(.small)
+            }
         }
+        .accessibilityIdentifier("overview.readiness")
     }
 
-    private var interfaceReadiness: OverviewReadinessState {
-        if model.snapshot.connectionState == .unavailable { return .unavailable }
-        if model.snapshot.connectionState == .stale { return .stale }
-        return model.interfaceName.isEmpty || model.serverAddress.isEmpty ? .attention : .ready
-    }
-
-    private var interfaceReadinessValue: String {
-        if model.snapshot.connectionState == .unavailable { return "Service evidence unavailable" }
-        if model.snapshot.connectionState == .stale { return "Service evidence stale" }
-        guard !model.interfaceName.isEmpty, !model.serverAddress.isEmpty else {
-            return "Select an active wired IPv4 interface"
-        }
-        return "\(model.interfaceName) · \(model.serverAddress)"
-    }
-
-    private var preflightReadiness: OverviewReadinessState {
+    private var preflightState: OverviewReadinessState {
         switch model.preflightState {
         case .passed: .ready
         case .running: .running
@@ -646,108 +469,567 @@ struct StudioOverviewView: View {
         case .notRun, .needsAttention: .attention
         }
     }
+}
 
-    private var preflightValue: String {
-        if model.preflightState == .needsAttention {
-            return "\(blockers.count) check\(blockers.count == 1 ? "" : "s") need attention"
+private struct StudioOverviewSetupStep<Actions: View>: View {
+    let number: Int
+    let title: String
+    let detail: String
+    let state: OverviewReadinessState
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        HStack(alignment: .center, spacing: StudioSpacing.medium) {
+            Text(number, format: .number)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .background(Color.primary.opacity(0.055), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(StudioTypography.groupTitle)
+                Label(detail, systemImage: state.symbol)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(state == .ready ? AnyShapeStyle(.secondary) : AnyShapeStyle(state.color))
+                    .lineLimit(2)
+                    .help(detail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            actions
         }
-        return model.preflightState.title
+        .padding(.vertical, StudioSpacing.small)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct StudioOverviewBootMenu: View {
+    @Environment(StudioAppModel.self) private var model
+
+    private var publication: BootMenuPublicationSnapshot? { model.snapshot.activeBootMenu }
+    private var entries: [BootMenuPublicationEntry] { publication?.entries ?? [] }
+    private var isCurrentObservation: Bool { model.shellStatus != .stale && model.shellStatus != .disconnected }
+    private var hasPublishedMenu: Bool {
+        isCurrentObservation && publication?.state == .active
+            && publication?.desiredMatchesActive != false && !entries.isEmpty
     }
 
-    private var deploymentSubtitle: String {
+    private var title: String {
+        guard isCurrentObservation else { return "Last published menu" }
+        return switch publication?.state {
+        case .active where !entries.isEmpty && publication?.desiredMatchesActive != false: "Menu published"
+        case .active where publication?.desiredMatchesActive == false: "Changes waiting to publish"
+        case .active: "No published boot entries"
+        case .some(.none): "Build your boot menu"
+        case .unavailable, nil: "Menu status unavailable"
+        }
+    }
+
+    private var detail: String {
+        guard isCurrentObservation else { return "Refresh service status to confirm the current client menu." }
+        return switch publication?.state {
+        case .active where publication?.desiredMatchesActive == false:
+            "Profile settings have changed. Review profiles and publish again."
+        case .active where entries.isEmpty:
+            "Enabled profiles still need to pass server verification."
+        case .active:
+            "\(entries.count) boot choice\(entries.count == 1 ? "" : "s") in the published menu."
+        case .some(.none):
+            "Enable a profile to add a client boot choice."
+        case .unavailable, nil:
+            "Refresh service status to confirm the published menu."
+        }
+    }
+
+    var body: some View {
+        StudioOverviewCard(
+            title: "Client boot menu", symbol: "rectangle.stack.badge.play",
+            actionTitle: "Profiles", actionIdentifier: StudioControlID.Overview.publicationProfiles,
+            action: { model.navigate(to: .profiles) }
+        ) {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                Label(title, systemImage: hasPublishedMenu ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .font(StudioTypography.groupTitle)
+                    .foregroundStyle(hasPublishedMenu ? StudioPalette.mint : StudioPalette.amber)
+                Text(detail)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Label(isCurrentObservation ? "Published entries" : "Last observed entries", systemImage: "list.bullet.rectangle")
+                    Spacer()
+                    Text(publication == nil || publication?.state == .unavailable
+                        ? "Not observed" : "\(entries.count)")
+                        .monospacedDigit()
+                }
+                .font(StudioTypography.caption)
+                if !entries.isEmpty {
+                    ForEach(Array(entries.prefix(3)), id: \.id) { entry in
+                        Label(entry.title, systemImage: entry.id == publication?.defaultEntryID
+                            ? "star.fill" : "opticaldisc")
+                            .font(StudioTypography.caption)
+                            .lineLimit(1)
+                    }
+                }
+                DisclosureGroup("Publication details") {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        StudioPropertyRow(title: "Generation", value: publication?.generationID?.uuidString ?? "Not reported", symbol: "number", monospaced: true)
+                        StudioPropertyRow(title: "Catalog revision", value: publication?.catalogRevision.map(String.init) ?? "Not reported", symbol: "arrow.trianglehead.2.clockwise.rotate.90", monospaced: true)
+                        if let reason = publication?.reason { Text(reason).font(StudioTypography.caption) }
+                    }
+                    .padding(.top, StudioSpacing.small)
+                }
+                .font(StudioTypography.caption)
+                .accessibilityIdentifier("overview.publication.details")
+            }
+        }
+        .accessibilityIdentifier("overview.publication")
+    }
+}
+
+private struct StudioOverviewClients: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        Group {
+            if model.presentedSessionTelemetryAvailability == .available, !model.snapshot.activeSessions.isEmpty {
+                StudioOverviewCard(
+                    title: "Active clients", symbol: "laptopcomputer.and.arrow.down",
+                    actionTitle: "All Clients", actionIdentifier: StudioControlID.Overview.deploymentsOpen,
+                    action: { model.navigate(to: .devices) }
+                ) {
+                    ForEach(Array(model.snapshot.activeSessions.prefix(3))) { session in
+                        Button {
+                            model.selectedSessionID = session.id
+                            model.navigate(to: .devices)
+                        } label: {
+                            HStack(spacing: StudioSpacing.medium) {
+                                Image(systemName: session.stage.symbol).foregroundStyle(StudioPalette.sessionColor(session.stage))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(session.deviceName).font(StudioTypography.groupTitle)
+                                    Text(session.ipAddress).font(StudioTypography.caption.monospaced())
+                                }
+                                Spacer()
+                                Text(session.stage.rawValue).font(StudioTypography.status)
+                            }
+                            .padding(.vertical, StudioSpacing.xSmall)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(StudioControlID.Dynamic.session("inspect", id: session.id))
+                    }
+                }
+            } else {
+                HStack(spacing: StudioSpacing.medium) {
+                    Image(systemName: model.presentedSessionTelemetryAvailability == .stale ? "clock.badge.exclamationmark" : "laptopcomputer")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(clientNotice)
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: StudioSpacing.small)
+                    Button("Open Clients") { model.navigate(to: .devices) }
+                        .buttonStyle(.borderless)
+                        .font(StudioTypography.caption)
+                        .accessibilityIdentifier(StudioControlID.Overview.deploymentsOpen)
+                }
+                .padding(.vertical, StudioSpacing.small)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("overview.deployments")
+    }
+
+    private var clientNotice: String {
         switch model.presentedSessionTelemetryAvailability {
-        case .available: model.isConfirmedOnline ? "Current daemon-reported client activity." : "Latest authoritative session snapshot."
-        case .stale: "Retained client activity; not live."
-        case .unavailable: "No authoritative client-session observation is available."
-        }
-    }
-
-    private var statusHeadline: String {
-        switch model.shellStatus {
-        case .disconnected: "Privileged service disconnected"
-        case .stale: "Service evidence is stale"
-        case .offline: "Ready for an explicit start"
-        case .starting: "Validating and starting services"
-        case .online: "Boot services are online"
-        case .stopping: "Closing services safely"
-        case .attention: "A service needs attention"
-        }
-    }
-
-    private var statusDetail: String {
-        switch model.shellStatus {
-        case .disconnected:
-            model.serviceObservationNotice
-                ?? "PXEase cannot confirm listeners, active work, or cleanup. Reconnect before any mutation."
-        case .stale:
-            model.serviceObservationNotice
-                ?? "Last-known values remain visible for context, but stale evidence is never presented as live."
-        case .offline:
-            Self.offlineStatusDetail
-        case .starting:
-            model.lastCommandLabel ?? "PXEase is checking interface, ports, publication, and service dependencies."
-        case .online:
-            "Serving the immutable Active publication on \(model.snapshot.serverAddress) through \(model.snapshot.interfaceLabel)."
-        case .stopping:
-            "Listeners and temporary shares are being closed in the protected transaction order."
-        case .attention:
-            "Open Diagnostics for current evidence and supported remediation before retrying."
-        }
-    }
-
-    private func publicationMatchValue(_ publication: PXECore.BootMenuPublicationSnapshot?) -> String {
-        switch publication?.desiredMatchesActive {
-        case true: "Yes"
-        case false: "No — republish required"
-        case nil: "Not reported"
-        }
-    }
-
-    private func availabilityText(_ availability: StudioObservationAvailability) -> String {
-        switch availability {
-        case .available: "Available"
-        case .stale: "Stale"
-        case .unavailable: "Unavailable"
-        }
-    }
-
-    private func availabilityColor(_ availability: StudioObservationAvailability) -> Color {
-        switch availability {
-        case .available: .primary
-        case .stale: StudioPalette.amber
-        case .unavailable: .secondary
-        }
-    }
-
-    private func operationSymbol(_ outcome: StudioOperationOutcome) -> String {
-        switch outcome {
-        case .running: "progress.indicator"
-        case .succeeded: "checkmark.circle.fill"
-        case .cancelled: "minus.circle.fill"
-        case .failed: "xmark.octagon.fill"
-        }
-    }
-
-    private func operationColor(_ outcome: StudioOperationOutcome) -> Color {
-        switch outcome {
-        case .running: StudioPalette.cyan
-        case .succeeded: StudioPalette.mint
-        case .cancelled: .secondary
-        case .failed: StudioPalette.rose
-        }
-    }
-
-    private func operationOutcomeTitle(_ outcome: StudioOperationOutcome) -> String {
-        switch outcome {
-        case .running: "Running"
-        case .succeeded: "Complete"
-        case .cancelled: "Cancelled"
-        case .failed: "Failed"
+        case .unavailable: "Client activity has not been observed."
+        case .stale: "Client activity is from the last service observation."
+        case .available: model.isConfirmedOnline ? "Waiting for a client on your wired network." : "No active clients in the latest observation."
         }
     }
 }
 
-private enum OverviewReadinessState {
+private struct StudioOverviewWorkHistory: View {
+    @Environment(StudioAppModel.self) private var model
+
+    private var records: [StudioOverviewOperationSummary] {
+        StudioOverviewOperationSummary.resolve(
+            catalog: model.catalogOperations,
+            appRequests: model.activeOperations + model.operations.history
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            if !records.isEmpty {
+                StudioOverviewCard(
+                    title: records.contains(where: { $0.state == .running })
+                        ? "Work in progress"
+                        : records.contains(where: { $0.state == .failed || $0.state == .attention })
+                            ? "Work requiring attention" : "Recent work",
+                    symbol: "clock.arrow.circlepath",
+                    actionTitle: "Full History", actionIdentifier: StudioControlID.Overview.operationsOpen,
+                    action: model.presentOperations
+                ) {
+                    if model.catalogOperationsAreStale {
+                        Label("Saved history is from the last successful refresh", systemImage: "clock.badge.exclamationmark")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(StudioPalette.amber)
+                    } else if model.catalogOperationsFailure != nil {
+                        Label("Saved history is unavailable; requests from this launch are shown.", systemImage: "exclamationmark.circle")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(records.prefix(3))) { record in
+                        Button(action: model.presentOperations) {
+                            StudioOverviewWorkRow(record: record)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("overview.operation.\(record.id)")
+                    }
+                }
+            } else {
+                HStack(spacing: StudioSpacing.medium) {
+                    if model.isRefreshingCatalogOperations {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary)
+                    }
+                    Text(model.catalogOperationsFailure == nil
+                        ? "Your saved work and requests from this launch appear in Operations."
+                        : "Saved operation history is unavailable.")
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: StudioSpacing.small)
+                    Button("Open History", action: model.presentOperations)
+                        .buttonStyle(.borderless)
+                        .font(StudioTypography.caption)
+                        .accessibilityIdentifier(StudioControlID.Overview.operationsOpen)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("overview.operations")
+        .task {
+            while !Task.isCancelled {
+                await model.refreshCatalogOperations()
+                do { try await Task.sleep(for: model.catalogOperationsFailure == nil ? .seconds(10) : .seconds(30)) }
+                catch { return }
+            }
+        }
+    }
+}
+
+private struct StudioOverviewWorkRow: View {
+    let record: StudioOverviewOperationSummary
+
+    var body: some View {
+        HStack(alignment: .top, spacing: StudioSpacing.medium) {
+            Image(systemName: record.state.symbol)
+                .foregroundStyle(record.state.color)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(record.title).font(StudioTypography.groupTitle)
+                Text(record.detail)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .help(record.detail)
+            }
+            Spacer(minLength: StudioSpacing.medium)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(record.state.title).font(StudioTypography.status).foregroundStyle(record.state.color)
+                Text(record.updatedAt, format: .dateTime.day().month().hour().minute())
+                    .font(StudioTypography.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, StudioSpacing.xSmall)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct StudioOverviewActivity: View {
+    @Environment(StudioAppModel.self) private var model
+    let events: [StudioActivityEvent]
+
+    var body: some View {
+        StudioOverviewCard(
+            title: "Activity", symbol: "waveform.path.ecg",
+            actionTitle: "Open Activity", actionIdentifier: StudioControlID.Overview.activityOpen,
+            action: { model.navigate(to: .activity) }
+        ) {
+            ForEach(events) { event in
+                HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                    Image(systemName: event.symbol).foregroundStyle(StudioPalette.activityColor(event.level))
+                        .frame(width: 18).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(event.title).font(StudioTypography.groupTitle)
+                        Text(event.detail).font(StudioTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: StudioSpacing.medium)
+                    Text(event.date, format: .dateTime.hour().minute())
+                        .font(StudioTypography.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, StudioSpacing.xSmall)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .accessibilityIdentifier("overview.activity")
+    }
+}
+
+private struct StudioOverviewServiceDetails: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            StudioPropertyRow(
+                title: "Selected network",
+                value: model.interfaceName.isEmpty || model.serverAddress.isEmpty
+                    ? "Not selected" : "\(model.interfaceName) · \(model.serverAddress)",
+                symbol: "cable.connector", monospaced: true
+            )
+            StudioPropertyRow(title: "Network helper", value: model.usesPrivilegedRunner ? model.helperStatusTitle : "Not required", symbol: "checkmark.shield")
+            StudioPropertyRow(title: "Service instance", value: model.snapshot.serviceInstanceID?.uuidString ?? "Not reported", symbol: "server.rack", monospaced: true)
+            StudioPropertyRow(title: "Observation", value: model.snapshot.generatedAt.formatted(date: .abbreviated, time: .standard), symbol: "clock")
+            Text("IPXease supplies boot metadata. Your router remains the DHCP address authority.")
+                .font(StudioTypography.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct StudioOverviewCard<Content: View>: View {
+    let title: String
+    let symbol: String
+    var actionTitle: String? = nil
+    var actionIdentifier: String? = nil
+    var action: (() -> Void)? = nil
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+            StudioWorkspaceSectionHeader(
+                title: title, symbol: symbol,
+                actionTitle: actionTitle, action: action,
+                actionAccessibilityIdentifier: actionIdentifier
+            )
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(StudioSpacing.large)
+        .background { StudioSurfaceBackground(surface: .grouped) }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+
+enum StudioOverviewNextAction: Equatable, Sendable {
+    case importMedia, configureNetwork, runChecks, reviewChecks, startServer, openClients, openOperations, refreshStatus
+
+    static func resolve(
+        status: StudioShellStatus,
+        readyImageCount: Int,
+        hasSelectedNetwork: Bool,
+        canImport: Bool,
+        canRunChecks: Bool,
+        canStart: Bool,
+        workIsRunning: Bool
+    ) -> Self {
+        switch status {
+        case .online: return .openClients
+        case .starting, .stopping: return .openOperations
+        case .attention, .disconnected: return .reviewChecks
+        case .stale: return .refreshStatus
+        case .offline:
+            if workIsRunning { return .openOperations }
+            if readyImageCount == 0, canImport { return .importMedia }
+            if !hasSelectedNetwork { return .configureNetwork }
+            if canStart { return .startServer }
+            return canRunChecks ? .runChecks : .reviewChecks
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .importMedia: "Add ISO…"
+        case .configureNetwork: "Choose Network"
+        case .runChecks: "Run Checks"
+        case .reviewChecks: "Review Checks"
+        case .startServer: "Start Server"
+        case .openClients: "Open Clients"
+        case .openOperations: "Open Operations"
+        case .refreshStatus: "Refresh Status"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .importMedia: "plus"
+        case .configureNetwork: "cable.connector"
+        case .runChecks, .reviewChecks: "checkmark.shield"
+        case .startServer: "play.fill"
+        case .openClients: "laptopcomputer"
+        case .openOperations: "clock.arrow.circlepath"
+        case .refreshStatus: "arrow.clockwise"
+        }
+    }
+}
+
+struct StudioOverviewOperationSummary: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable {
+        case running, complete, attention, failed, cancelled
+
+        var priority: Int {
+            switch self {
+            case .running: 0
+            case .attention, .failed: 1
+            case .complete, .cancelled: 2
+            }
+        }
+        var title: String {
+            switch self {
+            case .running: "In progress"
+            case .complete: "Completed"
+            case .attention: "Action required"
+            case .failed: "Failed"
+            case .cancelled: "Cancelled"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .running: "clock.arrow.circlepath"
+            case .complete: "checkmark.circle.fill"
+            case .attention: "exclamationmark.triangle.fill"
+            case .failed: "xmark.octagon.fill"
+            case .cancelled: "minus.circle"
+            }
+        }
+        var color: Color {
+            switch self {
+            case .running: StudioPalette.cyan
+            case .complete: StudioPalette.mint
+            case .attention: StudioPalette.amber
+            case .failed: StudioPalette.rose
+            case .cancelled: .secondary
+            }
+        }
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    let updatedAt: Date
+    let state: State
+
+    static func resolve(catalog: [CatalogOperation], appRequests: [StudioOperationRecord]) -> [Self] {
+        let saved = catalog.map { operation in
+            let state: State = switch operation.phase {
+            case .queued, .running: .running
+            case .awaitingAction: .attention
+            case .complete: .complete
+            case .failed: .failed
+            case .cancelled: .cancelled
+            }
+            let title: String = switch operation.kind {
+            case .importImage: "Image import"
+            case .prepareReferencedImage: "Image preparation"
+            case .reinspectManagedWindowsImage: "Windows image preparation"
+            case .removeImage: "Image removal"
+            case .scanSource: "Library scan"
+            case .downloadMedia: "Media download"
+            case .verifyCompatibility: "Compatibility check"
+            case .publishCatalog: "Boot-menu publication"
+            }
+            return Self(
+                id: "catalog.\(operation.id.uuidString)", title: title,
+                detail: operation.message.map { "Saved operation · \($0)" } ?? "Saved catalog operation",
+                updatedAt: operation.updatedAt, state: state
+            )
+        }
+        let requests = appRequests.map { operation in
+            let state: State = switch operation.outcome {
+            case .running: .running
+            case .succeeded: .complete
+            case .cancelled: .cancelled
+            case .failed: .failed
+            }
+            let detail: String
+            if case let .failed(message) = operation.outcome {
+                detail = "This launch · \(message)"
+            } else {
+                detail = "Request from this launch"
+            }
+            return Self(id: "request.\(operation.id.uuidString)", title: operation.label,
+                        detail: detail, updatedAt: operation.updatedAt, state: state)
+        }
+        return (saved + requests).sorted {
+            if $0.state.priority != $1.state.priority { return $0.state.priority < $1.state.priority }
+            if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+            return $0.id < $1.id
+        }
+    }
+}
+
+struct StudioOverviewServerStepPresentation: Equatable, Sendable {
+    let title: String
+    let detail: String
+    let state: OverviewReadinessState
+
+    static func resolve(
+        status: StudioShellStatus,
+        commandAvailability: StudioControlAvailability
+    ) -> Self {
+        switch status {
+        case .offline:
+            Self(
+                title: "Start network boot",
+                detail: commandAvailability.isEnabled
+                    ? "Your configuration is ready. Start when you’re ready."
+                    : commandAvailability.help,
+                state: commandAvailability.isEnabled ? .ready : .attention
+            )
+        case .online:
+            Self(
+                title: "Manage running services",
+                detail: "Boot services are running. Connect a client to begin.",
+                state: .ready
+            )
+        case .starting:
+            Self(
+                title: "Starting network boot",
+                detail: "Services are starting. Keep IPXease open until the result is confirmed.",
+                state: .running
+            )
+        case .stopping:
+            Self(
+                title: "Stopping network boot",
+                detail: "Boot services and temporary shares are closing.",
+                state: .running
+            )
+        case .attention:
+            Self(
+                title: "Review service issues",
+                detail: "A service needs attention. Review checks or stop services before retrying.",
+                state: .attention
+            )
+        case .stale:
+            Self(
+                title: "Refresh service status",
+                detail: "Service status is stale. Refresh it before relying on boot activity.",
+                state: .stale
+            )
+        case .disconnected:
+            Self(
+                title: "Reconnect boot services",
+                detail: "Service status is unavailable. Reconnect before relying on boot activity.",
+                state: .unavailable
+            )
+        }
+    }
+}
+
+enum OverviewReadinessState: Equatable, Sendable {
     case ready
     case attention
     case running
@@ -770,72 +1052,6 @@ private enum OverviewReadinessState {
         case .attention, .stale: StudioPalette.amber
         case .running: StudioPalette.cyan
         case .unavailable: .secondary
-        }
-    }
-}
-
-private struct StudioOverviewGroup<Content: View>: View {
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let actionTitle: String?
-    let actionIdentifier: String?
-    let action: (() -> Void)?
-    @ViewBuilder let content: Content
-
-    init(
-        title: String,
-        subtitle: String,
-        symbol: String,
-        actionTitle: String? = nil,
-        actionIdentifier: String? = nil,
-        action: (() -> Void)? = nil,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.symbol = symbol
-        self.actionTitle = actionTitle
-        self.actionIdentifier = actionIdentifier
-        self.action = action
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-            HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                Image(systemName: symbol)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 18)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(StudioTypography.sectionTitle)
-                    Text(subtitle)
-                        .font(StudioTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: StudioSpacing.medium)
-                if let actionTitle, let action {
-                    let button = Button(actionTitle, action: action)
-                        .buttonStyle(.borderless)
-                        .studioControlAvailability(.enabled(actionTitle))
-                    if let actionIdentifier {
-                        button.accessibilityIdentifier(actionIdentifier)
-                    } else {
-                        button
-                    }
-                }
-            }
-            Divider()
-            content
-        }
-        .padding(StudioSpacing.large)
-        .background(StudioPalette.groupedSurface)
-        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
-                .strokeBorder(.separator.opacity(0.65), lineWidth: 1)
         }
     }
 }

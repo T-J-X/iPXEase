@@ -70,14 +70,74 @@ struct QualificationEvidenceTests {
             byteCount: 10,
             classification: .headerOnlyCapture
         )
-        let duplicate = BootEvidenceManifest(
+        var manifest = BootEvidenceManifest(
             captureFilter: "udp port 67",
-            clientMAC: "not-a-mac",
+            clientMAC: "52:54:00:12:34:58",
             terminalOutcome: "DHCP observed",
             artifacts: [validArtifact, validArtifact]
         )
         #expect(throws: QualificationEvidenceContractError.self) {
-            try duplicate.validate()
+            try manifest.validate()
+        }
+
+        manifest.artifacts = [validArtifact]
+        manifest.clientMAC = "not-a-mac"
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try manifest.validate()
+        }
+    }
+
+    @Test("passed records bind at least one retained boot artifact before admission")
+    func emptyBootEvidenceDeniesAdmission() throws {
+        let dimensions = try makeDimensions()
+        var record = try makePassedRecord(dimensions: dimensions)
+        let now = record.capturedAt
+        let campaignID = try #require(dimensions.campaignID)
+        record.bootEvidence?.artifacts = []
+
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try record.validate(now: now)
+        }
+        #expect(!record.admits(dimensions, now: now))
+        #expect(!record.admitsRoute(dimensions.routeIdentity, campaignID: campaignID, now: now))
+
+        // A partial capture may still be retained for diagnosis.
+        record.status = .inconclusive
+        try record.validate(now: now)
+    }
+
+    @Test("one retained path cannot identify two different artifacts")
+    func conflictingRetainedPaths() throws {
+        var record = try makePassedRecord(dimensions: makeDimensions())
+        var extra = try #require(record.retainedArtifacts.first)
+        extra.sha256 = String(repeating: "c", count: 64)
+        record.retainedArtifacts.append(extra)
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try record.validate(now: record.capturedAt)
+        }
+
+        record.retainedArtifacts[1].relativePath = "second-capture.pcap"
+        try record.validate(now: record.capturedAt)
+    }
+
+    @Test("qualification digests, commits and client addresses require ASCII hex digits")
+    func rejectsUnicodeHex() throws {
+        var record = try makePassedRecord(dimensions: makeDimensions())
+        var dimensions = record.dimensions
+        // Swift's isHexDigit accepts fullwidth digits. Exercise both the
+        // expected character count and the expected UTF-8 byte count.
+        for prefixLength in [63, 61] {
+            dimensions.imageSHA256 = String(repeating: "1", count: prefixLength) + "１"
+            #expect(throws: QualificationEvidenceContractError.self) { try dimensions.validate() }
+        }
+        dimensions = record.dimensions
+        dimensions.sourceCommit = String(repeating: "１", count: 40)
+        #expect(throws: QualificationEvidenceContractError.self) { try dimensions.validate() }
+        for mac in ["５2:54:00:12:34:58", "５2:54:00:12:34:"] {
+            record.bootEvidence?.clientMAC = mac
+            #expect(throws: QualificationEvidenceContractError.self) {
+                try record.validate(now: record.capturedAt)
+            }
         }
     }
 
@@ -310,7 +370,7 @@ struct QualificationEvidenceTests {
             artifacts: [bootArtifact],
             capturedAt: capturedAt
         )
-        let record = QualificationEvidenceRecord(
+        var record = QualificationEvidenceRecord(
             gate: .q0,
             status: .passed,
             dimensions: dimensions,
@@ -322,6 +382,19 @@ struct QualificationEvidenceTests {
 
         #expect(throws: QualificationEvidenceContractError.self) {
             try record.validate(now: capturedAt)
+        }
+
+        record.retainedArtifacts = [bootArtifact]
+        try record.validate(now: capturedAt)
+        record.retainedArtifacts[0].byteCount += 1
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try record.validate(now: capturedAt)
+        }
+
+        record.retainedArtifacts = [bootArtifact]
+        record.bootEvidence?.capturedAt = capturedAt.addingTimeInterval(1)
+        #expect(throws: QualificationEvidenceContractError.self) {
+            try record.validate(now: capturedAt.addingTimeInterval(2))
         }
     }
 

@@ -1,39 +1,6 @@
 import Foundation
 import PXECore
 
-public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
-    case invalidConfiguration(String)
-    case unsafePath(String)
-    case commandFailed(executable: String, status: Int32, message: String)
-    case commandTimedOut(executable: String)
-    case serviceAlreadyRunning
-    case serviceNotRunning
-    case leaseRejected
-    case managementOwnerMismatch
-    case busy(retryAfterMilliseconds: Int)
-    case importFailed(String)
-    case catalogCorrupt(String)
-
-    public var errorDescription: String? {
-        switch self {
-        case .invalidConfiguration(let message): message
-        case .unsafePath(let message): message
-        case .commandFailed(let executable, let status, let message):
-            "\(executable) exited with status \(status): \(message)"
-        case .commandTimedOut(let executable): "\(executable) timed out"
-        case .serviceAlreadyRunning: "The PXE service is already running."
-        case .serviceNotRunning: "The PXE service is not running."
-        case .leaseRejected: "The service lease is missing, expired, or does not match."
-        case .managementOwnerMismatch:
-            "The authenticated local account is not authorized for this operation."
-        case .busy(let retryAfterMilliseconds):
-            "PXEase is busy; retry after \(max(retryAfterMilliseconds, 1)) ms."
-        case .importFailed(let message): message
-        case .catalogCorrupt(let message): "The image catalog is corrupt: \(message)"
-        }
-    }
-}
-
 public enum OperatingSystemFamily: String, Codable, Sendable, CaseIterable {
     case ubuntu
     case debian
@@ -109,10 +76,38 @@ public struct ExtractedAssetIntegrityRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Exact metadata attached only to Windows installation media whose complete
-/// source ISO digest is present in PXEase's bundled qualification catalog.
-/// This deliberately avoids treating filenames or a generic WIM layout as an
-/// edition, language, or build claim.
+/// Source identities retained after deterministic Windows media inspection.
+/// The fingerprint detects changes to the bound metadata and file records; it
+/// is not a publisher signature or evidence of a physical boot or install.
+public struct WindowsInspectedSourceEvidence: Codable, Sendable, Equatable {
+    public var version: Int
+    public var isoSHA256: String
+    public var isoByteCount: Int64
+    public var inspectionSHA256: String
+    public var requiredFiles: [WindowsMediaQualification.RequiredFile]
+    public var supportedFirmware: Set<FirmwareKind>
+
+    public init(
+        version: Int = 1,
+        isoSHA256: String,
+        isoByteCount: Int64,
+        inspectionSHA256: String,
+        requiredFiles: [WindowsMediaQualification.RequiredFile],
+        supportedFirmware: Set<FirmwareKind>
+    ) {
+        self.version = version
+        self.isoSHA256 = isoSHA256
+        self.isoByteCount = isoByteCount
+        self.inspectionSHA256 = inspectionSHA256
+        self.requiredFiles = requiredFiles
+        self.supportedFirmware = supportedFirmware
+    }
+}
+
+/// Actual Windows edition, language and build records. Historical bundled
+/// qualification records retain their original identity. New generic sources
+/// additionally carry inspectedSource evidence and remain distinct from those
+/// historical boot/install qualification results.
 public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
     public var qualificationID: String
     public var build: Int
@@ -120,6 +115,18 @@ public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
     public var language: String
     public var bootIndex: Int
     public var editions: [String]
+    public var inspectedSource: WindowsInspectedSourceEvidence?
+    /// Version facts from the selected WindowsPE image in boot.wim. These are
+    /// independent of install.wim and absent in older saved metadata.
+    public var bootBuild: Int?
+    public var bootServicingBuild: Int?
+
+    /// A capability fact, not source validation or boot qualification. The
+    /// caller must still verify the bound source and selected profile.
+    public var supportsSetupDriverDelivery: Bool {
+        guard let bootBuild else { return false }
+        return (26_100...Int(UInt32.max)).contains(bootBuild)
+    }
 
     public init(
         qualificationID: String,
@@ -127,7 +134,10 @@ public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
         servicingBuild: Int,
         language: String,
         bootIndex: Int,
-        editions: [String]
+        editions: [String],
+        inspectedSource: WindowsInspectedSourceEvidence? = nil,
+        bootBuild: Int? = nil,
+        bootServicingBuild: Int? = nil
     ) {
         self.qualificationID = qualificationID
         self.build = build
@@ -135,6 +145,9 @@ public struct WindowsMediaMetadata: Codable, Sendable, Equatable {
         self.language = language
         self.bootIndex = bootIndex
         self.editions = editions
+        self.inspectedSource = inspectedSource
+        self.bootBuild = bootBuild
+        self.bootServicingBuild = bootServicingBuild
     }
 }
 

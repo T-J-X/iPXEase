@@ -17,6 +17,7 @@ struct StudioPreferencesTests {
 
         #expect(!loaded.inspectorVisible)
         #expect(loaded.appearance == .system)
+        #expect(loaded.appIcon == .defaultVariant)
         #expect(loaded.gemmaAssistancePolicy == .enabled)
         #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) != nil)
     }
@@ -33,6 +34,7 @@ struct StudioPreferencesTests {
             httpPort: 9_090,
             inspectorVisible: false,
             appearance: .dark,
+            appIcon: .midnight,
             gemmaAssistancePolicy: .disabled
         )
 
@@ -195,8 +197,8 @@ struct StudioPreferencesTests {
         #expect(migrated.schemaVersion == StudioPreferences.currentSchemaVersion)
     }
 
-    @Test("version three persists an explicit off preference")
-    func versionThreeGemmaPolicyRoundTrip() {
+    @Test("current preferences persist an explicit off preference")
+    func gemmaPolicyRoundTrip() {
         let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -207,6 +209,131 @@ struct StudioPreferencesTests {
         #expect(store.load().gemmaAssistancePolicy == .disabled)
     }
 
+    @Test("schema three without an icon preserves existing choices and payload bytes")
+    func versionThreeMigration() {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(
+            Data(
+                """
+                {"schemaVersion":3,"showMenuBarItem":false,"preferredInterfaceName":"en8","httpPort":8808,"inspectorVisible":true,"appearance":"dark","gemmaAssistancePolicy":"disabled"}
+                """.utf8
+            ),
+            forKey: UserDefaultsStudioPreferencesStore.payloadKey
+        )
+        let originalPayload = defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey)
+        let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
+
+        let migrated = store.load()
+
+        #expect(migrated == StudioPreferences(
+            showMenuBarItem: false,
+            preferredInterfaceName: "en8",
+            httpPort: 8_808,
+            inspectorVisible: true,
+            appearance: .dark,
+            gemmaAssistancePolicy: .disabled
+        ))
+        #expect(migrated.schemaVersion == StudioPreferences.currentSchemaVersion)
+        #expect(migrated.appIcon == .defaultVariant)
+        #expect(store.load() == migrated)
+        #expect(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey) == originalPayload)
+    }
+
+    @Test("schema-three icon extensions retain the exact Build117 payload contract", arguments: StudioAppIconVariant.allCases)
+    func iconRoundTrip(variant: StudioAppIconVariant) throws {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
+        let expected = StudioPreferences(
+            showMenuBarItem: false,
+            preferredInterfaceName: "en8",
+            httpPort: 8_808,
+            inspectorVisible: true,
+            appearance: .dark,
+            appIcon: variant,
+            gemmaAssistancePolicy: .disabled
+        )
+
+        store.save(expected)
+
+        let payload = try #require(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey))
+        let previousReader = try JSONDecoder().decode(Build117StudioPreferences.self, from: payload)
+        #expect(previousReader == Build117StudioPreferences(
+            showMenuBarItem: false,
+            preferredInterfaceName: "en8",
+            httpPort: 8_808,
+            inspectorVisible: true,
+            appearance: .dark,
+            gemmaAssistancePolicy: .disabled
+        ))
+        #expect(previousReader.schemaVersion == 3)
+        #expect(previousReader.validated == previousReader)
+        #expect(UserDefaultsStudioPreferencesStore(defaults: defaults).load() == expected)
+    }
+
+    @Test("schema-four development preferences rewrite to backward-readable schema three", arguments: StudioAppIconVariant.allCases)
+    func versionFourMigration(variant: StudioAppIconVariant) throws {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(
+            Data(
+                """
+                {"schemaVersion":4,"showMenuBarItem":false,"preferredInterfaceName":"en8","httpPort":8808,"inspectorVisible":true,"appearance":"dark","appIcon":"\(variant.rawValue)","gemmaAssistancePolicy":"disabled"}
+                """.utf8
+            ),
+            forKey: UserDefaultsStudioPreferencesStore.payloadKey
+        )
+        let store = UserDefaultsStudioPreferencesStore(defaults: defaults)
+
+        let migrated = store.load()
+
+        #expect(migrated == StudioPreferences(
+            showMenuBarItem: false,
+            preferredInterfaceName: "en8",
+            httpPort: 8_808,
+            inspectorVisible: true,
+            appearance: .dark,
+            appIcon: variant,
+            gemmaAssistancePolicy: .disabled
+        ))
+        let payload = try #require(defaults.data(forKey: UserDefaultsStudioPreferencesStore.payloadKey))
+        let previousReader = try JSONDecoder().decode(Build117StudioPreferences.self, from: payload)
+        #expect(previousReader.schemaVersion == 3)
+        #expect(previousReader.validated == previousReader)
+        #expect(previousReader.gemmaAssistancePolicy == .disabled)
+        #expect(store.load() == migrated)
+    }
+
+    @Test("an unknown icon falls back without resetting unrelated preferences", arguments: [3, 4])
+    func unknownIconFallback(schemaVersion: Int) {
+        let suiteName = "StudioPreferencesTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(
+            Data(
+                """
+                {"schemaVersion":\(schemaVersion),"showMenuBarItem":false,"preferredInterfaceName":"en8","httpPort":8808,"inspectorVisible":true,"appearance":"dark","appIcon":"futureVariant","gemmaAssistancePolicy":"disabled"}
+                """.utf8
+            ),
+            forKey: UserDefaultsStudioPreferencesStore.payloadKey
+        )
+
+        let loaded = UserDefaultsStudioPreferencesStore(defaults: defaults).load()
+
+        #expect(loaded == StudioPreferences(
+            showMenuBarItem: false,
+            preferredInterfaceName: "en8",
+            httpPort: 8_808,
+            inspectorVisible: true,
+            appearance: .dark,
+            gemmaAssistancePolicy: .disabled
+        ))
+    }
+
     private func payload(interface: String, port: Int, inspectorVisible: Bool) -> Data {
         Data(
             """
@@ -214,4 +341,74 @@ struct StudioPreferencesTests {
             """.utf8
         )
     }
+}
+
+// Frozen Build117 payload, enums and validation from 76e52ec4fdc5a9aaaa3bd7cd1213dc3287ffa72f.
+// Only type names and access levels change; the current decoder is not reused.
+private enum Build117StudioAppearancePreference: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system
+    case light
+    case dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+}
+
+private enum Build117GemmaAssistancePolicy: String, Codable, CaseIterable, Hashable, Sendable {
+    case enabled
+    case disabled
+}
+
+private struct Build117StudioPreferences: Codable, Equatable, Sendable {
+    static let currentSchemaVersion = 3
+    static let defaultHTTPPort = 8_080
+
+    var schemaVersion: Int
+    var showMenuBarItem: Bool
+    var preferredInterfaceName: String?
+    var httpPort: Int
+    var inspectorVisible: Bool
+    var appearance: Build117StudioAppearancePreference
+    var gemmaAssistancePolicy: Build117GemmaAssistancePolicy
+
+    init(
+        schemaVersion: Int = currentSchemaVersion,
+        showMenuBarItem: Bool = true,
+        preferredInterfaceName: String? = nil,
+        httpPort: Int = defaultHTTPPort,
+        inspectorVisible: Bool = false,
+        appearance: Build117StudioAppearancePreference = .system,
+        gemmaAssistancePolicy: Build117GemmaAssistancePolicy = .enabled
+    ) {
+        self.schemaVersion = schemaVersion
+        self.showMenuBarItem = showMenuBarItem
+        self.preferredInterfaceName = preferredInterfaceName
+        self.httpPort = httpPort
+        self.inspectorVisible = inspectorVisible
+        self.appearance = appearance
+        self.gemmaAssistancePolicy = gemmaAssistancePolicy
+    }
+
+    var validated: Build117StudioPreferences {
+        guard schemaVersion == Self.currentSchemaVersion else { return Build117StudioPreferences() }
+        var result = self
+        result.preferredInterfaceName = preferredInterfaceName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .nilIfEmpty
+        if !(1_024...65_535).contains(httpPort) {
+            result.httpPort = Self.defaultHTTPPort
+        }
+        return result
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

@@ -26,7 +26,7 @@ struct StudioActivityView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioPageHeader(
                     title: "Activity",
-                    subtitle: "A searchable record of server, library, on-device assistance, and diagnostic events.",
+                    subtitle: "Search recent server, library, client, and assistance events.",
                     symbol: StudioDestination.activity.symbol,
                     accessibilityIdentifier: "screen.activity"
                 )
@@ -54,9 +54,9 @@ struct StudioActivityView: View {
                         }
                     }
 
-                    Text(followsNewest ? "Newest events remain visible when the snapshot changes." : "Scroll position is preserved when new events arrive.")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    Text("\(events.count) matching · \(sourceEvents.count) recorded events")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(StudioSpacing.xLarge)
@@ -69,6 +69,26 @@ struct StudioActivityView: View {
                         ? "Image imports, service lifecycle, sessions, on-device assistance, and diagnostics will appear here."
                         : "Clear the search or choose another severity filter."
                 )
+                .padding(.horizontal, StudioSpacing.xLarge)
+                .padding(.bottom, StudioSpacing.medium)
+                HStack(spacing: StudioSpacing.small) {
+                    if sourceEvents.isEmpty {
+                        Button("Open Network Setup", systemImage: "network") { model.navigate(to: .network) }
+                            .buttonStyle(.glass)
+                            .accessibilityIdentifier("activity.openNetwork")
+                        Button("Refresh", systemImage: "arrow.clockwise", action: model.reconcileServiceState)
+                            .buttonStyle(.glass)
+                            .accessibilityIdentifier("activity.refresh")
+                    } else {
+                        Button("Reset Filters", systemImage: "line.3.horizontal.decrease") {
+                            filter = .all
+                            searchQuery = ""
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("activity.resetFilters")
+                    }
+                    Spacer()
+                }
                 .padding(.horizontal, StudioSpacing.xLarge)
                 .padding(.bottom, StudioSpacing.xLarge)
             } else {
@@ -124,7 +144,7 @@ struct StudioActivityView: View {
 
     private var replayStatus: some View {
         StudioStatusPill(
-            text: isPaused ? "Paused" : "Durable replay",
+            text: isPaused ? "Paused" : "Updating",
             symbol: isPaused ? "pause.circle.fill" : "list.bullet.rectangle",
             color: isPaused ? StudioPalette.amber : StudioPalette.cyan
         )
@@ -132,6 +152,7 @@ struct StudioActivityView: View {
 
     private var copyReportButton: some View {
         Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
+            .buttonStyle(.glass)
             .help("Copy every event in the current live or paused snapshot.")
             .accessibilityIdentifier(StudioControlID.Activity.copyReport)
     }
@@ -192,6 +213,78 @@ struct StudioActivityView: View {
     }
 }
 
+private struct StudioDiagnosticPreparationView: View {
+    @Environment(StudioAppModel.self) private var model
+    let title: String
+    let detail: String
+    let onOpenNetwork: () -> Void
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                Label(title, systemImage: "stethoscope")
+                    .font(StudioTypography.sectionTitle)
+                Text(detail)
+                    .font(StudioTypography.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !model.canRunDiagnostics, !model.isDiagnosticsRunning {
+                    Text(model.diagnosticsActionHelp)
+                        .font(.caption)
+                        .foregroundStyle(StudioPalette.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudioSpacing.small) { actions }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) { actions }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if !model.canRunDiagnostics, !model.isDiagnosticsRunning {
+            Button("Refresh Status", systemImage: "arrow.clockwise", action: model.reconcileServiceState)
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("diagnostics.refreshStatus")
+        }
+        Button("Review Network Setup", systemImage: "network", action: onOpenNetwork)
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("diagnostics.openNetwork")
+    }
+}
+
+struct StudioDiagnosticCountPresentation {
+    let count: String
+    let caption: String
+    let accessibilityLabel: String
+
+    init(checks: [StudioDiagnosticCheck], state: StudioPreflightState) {
+        // Helper readiness can populate a row before any preflight has run.
+        // Refreshing can also leave old results visible while the check runs.
+        if state == .notRun || state == .running || checks.isEmpty {
+            count = "—"
+            switch state {
+            case .notRun: caption = "Preflight not run"
+            case .running: caption = "Checking diagnostics"
+            default: caption = "No diagnostic results"
+            }
+            accessibilityLabel = caption
+            return
+        }
+        let passed = checks.count { $0.status == .passed }
+        count = "\(passed) of \(checks.count)"
+        caption = state == .stale || state == .unavailable ? "passed in last results" : "checks passed"
+        accessibilityLabel = "\(count) \(caption)"
+    }
+}
+
+extension StudioDiagnosticCheck {
+    var copyActionLabel: String { "Copy diagnostic result for \(title)" }
+}
+
 struct StudioDiagnosticsView: View {
     @Environment(StudioAppModel.self) private var model
 
@@ -213,10 +306,6 @@ struct StudioDiagnosticsView: View {
         }
     }
 
-    private var passedCount: Int {
-        model.snapshot.diagnostics.filter { $0.status == .passed }.count
-    }
-
     private var diagnosticsAreReady: Bool {
         model.preflightState == .passed
     }
@@ -226,24 +315,16 @@ struct StudioDiagnosticsView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 diagnosticsHeader
 
-                summary
-
                 if model.snapshot.diagnostics.isEmpty {
-                    GroupBox {
-                        VStack(spacing: StudioSpacing.medium) {
-                            StudioEmptyState(
-                                symbol: "stethoscope",
-                                title: "Preflight has not run",
-                                detail: "Run checks to inspect the selected interface, router DHCP, service ports, helper, firewall, and managed storage."
-                            )
-                            StudioRunChecksButton(
-                                accessibilityIdentifier: StudioControlID.Diagnostics.runAll
-                            )
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, StudioSpacing.large)
-                    }
+                    StudioDiagnosticPreparationView(
+                        title: summaryTitle,
+                        detail: model.preflightState == .notRun
+                            ? "Check the selected interface, router DHCP, service ports, helper, firewall, and managed storage before starting the server."
+                            : summaryDetail,
+                        onOpenNetwork: { model.navigate(to: .network) }
+                    )
                 } else {
+                    summary
                     ForEach(DiagnosticGroup.allCases) { group in
                         let checks = model.snapshot.diagnostics.filter { $0.status == group.status }
                         if !checks.isEmpty {
@@ -252,33 +333,37 @@ struct StudioDiagnosticsView: View {
                     }
                 }
 
-                StudioNotice(
-                    title: "Privacy by design",
-                    detail: "Reports contain interface names, local addresses, port availability, and PXEase logs. They never include ISO contents or unrelated files.",
-                    symbol: "lock.doc.fill",
-                    tint: StudioPalette.cyan
-                )
+                if !model.snapshot.diagnostics.isEmpty {
+                    Text("Copy Report includes these checks and their recovery steps. Review local addresses and interface details before sharing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                DisclosureGroup("Technical details") {
+                    LabeledContent("Service composition", value: model.serviceModeDescription)
+                        .font(StudioTypography.caption)
+                        .textSelection(.enabled)
+                        .padding(.top, StudioSpacing.small)
+                }
+                .font(StudioTypography.caption)
+                .accessibilityIdentifier(StudioControlID.Diagnostics.technicalDetails)
             }
             .studioContentWidth()
             .padding(StudioSpacing.xLarge)
         }
     }
 
-    @ViewBuilder
     private var diagnosticsHeader: some View {
-        if model.snapshot.diagnostics.isEmpty {
-            diagnosticsPageHeader
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: StudioSpacing.large) {
-                    diagnosticsPageHeader
-                    Spacer(minLength: StudioSpacing.medium)
-                    diagnosticsHeaderActions
-                }
-                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                    diagnosticsPageHeader
-                    diagnosticsHeaderActions
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: StudioSpacing.large) {
+                diagnosticsPageHeader
+                Spacer(minLength: StudioSpacing.medium)
+                diagnosticsHeaderActions
+            }
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                diagnosticsPageHeader
+                diagnosticsHeaderActions
             }
         }
     }
@@ -294,10 +379,12 @@ struct StudioDiagnosticsView: View {
 
     private var diagnosticsHeaderActions: some View {
         HStack(spacing: StudioSpacing.small) {
-            Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
-                .help("Copy every reported diagnostic and remediation in priority order.")
-                .accessibilityIdentifier(StudioControlID.Diagnostics.copyReport)
-
+            if !model.snapshot.diagnostics.isEmpty {
+                Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
+                    .buttonStyle(.glass)
+                    .help("Copy every reported diagnostic and remediation in priority order.")
+                    .accessibilityIdentifier(StudioControlID.Diagnostics.copyReport)
+            }
             StudioRunChecksButton(
                 accessibilityIdentifier: StudioControlID.Diagnostics.runAll
             )
@@ -326,15 +413,18 @@ struct StudioDiagnosticsView: View {
     }
 
     private var summaryCount: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(model.snapshot.diagnostics.isEmpty ? "—" : "\(passedCount) of \(model.snapshot.diagnostics.count)")
+        let presentation = StudioDiagnosticCountPresentation(
+            checks: model.snapshot.diagnostics, state: model.preflightState
+        )
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(presentation.count)
                 .font(.title3.weight(.semibold).monospacedDigit())
-            Text("checks passed")
+            Text(presentation.caption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(passedCount) of \(model.snapshot.diagnostics.count) checks passed")
+        .accessibilityLabel(presentation.accessibilityLabel)
     }
 
     private var summaryText: some View {
@@ -398,9 +488,10 @@ struct StudioDiagnosticsView: View {
             Button("Copy", systemImage: "doc.on.doc") { copy(check) }
                 .labelStyle(.iconOnly)
                 .help("Copy this diagnostic result")
+                .accessibilityLabel(check.copyActionLabel)
                 .accessibilityIdentifier(StudioControlID.Diagnostics.copy(check.id))
         }
-        .padding(StudioSpacing.large)
+        .padding(StudioSpacing.medium)
         .accessibilityElement(children: .contain)
         .contextMenu {
             Button("Copy Diagnostic", systemImage: "doc.on.doc") { copy(check) }
@@ -421,8 +512,11 @@ struct StudioDiagnosticsView: View {
     }
 
     private var summaryDetail: String {
+        if model.preflightState == .running {
+            return "Inspecting the selected network configuration. Results will appear as checks finish."
+        }
         if model.preflightState == .unavailable {
-            return "Reconnect the privileged helper before treating any retained check as current."
+            return "Current checks cannot be confirmed. Refresh service status and review Network & Services before relying on retained results."
         }
         if model.preflightState == .stale {
             return "The helper or network configuration changed after these checks. Run them again."

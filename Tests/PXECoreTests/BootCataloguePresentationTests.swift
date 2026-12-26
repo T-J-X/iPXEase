@@ -61,7 +61,7 @@ struct BootCataloguePresentationTests {
 
         #expect(entry.category == .needsReview)
         #expect(entry.cacheState == .unavailable(
-            reason: "Media family is unknown. Add and verify in PXEase."
+            reason: "Media family is unknown. Add and verify in IPXease."
         ))
         #expect(!entry.isSelectable)
         #expect(entry.selectionCapability == nil)

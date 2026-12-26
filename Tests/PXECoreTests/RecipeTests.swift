@@ -58,6 +58,74 @@ struct RecipeTests {
         #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: windows11) == nil)
     }
 
+    @Test("Inspected Windows metadata selects the generic layout across client builds",
+          arguments: ["19045.0", "26100.1742", "26300.9457"])
+    func matchesInspectedWindows(release: String) throws {
+        let inspection = try ISOInspection(
+            volumeLabel: "Windows renamed installation media",
+            architecture: .x86_64,
+            release: release,
+            rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+            metadata: [BootRecipeManifest.inspectedWindowsMetadataKey: BootRecipeManifest.inspectedWindowsMetadataValue]
+        )
+        let match = try #require(RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection))
+        #expect(match.recipe.id == BootRecipeManifest.inspectedWindowsRecipeID)
+        #expect(match.recipe.readinessTier == .experimental)
+        #expect(match.recipe.validatedReleasePatterns.isEmpty)
+        #expect(match.recipe.installationSourceStrategy == .sessionReadOnlySMB)
+        #expect(Set(match.resolvedAssets.values.map(\.rawValue)) == Set(inspection.relativePaths.map(\.rawValue)))
+    }
+
+    @Test("The generic Windows layout requires the exact inspection marker", arguments: [nil, "filename-only", "arm64-client-v1"] as [String?])
+    func genericWindowsRejectsMissingInspectionMarker(marker: String?) throws {
+        let recipe = try #require(BootRecipeManifest.builtIn.recipes.first { $0.id == BootRecipeManifest.inspectedWindowsRecipeID })
+        let inspection = try ISOInspection(
+            volumeLabel: "Windows 11",
+            architecture: .x86_64,
+            release: "26300.9457",
+            rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+            metadata: marker.map { [BootRecipeManifest.inspectedWindowsMetadataKey: $0] } ?? [:]
+        )
+        #expect(RecipeMatcher.match(recipe: recipe, inspection: inspection) == nil)
+    }
+
+    @Test("Foreign architectures cannot borrow a generic x64 Windows layout",
+          arguments: [MachineArchitecture.arm64, .i386])
+    func genericWindowsRejectsForeignArchitecture(architecture: MachineArchitecture) throws {
+        let recipe = try #require(BootRecipeManifest.builtIn.recipes.first { $0.id == BootRecipeManifest.inspectedWindowsRecipeID })
+        let inspection = try ISOInspection(
+            architecture: architecture,
+            release: "26300.9457",
+            rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
+            metadata: [BootRecipeManifest.inspectedWindowsMetadataKey: BootRecipeManifest.inspectedWindowsMetadataValue]
+        )
+        #expect(RecipeMatcher.match(recipe: recipe, inspection: inspection) == nil)
+    }
+
+    @Test("Inspection metadata does not replace a required Windows boot asset",
+          arguments: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"])
+    func genericWindowsRejectsIncompleteLayout(missingPath: String) throws {
+        let recipe = try #require(BootRecipeManifest.builtIn.recipes.first { $0.id == BootRecipeManifest.inspectedWindowsRecipeID })
+        let inspection = try ISOInspection(
+            architecture: .x86_64,
+            release: "26300.9457",
+            rawRelativePaths: ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"].filter { $0 != missingPath },
+            metadata: [BootRecipeManifest.inspectedWindowsMetadataKey: BootRecipeManifest.inspectedWindowsMetadataValue]
+        )
+        #expect(RecipeMatcher.match(recipe: recipe, inspection: inspection) == nil)
+    }
+
+    @Test("The retained historical LTSC fixture keeps its exact recipe without a new inspection marker")
+    func historicalWindowsFixtureKeepsRecipe() throws {
+        let fixture = try #require(RecipePackManifest.builtInCore.fixtures.first {
+            $0.id == "windows11-ltsc2024-26100.1742-amd64"
+        })
+        let match = try #require(RecipeMatcher.bestMatch(in: .builtIn, inspection: fixture.inspection))
+        #expect(match.recipe.id == "org.pxestudio.windows11.ltsc2024")
+        #expect(match.recipe.readinessTier == .ready)
+        #expect(match.recipe.validatedReleasePatterns == ["26100.1742"])
+    }
+
     @Test("Debian netinst and live layouts are both supported")
     func matchesDebianVariants() throws {
         let fixtures = [

@@ -6,6 +6,164 @@ import Testing
 @MainActor
 @Suite("Persistent boot profile controls")
 struct ProfileMutationTests {
+    @Test("save availability follows live preparation and order blockers without writing a draft",
+          arguments: [StudioOperationKey.imagePreparation(UUID()), .profileOrder])
+    func saveAvailabilityFollowsLiveBlocker(_ operationKey: StudioOperationKey) throws {
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        configureFreshProfileAuthority(&initial)
+        service.initialSnapshot = initial
+        service.supportsProfileEditing = true
+        let model = authorizedProfileModel(service: service)
+        let draft = BootProfile(name: "Unsaved disabled draft", imageID: UUID(), isEnabled: false)
+        #expect(model.profileSaveControlAvailability(for: draft.id).isEnabled)
+
+        let startedOperationID = model.operations.begin(operationKey, label: "Working")
+        let operationID = try #require(startedOperationID)
+        let availability = model.profileSaveControlAvailability(for: draft.id)
+        #expect(!availability.isEnabled)
+        let expectedReason = operationKey == .profileOrder
+            ? "Wait for the client-menu order update to finish before saving."
+            : "Wait for the current image preparation to finish."
+        #expect(availability.disabledReason == expectedReason)
+
+        var didSave: Bool?
+        var failureMessage: String?
+        model.saveProfileFromEditor(draft) { succeeded, blockingReason in
+            didSave = succeeded
+            failureMessage = StudioProfileEditorPersistencePresentation.failureMessage(
+                blockingReason: blockingReason
+            )
+        }
+        #expect(didSave == false)
+        #expect(failureMessage == expectedReason)
+        #expect(model.presentedError == nil)
+        #expect(service.upsertProfileCalls.isEmpty)
+        #expect(service.profileEnabledCalls.isEmpty)
+        #expect(service.defaultProfileCalls.isEmpty)
+        #expect(service.startCalls == 0)
+        #expect(model.snapshot.profiles == initial.profiles)
+        #expect(!draft.isEnabled)
+
+        model.operations.finish(operationKey, id: operationID, outcome: .succeeded)
+        #expect(model.profileSaveControlAvailability(for: draft.id).isEnabled)
+        #expect(service.upsertProfileCalls.isEmpty, "Clearing a blocker must not automatically save or publish a draft")
+        #expect(model.snapshot.profiles == initial.profiles)
+    }
+
+    @Test("save availability blocks only the profile currently being updated")
+    func saveAvailabilityPreservesIndependentProfileEditing() throws {
+        let service = StudioServiceStub()
+        configureFreshProfileAuthority(&service.initialSnapshot)
+        service.supportsProfileEditing = true
+        let model = authorizedProfileModel(service: service)
+        let profileID = UUID()
+        let startedOperationID = model.operations.begin(.profile(profileID), label: "Updating")
+        let operationID = try #require(startedOperationID)
+
+        #expect(!model.profileSaveControlAvailability(for: profileID).isEnabled)
+        #expect(model.profileSaveControlAvailability(for: UUID()).isEnabled)
+        #expect(model.profilePersistenceControlAvailability.isEnabled)
+        var didSave: Bool?
+        var failureMessage: String?
+        model.saveProfileFromEditor(BootProfile(id: profileID, name: "Busy draft", imageID: UUID(), isEnabled: false)) { succeeded, blockingReason in
+            didSave = succeeded
+            failureMessage = StudioProfileEditorPersistencePresentation.failureMessage(
+                blockingReason: blockingReason
+            )
+        }
+        #expect(didSave == false)
+        #expect(failureMessage == "Wait for this boot profile's current update to finish before saving.")
+        #expect(service.upsertProfileCalls.isEmpty)
+
+        model.operations.finish(.profile(profileID), id: operationID, outcome: .succeeded)
+        #expect(model.profileSaveControlAvailability(for: profileID).isEnabled)
+        #expect(service.upsertProfileCalls.isEmpty)
+    }
+
+    @Test("a failed save does not mistake its own pending operation for a new blocker")
+    func saveFailureKeepsAnHonestDraftMessage() async {
+        let service = StudioServiceStub()
+        configureFreshProfileAuthority(&service.initialSnapshot)
+        service.supportsProfileEditing = true
+        service.upsertProfileResults = [.failure(StudioProfileTestError.rejected)]
+        let model = authorizedProfileModel(service: service)
+        let draft = BootProfile(name: "Rejected disabled draft", imageID: UUID(), isEnabled: false)
+        var callbackObservedActiveSave = false
+        var failureMessage: String?
+
+        model.saveProfileFromEditor(draft) { succeeded, blockingReason in
+            #expect(!succeeded)
+            callbackObservedActiveSave = model.isProfileOperationRunning(draft.id)
+            failureMessage = StudioProfileEditorPersistencePresentation.failureMessage(
+                blockingReason: blockingReason
+            )
+        }
+        await waitForProfileCommand(model)
+
+        #expect(callbackObservedActiveSave)
+        #expect(failureMessage == "The profile could not be saved. Your draft remains open; try again.")
+        #expect(model.presentedError?.contains("rejected") == true)
+        #expect(model.profileSaveControlAvailability(for: draft.id).isEnabled)
+        #expect(service.upsertProfileCalls == [draft])
+        #expect(service.profileEnabledCalls.isEmpty)
+        #expect(service.defaultProfileCalls.isEmpty)
+        #expect(model.snapshot.profiles.isEmpty)
+    }
+
+    @Test("an admitted save reports a blocker that appears before its failed RPC completes")
+    func saveFailureReadsCurrentBlockerAfterAdmission() async throws {
+        let service = StudioServiceStub()
+        configureFreshProfileAuthority(&service.initialSnapshot)
+        service.supportsProfileEditing = true
+        let model = authorizedProfileModel(service: service)
+        let draft = BootProfile(name: "Interrupted disabled draft", imageID: UUID(), isEnabled: false)
+        var pendingResponse: CheckedContinuation<StudioSnapshot, any Error>?
+        service.upsertProfileHandler = { _ in
+            try await withCheckedThrowingContinuation { continuation in
+                pendingResponse = continuation
+            }
+        }
+        defer { pendingResponse?.resume(throwing: StudioProfileTestError.rejected) }
+        var didSave: Bool?
+        var failureMessage: String?
+        #expect(model.profileSaveControlAvailability(for: draft.id).isEnabled)
+
+        model.saveProfileFromEditor(draft) { succeeded, blockingReason in
+            didSave = succeeded
+            failureMessage = StudioProfileEditorPersistencePresentation.failureMessage(
+                blockingReason: blockingReason
+            )
+        }
+        let requestDeadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while pendingResponse == nil, didSave == nil, ContinuousClock.now < requestDeadline {
+            await Task.yield()
+        }
+        let response = try #require(pendingResponse)
+        #expect(service.upsertProfileCalls == [draft])
+        #expect(model.isProfileOperationRunning(draft.id))
+        let preparationKey = StudioOperationKey.imagePreparation(UUID())
+        let startedPreparationID = model.operations.begin(preparationKey, label: "Preparing image")
+        let preparationID = try #require(startedPreparationID)
+        defer { model.operations.finish(preparationKey, id: preparationID, outcome: .succeeded) }
+        pendingResponse = nil
+        response.resume(throwing: StudioProfileTestError.rejected)
+        for _ in 0..<1_000 where model.isProfileOperationRunning(draft.id) {
+            await Task.yield()
+        }
+
+        #expect(didSave == false)
+        #expect(failureMessage == "Wait for the current image preparation to finish.")
+        #expect(model.snapshot.profiles.isEmpty)
+        #expect(service.profileEnabledCalls.isEmpty)
+        #expect(service.defaultProfileCalls.isEmpty)
+        #expect(service.startCalls == 0)
+        #expect(!model.profileSaveControlAvailability(for: draft.id).isEnabled)
+        model.operations.finish(preparationKey, id: preparationID, outcome: .succeeded)
+        #expect(model.profileSaveControlAvailability(for: draft.id).isEnabled)
+        #expect(service.upsertProfileCalls == [draft], "Recovery must not automatically retry a save")
+    }
+
     @Test("bounded catalog pages are collected without hiding later profiles")
     func paginatedProfilesAreCollected() async throws {
         let imageID = UUID()
@@ -475,7 +633,7 @@ struct ProfileMutationTests {
         #expect(!StudioProfileEditorPolicy.automatedInstallManifestOptions(for: image).isEmpty)
     }
 
-    @Test("Windows editor defaults stay bounded and round-trip in attended profiles")
+    @Test("explicit Windows lab configuration stays bounded and round-trips in attended profiles")
     func windowsEditorDefaultsAreExplicitAndPersistent() throws {
         let configuration = StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
             imageName: "Windows 11 Enterprise"
@@ -680,6 +838,75 @@ struct ProfileMutationTests {
             for: eligibleProfile,
             images: images
         )?.contains("qualification") == true)
+    }
+
+    @Test("ready profile settings can be configured while client publication is independently gated")
+    func configurationAndPublicationRemainIndependent() {
+        for family in [StudioImageFamily.ubuntu, .windows, .custom] {
+            let image = StudioBootImage(
+                id: UUID(), name: "Verified media", release: "1", family: family,
+                architecture: "x86-64", sizeBytes: 1_048_576,
+                readiness: .ready, secureBoot: false, supportedFirmware: [.uefiX64],
+                checksum: String(repeating: "a", count: 64), importedAt: .now
+            )
+            let profile = StudioBootProfile(
+                id: UUID(), name: "Saved preference", subtitle: "Manual installation",
+                imageID: image.id, isEnabled: false, isDefault: false,
+                timeoutSeconds: 8, firmware: "UEFI", allowedFirmware: [.uefiX64]
+            )
+
+            #expect(StudioBootMenuPresentation.configurationUnavailableReason(
+                for: profile, images: [image]
+            ) == nil)
+            #expect(StudioBootMenuPresentation.publicationUnavailableReason(
+                for: profile, images: [image]
+            ) != nil)
+            let configuredProjection = StudioBootMenuPresentation.projection(profiles: [profile], images: [image])
+            #expect(configuredProjection.configurationUnavailableReason(for: profile.id) == nil)
+            #expect(configuredProjection.unavailableReason(for: profile.id) != nil)
+
+            var unreadyImage = image
+            unreadyImage.readiness = .actionRequired
+            #expect(StudioBootMenuPresentation.configurationUnavailableReason(
+                for: profile, images: [unreadyImage]
+            ) != nil)
+            let unreadyProjection = StudioBootMenuPresentation.projection(profiles: [profile], images: [unreadyImage])
+            #expect(unreadyProjection.configurationUnavailableReason(for: profile.id) != nil)
+            #expect(unreadyProjection.unavailableReason(for: profile.id)
+                == unreadyProjection.configurationUnavailableReason(for: profile.id))
+
+            var incompatibleProfile = profile
+            incompatibleProfile.allowedFirmware = [.legacyBIOS]
+            #expect(StudioBootMenuPresentation.configurationUnavailableReason(
+                for: incompatibleProfile, images: [image]
+            ) != nil)
+
+            var customScriptProfile = profile
+            customScriptProfile.customScript = "#!ipxe\nexit"
+            #expect(StudioBootMenuPresentation.configurationUnavailableReason(
+                for: customScriptProfile, images: [image]
+            ) != nil)
+
+            var guestProfile = profile
+            guestProfile.windowsSMBMode = .guestLabNonQualifying
+            #expect(StudioBootMenuPresentation.configurationUnavailableReason(
+                for: guestProfile, images: [image]
+            ) != nil)
+
+            var missingAutomationProfile = profile
+            missingAutomationProfile.installMode = .automated
+            #expect(StudioBootMenuPresentation.configurationUnavailableReason(
+                for: missingAutomationProfile, images: [image]
+            ) != nil)
+
+            for blockedProfile in [incompatibleProfile, customScriptProfile, guestProfile, missingAutomationProfile] {
+                let blockedProjection = StudioBootMenuPresentation.projection(profiles: [blockedProfile], images: [image])
+                #expect(blockedProjection.configurationUnavailableReason(for: blockedProfile.id)
+                    == StudioBootMenuPresentation.configurationUnavailableReason(for: blockedProfile, images: [image]))
+                #expect(blockedProjection.unavailableReason(for: blockedProfile.id)
+                    == blockedProjection.configurationUnavailableReason(for: blockedProfile.id))
+            }
+        }
     }
 
     @Test("next client menu keeps BIOS and UEFI defaults independent")

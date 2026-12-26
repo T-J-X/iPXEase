@@ -12,7 +12,7 @@
 		<key>BundleOverwriteAction</key>
 		<string>upgrade</string>
 		<key>RootRelativeBundlePath</key>
-		<string>Applications/PXE Studio.app</string>
+		<string>Applications/IPXease.app</string>
 	</dict>
 </array>
 </plist>
