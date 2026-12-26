@@ -6,7 +6,7 @@ enum StudioNetworkWorkspaceLayoutPolicy {
     static let horizontalPageInsets = StudioSpacing.xLarge * 2
 
     // The candidate's natural child width is the held (hysteresis) width.
-    // While fit is false, an extra 24 points makes ViewThatFits require the
+    // While fit is false, an extra 24 points makes the workspace require the
     // strict 1,020-point detail threshold. Hiding the rail never shrinks this
     // footprint, so rendered layout and toolbar availability cannot disagree.
     static let primaryColumnWidth = StudioWorkspaceLayoutPolicy.minimumInspectorDetailWidth
@@ -29,530 +29,91 @@ struct StudioNetworkServicesView: View {
     var body: some View {
         let dependencySnapshot = dependencies
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
-                StudioPageHeader(
-                    title: "Network & Services",
-                    subtitle: "The ordered path from router discovery to client boot assets.",
-                    symbol: StudioDestination.network.symbol,
-                    accessibilityIdentifier: "screen.network"
-                )
-
-                ViewThatFits(in: .horizontal) {
-                    wideWorkspace(dependencies: dependencySnapshot)
-                    compactWorkspace(dependencies: dependencySnapshot)
+        GeometryReader { geometry in
+            let availableWidth = max(0, geometry.size.width - StudioNetworkWorkspaceLayoutPolicy.horizontalPageInsets)
+            let isWide = availableWidth >= StudioNetworkWorkspaceLayoutPolicy.wideContentMinimumWidth(
+                inspectorFits: model.inspectorFitsCurrentWindow
+            )
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                        StudioPageHeader(
+                            title: "Network & Services",
+                            subtitle: "Configure Ethernet, check readiness, and inspect each boot stage.",
+                            symbol: StudioDestination.network.symbol,
+                            accessibilityIdentifier: "screen.network"
+                        )
+                        workspace(dependencies: dependencySnapshot, availableWidth: availableWidth, isWide: isWide) {
+                            scrollProxy.scrollTo("network.selectedDetails", anchor: .top)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(StudioSpacing.xLarge)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .padding(StudioSpacing.xLarge)
         }
     }
 
-    private func wideWorkspace(dependencies: [ServiceDependency]) -> some View {
-        HStack(alignment: .top, spacing: StudioSpacing.large) {
-            LazyVStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
-                interfaceGroup
-                serviceDependencyGroup(dependencies: dependencies)
-                preflightGroup
+    private func workspace(
+        dependencies: [ServiceDependency],
+        availableWidth: CGFloat,
+        isWide: Bool,
+        onSelect: @escaping () -> Void
+    ) -> some View {
+        let presentsDetails = !isWide || model.isRightPanelVisibleInWorkspace
+        let primaryWidth = availableWidth - (isWide && presentsDetails
+            ? StudioNetworkWorkspaceLayoutPolicy.railWidth + StudioNetworkWorkspaceLayoutPolicy.columnSpacing
+            : 0)
+        let arrangement = isWide
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: StudioSpacing.large))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: StudioSpacing.large))
+
+        // Both arrangements share this connection form and preflight card.
+        // The native field editors retain identity when crossing the workspace
+        // breakpoint; width continues to control only presentation.
+        return arrangement {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                StudioNetworkConnectionCard(availableWidth: max(0, primaryWidth))
+                StudioNetworkPreflightCard()
+                if !isWide { StudioNetworkProxySafetyCard() }
+                StudioNetworkDependencyList(
+                    dependencies: dependencies,
+                    selection: $selectedDependencyID,
+                    onSelect: { if !isWide { onSelect() } }
+                )
             }
-            // Keep the primary column's ideal width bounded so the rail can
-            // fit at the policy's wide breakpoint. ViewThatFits still needs
-            // to be able to select compactWorkspace while the window is
-            // resized through the compact breakpoint.
             .frame(
-                minWidth: StudioNetworkWorkspaceLayoutPolicy.primaryColumnWidth,
-                maxWidth: model.isRightPanelVisibleInWorkspace
-                    ? StudioNetworkWorkspaceLayoutPolicy.primaryColumnWidth
-                    : .infinity,
+                minWidth: isWide ? StudioNetworkWorkspaceLayoutPolicy.primaryColumnWidth : nil,
+                maxWidth: .infinity,
                 alignment: .topLeading
             )
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("network.primary")
+            .accessibilityIdentifier(isWide ? "network.primary" : "network.primary.compact")
 
-            if model.isRightPanelVisibleInWorkspace {
+            if presentsDetails {
                 VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                    proxySafety
-                    dependencyDetail(dependencies: dependencies)
-                        .frame(minHeight: 500, alignment: .topLeading)
+                    StudioNetworkDependencyDetail(dependency: selectedDependency(in: dependencies))
+                        .id("network.selectedDetails")
+                    if isWide { StudioNetworkProxySafetyCard() }
                 }
-                .frame(
-                    width: StudioNetworkWorkspaceLayoutPolicy.railWidth,
-                    alignment: .topLeading
-                )
+                .frame(width: isWide ? StudioNetworkWorkspaceLayoutPolicy.railWidth : nil, alignment: .leading)
+                .frame(maxWidth: isWide ? nil : .infinity, alignment: .leading)
                 .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("network.rail")
+                .accessibilityIdentifier(isWide ? "network.rail" : "network.details.compact")
             }
         }
-        .frame(
-            minWidth: StudioNetworkWorkspaceLayoutPolicy.wideContentMinimumWidth(
-                inspectorFits: model.inspectorFitsCurrentWindow
-            ),
-            alignment: .topLeading
-        )
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("network.layout.wide")
-    }
-
-    private func compactWorkspace(dependencies: [ServiceDependency]) -> some View {
-        // This branch has only five finite sections. Keep it eager so the
-        // below-the-fold dependency detail remains present in the macOS
-        // accessibility tree at the 900 x 620 minimum window size.
-        VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
-            interfaceGroup
-            proxySafety
-            serviceDependencyGroup(dependencies: dependencies)
-            dependencyDetail(dependencies: dependencies)
-            preflightGroup
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("network.layout.compact")
-    }
-
-    private var interfaceGroup: some View {
-        GroupBox {
-            if model.availableInterfaces.isEmpty {
-                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                    interfaceIdentity
-                    StudioNotice(
-                        title: "No active wired IPv4 interface",
-                        detail: "Connect Ethernet, then refresh before running preflight.",
-                        symbol: "cable.connector.slash",
-                        tint: StudioPalette.amber,
-                        actionTitle: "Refresh",
-                        action: { model.refreshNetworkInterfaces() },
-                        actionAccessibilityIdentifier: StudioControlID.Network.refreshInterfaces,
-                        actionAvailability: .enabled("Rescan local interfaces for an active switch-facing wired IPv4 endpoint.")
-                    )
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: StudioSpacing.medium) {
-                        interfaceIdentity
-                            .frame(width: 195, alignment: .leading)
-                        Divider().frame(height: 64)
-                        interfacePicker.frame(minWidth: 190, maxWidth: .infinity)
-                        networkField(
-                            title: "Server address",
-                            width: 140,
-                            content: TextField("IPv4 address", text: binding(\.serverAddress))
-                                .font(StudioTypography.networkData)
-                                .studioControlAvailability(networkConfigurationAvailability)
-                                .accessibilityIdentifier(StudioControlID.Network.address)
-                        )
-                        networkField(
-                            title: "HTTP port",
-                            width: 80,
-                            content: TextField("Port", value: binding(\.httpPort), format: .number)
-                                .font(StudioTypography.networkData)
-                                .studioControlAvailability(networkConfigurationAvailability)
-                                .accessibilityIdentifier(StudioControlID.Network.httpPort)
-                        )
-                    }
-
-                    VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                        interfaceIdentity
-                        interfacePicker
-                        Grid(
-                            alignment: .leading,
-                            horizontalSpacing: StudioSpacing.medium,
-                            verticalSpacing: StudioSpacing.small
-                        ) {
-                            GridRow {
-                                Text("Server address")
-                                    .font(StudioTypography.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("IPv4 address", text: binding(\.serverAddress))
-                                    .font(StudioTypography.networkData)
-                                    .studioControlAvailability(networkConfigurationAvailability)
-                                    .accessibilityIdentifier(StudioControlID.Network.address)
-                            }
-                            GridRow {
-                                Text("HTTP port")
-                                    .font(StudioTypography.caption)
-                                    .foregroundStyle(.secondary)
-                                TextField("Port", value: binding(\.httpPort), format: .number)
-                                    .font(StudioTypography.networkData)
-                                    .frame(maxWidth: 120)
-                                    .studioControlAvailability(networkConfigurationAvailability)
-                                    .accessibilityIdentifier(StudioControlID.Network.httpPort)
-                            }
-                        }
-                    }
-                }
-
-                if model.shouldOfferServerStop {
-                    Label("Binding is locked until every service is offline.", systemImage: "lock.fill")
-                        .font(StudioTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, StudioSpacing.small)
-                }
-            }
-        }
-        .accessibilityIdentifier("network.interface")
-    }
-
-    private var interfaceIdentity: some View {
-        HStack(spacing: StudioSpacing.medium) {
-            Image(systemName: "point.3.connected.trianglepath.dotted")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.primary)
-                .frame(width: 42, height: 42)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: StudioRadius.group))
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Wired interface")
-                    .font(StudioTypography.sectionTitle)
-                Text("PXE clients must share this layer-2 network")
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private var interfacePicker: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-            Text("Interface")
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-            Picker("Interface", selection: interfaceSelection) {
-                ForEach(model.availableInterfaces) { interface in
-                    Text(interface.menuTitle).tag(interface.name)
-                }
-            }
-            .labelsHidden()
-            .studioControlAvailability(networkConfigurationAvailability)
-            .accessibilityIdentifier(StudioControlID.Network.interface)
-        }
-    }
-
-    private func networkField<Content: View>(
-        title: String,
-        width: CGFloat,
-        content: Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-            Text(title)
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-            content
-        }
-        .frame(width: width, alignment: .leading)
-    }
-
-    private var proxySafety: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                Label("ProxyDHCP only", systemImage: "checkmark.shield.fill")
-                    .font(StudioTypography.sectionTitle)
-                    .foregroundStyle(StudioPalette.mint)
-                Text("The router remains the only DHCP address authority. PXEase supplies boot metadata but never leases a client address.")
-                    .font(StudioTypography.body)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                LabeledContent("Address allocation", value: "Router only")
-            }
-        }
-        .accessibilityIdentifier("network.proxySafety")
-    }
-
-    private func dependencyDetail(dependencies: [ServiceDependency]) -> some View {
-        let dependency = selectedDependency(in: dependencies)
-        let index = dependencies.firstIndex(where: { $0.id == dependency.id }) ?? 0
-        let tint = dependencyTint(dependency, index: index)
-
-        return GroupBox {
-            VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                HStack(alignment: .center, spacing: StudioSpacing.medium) {
-                    Image(systemName: dependency.symbol)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(tint)
-                        .frame(width: 34, height: 34)
-                        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.group))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(dependency.name)
-                            .font(StudioTypography.sectionTitle)
-                        Text(dependency.endpoint)
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer(minLength: 0)
-                    StudioStatusPill(
-                        text: dependency.status,
-                        symbol: dependency.statusSymbol,
-                        color: dependencyStatusTint(dependency, index: index)
-                    )
-                }
-
-                detailSection("Impact") {
-                    Text(dependency.impact ?? "This dependency is ready for the next stage in the boot path.")
-                }
-
-                detailSection("Evidence") {
-                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                        Text(dependency.evidence)
-                        if let metadata = dependency.metadata {
-                            Text(metadata)
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                                .padding(StudioSpacing.medium)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    Color.primary.opacity(0.04),
-                                    in: RoundedRectangle(cornerRadius: StudioRadius.control, style: .continuous)
-                                )
-                        }
-                        Text("Last checked \(dependency.lastCheck)")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.primary)
-                    }
-                }
-
-                detailSection("Guidance") {
-                    Text(dependencyGuidance(dependency))
-                }
-
-                Spacer(minLength: StudioSpacing.medium)
-
-                if dependency.impact != nil {
-                    Button {
-                        model.navigate(to: .diagnostics)
-                    } label: {
-                        HStack {
-                            Text("Open Diagnostics")
-                            Spacer(minLength: StudioSpacing.small)
-                            Image(systemName: "chevron.right")
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.roundedRectangle(radius: StudioRadius.button))
-                    .controlSize(.large)
-                    .tint(StudioPalette.interactiveTiffany)
-                    .foregroundStyle(StudioPalette.brandInk)
-                    .accessibilityIdentifier(StudioControlID.Network.openDiagnostics)
-                }
-            }
-        }
-        .accessibilityIdentifier("network.dependency.detail")
-    }
-
-    private func detailSection<Content: View>(
-        _ title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            Text(title)
-                .font(StudioTypography.groupTitle)
-            content()
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        .accessibilityIdentifier(isWide ? "network.layout.wide" : "network.layout.compact")
     }
 
     private func selectedDependency(in dependencies: [ServiceDependency]) -> ServiceDependency {
         dependencies.first(where: { $0.id == selectedDependencyID }) ?? dependencies[0]
     }
 
-    private func dependencyGuidance(_ dependency: ServiceDependency) -> String {
-        if dependency.impact != nil {
-            return preflightSummary
-        }
-        if dependency.name == "Client" {
-            return "Boot a client from IPv4 PXE on the same wired subnet to observe its session here."
-        }
-        return "This stage is ready. Select the next dependency to inspect its current evidence."
-    }
-
-    private func serviceDependencyGroup(dependencies: [ServiceDependency]) -> some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-            StudioSectionHeader("Boot dependency chain", subtitle: "A client can progress only when every earlier dependency is available")
-            GroupBox {
-                ZStack(alignment: .topLeading) {
-                    VStack(spacing: 0) {
-                        Capsule()
-                            .fill(StudioPalette.amber.opacity(0.62))
-                            .frame(height: 62)
-                        Capsule()
-                            .fill(Color.secondary.opacity(0.28))
-                            .frame(maxHeight: .infinity)
-                    }
-                    .frame(width: 3)
-                    .padding(.leading, 29)
-                    .padding(.vertical, 48)
-                    .accessibilityHidden(true)
-
-                    VStack(spacing: 0) {
-                        ForEach(Array(dependencies.enumerated()), id: \.element.id) { index, dependency in
-                            Button {
-                                selectedDependencyID = dependency.id
-                            } label: {
-                                dependencyRow(dependency, index: index)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier(StudioControlID.Network.dependency(dependency.id))
-
-                            if index < dependencies.count - 1 {
-                                Divider().padding(.leading, 76)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("network.dependencies")
-    }
-
-    private func dependencyRow(_ dependency: ServiceDependency, index: Int) -> some View {
-        let isSelected = selectedDependencyID == dependency.id
-        let tint = dependencyTint(dependency, index: index)
-
-        return HStack(alignment: .top, spacing: StudioSpacing.medium) {
-            dependencyIcon(dependency, tint: tint)
-            dependencyContent(
-                dependency,
-                statusTint: dependencyStatusTint(dependency, index: index)
-            )
-            Spacer(minLength: StudioSpacing.small)
-            VStack(alignment: .trailing, spacing: StudioSpacing.small) {
-                Text(dependencyRole(dependency, index: index))
-                    .font(StudioTypography.status)
-                    .foregroundStyle(tint)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.top, StudioSpacing.xSmall)
-        }
-        .padding(.horizontal, StudioSpacing.medium)
-        .padding(.vertical, StudioSpacing.small)
-        .frame(minHeight: 94, alignment: .topLeading)
-        .background {
-            RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
-                .fill(isSelected ? tint.opacity(0.095) : Color.clear)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous)
-                .strokeBorder(isSelected ? tint.opacity(0.78) : Color.clear, lineWidth: 1.25)
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
-        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.elevated, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func dependencyIcon(_ dependency: ServiceDependency, tint: Color) -> some View {
-        Image(systemName: dependency.symbol)
-            .font(.system(size: 19, weight: .medium))
-            .foregroundStyle(tint)
-            .frame(width: 42, height: 42)
-            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: StudioRadius.dependencyNode))
-            .accessibilityHidden(true)
-    }
-
-    private func dependencyContent(_ dependency: ServiceDependency, statusTint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: StudioSpacing.small) {
-                Text(dependency.name)
-                    .font(StudioTypography.groupTitle)
-                    .layoutPriority(1)
-                Spacer(minLength: StudioSpacing.xSmall)
-                StudioStatusPill(
-                    text: dependency.status,
-                    symbol: dependency.statusSymbol,
-                    color: statusTint
-                )
-            }
-            Text(dependency.endpoint).font(StudioTypography.log).foregroundStyle(.secondary)
-            Text(dependency.evidence).font(StudioTypography.caption).foregroundStyle(.secondary)
-            if let impact = dependency.impact {
-                Text("Impact: \(impact)").font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func dependencyTint(_ dependency: ServiceDependency, index: Int) -> Color {
-        if dependency.status == "Running" || dependency.status.contains("active") {
-            return StudioPalette.mint
-        }
-        if index == 0, dependency.impact != nil {
-            return StudioPalette.amber
-        }
-        return dependency.tint
-    }
-
-    private func dependencyStatusTint(_ dependency: ServiceDependency, index: Int) -> Color {
-        if dependency.status == "Failed" || dependency.status == "Stale" {
-            return dependency.tint
-        }
-        if index == 0, dependency.impact != nil {
-            return StudioPalette.rose
-        }
-        return dependency.tint
-    }
-
-    private func dependencyRole(_ dependency: ServiceDependency, index: Int) -> String {
-        if dependency.status == "Running" || dependency.status.contains("active") {
-            return "Ready"
-        }
-        return index == 0 && dependency.impact != nil ? "Blocking" : "Dependent"
-    }
-
-    private var preflightGroup: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                StudioSectionHeader(
-                    "Start preflight",
-                    subtitle: "Read-only host checks before any listener is opened"
-                )
-
-                if model.snapshot.diagnostics.isEmpty {
-                    Text("Preflight has not run for the selected configuration.")
-                        .font(StudioTypography.body)
-                        .foregroundStyle(.secondary)
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: StudioSpacing.small)], spacing: StudioSpacing.small) {
-                        ForEach(sortedDiagnostics.prefix(8)) { check in
-                            HStack(spacing: StudioSpacing.small) {
-                                Image(systemName: check.status.symbol)
-                                    .foregroundStyle(StudioPalette.diagnosticColor(check.status))
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(check.title).font(StudioTypography.caption)
-                                    Text(check.status.rawValue).font(.caption2).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                            }
-                            .padding(StudioSpacing.small)
-                            .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: StudioRadius.control))
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                }
-
-                Divider()
-                Text(preflightSummary)
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-
-                StudioRunChecksButton(
-                    accessibilityIdentifier: StudioControlID.Network.runPreflight
-                )
-            }
-        }
-    }
-
     private var dependencies: [ServiceDependency] {
         let serviceByKind = Dictionary(uniqueKeysWithValues: model.snapshot.services.map { ($0.kind, $0) })
-        let proxy = dependency(for: serviceByKind[.proxyDHCP], name: "ProxyDHCP", symbol: StudioServiceKind.proxyDHCP.symbol, impact: "Clients do not learn that PXEase exists.")
+        let proxy = dependency(for: serviceByKind[.proxyDHCP], name: "ProxyDHCP", symbol: StudioServiceKind.proxyDHCP.symbol, impact: "Clients do not learn that IPXease exists.")
         let tftp = dependency(for: serviceByKind[.tftp], name: "TFTP", symbol: StudioServiceKind.tftp.symbol, impact: "Firmware cannot chainload iPXE.")
         let httpState = serviceByKind[.http]
         let ipxe = scriptDependency(for: httpState)
@@ -744,43 +305,6 @@ struct StudioNetworkServicesView: View {
         }
     }
 
-    private var sortedDiagnostics: [StudioDiagnosticCheck] {
-        model.snapshot.diagnostics.sorted { $0.status.priority < $1.status.priority }
-    }
-
-    private var preflightSummary: String {
-        switch model.preflightState {
-        case .unavailable:
-            return "Reconnect the privileged helper before relying on retained checks."
-        case .stale:
-            return "The helper or selected configuration changed; run all checks again."
-        case .notRun:
-            return "Run checks before starting services."
-        case .running:
-            return "Preflight checks are running for the selected configuration."
-        case .passed:
-            return "All required checks passed for this configuration."
-        case .needsAttention:
-            let failed = model.snapshot.diagnostics.filter { $0.status == .failed }.count
-            let warning = model.snapshot.diagnostics.filter { $0.status == .warning }.count
-            if failed > 0 { return "\(failed) blocking check\(failed == 1 ? "" : "s") must be resolved." }
-            return "\(warning) advisory item\(warning == 1 ? "" : "s") need review."
-        }
-    }
-
-    private func binding<Value>(_ keyPath: ReferenceWritableKeyPath<StudioAppModel, Value>) -> Binding<Value> {
-        Binding(get: { model[keyPath: keyPath] }, set: { model[keyPath: keyPath] = $0 })
-    }
-
-    private var interfaceSelection: Binding<String> {
-        Binding(get: { model.interfaceName }, set: { model.selectNetworkInterface($0) })
-    }
-
-    private var networkConfigurationAvailability: StudioControlAvailability {
-        model.shouldOfferServerStop
-            ? .disabled("Stop PXE services and wait for the daemon to report Offline before changing its binding.")
-            : .enabled("Change the wired interface or local bind endpoint and invalidate prior preflight evidence.")
-    }
 }
 
 private struct ServiceDependency: Identifiable {
@@ -795,4 +319,401 @@ private struct ServiceDependency: Identifiable {
     let metadata: String?
     let lastCheck: String
     let impact: String?
+
+    var purpose: String {
+        switch id {
+        case "ProxyDHCP": "Advertises network boot on this connection"
+        case "TFTP": "Loads the first bootloader into client firmware"
+        case "ipxe": "Provides the verified client boot menu"
+        case "HTTP": "Delivers boot assets and image content"
+        case "Windows SMB": "Provides Windows installer media access"
+        case "Client": "Observes client boot progress on this network"
+        default: endpoint
+        }
+    }
+
+}
+
+
+private struct StudioNetworkConnectionCard: View {
+    @Environment(StudioAppModel.self) private var model
+    let availableWidth: CGFloat
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack(spacing: StudioSpacing.small) {
+                    Image(systemName: "cable.connector")
+                        .foregroundStyle(StudioPalette.cyan)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Wired connection").font(StudioTypography.groupTitle)
+                        Text(selectedConnection)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer(minLength: StudioSpacing.small)
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        model.refreshNetworkInterfaces()
+                        model.reconcileServiceState()
+                    }
+                    .buttonStyle(.glass)
+                    .help("Refresh local Ethernet interfaces and current service observations.")
+                    .accessibilityIdentifier(StudioControlID.Network.refreshInterfaces)
+                }
+
+                if model.availableInterfaces.isEmpty {
+                    Label("Connect Ethernet, then refresh to choose a wired interface.", systemImage: "cable.connector.slash")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    connectionFields
+                }
+
+                if model.shouldOfferServerStop {
+                    Label(bindingLockDetail, systemImage: "lock.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("network.bindingLockReason")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("network.interface")
+    }
+
+    private var connectionFields: some View {
+        // Match the connection card's actual inner proposal. One interface
+        // picker and one address/port row remain hosted in either layout.
+        let isHorizontal = availableWidth - 2 * StudioSpacing.large
+            >= 180 + 140 + 84 + 2 * StudioSpacing.medium
+        let arrangement = isHorizontal
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: StudioSpacing.medium))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: StudioSpacing.small))
+
+        return arrangement {
+            interfacePicker
+                .frame(minWidth: isHorizontal ? 180 : nil, maxWidth: .infinity)
+            HStack(alignment: .top, spacing: StudioSpacing.medium) {
+                addressField.frame(width: isHorizontal ? 140 : nil)
+                portField.frame(width: isHorizontal ? 84 : 100)
+            }
+            .frame(maxWidth: isHorizontal ? nil : .infinity, alignment: .leading)
+        }
+    }
+
+    private var selectedConnection: String {
+        let interface = model.interfaceName.isEmpty ? "No interface selected" : model.interfaceName
+        let address = model.serverAddress.isEmpty ? "Address not configured" : model.serverAddress
+        return "\(interface) · \(address) · \(model.isConfirmedOnline ? "Running binding" : "Selected locally")"
+    }
+
+    private var bindingLockDetail: String {
+        let hasObservedRunningService = model.snapshot.services.contains {
+            model.presentedServiceAvailability(for: $0) == .available
+                && [.running, .starting, .stopping].contains($0.lifecycle)
+        }
+        if hasObservedRunningService {
+            return "Stop PXE services before changing this connection."
+        }
+        return "Service status is unconfirmed. Refresh observations before changing this connection."
+    }
+
+    private var configurationAvailability: StudioControlAvailability {
+        model.shouldOfferServerStop
+            ? .disabled(bindingLockDetail)
+            : .enabled("Change the wired connection and invalidate previous preflight checks.")
+    }
+
+    private var interfacePicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Interface").font(.caption).foregroundStyle(.secondary)
+            Picker("Interface", selection: Binding(
+                get: { model.interfaceName },
+                set: { model.selectNetworkInterface($0) }
+            )) {
+                ForEach(model.availableInterfaces) { interface in
+                    Text(interface.menuTitle).tag(interface.name)
+                }
+            }
+            .labelsHidden()
+            .studioControlAvailability(configurationAvailability)
+            .accessibilityIdentifier(StudioControlID.Network.interface)
+        }
+    }
+
+    private var addressField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Server address").font(.caption).foregroundStyle(.secondary)
+            TextField("IPv4 address", text: Binding(
+                get: { model.serverAddress }, set: { model.serverAddress = $0 }
+            ))
+            .font(StudioTypography.networkData)
+            .studioControlAvailability(configurationAvailability)
+            .accessibilityIdentifier(StudioControlID.Network.address)
+        }
+    }
+
+    private var portField: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("HTTP port").font(.caption).foregroundStyle(.secondary)
+            TextField("Port", value: Binding(
+                get: { model.httpPort }, set: { model.httpPort = $0 }
+            ), format: .number.grouping(.never))
+            .font(StudioTypography.networkData)
+            .studioControlAvailability(configurationAvailability)
+            .accessibilityIdentifier(StudioControlID.Network.httpPort)
+        }
+    }
+}
+
+private struct StudioNetworkPreflightCard: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudioSpacing.small) {
+                        title
+                        Spacer(minLength: StudioSpacing.small)
+                        actions
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        title
+                        actions
+                    }
+                }
+                Text(model.preflightState == .notRun
+                     ? "Run checks for the selected connection before starting services."
+                     : presentation.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !model.canRunDiagnostics, !model.isDiagnosticsRunning {
+                    Text(model.diagnosticsActionHelp)
+                        .font(.caption)
+                        .foregroundStyle(StudioPalette.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !model.snapshot.diagnostics.isEmpty {
+                    DisclosureGroup("Results · \(model.snapshot.diagnostics.count) checks") {
+                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            ForEach(model.snapshot.diagnostics.sorted { $0.status.priority < $1.status.priority }) { check in
+                                HStack(spacing: StudioSpacing.small) {
+                                    Image(systemName: check.status.symbol)
+                                        .foregroundStyle(StudioPalette.diagnosticColor(check.status))
+                                    Text(check.title).font(.caption)
+                                    Spacer(minLength: StudioSpacing.small)
+                                    Text(check.status.rawValue).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                        .padding(.top, StudioSpacing.small)
+                    }
+                    .font(.caption)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("network.preflight")
+    }
+
+    private var presentation: (detail: String, symbol: String, tint: Color) {
+        switch model.preflightState {
+        case .notRun:
+            ("Run checks for the selected connection before starting services.", "circle", .secondary)
+        case .running:
+            ("Checking the selected connection and service prerequisites…", "clock", StudioPalette.cyan)
+        case .passed:
+            ("All required checks passed for this configuration.", "checkmark.circle", StudioPalette.mint)
+        case .stale:
+            ("The connection or service state changed. Run checks again.", "clock.badge.exclamationmark", StudioPalette.amber)
+        case .unavailable:
+            ("Current preflight evidence is unavailable. Refresh service observations.", "questionmark.circle", .secondary)
+        case .needsAttention:
+            ("Review the reported blockers in Diagnostics before starting services.", "exclamationmark.triangle", StudioPalette.amber)
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Text("Preflight").font(StudioTypography.groupTitle)
+            StudioStatusPill(text: model.preflightState.title, symbol: presentation.symbol, color: presentation.tint)
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: StudioSpacing.small) {
+            StudioRunChecksButton(accessibilityIdentifier: StudioControlID.Network.runPreflight)
+            Button("Diagnostics", systemImage: "stethoscope") { model.navigate(to: .diagnostics) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("network.preflight.openDiagnostics")
+        }
+    }
+}
+
+private struct StudioNetworkDependencyList: View {
+    @Environment(StudioAppModel.self) private var model
+    let dependencies: [ServiceDependency]
+    @Binding var selection: String
+    var onSelect: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            StudioSectionHeader("Boot path", subtitle: "Select a stage for its current evidence and next action.")
+            GroupBox {
+                VStack(spacing: 0) {
+                    ForEach(Array(dependencies.enumerated()), id: \.element.id) { index, dependency in
+                        Button {
+                            selection = dependency.id
+                            if model.inspectorFitsCurrentWindow { model.presentInspector() }
+                            onSelect()
+                        } label: {
+                            StudioNetworkDependencyRow(dependency: dependency, isSelected: selection == dependency.id)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selection == dependency.id ? .isSelected : [])
+                        .accessibilityIdentifier(StudioControlID.Network.dependency(dependency.id))
+                        if index < dependencies.count - 1 { Divider().padding(.leading, 52) }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("network.dependencies")
+    }
+}
+
+private struct StudioNetworkDependencyRow: View {
+    let dependency: ServiceDependency
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: StudioSpacing.medium) {
+            Image(systemName: dependency.symbol)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(dependency.tint)
+                .frame(width: 30, height: 30)
+                .background(dependency.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: StudioRadius.control))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(dependency.name).font(StudioTypography.groupTitle)
+                Text(dependency.purpose).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: StudioSpacing.small)
+            StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: dependency.tint)
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, StudioSpacing.small)
+        .frame(minHeight: 64)
+        .background {
+            RoundedRectangle(cornerRadius: StudioRadius.control)
+                .fill(isSelected ? StudioPalette.activeBlue.opacity(0.10) : Color.clear)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct StudioNetworkDependencyDetail: View {
+    @Environment(StudioAppModel.self) private var model
+    let dependency: ServiceDependency
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack(spacing: StudioSpacing.small) {
+                    Label(dependency.name, systemImage: dependency.symbol)
+                        .font(StudioTypography.groupTitle)
+                    Spacer(minLength: 0)
+                    StudioStatusPill(text: dependency.status, symbol: dependency.statusSymbol, color: dependency.tint)
+                }
+                Text(dependency.purpose).font(.caption).foregroundStyle(.secondary)
+                Divider()
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    Text("Current evidence").font(.callout.weight(.medium))
+                    Text(dependency.evidence)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Text("Last checked · \(dependency.lastCheck)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    Text("Next step").font(.callout.weight(.medium))
+                    Text(guidance)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: StudioSpacing.small) {
+                    Button("Refresh", systemImage: "arrow.clockwise", action: model.reconcileServiceState)
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("network.dependency.refresh")
+                    Button("Diagnostics", systemImage: "stethoscope") { model.navigate(to: .diagnostics) }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier(StudioControlID.Network.openDiagnostics)
+                }
+                if let metadata = dependency.metadata {
+                    DisclosureGroup("Technical details") {
+                        Text("\(dependency.endpoint)\n\(metadata)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .padding(.top, StudioSpacing.small)
+                    }
+                    .font(.caption)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("network.dependency.detail")
+    }
+
+    private var guidance: String {
+        switch dependency.status {
+        case "Unavailable", "Stale":
+            return "Refresh service observations. If access is still unavailable, open Diagnostics to review the helper connection and its recovery steps."
+        case "Stopped":
+            return "Run preflight for this connection, then use Start Server when the required checks pass."
+        case "Failed":
+            return "Open Diagnostics to resolve this service's reported failure, then run checks again."
+        default:
+            if dependency.id == "Client" {
+                return model.isConfirmedOnline
+                    ? "Choose IPv4 network boot on a client connected to this wired network. Its observed session will appear in Deployments & Clients."
+                    : "Check the selected wired connection and start the server before booting a client."
+            }
+            if dependency.id == "ipxe", dependency.status == "Not observed" {
+                return "Review Boot Profiles and preflight. A client menu is available only after the server reports a verified publication generation."
+            }
+            return "Review the remaining boot stages before booting a client. Open Diagnostics for the complete preflight result."
+        }
+    }
+}
+
+private struct StudioNetworkProxySafetyCard: View {
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                Label("Router provides addresses", systemImage: "checkmark.shield")
+                    .font(.callout.weight(.medium))
+                Text("IPXease uses proxyDHCP to provide boot information. Your router remains the only DHCP address authority.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("network.proxySafety")
+    }
 }

@@ -134,6 +134,11 @@ public actor PrivilegedRunnerLifecycle {
         .start,
         .stop,
         .heartbeat,
+        .localTestClientBridgeCapabilities,
+        .prepareLocalTestClientBridge,
+        .registerLocalTestClientBridge,
+        .revokeLocalTestClientBridge,
+        .localTestClientBridgeStatus,
         .launchTestClient,
         .stopTestClient,
         .testClientStatus,
@@ -142,7 +147,7 @@ public actor PrivilegedRunnerLifecycle {
     ]
 
     static let testBootUnavailableReason =
-        "Test Boot is unavailable on the privileged runner. A reviewed client-only QEMU launcher does not exist, and qualification capture is a separate control-plane workflow."
+        "The legacy privileged Test Boot launch is unavailable. Use the app-owned Local Test Boot client; qualification capture is a separate control-plane workflow."
 
     private static let runnerTelemetryUnavailableReason =
         "The privileged runner does not expose control-plane or client telemetry."
@@ -151,6 +156,7 @@ public actor PrivilegedRunnerLifecycle {
     private let interfaceResolver: IPv4InterfaceResolver
     private let proxyDHCP: PrivilegedRunnerProxyDHCPDriver
     private let miniTFTP: PrivilegedRunnerMiniTFTPDriver
+    private let localTestClientBridge: PrivilegedLocalTestClientBridge?
     private var leaseState: ServiceLeaseStateMachine
 
     private var phase: Phase = .stopped
@@ -168,6 +174,7 @@ public actor PrivilegedRunnerLifecycle {
     init(
         proxyDHCP: PrivilegedRunnerProxyDHCPDriver,
         miniTFTP: PrivilegedRunnerMiniTFTPDriver,
+        localTestClientBridge: PrivilegedLocalTestClientBridge? = nil,
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
         leaseTimeToLive: TimeInterval = 30,
         instanceID: UUID = UUID(),
@@ -175,6 +182,7 @@ public actor PrivilegedRunnerLifecycle {
     ) {
         self.proxyDHCP = proxyDHCP
         self.miniTFTP = miniTFTP
+        self.localTestClientBridge = localTestClientBridge
         self.interfaceResolver = interfaceResolver
         self.leaseState = ServiceLeaseStateMachine(timeToLive: leaseTimeToLive)
         self.instanceID = instanceID
@@ -184,6 +192,7 @@ public actor PrivilegedRunnerLifecycle {
     init(
         dnsmasqSupervisor: DNSMasqSupervisor,
         miniTFTPService: PrivilegedRunnerMiniTFTPService,
+        localTestClientBridge: PrivilegedLocalTestClientBridge? = nil,
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
         leaseTimeToLive: TimeInterval = 30,
         instanceID: UUID = UUID(),
@@ -196,6 +205,7 @@ public actor PrivilegedRunnerLifecycle {
             miniTFTP: PrivilegedRunnerMiniTFTPDriver(
                 service: miniTFTPService
             ),
+            localTestClientBridge: localTestClientBridge,
             interfaceResolver: interfaceResolver,
             leaseTimeToLive: leaseTimeToLive,
             instanceID: instanceID,
@@ -206,6 +216,7 @@ public actor PrivilegedRunnerLifecycle {
     public init(
         dnsmasqSupervisor: DNSMasqSupervisor,
         miniTFTPPort: UInt16 = 69,
+        localTestClientStateRoot: URL? = nil,
         leaseTimeToLive: TimeInterval = 30,
         instanceID: UUID = UUID(),
         initializedAt: Date = Date()
@@ -217,6 +228,7 @@ public actor PrivilegedRunnerLifecycle {
         self.init(
             dnsmasqSupervisor: dnsmasqSupervisor,
             miniTFTPService: miniTFTPService,
+            localTestClientBridge: localTestClientStateRoot.map { PrivilegedLocalTestClientBridge.production(stateRoot: $0) },
             leaseTimeToLive: leaseTimeToLive,
             instanceID: instanceID,
             initializedAt: initializedAt
@@ -230,7 +242,9 @@ public actor PrivilegedRunnerLifecycle {
     ) async -> DaemonXPCResponse {
         let resolvedClientContext: RunnerClientContext?
         switch request.payload {
-        case .start, .installMiniTFTPPayload:
+        case .start, .installMiniTFTPPayload, .localTestClientBridgeCapabilities,
+             .prepareLocalTestClientBridge, .registerLocalTestClientBridge,
+             .revokeLocalTestClientBridge, .localTestClientBridgeStatus:
             resolvedClientContext = RunnerSurface.resolveClientContext(
                 userIdentifier: client.effectiveUserIdentifier
             )
@@ -289,6 +303,32 @@ public actor PrivilegedRunnerLifecycle {
                     client: client,
                     at: now
                 ))
+            case .localTestClientBridgeCapabilities(let submitted):
+                guard let bridge = localTestClientBridge else { throw ServiceError.invalidConfiguration("The installed helper has no local Test Boot bridge.") }
+                payload = .localTestClientBridgeCapabilities(try await bridge.capabilities(submitted, resolver: interfaceResolver))
+            case .prepareLocalTestClientBridge(let submitted):
+                guard let bridge = localTestClientBridge else { throw ServiceError.invalidConfiguration("The installed helper has no local Test Boot bridge.") }
+                let authority = try await localTestClientAuthority(network: submitted.network, client: client,
+                                                                   context: resolvedClientContext)
+                let grant = try await bridge.prepare(submitted, authority: authority) { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.localTestClientAuthority(network: submitted.network, client: client,
+                                                                    context: resolvedClientContext)
+                }
+                payload = .localTestClientBridgePrepared(grant)
+            case .registerLocalTestClientBridge(let submitted):
+                try authorizeObservationOrCleanup(client)
+                guard let bridge = localTestClientBridge else { throw ServiceError.invalidConfiguration("The installed helper has no local Test Boot bridge.") }
+                payload = .localTestClientBridgeRegistered(try await bridge.register(submitted, client: client))
+            case .revokeLocalTestClientBridge(let submitted):
+                try authorizeObservationOrCleanup(client)
+                guard let bridge = localTestClientBridge else { throw ServiceError.invalidConfiguration("The installed helper has no local Test Boot bridge.") }
+                payload = .localTestClientBridgeRevoked(try await bridge.revoke(submitted, client: client,
+                    runnerInstanceID: instanceID, lifecycleGeneration: lifecycleGeneration))
+            case .localTestClientBridgeStatus(let submitted):
+                try authorizeObservationOrCleanup(client)
+                guard let bridge = localTestClientBridge else { throw ServiceError.invalidConfiguration("The installed helper has no local Test Boot bridge.") }
+                payload = .localTestClientBridgeStatus(try await bridge.status(submitted, client: client))
             case .launchTestClient:
                 throw ServiceError.invalidConfiguration(
                     Self.testBootUnavailableReason
@@ -319,6 +359,36 @@ public actor PrivilegedRunnerLifecycle {
                 error: Self.transportError(error)
             )
         }
+    }
+
+    private func localTestClientAuthority(
+        network: LocalTestClientNetworkBinding, client: DaemonXPCClientIdentity,
+        context: RunnerClientContext?
+    ) async throws -> LocalTestClientBridgeRunnerAuthority {
+        try network.validate()
+        guard phase == .running, owner == client, let context, context == ownerContext,
+              context.userIdentifier == client.effectiveUserIdentifier,
+              let lease = leaseState.current, lease.ownerPID == client.processIdentifier, lease.expiresAt > Date(),
+              miniTFTPPayloadInstalled, let configuration = proxyConfiguration,
+              configuration.interfaceName == network.interfaceName,
+              configuration.serverAddress == network.address else { throw ServiceError.leaseRejected }
+        let generation = lifecycleGeneration
+        let verified = try interfaceResolver.resolve(interfaceName: network.interfaceName, address: network.address)
+        guard verified == network.interfaceBinding else { throw ServiceError.leaseRejected }
+        let proxy = await proxyDHCP.observation(Date())
+        let tftp = await miniTFTP.observation(Date())
+        guard proxy.isRunning, tftp.lifecycle == .running, tftp.boundPort != nil,
+              phase == .running, owner == client, ownerContext == context, lifecycleGeneration == generation,
+              proxyConfiguration == configuration, miniTFTPPayloadInstalled,
+              let currentLease = leaseState.current, currentLease.id == lease.id,
+              currentLease.ownerPID == client.processIdentifier, currentLease.expiresAt > Date(),
+              try interfaceResolver.resolve(interfaceName: network.interfaceName, address: network.address) == verified else {
+            throw ServiceError.leaseRejected
+        }
+        return LocalTestClientBridgeRunnerAuthority(owner: client, groupIdentifier: context.primaryGroupIdentifier,
+            instanceID: instanceID, leaseID: currentLease.id, leaseExpiresAt: currentLease.expiresAt,
+            leaseTimeToLiveSeconds: leaseState.timeToLive,
+            lifecycleGeneration: generation, network: network)
     }
 
     func start(
@@ -760,10 +830,16 @@ public actor PrivilegedRunnerLifecycle {
 
         let proxyDriver = proxyDHCP
         let miniTFTPDriver = miniTFTP
+        let clientBridge = localTestClientBridge
+        let runnerInstance = instanceID
+        let invalidatingGeneration = lifecycleGeneration
         let task = Task {
             try await Self.performTeardown(
                 proxyDHCP: proxyDriver,
                 miniTFTP: miniTFTPDriver,
+                localTestClientBridge: clientBridge,
+                runnerInstanceID: runnerInstance,
+                invalidatingGeneration: invalidatingGeneration,
                 reason: reason,
                 at: now
             )
@@ -824,10 +900,18 @@ public actor PrivilegedRunnerLifecycle {
     private nonisolated static func performTeardown(
         proxyDHCP: PrivilegedRunnerProxyDHCPDriver,
         miniTFTP: PrivilegedRunnerMiniTFTPDriver,
+        localTestClientBridge: PrivilegedLocalTestClientBridge?,
+        runnerInstanceID: UUID,
+        invalidatingGeneration: UInt64,
         reason: String,
         at now: Date
     ) async throws {
         var failures: [String] = []
+        do {
+            try await localTestClientBridge?.stopForRunnerLifecycle(reason: reason,
+                runnerInstanceID: runnerInstanceID, invalidatingGeneration: invalidatingGeneration)
+        }
+        catch { failures.append("local Test Boot: \(error.localizedDescription)") }
         do {
             try await proxyDHCP.stop()
         } catch {

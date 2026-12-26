@@ -74,6 +74,33 @@ struct StudioPaletteContrastTests {
         }
     }
 
+    @Test("semantic status text remains readable on every workspace surface")
+    func semanticStatusOnWorkspaceSurfaces() {
+        for appearance in StudioPalette.Appearance.allCases {
+            for contrast in StudioPalette.Contrast.allCases {
+                for surfaceRole in StudioPalette.SurfaceRole.allCases {
+                    let surface = StudioPalette.surfaceRGB(
+                        surfaceRole,
+                        appearance: appearance,
+                        contrast: contrast
+                    )
+                    for semanticRole in StudioPalette.SemanticRole.allCases {
+                        let foreground = StudioPalette.semanticRGB(
+                            semanticRole,
+                            appearance: appearance,
+                            contrast: contrast
+                        )
+                        let statusSurface = foreground.blended(over: surface, opacity: 0.105)
+                        #expect(
+                            contrastRatio(foreground, statusSurface) >= 4.5,
+                            "\(semanticRole) status text failed on \(surfaceRole) in \(appearance), \(contrast)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     @Test("Increased Contrast never weakens semantic contrast")
     func increasedContrastIsStronger() {
         for appearance in StudioPalette.Appearance.allCases {

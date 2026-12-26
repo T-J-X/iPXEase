@@ -73,7 +73,11 @@ public struct QualificationEvidenceArtifact: Codable, Hashable, Sendable {
     }
 
     fileprivate static func isSHA256(_ value: String) -> Bool {
-        value.count == 64 && value.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+        value.utf8.count == 64 && isLowercaseHex(value)
+    }
+
+    fileprivate static func isLowercaseHex(_ value: String) -> Bool {
+        value.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
     }
 }
 
@@ -217,8 +221,8 @@ public struct QualificationEvidenceDimensions: Codable, Hashable, Sendable {
             }
         }
         if let sourceCommit {
-            guard (sourceCommit.count == 40 || sourceCommit.count == 64),
-                  sourceCommit.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
+            guard (sourceCommit.utf8.count == 40 || sourceCommit.utf8.count == 64),
+                  QualificationEvidenceArtifact.isLowercaseHex(sourceCommit) else {
                 throw QualificationEvidenceContractError.invalid(
                     "The qualification source commit is invalid."
                 )
@@ -383,9 +387,9 @@ public struct BootEvidenceManifest: Codable, Hashable, Sendable {
             )
         }
         if let clientMAC {
-            guard clientMAC.count == 17,
+            guard clientMAC.utf8.count == 17,
                   clientMAC.enumerated().allSatisfy({ index, character in
-                      (index + 1).isMultiple(of: 3) ? character == ":" : character.isHexDigit
+                      (index + 1).isMultiple(of: 3) ? character == ":" : character.isASCII && character.isHexDigit
                   }) else {
                 throw QualificationEvidenceContractError.invalid("The boot evidence client MAC is invalid.")
             }
@@ -463,16 +467,18 @@ public struct QualificationEvidenceRecord: Codable, Identifiable, Hashable, Send
             throw QualificationEvidenceContractError.invalid("The qualification artifact set is too large.")
         }
         var artifactDigests = Set<String>()
+        var retainedByPath: [String: QualificationEvidenceArtifact] = [:]
         for artifact in retainedArtifacts {
             try artifact.validate()
-            guard artifactDigests.insert(artifact.sha256).inserted else {
+            guard artifactDigests.insert(artifact.sha256).inserted,
+                  retainedByPath.updateValue(artifact, forKey: artifact.relativePath) == nil else {
                 throw QualificationEvidenceContractError.invalid(
-                    "The qualification evidence contains duplicate artifact digests."
+                    "The qualification evidence contains duplicate artifact paths or digests."
                 )
             }
         }
         if let bootEvidence {
-            guard Set(bootEvidence.artifacts).isSubset(of: Set(retainedArtifacts)),
+            guard bootEvidence.artifacts.allSatisfy({ retainedByPath[$0.relativePath] == $0 }),
                   bootEvidence.capturedAt <= capturedAt else {
                 throw QualificationEvidenceContractError.invalid(
                     "The boot manifest must be captured by the record and bind only retained artifacts."
@@ -489,9 +495,9 @@ public struct QualificationEvidenceRecord: Codable, Identifiable, Hashable, Send
         }
         switch status {
         case .passed:
-            guard bootEvidence != nil, !retainedArtifacts.isEmpty else {
+            guard let bootEvidence, !bootEvidence.artifacts.isEmpty else {
                 throw QualificationEvidenceContractError.invalid(
-                    "Passed qualification evidence requires a boot manifest and retained artifacts."
+                    "Passed qualification evidence requires a boot manifest linked to a retained artifact."
                 )
             }
             guard revokedAt == nil, revocationReason == nil,

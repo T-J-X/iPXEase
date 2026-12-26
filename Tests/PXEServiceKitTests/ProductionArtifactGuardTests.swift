@@ -5,14 +5,10 @@ import Testing
 struct ProductionArtifactGuardTests {
     @Test("scanner accepts clean app executable and rejects a fixture marker")
     func scannerBehavior() throws {
-        let scanner = try #require(
-            fixtureBundle
-                .url(forResource: "verify-production-app-content", withExtension: "sh")
-        )
         let temporaryRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("pxe-artifact-guard-\(UUID().uuidString)", isDirectory: true)
-        let app = temporaryRoot.appendingPathComponent("PXE Studio.app", isDirectory: true)
-        let executable = app.appendingPathComponent("Contents/MacOS/PXE Studio")
+        let app = temporaryRoot.appendingPathComponent("IPXease.app", isDirectory: true)
+        let executable = app.appendingPathComponent("Contents/MacOS/IPXease")
         defer { try? FileManager.default.removeItem(at: temporaryRoot) }
 
         try FileManager.default.createDirectory(
@@ -21,13 +17,36 @@ struct ProductionArtifactGuardTests {
         )
         try Data("clean production executable".utf8).write(to: executable)
 
+        // Exercise the shipping script unchanged. Its adjacent model verifier
+        // is a test double so this fixture needs no weights or real executable.
+        let scanner = temporaryRoot.appendingPathComponent("verify-production-app-content.sh")
+        try Data(contentsOf: sourceRoot.appendingPathComponent("Scripts/verify-production-app-content.sh"))
+            .write(to: scanner)
+        let modelVerifier = temporaryRoot.appendingPathComponent("verify-local-model.py")
+        try """
+        import sys
+        from pathlib import Path
+        if len(sys.argv) != 3 or sys.argv[1] != "--app":
+            raise SystemExit(64)
+        if not Path(sys.argv[2]).samefile(Path(__file__).with_name("IPXease.app")):
+            raise SystemExit(64)
+        print("fixture model check")
+        """.write(to: modelVerifier, atomically: true, encoding: .utf8)
+
         let cleanResult = try run(scanner: scanner, app: app)
         #expect(cleanResult.status == 0)
+        #expect(cleanResult.output.contains("fixture model check"))
         #expect(cleanResult.output.contains("fixture guard passed"))
+
+        try "raise SystemExit(65)".write(to: modelVerifier, atomically: true, encoding: .utf8)
+        let rejectedModel = try run(scanner: scanner, app: app)
+        #expect(rejectedModel.status == 65)
+        #expect(!rejectedModel.output.contains("fixture guard passed"))
 
         try Data("binary PXE_STUDIO_DEMO_MODE marker".utf8).write(to: executable)
         let fixtureResult = try run(scanner: scanner, app: app)
         #expect(fixtureResult.status == 1)
+        #expect(fixtureResult.output.contains("shipping fixture marker"))
     }
 
     private func run(scanner: URL, app: URL) throws -> (status: Int32, output: String) {
@@ -93,11 +112,15 @@ struct ProductionArtifactGuardTests {
         }
     }
 
-    private var fixtureBundle: Bundle {
+    private var sourceRoot: URL {
 #if SWIFT_PACKAGE
-        Bundle.module
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
 #else
-        Bundle(for: BundleAnchor.self)
+        Bundle(for: BundleAnchor.self).resourceURL!
+            .appendingPathComponent("SourceFixtures", isDirectory: true)
 #endif
     }
 }

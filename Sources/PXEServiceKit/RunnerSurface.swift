@@ -471,6 +471,11 @@ public enum RunnerSurface {
         .stop,
         .heartbeat,
         .snapshot,
+        .localTestClientBridgeCapabilities,
+        .prepareLocalTestClientBridge,
+        .registerLocalTestClientBridge,
+        .revokeLocalTestClientBridge,
+        .localTestClientBridgeStatus,
         .launchTestClient,
         .stopTestClient,
         .testClientStatus,
@@ -556,6 +561,11 @@ public enum RunnerSurface {
                     == resolvedClientContext.miniTFTPPayloadRoot else {
                 return false
             }
+            return true
+        case .localTestClientBridgeCapabilities, .prepareLocalTestClientBridge,
+             .registerLocalTestClientBridge, .revokeLocalTestClientBridge, .localTestClientBridgeStatus:
+            guard let resolvedClientContext, client.effectiveUserIdentifier > 0,
+                  resolvedClientContext.userIdentifier == client.effectiveUserIdentifier else { return false }
             return true
         case .stopTestClient(let payload):
             // The reviewed generic client-only launcher does not exist. The
@@ -751,7 +761,9 @@ public enum RunnerSurface {
         _ payload: DaemonXPCRequestPayload
     ) -> Bool {
         switch payload {
-        case .start, .migrateDataRoot, .installMiniTFTPPayload:
+        case .start, .migrateDataRoot, .installMiniTFTPPayload,
+             .localTestClientBridgeCapabilities, .prepareLocalTestClientBridge,
+             .registerLocalTestClientBridge, .revokeLocalTestClientBridge, .localTestClientBridgeStatus:
             true
         default:
             false

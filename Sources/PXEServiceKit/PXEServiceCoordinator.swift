@@ -142,7 +142,7 @@ public actor PXEServiceCoordinator {
                         try await http.stop()
                     } catch let cleanupError {
                         throw ServiceError.commandFailed(
-                            executable: "PXEase service startup",
+                            executable: "IPXease service startup",
                             status: -1,
                             message: "dnsmasq failed: \(error.localizedDescription). HTTP rollback also failed: \(cleanupError.localizedDescription)"
                         )
@@ -182,7 +182,7 @@ public actor PXEServiceCoordinator {
                 try await stopInternal(preservingFailures: startupFailureKinds, aggregateFailure: message)
             } catch let cleanupError {
                 throw ServiceError.commandFailed(
-                    executable: "PXEase service startup",
+                    executable: "IPXease service startup",
                     status: -1,
                     message: "Startup failed: \(startupError.localizedDescription). Cleanup failed: \(cleanupError.localizedDescription)"
                 )
@@ -231,7 +231,7 @@ public actor PXEServiceCoordinator {
             }
         }
         throw finalError ?? ServiceError.commandFailed(
-            executable: "PXEase service shutdown",
+            executable: "IPXease service shutdown",
             status: -1,
             message: "Cleanup did not complete."
         )
@@ -471,7 +471,7 @@ public actor PXEServiceCoordinator {
                     evidence: ServiceHealthEvidence(
                         kind: .notObserved,
                         summary: kind == .smb && aggregateFailure == nil
-                            ? "Protected SMB is stopped; PXEase share leases and credential brokers are revoked."
+                            ? "Protected SMB is stopped; IPXease share leases and credential brokers are revoked."
                             : (aggregateFailure == nil
                                 ? "The supervised resource is stopped."
                                 : "Stopped as containment after another service failed."),
@@ -491,7 +491,7 @@ public actor PXEServiceCoordinator {
         state = .failed
         lastError = message
         beginCleanupRetryMonitor()
-        let error = ServiceError.commandFailed(executable: "PXEase service shutdown", status: -1, message: message)
+        let error = ServiceError.commandFailed(executable: "IPXease service shutdown", status: -1, message: message)
         completeStopWaiters(with: .failure(error))
         throw error
     }
@@ -588,7 +588,7 @@ public actor PXEServiceCoordinator {
                     summary: kind == .smb
                         ? (protectedSMBPrepared
                             ? "The root helper completed protected SMB preparation; awaiting the running snapshot."
-                            : "No PXEase-owned protected SMB share is active.")
+                            : "No IPXease-owned protected SMB share is active.")
                         : "Endpoint configured; process health has not yet been observed.",
                     observedAt: date
                 )
@@ -635,8 +635,8 @@ public actor PXEServiceCoordinator {
             evidence: ServiceHealthEvidence(
                 kind: running ? .ownedShare : .notObserved,
                 summary: running
-                    ? "PXEase reports \(shares.count) owned SMB share\(shares.count == 1 ? "" : "s")."
-                    : "PXEase reports no owned SMB shares.",
+                    ? "IPXease reports \(shares.count) owned SMB share\(shares.count == 1 ? "" : "s")."
+                    : "IPXease reports no owned SMB shares.",
                 observedAt: date
             )
         )
@@ -651,7 +651,7 @@ public actor PXEServiceCoordinator {
             ),
             ServiceHealthEvidence(
                 kind: .ownedShare,
-                summary: "The Windows session manager reports \(protectedRecords.count) PXEase-owned protected share/lease\(protectedRecords.count == 1 ? "" : "s").",
+                summary: "The Windows session manager reports \(protectedRecords.count) IPXease-owned protected share/lease\(protectedRecords.count == 1 ? "" : "s").",
                 observedAt: date
             ),
             ServiceHealthEvidence(
@@ -661,7 +661,7 @@ public actor PXEServiceCoordinator {
             ),
             ServiceHealthEvidence(
                 kind: .protectedWindowsSMBReady,
-                summary: "Protected Windows SMB ready: native TCP 445, \(protectedRecords.count) PXEase-owned share/lease\(protectedRecords.count == 1 ? "" : "s"), credential broker, and signed/encrypted read-only SMB3 verification complete.",
+                summary: "Protected Windows SMB ready: native TCP 445, \(protectedRecords.count) IPXease-owned share/lease\(protectedRecords.count == 1 ? "" : "s"), credential broker, and signed/encrypted read-only SMB3 verification complete.",
                 observedAt: date
             ),
         ]

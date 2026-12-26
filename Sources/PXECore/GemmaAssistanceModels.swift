@@ -26,9 +26,9 @@ public enum GemmaAssistanceContractError: Error, LocalizedError, Equatable, Send
         case .invalid(let message):
             message
         case .revisionMismatch(let expected, let actual):
-            "The Gemma assistance policy revision changed (expected \(expected), actual \(actual))."
+            "The AI assistance policy revision changed (expected \(expected), actual \(actual))."
         case .revisionExhausted:
-            "The Gemma assistance policy revision is exhausted. Model assistance is disabled."
+            "The AI assistance policy revision is exhausted. Model assistance is disabled."
         }
     }
 }
@@ -54,12 +54,12 @@ public struct GemmaAssistancePolicyRequest: Codable, Equatable, Hashable, Sendab
     public func validate() throws {
         guard schemaVersion == Self.currentSchemaVersion else {
             throw GemmaAssistanceContractError.invalid(
-                "The Gemma assistance request has an unsupported schema version."
+                "The AI assistance request has an unsupported schema version."
             )
         }
         guard (1...UInt64(Int64.max)).contains(expectedRevision) else {
             throw GemmaAssistanceContractError.invalid(
-                "The Gemma assistance request revision is invalid."
+                "The AI assistance request revision is invalid."
             )
         }
     }
@@ -108,12 +108,12 @@ public struct GemmaAssistanceStatus: Codable, Equatable, Hashable, Sendable {
     public func validate() throws {
         guard schemaVersion == Self.currentSchemaVersion else {
             throw GemmaAssistanceContractError.invalid(
-                "The Gemma assistance status has an unsupported schema version."
+                "The AI assistance status has an unsupported schema version."
             )
         }
         guard (1...UInt64(Int64.max)).contains(revision) else {
             throw GemmaAssistanceContractError.invalid(
-                "The Gemma assistance status revision is invalid."
+                "The AI assistance status revision is invalid."
             )
         }
 
@@ -123,13 +123,13 @@ public struct GemmaAssistanceStatus: Codable, Equatable, Hashable, Sendable {
                   Self.isLowercaseSHA256(modelIdentity),
                   detail == nil else {
                 throw GemmaAssistanceContractError.invalid(
-                    "An available Gemma model requires one lowercase SHA-256 identity and no failure detail."
+                    "An available local model requires one lowercase SHA-256 identity and no failure detail."
                 )
             }
         case .unavailable, .incompatible, .unknown:
             guard modelIdentity == nil, let detail else {
                 throw GemmaAssistanceContractError.invalid(
-                    "A non-available Gemma model requires bounded status detail and no model identity."
+                    "A non-available local model requires bounded status detail and no model identity."
                 )
             }
             try Self.validateDetail(detail)
@@ -153,7 +153,7 @@ public struct GemmaAssistanceStatus: Codable, Equatable, Hashable, Sendable {
               value.utf8.count <= maximumDetailBytes,
               !containsUnsafeControl else {
             throw GemmaAssistanceContractError.invalid(
-                "The Gemma assistance status detail is empty, unsafe, or too long."
+                "The AI assistance status detail is empty, unsafe, or too long."
             )
         }
     }

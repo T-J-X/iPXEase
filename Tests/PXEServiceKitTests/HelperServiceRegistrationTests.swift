@@ -41,9 +41,12 @@ struct HelperServiceRegistrationTests {
         ) == .notRegistered)
     }
 
-    @Test("the legacy package plist is fixed to the installed helper path")
+    @Test("the package plist accepts only exact current and legacy installed helper paths", arguments: [
+        "/Applications/IPXease.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+        "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+    ])
     @MainActor
-    func legacyDaemonLayoutValidation() throws {
+    func legacyDaemonLayoutValidation(program: String) throws {
         let fileManager = FileManager.default
         let temporaryRoot = fileManager.temporaryDirectory
             .appendingPathComponent("pxease-legacy-helper-registration-\(UUID().uuidString)", isDirectory: true)
@@ -54,7 +57,7 @@ struct HelperServiceRegistrationTests {
         try writePlist([
             "Label": "dev.pxestudio.daemon",
             "ProgramArguments": [
-                "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+                program,
             ],
             "MachServices": ["dev.pxestudio.daemon": true],
         ], to: plistURL)
@@ -69,14 +72,14 @@ struct HelperServiceRegistrationTests {
             format: nil
         ) as! [String: Any]
         runnerPlist["ProgramArguments"] = [
-            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            program,
             "--runner-only",
         ]
         try writePlist(runnerPlist, to: plistURL)
         #expect(HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
 
         runnerPlist["ProgramArguments"] = [
-            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            program,
             "--runner-only",
             "--unexpected",
         ]
@@ -84,7 +87,7 @@ struct HelperServiceRegistrationTests {
         #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
 
         runnerPlist["ProgramArguments"] = [
-            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            program,
             "--unexpected",
         ]
         try writePlist(runnerPlist, to: plistURL)
@@ -95,9 +98,16 @@ struct HelperServiceRegistrationTests {
             options: [],
             format: nil
         ) as! [String: Any]
-        altered["ProgramArguments"] = ["/tmp/PXEStudioDaemon"]
-        try writePlist(altered, to: plistURL)
-        #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+        for invalidProgram in [
+            "/tmp/PXEStudioDaemon",
+            "/Applications/IPXease Copy.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            "/Applications/IPXease.app/../IPXease.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            program + ".replacement",
+        ] {
+            altered["ProgramArguments"] = [invalidProgram]
+            try writePlist(altered, to: plistURL)
+            #expect(!HelperServiceRegistration.legacyServiceCandidateIsPresent(plistURL: plistURL))
+        }
     }
 
     @Test("launchd load probing rejects an unknown legacy job label")

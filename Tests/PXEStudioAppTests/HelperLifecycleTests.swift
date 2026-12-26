@@ -55,7 +55,7 @@ struct HelperLifecycleTests {
         #expect(service.refreshSnapshotCalls == 0)
         #expect(helper.calls == ["unregister"])
         #expect(model.helperStatus == .notRegistered)
-        #expect(model.libraryLocation == "/Library/Application Support/PXE Studio/Library")
+        #expect(model.libraryLocation == "Unknown")
     }
 
     @Test("helper maintenance rejects a newly requested privileged mutation")

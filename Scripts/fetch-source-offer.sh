@@ -13,11 +13,11 @@ if [[ ! -f "$runtime_manifest" ]]; then
 fi
 
 /bin/mkdir -p "$output_root"
-work_dir="$(/usr/bin/mktemp -d "$output_root/.pxestudio-source-offer.XXXXXX")"
+work_dir="$(/usr/bin/mktemp -d "$output_root/.ipxease-source-offer.XXXXXX")"
 
 cleanup() {
   case "$work_dir" in
-    "$output_root"/.pxestudio-source-offer.*)
+    "$output_root"/.ipxease-source-offer.*)
       /bin/rm -rf -- "$work_dir"
       ;;
     *)
@@ -46,7 +46,7 @@ download() {
   /usr/bin/curl --fail --location --silent --show-error "$url" --output "$destination"
 }
 
-bundle_name="PXEStudio-${release_version}-corresponding-source"
+bundle_name="IPXease-${release_version}-corresponding-source"
 bundle_root="$work_dir/$bundle_name"
 source_root="$bundle_root/source"
 /bin/mkdir -p "$source_root" "$bundle_root/build-scripts" "$bundle_root/licenses"

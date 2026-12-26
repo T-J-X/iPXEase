@@ -9,8 +9,9 @@ public struct BackendCapabilities: Codable, Sendable, Equatable {
     /// current source reconciliation and referenced preparation require a
     /// validated LibrarySourceLease. v19 remains a historical wire value in
     /// persisted envelopes, but is not accepted by the current helper.
-    public static let protocolVersion = 22
-    public static let previousProtocolVersion = 21
+    /// v23 adds the authenticated local Test Boot bridge and durable pre-exec gate.
+    public static let protocolVersion = 23
+    public static let previousProtocolVersion = 22
     public var negotiatedVersion: Int
     public var supportsProxyDHCP: Bool
     public var supportsWindowsSMB: Bool

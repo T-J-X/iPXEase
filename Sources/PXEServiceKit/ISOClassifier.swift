@@ -101,6 +101,20 @@ public struct BundledISOClassifier: ISOClassifying {
     public func classify(sourceFilename: String, mountedAt root: URL?) async throws -> ISOClassification {
         var result = try await classifyMounted(sourceFilename: sourceFilename, mountedAt: root)
         if let root {
+            if result.family != .unknown, result.family != .windows10, result.family != .windows11,
+               let veto = mountedLinuxArchitectureVeto(in: root) {
+                // Keep useful recognition, but contradictory or non-x64 media
+                // cannot retain an x64 recipe, boot assets, or firmware claim.
+                result.architecture = veto.architecture
+                result.supportedFirmware = []
+                result.requiredRelativePaths = []
+                result.recipeID = nil
+                result.kernelArguments = nil
+                result.recipePackID = nil
+                result.recipePackVersion = nil
+                result.recipePackManifestSHA256 = nil
+                result.recommendation = veto.message
+            }
             result.observedFirmware = Self.observedFirmware(in: root)
         }
         return result
@@ -110,7 +124,21 @@ public struct BundledISOClassifier: ISOClassifying {
         let lowerName = sourceFilename.lowercased()
         guard let root else { return classificationFromFilename(lowerName) }
 
-        if exists("sources/boot.wim", in: root), exists("boot/bcd", in: root) {
+        let diskInfo = (readSmallText(".disk/info", in: root) ?? "").lowercased()
+        let treeInfo = (readSmallText(".treeinfo", in: root) ?? "").lowercased()
+        let contentFamilies = mountedLinuxIdentityFamilies(diskInfo: diskInfo, treeInfo: treeInfo)
+        let windowsSetupPresent = exists("sources/boot.wim", in: root) && exists("boot/bcd", in: root)
+        guard contentFamilies.count <= 1,
+              !windowsSetupPresent || contentFamilies.isEmpty else {
+            return unsupported(
+                named: "Unrecognized ISO",
+                reason: "Conflicting operating-system identity metadata was found. Review the source media before preparing this image."
+            )
+        }
+        let contentFamily = contentFamilies.first
+        let allowsFilenameFallback = contentFamily == nil
+
+        if windowsSetupPresent {
             // Never use the filename to decide Windows 10 versus 11 once the
             // media is mounted. Vendors routinely rename Windows 11 media
             // with a Windows 10-era filename. Prefer the immutable build
@@ -150,8 +178,7 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
 
-        let diskInfo = (readSmallText(".disk/info", in: root) ?? "").lowercased()
-        if diskInfo.contains("ubuntu") || lowerName.contains("ubuntu") {
+        if contentFamily == .ubuntu || (allowsFilenameFallback && lowerName.contains("ubuntu")) {
             let paths = firstCompletePathSet(
                 [["casper/vmlinuz", "casper/initrd"], ["install/vmlinuz", "install/initrd.gz"]],
                 in: root
@@ -164,7 +191,7 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
 
-        if diskInfo.contains("debian") || lowerName.contains("debian") {
+        if contentFamily == .debian || (allowsFilenameFallback && lowerName.contains("debian")) {
             let paths = firstCompletePathSet(
                 [["install.amd/vmlinuz", "install.amd/initrd.gz"], ["live/vmlinuz", "live/initrd.img"]],
                 in: root
@@ -181,8 +208,7 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
 
-        let treeInfo = (readSmallText(".treeinfo", in: root) ?? "").lowercased()
-        if treeInfo.contains("family = fedora") || lowerName.contains("fedora") {
+        if contentFamily == .fedora || (allowsFilenameFallback && lowerName.contains("fedora")) {
             let paths = ["images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"]
             guard allExist(paths, in: root) else { return unsupported(named: "Fedora", reason: "PXE kernel assets are missing.") }
             var detected = linux(.fedora, name: "Fedora", filename: lowerName, info: treeInfo, paths: paths)
@@ -195,8 +221,8 @@ public struct BundledISOClassifier: ISOClassifying {
         }
 
         let mountedLabel = mountedVolumeLabel(root)
-        let isCachyOS = lowerName.contains("cachyos")
-            || mountedLabel?.lowercased().contains("cachyos") == true
+        let isCachyOS = allowsFilenameFallback && (lowerName.contains("cachyos")
+            || mountedLabel?.lowercased().contains("cachyos") == true)
         let archLayoutPresent = exists("arch/boot/x86_64/vmlinuz-linux", in: root)
             || exists("arch/boot/x86_64/vmlinuz-linux-cachyos", in: root)
         if isCachyOS {
@@ -223,7 +249,8 @@ public struct BundledISOClassifier: ISOClassifying {
                     : "CachyOS"
             )
         }
-        if archLayoutPresent || lowerName.contains("archlinux") {
+        if contentFamily == .archLinux || archLayoutPresent
+                || (allowsFilenameFallback && lowerName.contains("archlinux")) {
             let candidateSets = [
                 ["arch/boot/x86_64/vmlinuz-linux", "arch/boot/x86_64/initramfs-linux.img"],
                 ["arch/boot/x86_64/vmlinuz-linux-cachyos", "arch/boot/x86_64/initramfs-linux-cachyos.img"],
@@ -241,6 +268,129 @@ public struct BundledISOClassifier: ISOClassifying {
             )
         }
         return classificationFromFilename(lowerName)
+    }
+
+    /// Identity fields in mounted media take precedence over a user-renamable
+    /// filename. These observations select a family; all asset, recipe and
+    /// release checks still run, and conflicting declarations remain blocked.
+    private func mountedLinuxIdentityFamilies(
+        diskInfo: String,
+        treeInfo: String
+    ) -> Set<PXECore.OperatingSystemFamily> {
+        var families = Set<PXECore.OperatingSystemFamily>()
+        for rawLine in diskInfo.split(whereSeparator: \.isNewline) {
+            let line = metadataLineWithoutComment(rawLine)
+            if line.range(of: #"^ubuntu(?:-server)?\s+[0-9]"#, options: .regularExpression) != nil {
+                families.insert(.ubuntu)
+            } else if line.range(of: #"^debian(?:\s+gnu/linux)?\s+[0-9]"#, options: .regularExpression) != nil {
+                families.insert(.debian)
+            } else if line.range(of: #"^arch\s+linux\s+[0-9]"#, options: .regularExpression) != nil {
+                families.insert(.archLinux)
+            }
+        }
+        var inGeneral = false
+        for rawLine in treeInfo.split(whereSeparator: \.isNewline) {
+            let line = metadataLineWithoutComment(rawLine)
+            guard !line.isEmpty, !line.hasPrefix("#"), !line.hasPrefix(";") else { continue }
+            if line.hasPrefix("[") {
+                inGeneral = line == "[general]"
+                continue
+            }
+            guard inGeneral else { continue }
+            let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  parts[0].trimmingCharacters(in: .whitespaces) == "family" else { continue }
+            switch parts[1].trimmingCharacters(in: .whitespaces) {
+            case "ubuntu", "ubuntu server": families.insert(.ubuntu)
+            case "debian", "debian gnu/linux": families.insert(.debian)
+            case "fedora", "fedora linux": families.insert(.fedora)
+            case "arch linux", "archlinux": families.insert(.archLinux)
+            default: break
+            }
+        }
+        return families
+    }
+
+    private func metadataLineWithoutComment(_ rawLine: Substring) -> String {
+        let line = rawLine.prefix(while: { $0 != "#" }).trimmingCharacters(in: .whitespaces)
+        return line.hasPrefix(";") ? "" : line
+    }
+
+    /// A veto over explicit mounted declarations, not an ARM boot recipe or
+    /// a machine-header verifier. Read explicit architecture tokens from
+    /// identity headers without imposing a complete prose format, using the
+    /// existing bounded, no-symlink metadata readers.
+    private func mountedLinuxArchitectureVeto(
+        in root: URL
+    ) -> (architecture: ImageArchitecture, message: String)? {
+        var declarations = Set<PXECore.MachineArchitecture>()
+        var unsupportedArchitecture = false
+        func observe(_ value: String) {
+            switch value {
+            case "amd64", "x86_64", "x64": _ = declarations.insert(.x86_64)
+            case "arm64", "aarch64": _ = declarations.insert(.arm64)
+            case "i386", "i486", "i586", "i686": _ = declarations.insert(.i386)
+            default: unsupportedArchitecture = true
+            }
+        }
+        let architecturePattern = #"(?<![a-z0-9_])(amd64|x86_64|x64|arm64|aarch64|i386|i486|i586|i686|armhf|armel|riscv64|ppc64el|s390x)(?![a-z0-9_])"#
+        guard let architectureTokens = try? NSRegularExpression(pattern: architecturePattern) else {
+            return (.unknown, "The media identity metadata could not be checked. Review this image before preparing it.")
+        }
+        let diskInfo = (readSmallText(".disk/info", in: root) ?? "").lowercased()
+        for rawLine in diskInfo.split(whereSeparator: \.isNewline) {
+            let line = metadataLineWithoutComment(rawLine)
+            guard line.range(
+                of: #"^(ubuntu(?:-server)?|debian(?:\s+gnu/linux)?|arch\s+linux)\s+[0-9]"#,
+                options: .regularExpression
+            ) != nil else { continue }
+            let range = NSRange(line.startIndex..., in: line)
+            for match in architectureTokens.matches(in: line, range: range) {
+                if let architectureRange = Range(match.range(at: 1), in: line) {
+                    observe(String(line[architectureRange]))
+                }
+            }
+        }
+        let treeInfo = (readSmallText(".treeinfo", in: root) ?? "").lowercased()
+        var inGeneral = false
+        for rawLine in treeInfo.split(whereSeparator: \.isNewline) {
+            let line = metadataLineWithoutComment(rawLine)
+            guard !line.isEmpty, !line.hasPrefix("#"), !line.hasPrefix(";") else { continue }
+            if line.hasPrefix("[") {
+                inGeneral = line == "[general]"
+                continue
+            }
+            guard inGeneral else { continue }
+            let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  parts[0].trimmingCharacters(in: .whitespaces) == "arch" else { continue }
+            observe(parts[1].trimmingCharacters(in: .whitespaces))
+        }
+        let hasARM64Loader = exists("EFI/BOOT/BOOTAA64.EFI", in: root)
+            || exists("efi/boot/bootaa64.efi", in: root)
+        let hasX64Loader = exists("EFI/BOOT/BOOTX64.EFI", in: root)
+            || exists("efi/boot/bootx64.efi", in: root)
+        var declaredOrLoaderTargets = declarations
+        if hasARM64Loader { declaredOrLoaderTargets.insert(.arm64) }
+        if hasX64Loader { declaredOrLoaderTargets.insert(.x86_64) }
+        if declaredOrLoaderTargets.count > 1 {
+            return (.unknown, "Conflicting architecture declarations or EFI boot targets were found. Review this media before using an x64 boot recipe.")
+        }
+        if unsupportedArchitecture {
+            return (.unknown, "The media declares an unsupported architecture. Current boot recipes require x64 media; review this image before preparing it.")
+        }
+        if declarations == [.arm64] {
+            return (.arm64, "ARM64 media was recognized. Current boot recipes support x64 media; keep this image for review.")
+        }
+        if declarations == [.i386] {
+            return (.unknown, "This media declares a 32-bit architecture. Current boot recipes support x64 media; keep this image for review.")
+        }
+        if hasARM64Loader {
+            // A loader target alone does not identify the installed OS or the
+            // kernel architecture; use it only to veto assumed x64 readiness.
+            return (.unknown, "An ARM64 EFI boot target was found. The OS architecture is not verified for the current x64 recipes; review this image before preparing it.")
+        }
+        return nil
     }
 
     /// Reports only standard BIOS/UEFI loader files found in a mounted ISO.

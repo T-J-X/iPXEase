@@ -2028,11 +2028,15 @@ public actor CoreMLGemmaGenerationEngine:
         var generated: [Int] = []
         for _ in 0..<prepared.budget {
             try authority.check()
-            let nextID = try predictNext(
-                inputIDs: contextIDs,
-                model: model,
-                authority: authority
-            )
+            // Full-prefix logits are large; release prediction temporaries
+            // after each token rather than at the end of the work item.
+            let nextID = try autoreleasepool {
+                try predictNext(
+                    inputIDs: contextIDs,
+                    model: model,
+                    authority: authority
+                )
+            }
             try authority.check()
             if runtimeContract.promptFraming.stopTokenIDs.contains(nextID) { break }
             generated.append(nextID)
@@ -2048,6 +2052,7 @@ public actor CoreMLGemmaGenerationEngine:
     }
 
     var isLoadedForTesting: Bool { physicalState.isLoaded }
+    var isPhysicalWorkerActiveForTesting: Bool { Self.physicalInferenceLane.isOccupiedForTesting }
 
     private nonisolated func loadIfNeeded(
         authority: GemmaQuarantinedExecutionAuthority

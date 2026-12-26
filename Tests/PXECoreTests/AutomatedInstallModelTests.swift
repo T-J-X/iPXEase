@@ -7,7 +7,7 @@ struct AutomatedInstallModelTests {
     @Test("bundled Ubuntu unattended reference is exact and payload-free")
     func bundledUbuntuReference() throws {
         let reference = try RecipePackManifest.builtInUbuntuAutomatedInstallReference()
-        let expectedVersion = try #require(SemanticVersion("1.3.0"))
+        let expectedVersion = RecipePackManifest.builtInCore.version
 
         #expect(reference.adapter == .ubuntuAutoinstall)
         #expect(reference.recipePack.packID == "org.pxestudio.core")
@@ -26,7 +26,7 @@ struct AutomatedInstallModelTests {
                 recipeID: "org.pxestudio.windows11.ltsc2024"
             )
         )
-        let expectedVersion = try #require(SemanticVersion("1.3.0"))
+        let expectedVersion = RecipePackManifest.builtInCore.version
 
         #expect(reference.adapter == .windowsUnattend)
         #expect(reference.recipePack.packID == "org.pxestudio.core")

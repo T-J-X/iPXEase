@@ -25,7 +25,7 @@ public enum BootCatalogueIPXERenderer {
     public static func renderMenu(
         endpoint: HTTPServerEndpoint,
         catalogue: BootCatalogueSnapshot,
-        title: String = "PXEase",
+        title: String = "IPXease",
         fallbackTimeoutMilliseconds: Int = 8_000,
         returnMenuPath: ManagedRelativePath? = nil
     ) throws -> String {
@@ -61,7 +61,7 @@ public enum BootCatalogueIPXERenderer {
         lines.append(contentsOf: [
             "",
             ":menu_unsupported",
-            "echo \(quote("PXEase: this firmware platform is not supported"))",
+            "echo \(quote("IPXease: this firmware platform is not supported"))",
             "sleep 3",
             "goto local",
         ])
@@ -83,7 +83,7 @@ public enum BootCatalogueIPXERenderer {
             "exit 0",
             "",
             ":selection_failed",
-            "echo \(quote("Selection failed; returning to the PXEase catalogue")): ${errno}",
+            "echo \(quote("Selection failed; returning to the IPXease catalogue")): ${errno}",
             "sleep 3",
             "chain \(endpoint.url(for: returnMenuPath)) || exit 1",
             "",

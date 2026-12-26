@@ -1,8 +1,9 @@
 import Foundation
+import PXECore
 import Testing
 @testable import PXEStudioApp
 
-@Suite("PXEase shell and menu-bar status")
+@Suite("IPXease shell and menu-bar status")
 struct StudioShellStatusTests {
     @Test("connection freshness takes precedence over lifecycle phase")
     func freshnessPrecedence() {
@@ -194,6 +195,138 @@ struct StudioShellStatusTests {
             )
             #expect(presentation.metrics.isEmpty)
             #expect(!presentation.subtitle.hasPrefix("Live on"))
+        }
+    }
+}
+
+@Suite("Overview saved work and next action")
+struct OverviewWorkspacePresentationTests {
+    @Test("saved publication failures remain visible when there are no requests in this launch")
+    func savedPublicationFailureIsVisible() {
+        let timestamp = Date(timeIntervalSince1970: 30_000)
+        let failure = CatalogOperation(
+            kind: .publishCatalog,
+            phase: .failed,
+            requestedAt: timestamp,
+            updatedAt: timestamp,
+            completedAt: timestamp,
+            message: "Review the enabled profiles before publishing again.",
+            failureCode: "publication-needs-review",
+            isRetryable: true
+        )
+        let records = StudioOverviewOperationSummary.resolve(catalog: [failure], appRequests: [])
+
+        #expect(records.count == 1)
+        #expect(records.first?.state == .failed)
+        #expect(records.first?.title == "Boot-menu publication")
+        #expect(records.first?.detail.contains("Saved operation") == true)
+    }
+
+    @Test("catalog records and launch requests keep separate identities even with the same correlation")
+    func operationIdentitiesRemainSeparate() {
+        let correlation = UUID()
+        let timestamp = Date(timeIntervalSince1970: 30_000)
+        let saved = CatalogOperation(id: correlation, kind: .publishCatalog, requestedAt: timestamp, updatedAt: timestamp)
+        let request = StudioOperationRecord(
+            id: correlation, key: .diagnostics, label: "Running checks",
+            startedAt: timestamp, updatedAt: timestamp, outcome: .running
+        )
+        let records = StudioOverviewOperationSummary.resolve(catalog: [saved], appRequests: [request])
+
+        #expect(records.count == 2)
+        #expect(Set(records.map(\.id)).count == 2)
+        #expect(records.contains(where: { $0.detail == "Request from this launch" }))
+        #expect(records.contains(where: { $0.detail == "Saved catalog operation" }))
+    }
+
+    @Test("the hero never offers Start for an enabled degraded Stop action")
+    func degradedStopIsNotAStartAction() {
+        let action = StudioOverviewNextAction.resolve(
+            status: .attention, readyImageCount: 2, hasSelectedNetwork: true,
+            canImport: true, canRunChecks: true, canStart: true, workIsRunning: false
+        )
+
+        #expect(action == .reviewChecks)
+    }
+
+    @Test("the next action follows admitted media, network, checks, and start capabilities")
+    func setupNextAction() {
+        #expect(StudioOverviewNextAction.resolve(
+            status: .offline, readyImageCount: 0, hasSelectedNetwork: false,
+            canImport: true, canRunChecks: true, canStart: false, workIsRunning: false
+        ) == .importMedia)
+        #expect(StudioOverviewNextAction.resolve(
+            status: .offline, readyImageCount: 1, hasSelectedNetwork: false,
+            canImport: true, canRunChecks: true, canStart: false, workIsRunning: false
+        ) == .configureNetwork)
+        #expect(StudioOverviewNextAction.resolve(
+            status: .offline, readyImageCount: 1, hasSelectedNetwork: true,
+            canImport: true, canRunChecks: true, canStart: false, workIsRunning: false
+        ) == .runChecks)
+        #expect(StudioOverviewNextAction.resolve(
+            status: .offline, readyImageCount: 1, hasSelectedNetwork: true,
+            canImport: true, canRunChecks: true, canStart: true, workIsRunning: false
+        ) == .startServer)
+    }
+}
+
+@Suite("Overview server action presentation")
+struct OverviewServerStepPresentationTests {
+    @Test("an available Stop action never presents degraded or unobserved services as ready")
+    func availableStopDoesNotImplyReadiness() {
+        let stop = StudioControlAvailability.enabled("Stop PXE services and close temporary shares")
+        for status in [StudioShellStatus.attention, .stale, .disconnected] {
+            let presentation = StudioOverviewServerStepPresentation.resolve(
+                status: status,
+                commandAvailability: stop
+            )
+
+            #expect(presentation.state != .ready)
+            #expect(presentation.title != "Manage running services")
+            #expect(!presentation.detail.localizedCaseInsensitiveContains("configuration is ready"))
+            #expect(!presentation.detail.localizedCaseInsensitiveContains("services are running"))
+        }
+    }
+
+    @Test("offline setup displays the specific start blocker")
+    func offlineStartBlocker() {
+        let reason = "Run and pass current preflight diagnostics before starting services"
+        let presentation = StudioOverviewServerStepPresentation.resolve(
+            status: .offline,
+            commandAvailability: .disabled(reason)
+        )
+
+        #expect(presentation.state == .attention)
+        #expect(presentation.detail == reason)
+    }
+
+    @Test("readiness is positive only for an admitted offline start or observed online services")
+    func admittedStartAndObservedServices() {
+        let ready = StudioOverviewServerStepPresentation.resolve(
+            status: .offline,
+            commandAvailability: .enabled("Start PXE services")
+        )
+        let online = StudioOverviewServerStepPresentation.resolve(
+            status: .online,
+            commandAvailability: .disabled("Wait for another command to finish")
+        )
+
+        #expect(ready.state == .ready)
+        #expect(ready.title == "Start network boot")
+        #expect(online.state == .ready)
+        #expect(online.title == "Manage running services")
+    }
+
+    @Test("service transitions remain in progress even while a command is disabled")
+    func transitionsRemainInProgress() {
+        for status in [StudioShellStatus.starting, .stopping] {
+            let presentation = StudioOverviewServerStepPresentation.resolve(
+                status: status,
+                commandAvailability: .disabled("Wait for the current server command to finish")
+            )
+
+            #expect(presentation.state == .running)
+            #expect(!presentation.detail.localizedCaseInsensitiveContains("configuration is ready"))
         }
     }
 }

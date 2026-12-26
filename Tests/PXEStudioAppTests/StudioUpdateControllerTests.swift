@@ -219,10 +219,10 @@ struct StudioUpdateControllerTests {
     func noUpdateAbortRemainsInformational() {
         let controller = StudioUpdateController(configuration: configuration())
 
-        controller.recordNoEligibleUpdate("PXEase is up to date.")
+        controller.recordNoEligibleUpdate("IPXease is up to date.")
         controller.recordNoUpdateAbort("No update found.")
 
-        #expect(controller.state == .noEligibleUpdate("PXEase is up to date."))
+        #expect(controller.state == .noEligibleUpdate("IPXease is up to date."))
     }
 
     private func configuration(

@@ -117,6 +117,161 @@ struct LibrarySourceDiscoveryInspectorTests {
         #expect(results[30].discoveryInspection == .unavailable)
     }
 
+    @Test("failed extractions consume their reserved read allowance")
+    func failedExtractionsConsumeAggregateBudget() async throws {
+        let root = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observations = try Self.budgetObservations(count: 5, root: root)
+        let extractor = CountingBudgetDiscoveryExtractor(
+            maximumReadBytes: 64,
+            bytesPerExtraction: 64,
+            outcome: .failAfterRead,
+            bundle: Self.evidence(filename: "ignored.iso")
+        )
+        let inspector = BoundedLibrarySourceDiscoveryInspector(
+            extractor: extractor,
+            totalReadByteLimit: 128
+        )
+        let rootDescriptor = try Self.openRoot(root)
+        defer { Darwin.close(rootDescriptor) }
+
+        let results = try await inspector.inspect(
+            observations,
+            sourceRevision: 9,
+            rootURL: root,
+            rootDescriptor: rootDescriptor
+        )
+        let reads = await extractor.snapshot()
+
+        #expect(reads.filenames == Array(observations.prefix(2).map(\.filename)))
+        #expect(reads.readByteCount == 128)
+        #expect(results.map(\.id) == observations.map(\.id))
+        #expect(results.allSatisfy {
+            $0.availability == .available && $0.discoveryInspection == .unavailable
+        })
+    }
+
+    @Test("path changes after extraction consume the full reserved allowance")
+    func changedExtractionsConsumeAggregateBudget() async throws {
+        let root = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observations = try Self.budgetObservations(count: 5, root: root)
+        for observation in observations {
+            try Data(repeating: 0xA5, count: 64).write(
+                to: root.appendingPathComponent("replacement-\(observation.filename).tmp")
+            )
+        }
+        let extractor = CountingBudgetDiscoveryExtractor(
+            maximumReadBytes: 64,
+            bytesPerExtraction: 1,
+            outcome: .replaceAfterRead(root: root),
+            bundle: Self.evidence(
+                filename: "ignored.iso",
+                kernelCandidates: ["VMLINUZ"],
+                initrdCandidates: ["INITRD"]
+            )
+        )
+        let inspector = BoundedLibrarySourceDiscoveryInspector(
+            extractor: extractor,
+            totalReadByteLimit: 128
+        )
+        let rootDescriptor = try Self.openRoot(root)
+        defer { Darwin.close(rootDescriptor) }
+
+        let results = try await inspector.inspect(
+            observations,
+            sourceRevision: 9,
+            rootURL: root,
+            rootDescriptor: rootDescriptor
+        )
+        let reads = await extractor.snapshot()
+
+        #expect(reads.filenames == Array(observations.prefix(2).map(\.filename)))
+        #expect(reads.readByteCount == 2)
+        #expect(results.map(\.id) == observations.map(\.id))
+        #expect(results.prefix(2).allSatisfy { $0.availability == .changed })
+        #expect(results.dropFirst(2).allSatisfy { $0.availability == .available })
+        #expect(results.allSatisfy { $0.discoveryInspection == .unavailable })
+    }
+
+    @Test("successful small reads refund unused allowance without imposing an item cap")
+    func successfulSmallReadsRefundUnusedAllowance() async throws {
+        let root = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observations = try Self.budgetObservations(count: 73, root: root)
+        let extractor = CountingBudgetDiscoveryExtractor(
+            maximumReadBytes: 64,
+            bytesPerExtraction: 1,
+            outcome: .success(reportedReadByteCount: 1),
+            bundle: Self.evidence(
+                filename: "ignored.iso",
+                kernelCandidates: ["VMLINUZ"],
+                initrdCandidates: ["INITRD"]
+            )
+        )
+        let inspector = BoundedLibrarySourceDiscoveryInspector(
+            extractor: extractor,
+            totalReadByteLimit: 135
+        )
+        let rootDescriptor = try Self.openRoot(root)
+        defer { Darwin.close(rootDescriptor) }
+
+        let results = try await inspector.inspect(
+            observations,
+            sourceRevision: 9,
+            rootURL: root,
+            rootDescriptor: rootDescriptor
+        )
+        let reads = await extractor.snapshot()
+
+        #expect(reads.filenames == Array(observations.prefix(72).map(\.filename)))
+        #expect(reads.readByteCount == 72)
+        #expect(results.map(\.id) == observations.map(\.id))
+        #expect(results.prefix(72).allSatisfy {
+            $0.discoveryInspection.state == .inspected
+                && $0.discoveryInspection.family == .linux
+                && $0.discoveryInspection.sourceRevision == 9
+                && $0.discoveryInspection.observationFingerprintSHA256
+                    == $0.observationFingerprintSHA256
+        })
+        #expect(results[72].availability == .available)
+        #expect(results[72].discoveryInspection == .unavailable)
+    }
+
+    @Test("invalid successful counts stop further extraction", arguments: [-1, 65])
+    func invalidReadCountsStopFurtherInspection(_ reportedReadByteCount: Int) async throws {
+        let root = try Self.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observations = try Self.budgetObservations(count: 5, root: root)
+        let extractor = CountingBudgetDiscoveryExtractor(
+            maximumReadBytes: 64,
+            bytesPerExtraction: 64,
+            outcome: .success(reportedReadByteCount: reportedReadByteCount),
+            bundle: Self.evidence(filename: "ignored.iso")
+        )
+        let inspector = BoundedLibrarySourceDiscoveryInspector(
+            extractor: extractor,
+            totalReadByteLimit: 128
+        )
+        let rootDescriptor = try Self.openRoot(root)
+        defer { Darwin.close(rootDescriptor) }
+
+        let results = try await inspector.inspect(
+            observations,
+            sourceRevision: 9,
+            rootURL: root,
+            rootDescriptor: rootDescriptor
+        )
+        let reads = await extractor.snapshot()
+
+        #expect(reads.filenames == [observations[0].filename])
+        #expect(reads.readByteCount == 64)
+        #expect(results.map(\.id) == observations.map(\.id))
+        #expect(results.allSatisfy {
+            $0.availability == .available && $0.discoveryInspection == .unavailable
+        })
+    }
+
     @Test("path replacement fails closed and cancellation propagates")
     func replacementAndCancellationFailClosed() async throws {
         let root = try Self.makeTemporaryDirectory()
@@ -172,6 +327,24 @@ struct LibrarySourceDiscoveryInspectorTests {
         await #expect(throws: CancellationError.self) {
             try await task.value
         }
+    }
+
+    private static func budgetObservations(
+        count: Int,
+        root: URL
+    ) throws -> [DiscoveredLibraryImage] {
+        let sourceID = UUID()
+        return try (0..<count).map { index in
+            let url = root.appendingPathComponent(String(format: "%03d.iso", index))
+            try Data(repeating: UInt8(truncatingIfNeeded: index), count: 64).write(to: url)
+            return try observation(at: url, sourceID: sourceID)
+        }
+    }
+
+    private static func openRoot(_ root: URL) throws -> Int32 {
+        let descriptor = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        return descriptor
     }
 
     private static func evidence(
@@ -283,5 +456,64 @@ private struct SuspendingDiscoveryExtractor: LibrarySourceDiscoveryEvidenceExtra
     ) async throws -> LibrarySourceDiscoveryEvidenceExtraction {
         try await Task.sleep(for: .seconds(60))
         throw CancellationError()
+    }
+}
+
+private actor CountingBudgetDiscoveryExtractor: LibrarySourceDiscoveryEvidenceExtracting {
+    enum Outcome: Sendable {
+        case failAfterRead
+        case replaceAfterRead(root: URL)
+        case success(reportedReadByteCount: Int)
+    }
+
+    nonisolated let maximumReadBytes: Int
+    private let bytesPerExtraction: Int
+    private let outcome: Outcome
+    private let bundle: ISOEvidenceBundle
+    private var filenames: [String] = []
+    private var readByteCount = 0
+
+    init(
+        maximumReadBytes: Int,
+        bytesPerExtraction: Int,
+        outcome: Outcome,
+        bundle: ISOEvidenceBundle
+    ) {
+        self.maximumReadBytes = maximumReadBytes
+        self.bytesPerExtraction = bytesPerExtraction
+        self.outcome = outcome
+        self.bundle = bundle
+    }
+
+    func extract(
+        descriptor: Int32,
+        filename: String,
+        byteCount: Int64
+    ) async throws -> LibrarySourceDiscoveryEvidenceExtraction {
+        try Task.checkCancellation()
+        var buffer = [UInt8](repeating: 0, count: bytesPerExtraction)
+        let actualReadByteCount = buffer.withUnsafeMutableBytes {
+            Darwin.pread(descriptor, $0.baseAddress, $0.count, 0)
+        }
+        guard actualReadByteCount >= 0 else { throw CocoaError(.fileReadUnknown) }
+        filenames.append(filename)
+        readByteCount += actualReadByteCount
+
+        switch outcome {
+        case .failAfterRead:
+            throw CocoaError(.fileReadCorruptFile)
+        case .replaceAfterRead(let root):
+            let original = root.appendingPathComponent(filename)
+            let replacement = root.appendingPathComponent("replacement-\(filename).tmp")
+            try FileManager.default.removeItem(at: original)
+            try FileManager.default.moveItem(at: replacement, to: original)
+            return .init(bundle: bundle, readByteCount: actualReadByteCount)
+        case .success(let reportedReadByteCount):
+            return .init(bundle: bundle, readByteCount: reportedReadByteCount)
+        }
+    }
+
+    func snapshot() -> (filenames: [String], readByteCount: Int) {
+        (filenames, readByteCount)
     }
 }

@@ -74,9 +74,9 @@ struct BootCatalogueRendererTests {
         #expect(first.contains("item \(windows.id) \"Windows 11  [Unloaded]\""))
         #expect(first.contains("item \(linux.id) \"Ubuntu 24.04  [Loaded]\""))
         #expect(first.contains("item \(unattended.id) \"Ubuntu unattended  [Preparing]\""))
-        #expect(first.contains("Unverified Windows ISO  [Unavailable — Add and verify in PXEase.]"))
+        #expect(first.contains("Unverified Windows ISO  [Unavailable — Add and verify in IPXease.]"))
         #expect(first.contains(
-            "Mystery install media  [Unavailable — Media family is unknown. Add and verify in PXEase.]"
+            "Mystery install media  [Unavailable — Media family is unknown. Add and verify in IPXease.]"
         ))
         #expect(!first.contains("item \(discovery.id) "))
         #expect(!first.contains(":\(discovery.id)\n"))

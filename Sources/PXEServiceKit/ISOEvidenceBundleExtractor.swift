@@ -15,20 +15,23 @@ public enum ISOEvidenceBundleExtractor {
     public static let maximumPathTableBytes = 64 * 1_024
     public static let maximumInterestingFilePrefix = 4 * 1_024
     public static let maximumObservedStrings = 64
-    public static let maximumDirectoryCount = 256
+    // Every path-table record needs at least 8 fixed + 1 identifier + 1 pad byte.
+    public static let maximumDirectoryCount = maximumPathTableBytes / 10
     public static let maximumDirectoryDepth = 16
     public static let maximumDirectoryBytes = 64 * 1_024
-    public static let maximumTotalDirectoryBytes = 512 * 1_024
     public static let maximumInterestingFiles = 32
     public static let maximumKernelCandidates = 8
     public static let maximumInitrdCandidates = 8
     public static let maximumTotalReadBytes = maximumHeaderBytes
         + maximumPathTableBytes
         + sectorSize
-        + maximumTotalDirectoryBytes
+        + 512 * 1_024
         + maximumInterestingFiles * maximumInterestingFilePrefix
+    // Directory scans share the unchanged aggregate I/O allowance with prefixes;
+    // also charge cached bytes so repeated metadata traversal stays bounded.
+    public static let maximumTotalDirectoryBytes = maximumTotalReadBytes
 
-    public enum ExtractionError: Error, Equatable {
+    public enum ExtractionError: Error, LocalizedError, Equatable {
         case unreadable
         case truncatedHeader
         case notISO9660
@@ -37,6 +40,27 @@ public enum ISOEvidenceBundleExtractor {
         case malformedPathTable
         case malformedDirectoryRecord
         case resourceLimitExceeded
+
+        public var errorDescription: String? {
+            switch self {
+            case .unreadable:
+                "IPXease could not read the metadata needed for optional AI identification. Check that the image is still accessible, or continue with Image Details or Setup Assistant."
+            case .truncatedHeader:
+                "IPXease could not read a complete ISO metadata header for optional AI identification. Continue reviewing the image in Image Details or Setup Assistant."
+            case .notISO9660:
+                "Optional AI identification reads ISO9660 metadata, and this image does not expose that supported metadata view. Continue with Image Details or Setup Assistant."
+            case .malformedVolumeDescriptor:
+                "Optional AI identification could not safely interpret this image’s ISO volume metadata. Continue reviewing the image in Image Details or Setup Assistant."
+            case .malformedBootCatalogue:
+                "Optional AI identification could not safely interpret this image’s boot catalogue metadata. Continue reviewing the image in Image Details or Setup Assistant."
+            case .malformedPathTable:
+                "Optional AI identification could not safely interpret this image’s directory index metadata. Continue reviewing the image in Image Details or Setup Assistant."
+            case .malformedDirectoryRecord:
+                "Optional AI identification could not safely interpret this image’s directory metadata. Continue reviewing the image in Image Details or Setup Assistant."
+            case .resourceLimitExceeded:
+                "This image’s metadata exceeds the safe inspection limits for optional AI identification. Continue with Image Details or Setup Assistant."
+            }
+        }
     }
 
     enum ReadPurpose: Equatable, Sendable {
@@ -79,6 +103,44 @@ public enum ISOEvidenceBundleExtractor {
             byteCount: byteCount,
             readObserver: nil
         )
+    }
+
+    /// Bounded UDF volume-recognition check used only after the service has
+    /// verified source-bound Windows inspection facts. This does not parse
+    /// UDF files or grant media readiness; a random non-ISO file is not a UDF
+    /// fallback. BEA01, NSR02/NSR03 and TEA01 must occur in that order.
+    static func hasUDFVolumeRecognitionSequence(
+        from handle: FileHandle, byteCount: Int64,
+        readObserver: ((ReadEvent) -> Void)? = nil
+    ) throws -> Bool {
+        let offset = sectorSize * primaryVolumeDescriptorSector
+        guard byteCount >= Int64(offset + sectorSize) else { return false }
+        let count = Int(min(Int64(maximumHeaderBytes - offset), byteCount - Int64(offset)))
+        let reader = BoundedReader(handle: handle, fileByteCount: UInt64(byteCount), observer: readObserver)
+        let bytes = try reader.readFromFile(
+            offset: UInt64(offset), count: count, purpose: .header, shortReadError: .truncatedHeader
+        )
+        var began = false
+        var recognized = false
+        for start in stride(from: 0, through: bytes.count - sectorSize, by: sectorSize) {
+            let identifier = String(decoding: bytes[(start + 1)..<(start + 6)], as: UTF8.self)
+            // UDF Volume Structure Descriptors have structure type zero and
+            // version one. ISO9660 descriptors in a hybrid may precede them.
+            guard bytes[start] == 0, bytes[start + 6] == 1 else { continue }
+            switch identifier {
+            case "BEA01":
+                guard !began else { return false }
+                began = true
+            case "NSR02", "NSR03":
+                guard began, !recognized else { return false }
+                recognized = true
+            case "TEA01":
+                return began && recognized
+            default:
+                continue
+            }
+        }
+        return false
     }
 
     static func extract(
@@ -447,11 +509,13 @@ public enum ISOEvidenceBundleExtractor {
               rootDirectory.identifier == .current,
               rootDirectory.isDirectory,
               rootDirectory.isMultiExtent == false,
-              rootDirectory.dataLength > 0,
-              rootDirectory.dataLength % UInt64(logicalBlockSize) == 0 else {
+              rootDirectory.dataLength > 0 else {
             throw ExtractionError.malformedVolumeDescriptor
         }
 
+        // Some Microsoft ISO/UDF bridges advertise only the used directory bytes
+        // (for example 112), excluding sector padding. Keep the exact declared
+        // span; the bounds and record parser still reject truncated/escaping data.
         let metadata = VolumeMetadata(
             volumeIdentifier: volumeIdentifier,
             volumeBlockCount: volumeBlockCount,
@@ -968,6 +1032,17 @@ public enum ISOEvidenceBundleExtractor {
         return identifier
     }
 
+    struct DirectoryScanBudget {
+        private(set) var remainingByteCount = maximumTotalDirectoryBytes
+
+        mutating func consume(_ byteCount: Int) throws {
+            guard byteCount >= 0, byteCount <= remainingByteCount else {
+                throw ExtractionError.resourceLimitExceeded
+            }
+            remainingByteCount -= byteCount
+        }
+    }
+
     // MARK: - Tree scan
 
     private static func scanDirectoryTree(
@@ -988,7 +1063,7 @@ public enum ISOEvidenceBundleExtractor {
         }
 
         var directoryMetadataByNumber: [Int: DirectoryRecord] = [1: rootDirectory]
-        var totalDirectoryBytes = 0
+        var directoryScanBudget = DirectoryScanBudget()
         var totalRecordCount = 0
         for pathRecord in pathTable {
             guard let directory = directoryMetadataByNumber[pathRecord.number] else {
@@ -996,18 +1071,14 @@ public enum ISOEvidenceBundleExtractor {
             }
             guard directory.isDirectory,
                   directory.isMultiExtent == false,
-                  directory.dataLength > 0,
-                  directory.dataLength % bounds.blockSize == 0 else {
+                  directory.dataLength > 0 else {
                 throw ExtractionError.malformedDirectoryRecord
             }
             guard directory.dataLength <= UInt64(maximumDirectoryBytes) else {
                 throw ExtractionError.resourceLimitExceeded
             }
             let directoryByteCount = Int(directory.dataLength)
-            guard directoryByteCount <= maximumTotalDirectoryBytes - totalDirectoryBytes else {
-                throw ExtractionError.resourceLimitExceeded
-            }
-            totalDirectoryBytes += directoryByteCount
+            try directoryScanBudget.consume(directoryByteCount)
 
             let pathEffectiveExtent = try bounds.effectiveLBA(
                 extentLBA: pathRecord.extentLBA,

@@ -5,6 +5,20 @@ import os
 import PXECore
 import SQLite3
 
+/// Runtime-created callback identity, not a decoded start/stop authority.
+/// Rechecked after authorization so an old timer cannot stop a successor run.
+struct DaemonQualificationCaptureExpiryScope: Sendable {
+    let owner: DaemonXPCClientIdentity
+    let leaseID: UUID
+    let stopGeneration: UInt64
+
+    func matches(owner: DaemonXPCClientIdentity?, captureOwner: DaemonXPCClientIdentity?,
+                 leaseID: UUID?, stopGeneration: UInt64, isCancelled: Bool) -> Bool {
+        !isCancelled && owner == self.owner && captureOwner == self.owner &&
+            leaseID == self.leaseID && stopGeneration == self.stopGeneration
+    }
+}
+
 public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
     public var imageID: UUID
     /// Optional exact profile binding for current-product Q0/Q1 capture.
@@ -18,10 +32,13 @@ public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
     /// retain the provider-managed SMB gate. Nil preserves the profile's
     /// stored policy for older callers.
     public var windowsSMBMode: PXECore.WindowsSMBProfileMode?
-    /// Canonical lowercase client MAC (12 hexadecimal characters) for the
-    /// protected SMB handoff. It is intentionally absent from ordinary
-    /// non-Windows starts.
+    /// Canonical lowercase client MAC (12 hexadecimal characters) for an
+    /// already bound protected SMB handoff. An exact Windows profile with no
+    /// binding discovers its client from the current PXE run when selected.
     public var clientBinding: String?
+    /// An explicit private derivative selection; decoded facts confer no
+    /// source access, normal readiness or publication authority.
+    public var windowsServicingDerivative: WindowsServicingQualificationCandidateReference?
 
     public init(
         imageID: UUID,
@@ -29,7 +46,8 @@ public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
         durationSeconds: Int = 120,
         profileID: UUID? = nil,
         windowsSMBMode: PXECore.WindowsSMBProfileMode? = nil,
-        clientBinding: String? = nil
+        clientBinding: String? = nil,
+        windowsServicingDerivative: WindowsServicingQualificationCandidateReference? = nil
     ) {
         self.imageID = imageID
         self.profileID = profileID
@@ -37,7 +55,89 @@ public struct DaemonQualificationCapturePayload: Codable, Sendable, Equatable {
         self.durationSeconds = durationSeconds
         self.windowsSMBMode = windowsSMBMode
         self.clientBinding = clientBinding
+        self.windowsServicingDerivative = windowsServicingDerivative
     }
+}
+
+/// Transient operator authority for one on-demand hardware test. It neither
+/// grants normal publication admission nor survives a profile/media change.
+struct DaemonAutomaticWindowsCaptureScope: Sendable, Equatable {
+    let imageID: UUID
+    let profileID: UUID
+    let profileRevision: UInt64
+    let contentSHA256: String
+    let byteCount: Int64
+    let firmware: PXECore.FirmwareMode
+
+    init?(
+        capture: DaemonQualificationCapturePayload?,
+        sourceMode: PXECore.WindowsSMBProfileMode?,
+        catalog: ImageCatalog,
+        profiles: [PXECore.BootProfile]
+    ) throws {
+        guard let capture,
+              capture.clientBinding == nil,
+              sourceMode == .authenticatedSession,
+              let image = catalog.images.first(where: { $0.id == capture.imageID }),
+              image.classification.family == .windows10 || image.classification.family == .windows11 else {
+            return nil
+        }
+        guard let profileID = capture.profileID,
+              let profile = profiles.first(where: { $0.id == profileID }),
+              profile.imageID == image.id,
+              profile.isEnabled,
+              profile.windowsSMBMode == .authenticatedSession,
+              profile.allowedFirmware.contains(capture.firmware),
+              image.state == .ready,
+              let contentSHA256 = image.sha256,
+              contentSHA256.count == 64,
+              contentSHA256.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
+              image.byteCount > 0 else {
+            throw ServiceError.invalidConfiguration(
+                "Automatic Windows testing requires one unchanged enabled profile and verified image."
+            )
+        }
+        self.imageID = image.id
+        self.profileID = profile.id
+        self.profileRevision = profile.revision
+        self.contentSHA256 = contentSHA256
+        self.byteCount = image.byteCount
+        self.firmware = capture.firmware
+    }
+
+    func matches(profile: PXECore.BootProfile, image: ManagedBootImage) -> Bool {
+        profile.id == profileID
+            && profile.revision == profileRevision
+            && profile.imageID == imageID
+            && profile.isEnabled
+            && profile.windowsSMBMode == .authenticatedSession
+            && profile.allowedFirmware.contains(firmware)
+            && image.id == imageID
+            && image.state == .ready
+            && image.sha256 == contentSHA256
+            && image.byteCount == byteCount
+            && (image.classification.family == .windows10 || image.classification.family == .windows11)
+    }
+
+    func matches(reference: PXECore.BootCatalogueProfileReference) -> Bool {
+        reference.profileID == profileID
+            && reference.revision == profileRevision
+            && reference.media.imageID == imageID
+            && reference.media.contentSHA256 == contentSHA256
+            && reference.media.byteCount == byteCount
+            && reference.allowedFirmware.count == 1
+            && reference.allowedFirmware.contains(firmware)
+    }
+}
+
+/// Immutable authority checked around each observed-neighbor lookup. It is
+/// limited to the explicit capture and never admits an ordinary catalogue.
+private struct DaemonAutomaticWindowsNeighborScope: Sendable, Equatable {
+    let capture: DaemonAutomaticWindowsCaptureScope
+    let deploymentRun: PXECore.DeploymentRunIdentity
+    let owner: DaemonXPCClientIdentity
+    let interfaceBinding: IPv4InterfaceBinding
+    let stopGeneration: UInt64
 }
 
 public struct DaemonStartPayload: Codable, Sendable, Equatable {
@@ -512,6 +612,7 @@ public actor DaemonServiceRuntime {
     private var telemetryTFTPRoot: URL?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
+    private var windowsServicingWorkflow: WindowsServicingWorkflow?
     /// Phase-C ownership: the start client's account owns the daemon-created
     /// data root. The daemon's library directories validate against this
     /// operator account instead of the daemon process's euid.
@@ -526,6 +627,12 @@ public actor DaemonServiceRuntime {
     private var windowsInstallSessions: WindowsInstallSessionManager?
     private var lazyPublicationControlServer: LazyPublicationControlServer?
     private var lazyPublicationSelectionCoordinator: LazyPublicationSelectionCoordinator?
+    private var automaticWindowsCaptureScope: DaemonAutomaticWindowsCaptureScope?
+    private var qualificationWindowsDerivative: VerifiedWindowsServicingCandidate?
+    private var automaticWindowsCaptureInterfaceBinding: IPv4InterfaceBinding?
+    private var windowsCaptureNeighborResolver = WindowsCaptureNeighborResolver()
+    private var windowsCaptureNeighborAdmissions: [String: UUID] = [:]
+    private var windowsCaptureNeighborAdmissionWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var lazyCatalogueGenerationID: UUID?
     private var lazySelectionOverlay: [LazySelectionOverlayKey: PXECore.BootCatalogueCacheState] = [:]
     private var lazyPublicationStopping = true
@@ -567,6 +674,12 @@ public actor DaemonServiceRuntime {
     /// legacy session parameter, but only this ISO-scoped reference is retained.
     private let gemmaClassifier: (any GemmaEvidenceClassifying)?
     private let windowsSMBAdmissionProviderOverride: (any WindowsSMBSessionAdmissionProviding)?
+    private let localTestClientLauncher: (any LocalTestClientLaunching)?
+    private var localTestClientScope: OwnedLocalTestClientScope?
+    private var localTestTelemetryOwners: [UUID: UUID] = [:]
+    private var localTestProcessIdentityResolver: @Sendable (Int32) throws -> LocalTestClientProcessIdentity = {
+        try LocalTestProcessObservation.identity(pid: $0)
+    }
 
     public init(
         baseRoot: URL = URL(fileURLWithPath: "/Library/Application Support/PXE Studio", isDirectory: true),
@@ -583,7 +696,8 @@ public actor DaemonServiceRuntime {
         qualificationPublicationContext: QualificationPublicationContext? = nil,
         failureInsightSource: (any GemmaEvidenceClassifying)? = nil,
         gemmaClassifier: (any GemmaEvidenceClassifying)? = nil,
-        windowsSMBAdmissionProvider: (any WindowsSMBSessionAdmissionProviding)? = nil
+        windowsSMBAdmissionProvider: (any WindowsSMBSessionAdmissionProviding)? = nil,
+        localTestClientLauncher: (any LocalTestClientLaunching)? = nil
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
@@ -598,6 +712,7 @@ public actor DaemonServiceRuntime {
         self.recordsSessionFailureModelNotInvokedAudit = failureInsightSource != nil
         self.gemmaClassifier = gemmaClassifier
         self.windowsSMBAdmissionProviderOverride = windowsSMBAdmissionProvider
+        self.localTestClientLauncher = localTestClientLauncher
         self.initializedAt = Date()
     }
 
@@ -619,7 +734,7 @@ public actor DaemonServiceRuntime {
         }
         // Stop owns a dedicated bounded lane. Do not put it behind a health
         // snapshot on the coordinator actor, which may itself be wedged.
-        if request.kind != .stop {
+        if request.kind != .stop && request.kind != .stopTestClient {
             await refreshExpiredSession()
         }
         let response: DaemonXPCResponse
@@ -947,6 +1062,10 @@ public actor DaemonServiceRuntime {
                     for: request,
                     payload: .qualificationCampaignRevoked(revoked)
                 )
+            case .localTestClientBridgeCapabilities, .prepareLocalTestClientBridge,
+                 .registerLocalTestClientBridge, .revokeLocalTestClientBridge,
+                 .localTestClientBridgeStatus:
+                throw ServiceError.invalidConfiguration("Local Test Boot networking belongs to the authenticated privileged runner.")
             case .launchTestClient(let payload):
                 let status = try await launchTestClient(
                     payload,
@@ -958,7 +1077,7 @@ public actor DaemonServiceRuntime {
                     payload: .testClientLaunched(status)
                 )
             case .stopTestClient(let payload):
-                let status = await stopTestClient(payload)
+                let status = try await stopTestClient(payload, client: client)
                 response = .success(
                     for: request,
                     payload: .testClientStopped(status)
@@ -966,7 +1085,7 @@ public actor DaemonServiceRuntime {
             case .testClientStatus(let payload):
                 response = .success(
                     for: request,
-                    payload: .testClientStatus(testClientStatus(payload))
+                    payload: .testClientStatus(try await testClientStatus(payload, client: client))
                 )
             case .diagnostics(let payload):
                 try await authorizeSensitiveRead(client: client)
@@ -1036,6 +1155,218 @@ public actor DaemonServiceRuntime {
         )
         _ = try response.successPayload(for: request)
         return response
+    }
+
+    /// App-hosted read of the shared boot-payload storage ledger. It retains
+    /// sensitive-read and live-lease authority without a privileged XPC route,
+    /// a mutation lane, service startup or a catalog revision change.
+    public func bootPayloadStorageStatus(
+        client: DaemonXPCClientIdentity
+    ) async throws -> BootPayloadStorageStatus {
+        try await authorizeImageLocationRead(client)
+        try Task.checkCancellation()
+        guard let library = try existingManagedLibrary() else {
+            throw BootPayloadStorageStatusError.libraryUnavailable
+        }
+        let status = try BootPayloadStorageStatus.read(from: library.bootPayloadStorageBudget)
+        try await authorizeImageLocationRead(client)
+        try Task.checkCancellation()
+        return status
+    }
+
+    /// Rechecks an existing managed Windows ISO through the app-hosted control
+    /// plane. The original media and image identity remain authoritative; a
+    /// subsequent explicit Start publishes any newly prepared boot assets.
+    public func reinspectManagedWindowsImage(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64,
+        client: DaemonXPCClientIdentity,
+        progress: ManagedLibrary.ProgressHandler? = nil
+    ) async throws -> ManagedBootImage {
+        guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
+        let operationID = UUID()
+        let deadline = Date().addingTimeInterval(10 * 60)
+        let authorization = try await ensureManagementPolicy().authorize(
+            operationID: operationID,
+            operation: .importImage,
+            target: "reinspect-windows:\(imageID.uuidString)",
+            client: client
+        )
+        try await acquireMutation(.importing, authorization: authorization, client: client)
+        // Keep admission until hashing, inspection, extraction and their owned
+        // cleanup have physically returned, including on cancellation.
+        defer { releaseMutation() }
+        try Task.checkCancellation()
+        guard Date() < deadline else {
+            throw ServiceError.invalidConfiguration("The Windows media recheck expired. Try again.")
+        }
+        try authorizeLibraryMutation(client)
+        let windowsContexts = await windowsInstallSessions?.activeContexts() ?? []
+        let backend = await coordinator?.snapshot()
+        let offlineState = ImageLocationPrimarySelectionState(
+            backendState: backend?.state,
+            backendHasLease: backend?.lease != nil,
+            backendShareCount: backend?.activeSMBShares.count ?? 0,
+            runtimeHasLease: lease != nil,
+            runtimeHasOwner: owner != nil,
+            cleanupBlocked: cleanupBlocked,
+            activeWorkCount: await authoritativeActiveWorkCount()
+        )
+        guard offlineState.isAllowed,
+              lazyPublicationSelectionCoordinator == nil,
+              qualificationCaptureOwner == nil,
+              activePublicationLeaseIDs.isEmpty,
+              windowsContexts.isEmpty else {
+            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        }
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The managed library does not exist.")
+        }
+        do {
+            try await ensureManagementPolicy().revalidate(authorization, client: client)
+            try Task.checkCancellation()
+            let image = try await library.reinspectManagedWindowsImage(
+                imageID: imageID,
+                expectedCatalogRevision: expectedCatalogRevision,
+                operationID: operationID,
+                publicationRequired: false,
+                deadline: deadline,
+                progress: progress
+            )
+            await recordCatalogOperation(library: library, id: operationID)
+            revision &+= 1
+            await recordRevisionChange()
+            return image
+        } catch {
+            // A durable operation may have recorded a failed preparation or a
+            // committed result with pending cleanup. Report its actual state.
+            await recordCatalogOperation(library: library, id: operationID)
+            revision &+= 1
+            await recordRevisionChange()
+            throw error
+        }
+    }
+
+    /// App-hosted exact local archive trust. Signing is separate and grants
+    /// no trust; these explicit actions do not publish a menu or start PXE.
+    public func listLocalRecipeTrust(client: DaemonXPCClientIdentity) async throws -> PXECore.LocalRecipeTrustListing {
+        try requireLocalRecipeHost(client)
+        try await authorizeImageLocationRead(client)
+        let result = try await ensureManagedLibrary().listLocalRecipeTrust()
+        try await authorizeImageLocationRead(client)
+        try Task.checkCancellation()
+        return result
+    }
+
+    public func approveLocalRecipeTrust(_ request: PXECore.LocalRecipeTrustApprovalRequest,
+                                       operationID: UUID = UUID(),
+                                       client: DaemonXPCClientIdentity) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        try requireLocalRecipeHost(client)
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(operationID: operationID,
+            operation: .changeLibraryConfiguration, target: "local-recipe-trust-approve", client: client)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        try await requireLocalRecipeOffline()
+        let library = try ensureManagedLibrary()
+        try await ensureManagementPolicy().revalidate(authorization, client: client)
+        try await requireLocalRecipeOffline()
+        try Task.checkCancellation()
+        let result = try await library.approveLocalRecipeTrust(request, commandID: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    public func revokeLocalRecipeTrust(_ request: PXECore.LocalRecipeTrustRevocationRequest,
+                                      operationID: UUID = UUID(),
+                                      client: DaemonXPCClientIdentity) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        try requireLocalRecipeHost(client)
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(operationID: operationID,
+            operation: .changeLibraryConfiguration, target: "local-recipe-trust-revoke", client: client)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        try await requireLocalRecipeOffline()
+        let library = try ensureManagedLibrary()
+        try await ensureManagementPolicy().revalidate(authorization, client: client)
+        try await requireLocalRecipeOffline()
+        try Task.checkCancellation()
+        let result = try await library.revokeLocalRecipeTrust(request, commandID: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    public func reapproveLocalRecipeTrust(_ request: PXECore.LocalRecipeTrustReapprovalRequest,
+                                        operationID: UUID = UUID(),
+                                        client: DaemonXPCClientIdentity) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        try requireLocalRecipeHost(client)
+        try request.validate()
+        let authorization = try await ensureManagementPolicy().authorize(operationID: operationID,
+            operation: .changeLibraryConfiguration, target: "local-recipe-trust-reapprove-stored", client: client)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        try await requireLocalRecipeOffline()
+        let library = try ensureManagedLibrary()
+        try await ensureManagementPolicy().revalidate(authorization, client: client)
+        try await requireLocalRecipeOffline()
+        try Task.checkCancellation()
+        let result = try await library.reapproveLocalRecipeTrust(request, commandID: operationID)
+        revision &+= 1
+        await recordRevisionChange()
+        return result
+    }
+
+    private func requireLocalRecipeHost(_ client: DaemonXPCClientIdentity) throws {
+        guard client == inProcessClientIdentity, client.effectiveUserIdentifier > 0 else {
+            throw ServiceError.leaseRejected
+        }
+    }
+
+    private func requireLocalRecipeOffline() async throws {
+        let windowsContexts = await windowsInstallSessions?.activeContexts() ?? []
+        let backend = await coordinator?.snapshot()
+        let workCount = await authoritativeActiveWorkCount()
+        let state = ImageLocationPrimarySelectionState(backendState: backend?.state,
+            backendHasLease: backend?.lease != nil, backendShareCount: backend?.activeSMBShares.count ?? 0,
+            runtimeHasLease: lease != nil, runtimeHasOwner: owner != nil,
+            cleanupBlocked: cleanupBlocked, activeWorkCount: workCount)
+        guard state.isAllowed, lazyPublicationSelectionCoordinator == nil,
+              qualificationCaptureOwner == nil, activePublicationLeaseIDs.isEmpty,
+              windowsContexts.isEmpty, !dataRootMigrationInFlight else { throw PXECore.LocalRecipeTrustError.stopRequired }
+    }
+
+    /// App-hosted advisory read. It does not add a privileged XPC route or
+    /// acquire a catalog mutation/publication lane.
+    public func identifyImageWithGemma(
+        _ request: PXECore.GemmaImageIdentificationRequest,
+        client: DaemonXPCClientIdentity
+    ) async throws -> PXECore.GemmaImageIdentificationResult {
+        try request.validate()
+        try await authorizeImageLocationRead(client)
+        guard let library = try existingManagedLibrary() else {
+            throw ServiceError.invalidConfiguration("The image library does not exist.")
+        }
+        let result = try await library.identifyImageWithGemma(request) { [weak self] in
+            guard let self else { throw CancellationError() }
+            try await self.authorizeImageLocationRead(client)
+        }
+        try await authorizeImageLocationRead(client)
+        try Task.checkCancellation()
+        if let owner, owner != client { throw ServiceError.leaseRejected }
+        if let resultRevision = result.policyRevision,
+           resultRevision != gemmaClassifier?.advisoryExecutionBinding.assistanceStatusRevision {
+            throw ServiceError.invalidConfiguration("AI recognition permission changed. Try identification again.")
+        }
+        try result.validate()
+        guard result.request == request else {
+            throw ServiceError.invalidConfiguration("Image recognition returned a different selected image.")
+        }
+        return result
     }
 
     /// One-shot Phase B migration. Every present legacy SQLite base/WAL/SHM set
@@ -4541,14 +4872,20 @@ public actor DaemonServiceRuntime {
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
         stopGeneration &+= 1
+        localTestClientScope = nil
         closeFailureInsightAdmission()
+        var localTestClientCleanupFailure: Error?
+        if let localTestClientLauncher {
+            do { _ = try await localTestClientLauncher.stop(reason: "PXE service stopped") }
+            catch { localTestClientCleanupFailure = error }
+        }
         await stopLazyPublicationControl()
         if let coordinator {
             await recordStateTransition(.stopping)
             do {
                 try await Self.runBounded(
                     timeout: 15,
-                    label: "PXEase daemon shutdown"
+                    label: "IPXease daemon shutdown"
                 ) {
                     try await coordinator.shutdown(maximumAttempts: 3)
                 }
@@ -4581,7 +4918,7 @@ public actor DaemonServiceRuntime {
             throw error
         }
         do {
-            try await Self.runBounded(timeout: 10, label: "PXEase orphan cleanup") {
+            try await Self.runBounded(timeout: 10, label: "IPXease orphan cleanup") {
                 try await self.cleanUpOrphanedShares()
             }
         } catch {
@@ -4592,6 +4929,8 @@ public actor DaemonServiceRuntime {
             ))
             throw error
         }
+        closeQualificationWindowsDerivative()
+        if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
     }
 
     private func start(
@@ -4652,7 +4991,7 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.starting, authorization: authorization, client: client)
         defer { releaseMutation() }
         let admittedStopGeneration = stopGeneration
-        guard !cleanupBlocked else {
+        guard !cleanupBlocked, qualificationWindowsDerivative == nil else {
             throw ServiceError.serviceAlreadyRunning
         }
         let previousOwner = owner
@@ -4722,6 +5061,39 @@ public actor DaemonServiceRuntime {
                 )
             }
         }
+        if let capture = qualificationCapture, let reference = capture.windowsServicingDerivative {
+            try reference.validate()
+            guard client == inProcessClientIdentity, capture.profileID != nil,
+                  capture.firmware == .uefiX64, capture.windowsSMBMode == .authenticatedSession,
+                  capture.clientBinding == nil else {
+                throw ServiceError.invalidConfiguration("A derived Windows boot image requires its explicit attended UEFI test and authenticated installation source.")
+            }
+            let captureGrant = try await ensureManagementPolicy().authorize(
+                operationID: UUID(), operation: .manageQualificationEvidence,
+                target: "windows-derivative:\(reference.id.uuidString)", client: client)
+            let workflow = try ensureWindowsServicingWorkflow()
+            let candidate = try await workflow.prepareCandidateForQualification(id: reference.id,
+                expectedOutputSHA256: reference.expectedOutputSHA256,
+                expectedReceiptSHA256: reference.expectedReceiptSHA256,
+                validateAuthority: { [weak self] in
+                    guard let self else { throw ServiceError.serviceNotRunning }
+                    try await self.validateWindowsDerivativeCaptureGrant(captureGrant,
+                        client: client, admittedStopGeneration: admittedStopGeneration)
+                })
+            do {
+                let binding = try candidate.binding
+                try binding.validate(reference: reference)
+                guard binding.imageID == capture.imageID, binding.profileID == capture.profileID,
+                      candidate.profile.isEnabled, candidate.profile.installMode == .manual,
+                      candidate.profile.windowsSMBMode == .authenticatedSession,
+                      candidate.profile.allowedFirmware.contains(.uefiX64),
+                      stopGeneration == admittedStopGeneration, owner == client,
+                      qualificationWindowsDerivative == nil else { throw WindowsServicingError.invalidSelection }
+                qualificationWindowsDerivative = candidate
+                _ = await recordServiceEvent(.log(level: .information,
+                    message: "Unqualified Windows derivative selected: candidate=\(binding.candidateID.uuidString) image=\(binding.imageID.uuidString) profile=\(binding.profileID.uuidString) receipt=\(binding.receiptSHA256) bootWIM=\(binding.outputWIMSHA256) binding=\(try binding.identitySHA256). Original installation source remains \(binding.sourceImageSHA256)."))
+            } catch { candidate.close(); throw error }
+        }
         let smb = try TemporarySMBShareManager(
             allowedRoot: libraryRoot,
             ledgerURL: stateRoot.appendingPathComponent("smb-shares.json")
@@ -4772,11 +5144,17 @@ public actor DaemonServiceRuntime {
         } else {
             qualificationCaptureSourceMode = qualificationCapture?.windowsSMBMode
         }
+        let automaticCaptureScope = try DaemonAutomaticWindowsCaptureScope(
+            capture: qualificationCapture,
+            sourceMode: qualificationCaptureSourceMode,
+            catalog: catalog,
+            profiles: metadataProfiles
+        )
         let windowsPublicationContexts: [UUID: WindowsBootPublicationContext]
         if let qualificationCapture,
            let image = catalog.images.first(where: { $0.id == qualificationCapture.imageID }),
            image.classification.family == .windows11 || image.classification.family == .windows10 {
-            if qualificationCaptureSourceMode == .notRequired {
+            if qualificationCaptureSourceMode == .notRequired || automaticCaptureScope != nil {
                 windowsPublicationContexts = [:]
             } else {
                 windowsPublicationContexts = try await windowsSessions.prepare(
@@ -4813,6 +5191,11 @@ public actor DaemonServiceRuntime {
             bootPayloadStorageBudget: library.bootPayloadStorageBudget
         )
         self.publisher = publisher
+        if let derivative = qualificationWindowsDerivative {
+            try await publisher.setWindowsServicingQualificationDerivative(derivative)
+            guard stopGeneration == admittedStopGeneration,
+                  qualificationWindowsDerivative === derivative else { throw CancellationError() }
+        }
         if qualificationCapture != nil {
             _ = try await library.reconcileOperations(publish: { catalog, record in
                 let profiles = try await library.catalogMetadataSnapshot().profiles
@@ -4862,16 +5245,41 @@ public actor DaemonServiceRuntime {
         }
 
         let initialPublication: LibraryOperationPublicationReceipt
-        if let catalogueInput {
-            let publication = try await publisher.publishCatalogue(
-                catalog: catalog,
-                profiles: metadataProfiles,
-                sources: catalogueInput.sources,
-                discoveries: catalogueInput.discoveries,
-                serverAddress: payload.address,
-                httpPort: payload.httpPort,
-                operationID: operationID
-            )
+        if catalogueInput != nil || automaticCaptureScope != nil {
+            let publication: BootPublication
+            if let automaticCaptureScope {
+                guard let image = catalog.images.first(where: { $0.id == automaticCaptureScope.imageID }),
+                      let profile = initialCaptureProfiles?.first,
+                      automaticCaptureScope.matches(profile: profile, image: image) else {
+                    throw ServiceError.invalidConfiguration(
+                        "The exact automatic Windows test profile changed before publication."
+                    )
+                }
+                let exactCatalog = ImageCatalog(
+                    schemaVersion: catalog.schemaVersion,
+                    revision: catalog.revision,
+                    images: [image]
+                )
+                publication = try await publisher.publishQualificationCaptureCatalogue(
+                    catalog: exactCatalog,
+                    profiles: [profile],
+                    serverAddress: payload.address,
+                    httpPort: payload.httpPort,
+                    operationID: operationID
+                )
+            } else if let catalogueInput {
+                publication = try await publisher.publishCatalogue(
+                    catalog: catalog,
+                    profiles: metadataProfiles,
+                    sources: catalogueInput.sources,
+                    discoveries: catalogueInput.discoveries,
+                    serverAddress: payload.address,
+                    httpPort: payload.httpPort,
+                    operationID: operationID
+                )
+            } else {
+                throw ServiceError.invalidConfiguration("The catalogue source is unavailable.")
+            }
             guard publication.payloadsAreSelfContained else {
                 throw ServiceError.invalidConfiguration(
                     "The metadata catalogue publication is not generation-local."
@@ -4944,7 +5352,7 @@ public actor DaemonServiceRuntime {
             catalogRevision: initialCatalogRevision
         )
         let lazyControlSocketURL: URL?
-        if catalogueInput != nil {
+        if catalogueInput != nil || automaticCaptureScope != nil {
             let selectionCoordinator = try LazyPublicationSelectionCoordinator(
                 maximumConcurrentPreparations: 1,
                 preparation: { [weak self] request, clientBinding in
@@ -4978,6 +5386,9 @@ public actor DaemonServiceRuntime {
                 }
             )
             lazyPublicationStopping = false
+            automaticWindowsCaptureScope = automaticCaptureScope
+            automaticWindowsCaptureInterfaceBinding = automaticCaptureScope != nil && payload.proxyDHCPHostedByRunner
+                ? binding : nil
             lazyCatalogueGenerationID = initialPublication.generationID
             lazySelectionOverlay.removeAll(keepingCapacity: true)
             lazyPublicationSelectionCoordinator = selectionCoordinator
@@ -5033,6 +5444,12 @@ public actor DaemonServiceRuntime {
             ownerPID: client.processIdentifier,
             activeGeneration: initialPublication.generationID.uuidString.lowercased()
         )
+        let derivativeCaptureDuration: TimeInterval?
+        if let derivative = qualificationWindowsDerivative, let capture = qualificationCapture {
+            derivativeCaptureDuration = try WindowsServicingQualificationLifetime.remainingSeconds(
+                requestedSeconds: capture.durationSeconds,
+                expiresAt: derivative.review.manifest.scope.hardwareEvidenceExpiresAt)
+        } else { derivativeCaptureDuration = nil }
         await recordStateTransition(.starting)
         print("[pxedaemon] coordinator.start begin")
         let lease = try await coordinator.start(startConfiguration)
@@ -5041,17 +5458,30 @@ public actor DaemonServiceRuntime {
             try? await coordinator.stop(force: true)
             throw CancellationError()
         }
+        if let derivative = qualificationWindowsDerivative, let capture = qualificationCapture {
+            try Task.checkCancellation()
+            _ = try WindowsServicingQualificationLifetime.remainingSeconds(
+                requestedSeconds: capture.durationSeconds,
+                expiresAt: derivative.review.manifest.scope.hardwareEvidenceExpiresAt)
+        }
         self.coordinator = coordinator
         self.serviceConfiguration = coreConfiguration
         self.lease = lease
         self.owner = client
         if let qualificationCapture {
             qualificationCaptureOwner = client
+            let derivativeCaptureExpiresAt = qualificationWindowsDerivative?.review.manifest.scope.hardwareEvidenceExpiresAt
+            let expiryScope = DaemonQualificationCaptureExpiryScope(owner: client,
+                leaseID: lease.id, stopGeneration: admittedStopGeneration)
             qualificationCaptureTask = Task { [weak self] in
                 do {
-                    try await Task.sleep(for: .seconds(qualificationCapture.durationSeconds))
+                    let remaining = derivativeCaptureExpiresAt.map { expiry in
+                        min(derivativeCaptureDuration ?? TimeInterval(qualificationCapture.durationSeconds),
+                            max(0, TimeInterval(expiry) - Date().timeIntervalSince1970))
+                    } ?? TimeInterval(qualificationCapture.durationSeconds)
+                    try await Task.sleep(for: .seconds(remaining))
                     guard !Task.isCancelled else { return }
-                    await self?.expireQualificationCapture()
+                    await self?.expireQualificationCapture(scope: expiryScope)
                 } catch {
                     // Cancellation is the expected path for an explicit Stop.
                 }
@@ -5078,7 +5508,7 @@ public actor DaemonServiceRuntime {
                         cleanupBlocked = true
                         await recordBackendObservations(await failedCoordinator.snapshot())
                         throw ServiceError.commandFailed(
-                            executable: "PXEase service startup",
+                            executable: "IPXease service startup",
                             status: -1,
                             message: "Startup failed: \(startupError.localizedDescription). Cleanup failed: \(cleanupError.localizedDescription)"
                         )
@@ -5090,7 +5520,7 @@ public actor DaemonServiceRuntime {
                         owner = client
                         cleanupBlocked = true
                         throw ServiceError.commandFailed(
-                            executable: "PXEase service startup",
+                            executable: "IPXease service startup",
                             status: -1,
                             message: "Startup failed: \(startupError.localizedDescription). Windows cleanup failed: \(cleanupError.localizedDescription)"
                         )
@@ -5106,6 +5536,7 @@ public actor DaemonServiceRuntime {
                 windowsInstallSessions = nil
                 serviceConfiguration = nil
                 activeDeploymentRunIdentity = nil
+                closeQualificationWindowsDerivative()
                 cleanupBlocked = false
                 await recordStateTransition(.stopped)
                 await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
@@ -5118,7 +5549,8 @@ public actor DaemonServiceRuntime {
         operationID: UUID,
         gracePeriod: TimeInterval,
         holdForMaintenance: Bool,
-        client: DaemonXPCClientIdentity
+        client: DaemonXPCClientIdentity,
+        expectedCaptureExpiry: DaemonQualificationCaptureExpiryScope? = nil
     ) async throws {
         try await ensureManagementPolicy().authorize(
             operationID: operationID,
@@ -5126,7 +5558,12 @@ public actor DaemonServiceRuntime {
             target: "server",
             client: client
         )
-        qualificationCaptureTask?.cancel()
+        if let expectedCaptureExpiry {
+            guard expectedCaptureExpiry.matches(owner: owner, captureOwner: qualificationCaptureOwner,
+                leaseID: lease?.id, stopGeneration: stopGeneration, isCancelled: Task.isCancelled) else { return }
+            // This is the executing timer's owned cleanup; cancelling that task
+            // here would cancel the cleanup commands themselves.
+        } else { qualificationCaptureTask?.cancel() }
         qualificationCaptureTask = nil
         qualificationCaptureOwner = nil
         var clearMaintenanceOnFailure = false
@@ -5147,7 +5584,13 @@ public actor DaemonServiceRuntime {
             }
         }
         stopGeneration &+= 1
+        localTestClientScope = nil
         closeFailureInsightAdmission()
+        var localTestClientCleanupFailure: Error?
+        if let localTestClientLauncher {
+            do { _ = try await localTestClientLauncher.stop(reason: "PXE service stopped") }
+            catch { localTestClientCleanupFailure = error }
+        }
         await stopLazyPublicationControl()
         guard let coordinator else {
             await finishDataPlaneObservationCapture(
@@ -5164,13 +5607,15 @@ public actor DaemonServiceRuntime {
             await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
             await recordRevisionChange()
             clearMaintenanceOnFailure = false
+            closeQualificationWindowsDerivative()
+            if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
             return
         }
         await recordStateTransition(.stopping)
         do {
             try await Self.runBounded(
                 timeout: max(0.25, min(gracePeriod, 30)),
-                label: "PXEase emergency stop"
+                label: "IPXease emergency stop"
             ) {
                 // The stable management-owner policy authorizes this path. A
                 // stale lease PID must not prevent cleanup by a relaunched app.
@@ -5207,6 +5652,8 @@ public actor DaemonServiceRuntime {
             }
         }
         clearMaintenanceOnFailure = false
+        closeQualificationWindowsDerivative()
+        if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
     }
 
     private func heartbeat(claimedPID: Int32, client: DaemonXPCClientIdentity) async throws {
@@ -5221,14 +5668,45 @@ public actor DaemonServiceRuntime {
         if let owner, owner != client { throw ServiceError.leaseRejected }
     }
 
-    private func expireQualificationCapture() async {
-        guard let owner = qualificationCaptureOwner, coordinator != nil else { return }
+    private func validateWindowsDerivativeCaptureGrant(_ grant: ManagementAuthorizationGrant,
+        client: DaemonXPCClientIdentity, admittedStopGeneration: UInt64) async throws {
+        guard client == inProcessClientIdentity, owner == client,
+              stopGeneration == admittedStopGeneration else { throw ServiceError.leaseRejected }
+        try await ensureManagementPolicy().revalidate(grant, client: client)
+        guard owner == client, stopGeneration == admittedStopGeneration else { throw ServiceError.leaseRejected }
+    }
+
+    private func validateCurrentWindowsDerivative(_ expected: VerifiedWindowsServicingCandidate?,
+        admittedStopGeneration: UInt64) async throws {
+        guard stopGeneration == admittedStopGeneration, !lazyPublicationStopping,
+              qualificationWindowsDerivative === expected else { throw CancellationError() }
+        if let expected {
+            guard let owner, qualificationCaptureOwner == owner else { throw ServiceError.leaseRejected }
+            try await expected.validate()
+            guard stopGeneration == admittedStopGeneration, !lazyPublicationStopping,
+                  qualificationWindowsDerivative === expected,
+                  qualificationCaptureOwner == owner else { throw CancellationError() }
+        }
+    }
+
+    /// Called only after owned preparation, HTTP, mounts/shares and generation
+    /// retirement have joined. Failed cleanup retains the descriptor authority.
+    private func closeQualificationWindowsDerivative() {
+        qualificationWindowsDerivative?.close()
+        qualificationWindowsDerivative = nil
+    }
+
+    private func expireQualificationCapture(scope: DaemonQualificationCaptureExpiryScope) async {
+        guard coordinator != nil,
+              scope.matches(owner: owner, captureOwner: qualificationCaptureOwner,
+                  leaseID: lease?.id, stopGeneration: stopGeneration, isCancelled: Task.isCancelled) else { return }
         do {
             try await stop(
                 operationID: UUID(),
                 gracePeriod: 10,
                 holdForMaintenance: false,
-                client: owner
+                client: scope.owner,
+                expectedCaptureExpiry: scope
             )
         } catch {
             // The existing cleanup/stop retry paths remain authoritative. The
@@ -5725,9 +6203,19 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        let localTarget = PXECore.LocalRecipePackScope.isLocal(
+            try PXECore.RecipePackCanonicalizer.decode(request.archive.canonicalManifest).packID)
+        if localTarget { try await requireLocalRecipeOffline() }
         let library = try ensureManagedLibrary()
+        let packs = try await library.recipePacks()
+        let localChange = localTarget || (request.activateAfterInstall
+            && packs.active.map { PXECore.LocalRecipePackScope.isLocal($0.packID) } == true)
+        if localChange { try await requireLocalRecipeOffline() }
+        try await ensureManagementPolicy().revalidate(authorization, client: client)
+        if localChange { try await requireLocalRecipeOffline() }
+        try Task.checkCancellation()
         let result = try await library.installRecipePack(request, commandID: operationID)
-        if request.activateAfterInstall, result.listing.revision != request.expectedRevision {
+        if !localChange, request.activateAfterInstall, result.listing.revision != request.expectedRevision {
             try await republishAfterRecipePackChange(library: library, operationID: operationID)
         }
         revision &+= 1
@@ -5750,9 +6238,17 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        let localTarget = PXECore.LocalRecipePackScope.isLocal(request.packID)
+        if localTarget { try await requireLocalRecipeOffline() }
         let library = try ensureManagedLibrary()
+        let packs = try await library.recipePacks()
+        let localChange = localTarget || packs.active.map { PXECore.LocalRecipePackScope.isLocal($0.packID) } == true
+        if localChange { try await requireLocalRecipeOffline() }
+        try await ensureManagementPolicy().revalidate(authorization, client: client)
+        if localChange { try await requireLocalRecipeOffline() }
+        try Task.checkCancellation()
         let result = try await library.activateRecipePack(request, commandID: operationID)
-        if result.listing.revision != request.expectedRevision {
+        if !localChange, result.listing.revision != request.expectedRevision {
             try await republishAfterRecipePackChange(library: library, operationID: operationID)
         }
         revision &+= 1
@@ -5776,8 +6272,16 @@ public actor DaemonServiceRuntime {
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
         let library = try ensureManagedLibrary()
+        let packs = try await library.recipePacks()
+        let localChange = [packs.active, packs.previous].compactMap { $0 }.contains {
+            PXECore.LocalRecipePackScope.isLocal($0.packID)
+        }
+        if localChange { try await requireLocalRecipeOffline() }
+        try await ensureManagementPolicy().revalidate(authorization, client: client)
+        if localChange { try await requireLocalRecipeOffline() }
+        try Task.checkCancellation()
         let result = try await library.rollbackRecipePack(request, commandID: operationID)
-        try await republishAfterRecipePackChange(library: library, operationID: operationID)
+        if !localChange { try await republishAfterRecipePackChange(library: library, operationID: operationID) }
         revision &+= 1
         await recordRevisionChange()
         return result
@@ -5945,6 +6449,90 @@ public actor DaemonServiceRuntime {
         default:
             false
         }
+    }
+
+    // Discovery observation is app-hosted only. It does not add a privileged
+    // XPC command, start the data plane, prepare media, publish, or invoke AI.
+    private func requireHostedFolderClient(_ client: DaemonXPCClientIdentity) async throws {
+        guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
+        try await authorizeImageLocationRead(client)
+    }
+
+    public func hostedFolderSources(client: DaemonXPCClientIdentity) async throws -> [PXECore.LibrarySource] {
+        try await requireHostedFolderClient(client)
+        guard let library = try existingManagedLibrary() else { return [] }
+        return try await library.librarySources()
+    }
+
+    public func hostedFolderCheckpoint(sourceID: UUID, client: DaemonXPCClientIdentity) async throws -> PXECore.FolderReconciliationCheckpoint? {
+        try await requireHostedFolderClient(client)
+        return try await existingManagedLibrary()?.folderCheckpoint(sourceID: sourceID)
+    }
+
+    public func hostedFolderRunningGeneration(sourceID: UUID, client: DaemonXPCClientIdentity) async throws -> PXECore.FolderScanGeneration? {
+        try await requireHostedFolderClient(client)
+        return try await existingManagedLibrary()?.folderRunningGeneration(sourceID: sourceID)
+    }
+
+    public func hostedFolderPage(sourceID: UUID, revision: UInt64, cursor: PXECore.FolderObservationPageCursor?,
+                                 query: String, limit: Int, client: DaemonXPCClientIdentity) async throws -> PXECore.FolderObservationPage {
+        try await requireHostedFolderClient(client)
+        guard let library = try existingManagedLibrary() else { throw ServiceError.invalidConfiguration("The managed library does not exist.") }
+        return try await library.folderObservationPage(sourceID: sourceID, revision: revision, cursor: cursor, query: query, limit: limit)
+    }
+
+    private func hostedFolderMutation<T: Sendable>(target: String, client: DaemonXPCClientIdentity,
+        operation: @Sendable (ManagedLibrary) async throws -> T) async throws -> T {
+        guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
+        let authorization = try await ensureManagementPolicy().authorize(operationID: UUID(),
+            operation: .changeLibraryConfiguration, target: target, client: client)
+        try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
+        defer { releaseMutation() }
+        try authorizeLibraryMutation(client)
+        guard let library = try existingManagedLibrary() else { throw ServiceError.invalidConfiguration("The managed library does not exist.") }
+        return try await operation(library)
+    }
+
+    public func hostedFolderBegin(_ generation: PXECore.FolderScanGeneration, oneTime: Bool,
+                                  client: DaemonXPCClientIdentity) async throws -> PXECore.FolderScanGeneration {
+        try generation.validate()
+        return try await hostedFolderMutation(target: "folder-generation:\(generation.id.uuidString)", client: client) { library in
+            try await library.beginFolderGeneration(generation, oneTime: oneTime)
+        }
+    }
+
+    public func hostedFolderAppend(_ page: PXECore.FolderScanPage, client: DaemonXPCClientIdentity) async throws -> PXECore.FolderScanGeneration {
+        try await hostedFolderMutation(target: "folder-page:\(page.generationID.uuidString)", client: client) { library in
+            try await library.appendFolderPage(page)
+        }
+    }
+
+    public func hostedFolderFinish(_ id: UUID, authority: PXECore.FolderSourceAuthority, at: Date,
+                                   client: DaemonXPCClientIdentity) async throws -> PXECore.FolderScanCompletionReceipt {
+        let result = try await hostedFolderMutation(target: "folder-completion:\(id.uuidString)", client: client) { library in
+            try await library.finishFolderGeneration(id, authority: authority, at: at)
+        }
+        if result.didCommit { revision &+= 1; await recordRevisionChange() }
+        return result.receipt
+    }
+
+    public func hostedFolderAbort(_ id: UUID, reason: PXECore.FolderScanTerminalReason,
+                                  client: DaemonXPCClientIdentity) async throws {
+        try await hostedFolderMutation(target: "folder-abort:\(id.uuidString)", client: client) { library in
+            try await library.abortFolderGeneration(id, reason: reason)
+        }
+    }
+
+    public func hostedFolderFailure(_ result: PXECore.LibrarySourceScanResult, client: DaemonXPCClientIdentity) async throws {
+        try result.validateForPersistence()
+        guard result.outcome == .failed, result.images.isEmpty else {
+            throw ServiceError.invalidConfiguration("Folder observation may record only an empty failed scan through this adapter.")
+        }
+        try await hostedFolderMutation(target: "folder-failure:\(result.sourceID.uuidString)", client: client) { library in
+            try await library.commitLibrarySourceScan(result)
+        }
+        revision &+= 1
+        await recordRevisionChange()
     }
 
     private func upsertLibrarySource(
@@ -6121,6 +6709,149 @@ public actor DaemonServiceRuntime {
             revision &+= 1
             await recordRevisionChange()
         }
+    }
+
+    /// Hosted servicing remains unprivileged. These methods have no runner RPC
+    /// or deployment side effect and preserve the current single library actor.
+    public func windowsServicingStatus(client: DaemonXPCClientIdentity) async throws -> WindowsServicingWorkflowStatus {
+        try await requireHostedFolderClient(client)
+        let result = try await ensureWindowsServicingWorkflow().status()
+        try await requireHostedFolderClient(client)
+        return result
+    }
+
+    public func enrollWindowsServicingWorker(_ request: WindowsServicingEnrollmentRequest,
+                                            client: DaemonXPCClientIdentity) async throws {
+        try await hostedServicingMutation(target: "windows-worker-enroll", client: client) { workflow, validator in
+            try await workflow.enroll(request, validateAuthority: validator)
+        }
+    }
+
+    public func prepareWindowsServicingPlan(_ request: WindowsServicingPreparationRequest,
+                                           client: DaemonXPCClientIdentity) async throws -> WindowsServicingPlanReview {
+        try await hostedServicingMutation(target: "windows-servicing-review", client: client) { workflow, validator in
+            try await workflow.prepare(request, validateAuthority: validator)
+        }
+    }
+
+    public func startWindowsServicingPlan(planID: UUID, expectedManifestSHA256: String,
+                                         client: DaemonXPCClientIdentity) async throws -> WindowsServicingCandidateReview {
+        try await hostedServicingMutation(target: "windows-servicing:\(planID.uuidString)", client: client) { workflow, validator in
+            try await workflow.start(planID: planID, expectedManifestSHA256: expectedManifestSHA256, validateAuthority: validator)
+        }
+    }
+
+    public func cancelWindowsServicing(client: DaemonXPCClientIdentity) async throws {
+        // Cancellation is cleanup of this app's already admitted physical job.
+        // Owner changes cannot prevent that cleanup; another peer cannot request it.
+        guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
+        try await ensureWindowsServicingWorkflow().cancel()
+    }
+
+    public func reconcileWindowsServicing(client: DaemonXPCClientIdentity) async throws {
+        guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
+        // Reconciliation has no result/publication authority. It can only
+        // confirm the exact retained worker's physical completion.
+        try await ensureWindowsServicingWorkflow().reconcile()
+    }
+
+    public func windowsServicingCandidateURL(id: UUID, expectedSHA256: String,
+                                            client: DaemonXPCClientIdentity) async throws -> URL {
+        try await requireHostedFolderClient(client)
+        let result = try await ensureWindowsServicingWorkflow().candidateURL(id: id, expectedSHA256: expectedSHA256)
+        try await requireHostedFolderClient(client)
+        return result
+    }
+
+    func prepareCandidateForQualification(id: UUID, expectedOutputSHA256: String, expectedReceiptSHA256: String,
+                                         client: DaemonXPCClientIdentity) async throws -> VerifiedWindowsServicingCandidate {
+        try await hostedServicingMutation(target: "windows-derivative-qualification:\(id.uuidString)", client: client) { workflow, validator in
+            try await workflow.prepareCandidateForQualification(id: id, expectedOutputSHA256: expectedOutputSHA256,
+                expectedReceiptSHA256: expectedReceiptSHA256, validateAuthority: validator)
+        }
+    }
+
+    public func discardWindowsServicingCandidate(id: UUID, expectedSHA256: String,
+                                                client: DaemonXPCClientIdentity) async throws {
+        try await hostedServicingMutation(target: "windows-candidate-discard:\(id.uuidString)", client: client) { workflow, validator in
+            try await workflow.discardCandidate(id: id, expectedSHA256: expectedSHA256, validateAuthority: validator)
+        }
+    }
+
+    private func hostedServicingMutation<T: Sendable>(
+        target: String, client: DaemonXPCClientIdentity,
+        operation: @Sendable (WindowsServicingWorkflow, @escaping @Sendable () async throws -> Void) async throws -> T
+    ) async throws -> T {
+        guard client == inProcessClientIdentity, client.effectiveUserIdentifier > 0 else { throw ServiceError.leaseRejected }
+        let grant = try await ensureManagementPolicy().authorize(operationID: UUID(),
+            operation: .changeLibraryConfiguration, target: target, client: client)
+        try await acquireMutation(.configuringLibrary, authorization: grant, client: client)
+        let workflow: WindowsServicingWorkflow
+        do {
+            try authorizeLibraryMutation(client)
+            workflow = try ensureWindowsServicingWorkflow()
+            releaseMutation()
+        } catch { releaseMutation(); throw error }
+        // Private remote servicing owns its own journal/admission. Holding the
+        // shared PXE mutation queue for DISM would prevent timely listener Stop.
+        // Current namespace and grant fences replace that unnecessary lock.
+        let validator: @Sendable () async throws -> Void = {
+            try await self.validateHostedServicingGrant(grant, client: client)
+        }
+        try await validator()
+        let result = try await operation(workflow, validator)
+        try await validator()
+        revision &+= 1; await recordRevisionChange()
+        return result
+    }
+    public func prepareWindowsDriverArchiveExtraction(_ request: WindowsDriverArchivePreparationRequest,
+        client: DaemonXPCClientIdentity) async throws -> WindowsDriverArchivePlanReview {
+        try await hostedServicingMutation(target: "windows-driver-archive-review", client: client) { workflow, validator in
+            try await workflow.prepareWindowsDriverArchiveExtraction(request, validateAuthority: validator)
+        }
+    }
+    public func startWindowsDriverArchiveExtraction(planID: UUID, expectedRequestSHA256: String,
+        client: DaemonXPCClientIdentity) async throws -> WindowsDriverExtractedSourceReview {
+        try await hostedServicingMutation(target: "windows-driver-archive:\(planID.uuidString)", client: client) { workflow, validator in
+            try await workflow.startWindowsDriverArchiveExtraction(planID: planID, expectedRequestSHA256: expectedRequestSHA256,
+                validateAuthority: validator)
+        }
+    }
+    public func adoptExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String,
+        client: DaemonXPCClientIdentity) async throws -> PXECore.WindowsDriverSourceRecord {
+        try await hostedServicingMutation(target: "windows-extracted-source-adopt:\(sourceID.uuidString)", client: client) { workflow, validator in
+            try await workflow.adoptExtractedWindowsDriverSource(sourceID: sourceID, expectedReceiptSHA256: expectedReceiptSHA256,
+                validateAuthority: validator)
+        }
+    }
+    public func prepareExtractedWindowsDriverPackage(sourceID: UUID, expectedReceiptSHA256: String, infRelativePath: String,
+        client: DaemonXPCClientIdentity) async throws -> URL {
+        try await hostedServicingMutation(target: "windows-extracted-package:\(sourceID.uuidString)", client: client) { workflow, validator in
+            try await workflow.prepareExtractedWindowsDriverPackage(sourceID: sourceID, expectedReceiptSHA256: expectedReceiptSHA256,
+                infRelativePath: infRelativePath, validateAuthority: validator)
+        }
+    }
+    public func discardExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String,
+        client: DaemonXPCClientIdentity) async throws {
+        try await hostedServicingMutation(target: "windows-extracted-source-discard:\(sourceID.uuidString)", client: client) { workflow, validator in
+            try await workflow.discardExtractedWindowsDriverSource(sourceID: sourceID, expectedReceiptSHA256: expectedReceiptSHA256,
+                validateAuthority: validator)
+        }
+    }
+    private func validateHostedServicingGrant(_ grant: ManagementAuthorizationGrant,
+                                            client: DaemonXPCClientIdentity) async throws {
+        guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
+        try await ensureManagementPolicy().revalidate(grant, client: client)
+        try authorizeLibraryMutation(client)
+    }
+    private func ensureWindowsServicingWorkflow() throws -> WindowsServicingWorkflow {
+        guard geteuid() > 0 else { throw ServiceError.leaseRejected }
+        if let windowsServicingWorkflow { return windowsServicingWorkflow }
+        let library = try ensureManagedLibrary()
+        let workflow = try WindowsServicingWorkflow(library: library,
+            root: baseRoot.appendingPathComponent("WindowsServicing", isDirectory: true))
+        windowsServicingWorkflow = workflow
+        return workflow
     }
 
     private func ensureManagedLibrary() throws -> ManagedLibrary {
@@ -6444,6 +7175,11 @@ public actor DaemonServiceRuntime {
 
     private func stopLazyPublicationControl() async {
         lazyPublicationStopping = true
+        automaticWindowsCaptureScope = nil
+        automaticWindowsCaptureInterfaceBinding = nil
+        let neighborWaiters = windowsCaptureNeighborAdmissionWaiters.values.flatMap { $0 }
+        windowsCaptureNeighborAdmissionWaiters.removeAll()
+        for waiter in neighborWaiters { waiter.resume() }
         if let selectionCoordinator = lazyPublicationSelectionCoordinator {
             await selectionCoordinator.invalidateSelections()
         }
@@ -6475,7 +7211,7 @@ public actor DaemonServiceRuntime {
               let publisher,
               lazyCatalogueGenerationID == request.catalogueGenerationID,
               activeDeploymentRunIdentity?.publicationGenerationID == request.catalogueGenerationID else {
-            return unavailable("The active catalogue changed. Reload the PXEase menu.")
+            return unavailable("The active catalogue changed. Reload the IPXease menu.")
         }
         do {
             let entry = try await publisher.activeCatalogueEntry(
@@ -6484,15 +7220,30 @@ public actor DaemonServiceRuntime {
             )
             guard entry.isSelectable,
                   entry.selectionCapability?.token == request.capabilityToken,
-                  let client = authoritativeLazyClient(address: request.clientAddress) else {
+                  let client = await resolveCurrentLazyClient(address: request.clientAddress),
+                  automaticWindowsCaptureScope.map({ scope in
+                      entry.profile.map { scope.matches(reference: $0) } == true
+                  }) ?? true else {
                 return unavailable(
                     "An authoritative current PXE client session is required for preparation."
                 )
+            }
+            guard !lazyPublicationStopping,
+                  lazyPublicationSelectionCoordinator === selectionCoordinator,
+                  lazyCatalogueGenerationID == request.catalogueGenerationID,
+                  activeDeploymentRunIdentity?.publicationGenerationID == request.catalogueGenerationID else {
+                return unavailable("The active catalogue changed. Reload the IPXease menu.")
             }
             let outcome = await selectionCoordinator.outcome(
                 for: request,
                 clientBinding: client.binding
             )
+            guard !lazyPublicationStopping,
+                  lazyPublicationSelectionCoordinator === selectionCoordinator,
+                  lazyCatalogueGenerationID == request.catalogueGenerationID,
+                  activeDeploymentRunIdentity?.publicationGenerationID == request.catalogueGenerationID else {
+                return unavailable("The active catalogue changed. Reload the IPXease menu.")
+            }
             updateLazySelectionOverlay(
                 request: request,
                 clientBinding: client.binding,
@@ -6502,6 +7253,185 @@ public actor DaemonServiceRuntime {
         } catch {
             return unavailable("The catalogue selection is no longer active.")
         }
+    }
+
+    private func currentAutomaticWindowsNeighborScope() -> DaemonAutomaticWindowsNeighborScope? {
+        guard !lazyPublicationStopping,
+              let capture = automaticWindowsCaptureScope,
+              let binding = automaticWindowsCaptureInterfaceBinding,
+              let configuration = serviceConfiguration,
+              configuration.interfaceName == binding.interfaceName,
+              configuration.serverAddress.rawValue == binding.address,
+              configuration.subnet.description == "\(binding.network)/\(binding.prefixLength)",
+              let owner, qualificationCaptureOwner == owner,
+              coordinator != nil,
+              let lease, lease.ownerPID == owner.processIdentifier,
+              lease.expiresAt > Date(),
+              telemetryMonitoringStartedAt != nil,
+              telemetryDiscontinuity == nil,
+              let generationID = lazyCatalogueGenerationID,
+              let deploymentRun = activeDeploymentRunIdentity,
+              deploymentRun.publicationGenerationID == generationID else { return nil }
+        return DaemonAutomaticWindowsNeighborScope(
+            capture: capture, deploymentRun: deploymentRun, owner: owner,
+            interfaceBinding: binding, stopGeneration: stopGeneration
+        )
+    }
+
+    /// The split runner lane has no local DHCP telemetry. For its one explicit
+    /// hardware test, the actual HTTP peer can instead be observed in the OS
+    /// Ethernet-neighbor table. The privileged credential broker independently
+    /// verifies the same MAC before handing credentials to WinPE.
+    private func resolveCurrentLazyClient(address: String) async -> AuthoritativeLazyClient? {
+        if currentOwnedLocalTestNeighborScope() != nil {
+            if let client = await resolveOwnedLocalTestNeighbor(address: address) { return client }
+            if let existing = authoritativeLazyClient(address: address), localTestTelemetryOwners[existing.sessionID] == nil {
+                return existing
+            }
+            return nil
+        }
+        guard automaticWindowsCaptureInterfaceBinding != nil else {
+            return authoritativeLazyClient(address: address)
+        }
+        guard let scope = currentAutomaticWindowsNeighborScope(),
+              let addressValue = try? PXECore.IPv4Address(address) else { return nil }
+        do {
+            // Re-resolve the selected wired interface before and after the
+            // bounded kernel lookup; a removed or changed interface fails shut.
+            guard try interfaceResolver.resolve(
+                interfaceName: scope.interfaceBinding.interfaceName,
+                address: scope.interfaceBinding.address
+            ) == scope.interfaceBinding,
+                  let binding = try await windowsCaptureNeighborResolver.resolve(
+                    address: address, binding: scope.interfaceBinding
+                  ),
+                  scope == currentAutomaticWindowsNeighborScope(),
+                  try interfaceResolver.resolve(
+                    interfaceName: scope.interfaceBinding.interfaceName,
+                    address: scope.interfaceBinding.address
+                  ) == scope.interfaceBinding else { return nil }
+            try Task.checkCancellation()
+            let octets = stride(from: 0, to: binding.count, by: 2).map { offset in
+                let start = binding.index(binding.startIndex, offsetBy: offset)
+                let end = binding.index(start, offsetBy: 2)
+                return String(binding[start..<end])
+            }
+            let mac = try PXECore.MACAddress(octets.joined(separator: ":"))
+            // Several HTTP polls may observe the same new MAC before the
+            // first session write finishes. Reserve its identity before that
+            // await so one real peer cannot create duplicate active sessions.
+            let admissionKeys = ["ip:\(address)", "mac:\(binding)"]
+            while let blockedKey = admissionKeys.first(where: { windowsCaptureNeighborAdmissions[$0] != nil }) {
+                guard (windowsCaptureNeighborAdmissionWaiters[blockedKey]?.count ?? 0) < 64 else { return nil }
+                await withCheckedContinuation { continuation in
+                    windowsCaptureNeighborAdmissionWaiters[blockedKey, default: []].append(continuation)
+                }
+                try Task.checkCancellation()
+                guard scope == currentAutomaticWindowsNeighborScope() else { return nil }
+            }
+            let admissionID = UUID()
+            for key in admissionKeys { windowsCaptureNeighborAdmissions[key] = admissionID }
+            defer {
+                for key in admissionKeys where windowsCaptureNeighborAdmissions[key] == admissionID {
+                    windowsCaptureNeighborAdmissions.removeValue(forKey: key)
+                    let waiters = windowsCaptureNeighborAdmissionWaiters.removeValue(forKey: key) ?? []
+                    for waiter in waiters { waiter.resume() }
+                }
+            }
+            guard scope == currentAutomaticWindowsNeighborScope() else { return nil }
+            let currentSessions = telemetrySessions.values.filter {
+                $0.endedAt == nil && $0.deploymentRun == scope.deploymentRun
+            }
+            guard !currentSessions.contains(where: {
+                ($0.client.ipAddress == addressValue && $0.client.macAddress != mac)
+                    || ($0.client.macAddress == mac
+                        && $0.client.ipAddress != nil && $0.client.ipAddress != addressValue)
+            }) else { return nil }
+            let observedAt = Date()
+            guard let sessionID = await ensureTelemetrySession(
+                macAddress: mac, observedAt: observedAt,
+                discoveryStage: .ipxeMenu,
+                discoveryMessage: "HTTP menu peer observed in the selected Ethernet interface's kernel neighbor table."
+            ),
+                  scope == currentAutomaticWindowsNeighborScope(),
+                  await updateTelemetrySession(
+                    id: sessionID, observedAt: observedAt, proposedStage: .ipxeMenu,
+                    ipAddress: addressValue,
+                    message: "HTTP menu selection matched the current Ethernet neighbor."
+                  ),
+                  scope == currentAutomaticWindowsNeighborScope(),
+                  try interfaceResolver.resolve(
+                    interfaceName: scope.interfaceBinding.interfaceName,
+                    address: scope.interfaceBinding.address
+                  ) == scope.interfaceBinding,
+                  let client = authoritativeLazyClient(address: address),
+                  client.binding == binding else { return nil }
+            return client
+        } catch { return nil }
+    }
+
+    private func currentOwnedLocalTestNeighborScope() -> OwnedLocalTestClientScope? {
+        guard let scope = localTestClientScope, !lazyPublicationStopping,
+              owner == scope.authority.owner, stopGeneration == scope.authority.stopGeneration,
+              lease?.id == scope.authority.localLeaseID,
+              lease.map({ $0.expiresAt > Date() }) == true,
+              activeDeploymentRunIdentity == scope.authority.deploymentRun,
+              lazyCatalogueGenerationID == scope.authority.deploymentRun.publicationGenerationID,
+              scope.hardDeadline > Date(),
+              (try? localTestProcessIdentityResolver(scope.physicalClientIdentity.processIdentifier)) == scope.physicalClientIdentity,
+              serviceConfiguration?.interfaceName == scope.authority.interfaceBinding.interfaceName,
+              serviceConfiguration?.serverAddress.rawValue == scope.authority.interfaceBinding.address,
+              serviceConfiguration?.httpPort == scope.authority.httpPort,
+              telemetryMonitoringStartedAt != nil, telemetryDiscontinuity == nil else { return nil }
+        return scope
+    }
+
+    /// The actual menu TCP peer must resolve to the unique MAC granted to the
+    /// registered virtual client. This is kernel-neighbor evidence, not DHCPACK.
+    private func resolveOwnedLocalTestNeighbor(address: String) async -> AuthoritativeLazyClient? {
+        guard let scope = currentOwnedLocalTestNeighborScope(),
+              let ip = try? PXECore.IPv4Address(address) else { return nil }
+        let canonical = scope.canonicalMAC.replacingOccurrences(of: ":", with: "")
+        do {
+            let binding = scope.authority.interfaceBinding
+            guard try interfaceResolver.resolve(interfaceName: binding.interfaceName, address: binding.address) == binding,
+                  let observed = try await windowsCaptureNeighborResolver.resolve(address: address, binding: binding),
+                  observed == canonical, scope == currentOwnedLocalTestNeighborScope(),
+                  try interfaceResolver.resolve(interfaceName: binding.interfaceName, address: binding.address) == binding else { return nil }
+            let keys = ["ip:\(address)", "mac:\(canonical)"]
+            while let blocked = keys.first(where: { windowsCaptureNeighborAdmissions[$0] != nil }) {
+                guard (windowsCaptureNeighborAdmissionWaiters[blocked]?.count ?? 0) < 64 else { return nil }
+                await withCheckedContinuation { windowsCaptureNeighborAdmissionWaiters[blocked, default: []].append($0) }
+                try Task.checkCancellation()
+                guard scope == currentOwnedLocalTestNeighborScope() else { return nil }
+            }
+            let admission = UUID()
+            for key in keys { windowsCaptureNeighborAdmissions[key] = admission }
+            defer {
+                for key in keys where windowsCaptureNeighborAdmissions[key] == admission {
+                    windowsCaptureNeighborAdmissions.removeValue(forKey: key)
+                    for waiter in windowsCaptureNeighborAdmissionWaiters.removeValue(forKey: key) ?? [] { waiter.resume() }
+                }
+            }
+            let mac = try PXECore.MACAddress(scope.canonicalMAC)
+            guard !telemetrySessions.values.contains(where: {
+                $0.endedAt == nil && $0.deploymentRun == scope.authority.deploymentRun
+                && (($0.client.ipAddress == ip && $0.client.macAddress != mac)
+                    || ($0.client.macAddress == mac && $0.client.ipAddress != nil && $0.client.ipAddress != ip))
+            }), scope == currentOwnedLocalTestNeighborScope() else { return nil }
+            let observedAt = Date()
+            guard let id = await ensureTelemetrySession(macAddress: mac, observedAt: observedAt,
+                discoveryStage: .ipxeMenu,
+                discoveryMessage: "Owned local Test Boot HTTP peer matched the helper-granted MAC in the kernel neighbor table."),
+                  scope == currentOwnedLocalTestNeighborScope() else { return nil }
+            localTestTelemetryOwners[id] = scope.authority.sessionID
+            guard await updateTelemetrySession(id: id, observedAt: observedAt, proposedStage: .ipxeMenu,
+                ipAddress: ip, message: "Current local Test Boot menu selection matched its registered bridge and kernel neighbor."),
+                  scope == currentOwnedLocalTestNeighborScope(),
+                  try interfaceResolver.resolve(interfaceName: binding.interfaceName, address: binding.address) == binding,
+                  let client = authoritativeLazyClient(address: address), client.binding == canonical else { return nil }
+            return client
+        } catch { return nil }
     }
 
     /// Resolves network identity only from the live helper-owned deployment
@@ -6528,6 +7458,11 @@ public actor DaemonServiceRuntime {
               telemetrySessionByIP[ipAddress] == session.id,
               telemetrySessionByMAC[session.client.macAddress] == session.id else {
             return nil
+        }
+        if localTestTelemetryOwners[session.id] != nil {
+            guard let scope = currentOwnedLocalTestNeighborScope(),
+                  localTestTelemetryOwners[session.id] == scope.authority.sessionID,
+                  session.client.macAddress.rawValue.lowercased() == scope.canonicalMAC else { return nil }
         }
         let matchingMAC = telemetrySessions.values.filter { candidate in
             candidate.endedAt == nil
@@ -6591,6 +7526,8 @@ public actor DaemonServiceRuntime {
         clientBinding: String
     ) async throws -> LazyPublicationPreparationResult {
         let admittedStopGeneration = stopGeneration
+        let captureScope = automaticWindowsCaptureScope
+        let derivative = qualificationWindowsDerivative
         var attachedSource: PreparedAttachedPublicationSource?
         var windowsPreparation: (
             manager: WindowsInstallSessionManager,
@@ -6610,7 +7547,7 @@ public actor DaemonServiceRuntime {
                   let library,
                   let configuration = serviceConfiguration,
                   let windowsInstallSessions,
-                  let client = authoritativeLazyClient(address: request.clientAddress),
+                  let client = await resolveCurrentLazyClient(address: request.clientAddress),
                   client.binding == clientBinding else {
                 throw ServiceError.invalidConfiguration(
                     "The authoritative client or catalogue generation changed."
@@ -6628,6 +7565,11 @@ public actor DaemonServiceRuntime {
                     "The selected capability is not bound to a boot profile."
                 )
             }
+            guard captureScope == automaticWindowsCaptureScope,
+                  captureScope.map({ $0.matches(reference: reference) }) ?? true else {
+                throw ServiceError.invalidConfiguration("The selected client or profile is outside this hardware test.")
+            }
+            try await validateCurrentWindowsDerivative(derivative, admittedStopGeneration: admittedStopGeneration)
             let catalog = try await library.catalogSnapshot()
             let metadata = try await library.catalogMetadataSnapshot()
             guard let profile = metadata.profiles.first(where: { $0.id == reference.profileID }),
@@ -6637,7 +7579,8 @@ public actor DaemonServiceRuntime {
                   let image = catalog.images.first(where: { $0.id == reference.media.imageID }),
                   image.state == .ready,
                   image.sha256 == reference.media.contentSHA256,
-                  image.byteCount == reference.media.byteCount else {
+                  image.byteCount == reference.media.byteCount,
+                  captureScope.map({ $0.matches(profile: profile, image: image) }) ?? true else {
                 throw ServiceError.invalidConfiguration(
                     "The selected profile or verified media changed."
                 )
@@ -6659,7 +7602,7 @@ public actor DaemonServiceRuntime {
             )
             if let budget = bootPayloadStorageBudget {
                 let logicalBytes = try BootScriptPublisher.worstCaseSnapshotByteCount(
-                    for: exactCatalog
+                    for: exactCatalog, windowsServicingDerivative: try derivative?.binding
                 )
                 let (reservationBytes, overflow) = logicalBytes.addingReportingOverflow(
                     16 * 1_024 * 1_024
@@ -6718,9 +7661,31 @@ public actor DaemonServiceRuntime {
             }
 
             try Task.checkCancellation()
+            let confirmedClient = await resolveCurrentLazyClient(address: request.clientAddress)
             guard stopGeneration == admittedStopGeneration,
                   !lazyPublicationStopping,
-                  authoritativeLazyClient(address: request.clientAddress)?.binding == clientBinding else {
+                  captureScope == automaticWindowsCaptureScope,
+                  confirmedClient?.binding == clientBinding else {
+                throw CancellationError()
+            }
+            if let captureScope {
+                let currentCatalog = try await library.catalogSnapshot()
+                let currentMetadata = try await library.catalogMetadataSnapshot()
+                let currentClient = await resolveCurrentLazyClient(address: request.clientAddress)
+                guard let currentImage = currentCatalog.images.first(where: { $0.id == captureScope.imageID }),
+                      let currentProfile = currentMetadata.profiles.first(where: { $0.id == captureScope.profileID }),
+                      captureScope.matches(profile: currentProfile, image: currentImage),
+                      captureScope == automaticWindowsCaptureScope,
+                      stopGeneration == admittedStopGeneration,
+                      !lazyPublicationStopping,
+                      currentClient?.binding == clientBinding else {
+                    throw ServiceError.invalidConfiguration("The exact hardware-test source or profile changed during preparation.")
+                }
+            }
+
+            try await validateCurrentWindowsDerivative(derivative, admittedStopGeneration: admittedStopGeneration)
+            guard lazyCatalogueGenerationID == request.catalogueGenerationID,
+                  activeDeploymentRunIdentity?.publicationGenerationID == request.catalogueGenerationID else {
                 throw CancellationError()
             }
 
@@ -6742,6 +7707,7 @@ public actor DaemonServiceRuntime {
                 httpPort: configuration.httpPort,
                 minimumFreeSpaceReserve: 0
             )
+            try await validateCurrentWindowsDerivative(derivative, admittedStopGeneration: admittedStopGeneration)
             try await publisher.retainPreparedGeneration(selection.generationID)
             activePreparedGenerations.recordRetain(selection.generationID)
             retainedPreparedGenerationID = selection.generationID
@@ -7316,7 +8282,9 @@ public actor DaemonServiceRuntime {
 
     private func ensureTelemetrySession(
         macAddress: PXECore.MACAddress,
-        observedAt: Date
+        observedAt: Date,
+        discoveryStage: PXECore.ClientSessionStage = .discovered,
+        discoveryMessage: String = "Client discovered by proxy DHCP."
     ) async -> UUID? {
         if let sessionID = telemetrySessionByMAC[macAddress],
            telemetrySessions[sessionID]?.endedAt == nil {
@@ -7372,13 +8340,13 @@ public actor DaemonServiceRuntime {
         let event = PXECore.ClientSessionEvent(
             sequence: 1,
             timestamp: observedAt,
-            stage: .discovered,
-            message: "Client discovered by proxy DHCP."
+            stage: discoveryStage,
+            message: discoveryMessage
         )
         let session = PXECore.ClientSession(
             client: PXECore.ClientIdentity(macAddress: macAddress),
             startedAt: observedAt,
-            stage: .discovered,
+            stage: discoveryStage,
             events: [event],
             deploymentRun: activeDeploymentRunIdentity
         )
@@ -8005,6 +8973,7 @@ public actor DaemonServiceRuntime {
         Self.runtimeLog.info("snapshot step authority \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         let observedAt = Date()
         let catalog: ImageCatalog
+        var localRecipeBlocker: String?
         let profiles: [PXECore.BootProfile]
         let catalogueInput: CataloguePublicationInput
         if let library = try existingManagedLibrary() {
@@ -8031,6 +9000,7 @@ public actor DaemonServiceRuntime {
             Self.runtimeLog.info("snapshot step telemetry \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
             profiles = try await library.catalogMetadataSnapshot().profiles
             catalog = try await library.catalogSnapshot()
+            localRecipeBlocker = try await library.localRecipeTrustBlocker()
             catalogueInput = try await persistedCataloguePublicationInput(library: library)
             Self.runtimeLog.info("snapshot step catalog \(Date().timeIntervalSince(snapshotStartedAt), privacy: .public)s")
         } else {
@@ -8044,13 +9014,18 @@ public actor DaemonServiceRuntime {
             libraryRoot: baseRoot.appendingPathComponent("Library", isDirectory: true)
         )
         do {
-            activeBootMenu = try await menuPublisher.activeMenuPublicationSnapshot(
-                catalog: catalog,
-                profiles: profiles,
-                sources: catalogueInput.sources,
-                discoveries: catalogueInput.discoveries,
-                observedAt: observedAt
-            )
+            if let localRecipeBlocker {
+                activeBootMenu = PXECore.BootMenuPublicationSnapshot(state: .unavailable,
+                    observedAt: observedAt, reason: localRecipeBlocker)
+            } else {
+                activeBootMenu = try await menuPublisher.activeMenuPublicationSnapshot(
+                    catalog: catalog,
+                    profiles: profiles,
+                    sources: catalogueInput.sources,
+                    discoveries: catalogueInput.discoveries,
+                    observedAt: observedAt
+                )
+            }
         } catch {
             activeBootMenu = PXECore.BootMenuPublicationSnapshot(
                 state: .unavailable,
@@ -8185,6 +9160,12 @@ public actor DaemonServiceRuntime {
                 "windows.language": media.language,
                 "windows.bootIndex": String(media.bootIndex)
             ]
+            if let bootBuild = media.bootBuild {
+                values["windows.bootBuild"] = String(bootBuild)
+            }
+            if let bootServicingBuild = media.bootServicingBuild {
+                values["windows.bootServicingBuild"] = String(bootServicingBuild)
+            }
             if !media.editions.isEmpty {
                 values["windows.editions"] = media.editions.joined(separator: ", ")
             }
@@ -8350,7 +9331,7 @@ public actor DaemonServiceRuntime {
         if let maintenanceHeldUntil {
             if maintenanceHeldUntil <= Date() {
                 self.maintenanceHeldUntil = nil
-            } else if request.kind != .snapshot && request.kind != .stop {
+            } else if request.kind != .snapshot && request.kind != .stop && request.kind != .stopTestClient {
                 return .respond(.failure(
                     for: request,
                     error: PXECore.ServiceErrorDTO(
@@ -8419,9 +9400,24 @@ public actor DaemonServiceRuntime {
         let clientLimit = isControl
             ? Self.maximumPendingPerClient
             : Self.maximumPendingGeneralPerClient
-        guard request.kind == .stop ||
-                (pendingCommands.count < globalLimit && clientPending < clientLimit) else {
-            return .respond(busyResponse(for: request))
+        if request.kind == .stopTestClient {
+            // Cancellation must reach owned cleanup even when a launch and
+            // ordinary mutations fill their admission slots. Keep this lane
+            // separately bounded; duplicate command waiters remain bounded above.
+            let cleanupPending = pendingCommands.filter { $0.value.fingerprint.kind == request.kind.rawValue }
+            let cleanupForClient = cleanupPending.keys.filter {
+                $0.processIdentifier == client.processIdentifier &&
+                $0.effectiveUserIdentifier == client.effectiveUserIdentifier &&
+                $0.connectionGeneration == client.connectionGeneration
+            }.count
+            guard cleanupPending.count < 4, cleanupForClient < 2 else {
+                return .respond(busyResponse(for: request))
+            }
+        } else {
+            guard request.kind == .stop ||
+                    (pendingCommands.count < globalLimit && clientPending < clientLimit) else {
+                return .respond(busyResponse(for: request))
+            }
         }
         pendingCommands[key] = PendingCommand(fingerprint: fingerprint, waiters: [])
         return .execute(key, fingerprint)
@@ -8663,8 +9659,6 @@ public actor DaemonServiceRuntime {
     static let clientOnlyTestLauncherUnavailableReason =
         "A reviewed client-only QEMU launcher is unavailable. Qualification Capture is a separate workflow and cannot be used by Test Boot."
     static let fullUbuntuTestClientMemoryMiB = 20_480
-    private var testClientPID: Int32?
-    private var testClientEvidenceRoot: String?
 
     private func launchTestClient(
         _ payload: DaemonTestClientLaunchPayload,
@@ -8683,8 +9677,11 @@ public actor DaemonServiceRuntime {
             client: client
         )
         defer { releaseMutation() }
-        if let pid = testClientPID, Self.processIsAlive(pid) {
-            throw ServiceError.busy(retryAfterMilliseconds: 500)
+        guard let launcher = localTestClientLauncher else {
+            throw ServiceError.invalidConfiguration(Self.clientOnlyTestLauncherUnavailableReason)
+        }
+        guard payload.captureImageID == nil else {
+            throw ServiceError.invalidConfiguration("Local Test Boot is separate from Qualification Capture.")
         }
         guard payload.firmware == .legacyBIOS || payload.firmware == .uefiX64 else {
             throw ServiceError.invalidConfiguration("The test-client firmware must be BIOS or UEFI.")
@@ -8696,21 +9693,94 @@ public actor DaemonServiceRuntime {
         }
         let admittedStopGeneration = stopGeneration
         let authority = try await currentTestClientLaunchAuthority()
-        _ = try Self.validateTestClientLaunchAuthority(
-            authority,
-            payload: payload,
-            client: client
+        let configuration = try Self.validateTestClientLaunchAuthority(
+            authority, payload: payload, client: client
         )
         guard stopGeneration == admittedStopGeneration else {
             throw ServiceError.serviceNotRunning
         }
 
-        // The former target was the qualification orchestrator. It launches a
-        // second PXEase process and starts/stops a transient publication, so it
-        // is intentionally not adaptable as a Test Boot implementation. Keep
-        // this mutation boundary fail-closed until a separately reviewed
-        // client-only launcher owns only QEMU and its evidence lifecycle.
-        throw ServiceError.invalidConfiguration(Self.clientOnlyTestLauncherUnavailableReason)
+        guard let run = authority.deploymentRun, let lease = authority.runtimeLease else {
+            throw ServiceError.leaseRejected
+        }
+        let binding = try interfaceResolver.resolve(interfaceName: configuration.interfaceName,
+            address: configuration.serverAddress.rawValue)
+        let admitted = ValidatedLocalTestClientAuthority(sessionID: UUID(), owner: client,
+            deploymentRun: run, localLeaseID: lease.id, interfaceBinding: binding,
+            httpPort: configuration.httpPort, firmware: payload.firmware,
+            stopGeneration: admittedStopGeneration,
+            maximumRuntimeSeconds: min(payload.captureDurationSeconds, payload.timeoutSeconds))
+        let checks = LocalTestClientAuthorityChecks(
+            validate: { [weak self] in
+                guard let self else { throw ServiceError.serviceNotRunning }
+                try await self.revalidateLocalTestClientAuthority(admitted, payload: payload)
+            },
+            activateScope: { [weak self] grant, status in
+                guard let self else { throw ServiceError.serviceNotRunning }
+                try await self.activateLocalTestClientScope(admitted, payload: payload, grant: grant, status: status)
+            },
+            revokeScope: { [weak self] id in await self?.revokeLocalTestClientScope(id) }
+        )
+        let result = try await launcher.launch(payload: payload, authority: admitted, checks: checks)
+        do { try await revalidateLocalTestClientAuthority(admitted, payload: payload) }
+        catch {
+            _ = try await launcher.stop(reason: "Local service authority changed during launch")
+            throw error
+        }
+        return result
+    }
+
+    public func localTestBootCapabilities() async -> LocalTestBootCapabilities {
+        guard let localTestClientLauncher else {
+            return .unavailable(Self.clientOnlyTestLauncherUnavailableReason)
+        }
+        return await localTestClientLauncher.capabilities()
+    }
+
+    private func revalidateLocalTestClientAuthority(_ admitted: ValidatedLocalTestClientAuthority,
+        payload: DaemonTestClientLaunchPayload) async throws {
+        guard stopGeneration == admitted.stopGeneration, owner == admitted.owner,
+              lease?.id == admitted.localLeaseID, !lazyPublicationStopping else {
+            throw ServiceError.leaseRejected
+        }
+        let current = try await currentTestClientLaunchAuthority()
+        let configuration = try Self.validateTestClientLaunchAuthority(current, payload: payload, client: admitted.owner)
+        guard stopGeneration == admitted.stopGeneration, owner == admitted.owner,
+              lease?.id == admitted.localLeaseID, current.deploymentRun == admitted.deploymentRun,
+              configuration.httpPort == admitted.httpPort,
+              try interfaceResolver.resolve(interfaceName: configuration.interfaceName,
+                address: configuration.serverAddress.rawValue) == admitted.interfaceBinding else {
+            throw ServiceError.leaseRejected
+        }
+    }
+
+    private func activateLocalTestClientScope(_ admitted: ValidatedLocalTestClientAuthority,
+        payload: DaemonTestClientLaunchPayload, grant: LocalTestClientBridgeGrant,
+        status: LocalTestClientBridgeStatus) async throws {
+        try await revalidateLocalTestClientAuthority(admitted, payload: payload)
+        try grant.validate(); try status.validate()
+        guard grant.sessionID == admitted.sessionID, status.sessionID == admitted.sessionID,
+              status.bridgeID == grant.bridgeID, status.launchNonce == grant.launchNonce,
+              status.state == .active, grant.deploymentRun == admitted.deploymentRun,
+              grant.network == LocalTestClientNetworkBinding(binding: admitted.interfaceBinding, httpPort: admitted.httpPort),
+              grant.expiresAt > Date(), status.runnerLeaseExpiresAt.map({ $0 > Date() }) == true,
+              status.originalGUIIdentity?.processIdentifier == admitted.owner.processIdentifier,
+              status.originalGUIIdentity?.effectiveUserIdentifier == admitted.owner.effectiveUserIdentifier,
+              let physical = status.physicalClientIdentity,
+              localTestClientScope == nil else { throw ServiceError.leaseRejected }
+        localTestClientScope = OwnedLocalTestClientScope(authority: LocalTestClientScopeIdentity(admitted),
+            bridgeID: grant.bridgeID, runnerLeaseID: grant.runnerLeaseID,
+            helperLifecycleGeneration: grant.lifecycleGeneration, canonicalMAC: grant.canonicalMAC,
+            physicalClientIdentity: physical, hardDeadline: grant.expiresAt)
+    }
+
+    private func revokeLocalTestClientScope(_ id: UUID) async {
+        if localTestClientScope?.authority.sessionID == id { localTestClientScope = nil }
+        for (sessionID, ownerID) in localTestTelemetryOwners where ownerID == id {
+            if await endTelemetrySession(id: sessionID, reason: "Owned local Test Boot client ended.", endedAt: Date()) {
+                localTestTelemetryOwners.removeValue(forKey: sessionID)
+            }
+        }
     }
 
     private func currentTestClientLaunchAuthority() async throws -> TestClientLaunchAuthority {
@@ -8815,43 +9885,31 @@ public actor DaemonServiceRuntime {
         return configuration
     }
 
-    private func stopTestClient(_ payload: DaemonTestClientStopPayload) async -> PXECore.TestClientStatus {
-        if let pid = testClientPID {
-            kill(pid, SIGINT)
-            try? await Task.sleep(for: .seconds(2))
-            if Self.processIsAlive(pid) { kill(pid, SIGTERM) }
-            try? await Task.sleep(for: .seconds(1))
-            if Self.processIsAlive(pid) { kill(pid, SIGKILL) }
+    private func stopTestClient(_ payload: DaemonTestClientStopPayload,
+        client: DaemonXPCClientIdentity) async throws -> PXECore.TestClientStatus {
+        guard payload.evidenceRoot == nil else {
+            throw ServiceError.invalidConfiguration("Test Boot evidence is owned by the local session.")
         }
-        testClientPID = nil
-        print("[pxedaemon] test client stopped")
-        return testClientStatus(DaemonTestClientStatusRequest(evidenceRoot: payload.evidenceRoot))
+        try await ensureManagementPolicy().authorize(operationID: UUID(), operation: .stopServer,
+            target: "local-test-client", client: client)
+        if let owner, owner != client { throw ServiceError.leaseRejected }
+        localTestClientScope = nil
+        guard let localTestClientLauncher else {
+            return PXECore.TestClientStatus(evidenceRoot: nil, running: false, qemuPID: nil, serialTail: "", startedAt: nil)
+        }
+        return try await localTestClientLauncher.stop(reason: "Operator stopped local test client")
     }
 
-    private func testClientStatus(_ payload: DaemonTestClientStatusRequest) -> PXECore.TestClientStatus {
-        let pid = testClientPID
-        let running = pid.map(Self.processIsAlive) ?? false
-        let root = payload.evidenceRoot ?? testClientEvidenceRoot
-        var serialTail = ""
-        if let root {
-            let serial = URL(fileURLWithPath: root).appendingPathComponent("serial.log")
-            if let data = try? Data(contentsOf: serial, options: .mappedIfSafe),
-               data.count > 32_768 {
-                serialTail = String(decoding: data.suffix(32_768), as: UTF8.self)
-            } else if let data = try? Data(contentsOf: serial) {
-                serialTail = String(decoding: data, as: UTF8.self)
-            }
+    private func testClientStatus(_ payload: DaemonTestClientStatusRequest,
+        client: DaemonXPCClientIdentity) async throws -> PXECore.TestClientStatus {
+        try await authorizeSensitiveRead(client: client)
+        guard payload.evidenceRoot == nil else {
+            throw ServiceError.invalidConfiguration("Test Boot evidence is owned by the local session.")
         }
-        let startedAt = root.flatMap { rootPath -> Date? in
-            (try? URL(fileURLWithPath: rootPath).resourceValues(forKeys: [.creationDateKey]))?.creationDate
+        guard let localTestClientLauncher else {
+            return PXECore.TestClientStatus(evidenceRoot: nil, running: false, qemuPID: nil, serialTail: "", startedAt: nil)
         }
-        return PXECore.TestClientStatus(
-            evidenceRoot: root,
-            running: running,
-            qemuPID: pid,
-            serialTail: serialTail,
-            startedAt: startedAt
-        )
+        return await localTestClientLauncher.status()
     }
 
     private static func processIsAlive(_ pid: Int32) -> Bool {
@@ -9028,10 +10086,23 @@ public actor DaemonServiceRuntime {
     func configurePublicationContextForTesting(
         publisher: BootScriptPublisher,
         serverAddress: String,
-        httpPort: Int
+        httpPort: Int,
+        managedLibrary: ManagedLibrary? = nil
     ) throws {
-        self.publisher = publisher
-        self.serviceConfiguration = try PXECore.ServerConfiguration(
+        if let managedLibrary {
+            guard managedLibrary.root.path == baseRoot.appendingPathComponent("Library").path else {
+                throw ServiceError.invalidConfiguration(
+                    "The injected test library must belong to the runtime's exact managed root."
+                )
+            }
+            guard coordinator == nil, lease == nil, owner == nil,
+                  mutationPhase == nil, pendingCommands.isEmpty,
+                  activePublicationLeaseIDs.isEmpty, !cleanupBlocked,
+                  !dataRootMigrationInFlight else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
+        }
+        let configuration = try PXECore.ServerConfiguration(
             interfaceName: "en0",
             subnet: PXECore.IPv4Subnet(cidr: "192.0.2.0/24"),
             serverAddress: PXECore.IPv4Address(serverAddress),
@@ -9040,6 +10111,12 @@ public actor DaemonServiceRuntime {
             tftpRootPath: baseRoot.appendingPathComponent("TFTP", isDirectory: true).path,
             secureBootEnabled: false
         )
+        if let managedLibrary {
+            self.library = managedLibrary
+            self.bootPayloadStorageBudget = managedLibrary.bootPayloadStorageBudget
+        }
+        self.publisher = publisher
+        self.serviceConfiguration = configuration
     }
 
     /// Deterministic test seam for exercising real requests suspended in the
@@ -9200,6 +10277,83 @@ public actor DaemonServiceRuntime {
 
     func hasAuthoritativeLazyClientForTesting(address: String) -> Bool {
         authoritativeLazyClient(address: address) != nil
+    }
+
+    /// Sets up an inert split-lane capture authority. No listener, mount,
+    /// external share or privileged runner is started by this fixture seam.
+    func configureAutomaticWindowsNeighborForTesting(
+        scope: DaemonAutomaticWindowsCaptureScope?,
+        binding: IPv4InterfaceBinding,
+        deploymentRun: PXECore.DeploymentRunIdentity,
+        runner: any CommandRunning
+    ) throws {
+        automaticWindowsCaptureScope = scope
+        automaticWindowsCaptureInterfaceBinding = scope == nil ? nil : binding
+        windowsCaptureNeighborResolver = WindowsCaptureNeighborResolver(runner: runner)
+        activeDeploymentRunIdentity = deploymentRun
+        lazyCatalogueGenerationID = deploymentRun.publicationGenerationID
+        lazyPublicationStopping = false
+        owner = inProcessClientIdentity
+        qualificationCaptureOwner = owner
+        lease = ServiceLease(
+            ownerPID: inProcessClientIdentity.processIdentifier,
+            expiresAt: Date().addingTimeInterval(120)
+        )
+        serviceConfiguration = try PXECore.ServerConfiguration(
+            interfaceName: binding.interfaceName,
+            subnet: PXECore.IPv4Subnet(cidr: "\(binding.network)/\(binding.prefixLength)"),
+            serverAddress: PXECore.IPv4Address(binding.address),
+            libraryRootPath: baseRoot.appendingPathComponent("Library").path,
+            tftpRootPath: baseRoot.appendingPathComponent("TFTP").path
+        )
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: baseRoot.appendingPathComponent("Library"),
+            ledgerURL: baseRoot.appendingPathComponent("State/test-neighbor-shares.json"),
+            canMutateExternalShares: false
+        )
+        coordinator = PXEServiceCoordinator(dnsmasq: nil, http: nil, smb: smb)
+    }
+
+    func configureOwnedLocalTestNeighborForTesting(binding: IPv4InterfaceBinding,
+        deploymentRun: PXECore.DeploymentRunIdentity, runner: any CommandRunning,
+        mac: String = "02:00:00:00:00:37") throws -> UUID {
+        try configureAutomaticWindowsNeighborForTesting(scope: nil, binding: binding,
+            deploymentRun: deploymentRun, runner: runner)
+        let sessionID = UUID()
+        let authority = ValidatedLocalTestClientAuthority(sessionID: sessionID, owner: inProcessClientIdentity,
+            deploymentRun: deploymentRun, localLeaseID: lease!.id, interfaceBinding: binding,
+            httpPort: serviceConfiguration!.httpPort, firmware: .uefiX64,
+            stopGeneration: stopGeneration, maximumRuntimeSeconds: 120)
+        localTestClientScope = OwnedLocalTestClientScope(authority: LocalTestClientScopeIdentity(authority),
+            bridgeID: UUID(), runnerLeaseID: UUID(), helperLifecycleGeneration: 1, canonicalMAC: mac,
+            physicalClientIdentity: LocalTestClientProcessIdentity(processIdentifier: 90001,
+                parentProcessIdentifier: 90000, effectiveUserIdentifier: inProcessClientIdentity.effectiveUserIdentifier,
+                startTimeSeconds: 1, startTimeMicroseconds: 2, executablePath: "/fixture/qemu-system-x86_64"),
+            hardDeadline: Date().addingTimeInterval(120))
+        let physical = localTestClientScope!.physicalClientIdentity
+        localTestProcessIdentityResolver = { pid in
+            guard pid == physical.processIdentifier else { throw ServiceError.leaseRejected }
+            return physical
+        }
+        return sessionID
+    }
+
+    func revokeOwnedLocalTestNeighborForTesting(_ id: UUID) async { await revokeLocalTestClientScope(id) }
+
+    func resolvedCurrentLazyClientBindingForTesting(address: String) async -> String? {
+        await resolveCurrentLazyClient(address: address)?.binding
+    }
+
+    func invalidateAutomaticWindowsNeighborForTesting() async {
+        stopGeneration &+= 1
+        await stopLazyPublicationControl()
+    }
+
+    func replaceAutomaticWindowsNeighborOwnerForTesting() {
+        owner = DaemonXPCClientIdentity(
+            processIdentifier: inProcessClientIdentity.processIdentifier,
+            effectiveUserIdentifier: inProcessClientIdentity.effectiveUserIdentifier
+        )
     }
 
     func finishDataPlaneObservationCaptureForTesting() async {

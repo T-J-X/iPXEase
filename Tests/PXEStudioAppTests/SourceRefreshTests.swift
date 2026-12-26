@@ -274,33 +274,21 @@ struct SourceRefreshTests {
         service.librarySourceUpsertResults = [
             .success(.init(sources: [prior], discoveredImages: [])),
         ]
-        service.librarySourceScanCommitResults = [
-            .success(.init(
-                sources: [prior],
-                discoveredImages: [StudioDiscoveredLibraryImage(
-                    core: DiscoveredLibraryImage(
-                        id: UUID(),
-                        sourceID: prior.id,
-                        relativePath: "Ubuntu.iso",
-                        filename: "Ubuntu.iso",
-                        byteCount: Int64(originalBytes.count),
-                        modificationDate: Date(),
-                        availability: .available
-                    ),
-                    sourceName: prior.name
-                )]
-            )),
-        ]
         let model = authorizedModel(service: service)
         model.librarySources = [prior]
 
         model.upsertLibrarySource(from: folder, replacing: prior.id)
         await waitUntil {
-            service.committedLibrarySourceScans.count == 1 && !model.isLibrarySourceDomainBusy
+            service.upsertedLibrarySources.count == 1 && !model.isLibrarySourceDomainBusy
         }
-
-        #expect(service.committedLibrarySourceScans.count == 1)
-        #expect(service.committedLibrarySourceScans.first?.images.count == 1)
+        #expect(service.committedLibrarySourceScans.isEmpty)
+        #expect(!model.supportsFolderObservation)
+        let saved = try #require(model.librarySources.first)
+        let pages = SourceRefreshPageCollector()
+        let summary = try await LibrarySourcePagedScanner().scan(saved.asCore(),
+            onBegin: { _, _ in }, onPage: { await pages.append($0) })
+        #expect(summary.progress.discoveredImages == 1)
+        #expect(await pages.imageCount == 1)
         #expect(model.librarySourceFailure == nil)
         #expect(try Data(contentsOf: iso) == originalBytes)
     }
@@ -509,8 +497,8 @@ struct SourceRefreshTests {
         #expect(model.visibleDiscoveredLibraryImages.map(\.filename) == ["kept.iso"])
     }
 
-    @Test("replacing an enabled source scans the authoritative post-upsert revision")
-    func enabledReplacementScansPersistedRevision() async throws {
+    @Test("replacement keeps the committed revision without reviving an unavailable legacy scanner")
+    func enabledReplacementKeepsCommittedRevision() async throws {
         var prior = makeSource()
         prior.revision = 4
         let service = StudioServiceStub()
@@ -519,26 +507,19 @@ struct SourceRefreshTests {
             persisted.revision = submitted.revision + 1
             return .init(sources: [persisted], discoveredImages: [])
         }
-        service.librarySourceScanCommitResults = [
-            .success(.init(sources: [], discoveredImages: [])),
-        ]
         let model = authorizedModel(service: service)
         model.librarySources = [prior]
         let folder = try makeTemporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
-
         model.upsertLibrarySource(from: folder, replacing: prior.id)
         await waitUntil {
-            service.upsertedLibrarySources.count == 1
-                && service.committedLibrarySourceScans.count == 1
-                && !model.isScanningLibrarySource
+            service.upsertedLibrarySources.count == 1 && !model.isScanningLibrarySource
         }
-
         #expect(service.upsertedLibrarySources.first?.id == prior.id)
         #expect(service.upsertedLibrarySources.first?.revision == 4)
-        #expect(service.upsertedLibrarySources.first?.isEnabled == true)
-        #expect(service.committedLibrarySourceScans.first?.sourceID == service.upsertedLibrarySources.first?.id)
-        #expect(service.committedLibrarySourceScans.first?.expectedSourceRevision == 5)
+        #expect(model.librarySources.first?.revision == 5)
+        #expect(service.committedLibrarySourceScans.isEmpty)
+        #expect(!model.supportsFolderObservation)
     }
 
     @Test("verifying a discovered ISO refreshes its canonical identity without importing it")
@@ -1080,4 +1061,11 @@ struct SourceRefreshTests {
             await Task.yield()
         }
     }
+}
+
+/// The real bookmark regression follows the new read-only paged traversal;
+/// normal app operations still require the coordinator capability.
+private actor SourceRefreshPageCollector {
+    private(set) var imageCount = 0
+    func append(_ page: FolderScanPage) { imageCount += page.images.count }
 }

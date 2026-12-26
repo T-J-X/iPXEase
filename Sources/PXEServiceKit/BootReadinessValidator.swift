@@ -71,11 +71,18 @@ public struct BootReadinessValidator: Sendable {
                 "Secure Boot remains Action Required: the bundled iPXE 2.0.0 first stage is rooted in Microsoft UEFI CA 2011, and compatible firmware db/dbx plus the complete loaded payload chain still require retained Q2 evidence."
             )
         }
+        let windowsDescriptor = WindowsMediaQualificationResolver.resolve(
+            image: image, historicalQualifications: windowsMediaQualifications
+        )
+        let inspectedWindows = windowsDescriptor?.isInspectedSource == true
         guard image.classification.family != .unknown,
               image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID,
               let recipe = manifest.recipes.first(where: { $0.id == recipeID }),
-              recipe.readinessTier == .ready,
+              recipe.readinessTier == .ready || (
+                  inspectedWindows && recipe.id == PXECore.BootRecipeManifest.inspectedWindowsRecipeID
+                      && recipe.readinessTier == .experimental
+              ),
               recipe.installationSourceStrategy != .incomplete,
               image.classification.kernelArguments == recipe.kernelArguments,
               !image.classification.requiredRelativePaths.isEmpty else {
@@ -92,14 +99,9 @@ public struct BootReadinessValidator: Sendable {
         case .windows10, .windows11:
             guard recipe.strategy == .windowsWIM,
                   recipe.installationSourceStrategy == .sessionReadOnlySMB,
-                  image.classification.windowsMedia != nil,
-                  windowsMediaQualifications.contains(where: {
-                      $0.isoSHA256 == image.sha256 &&
-                          $0.isoByteCount == image.byteCount &&
-                          $0.metadata == image.classification.windowsMedia
-                  }),
+                  windowsDescriptor != nil,
                   image.classification.kernelArguments == [] else {
-                return failed("Exact Windows media metadata and a session-scoped SMB recipe are required.")
+                return failed("Exact Windows media metadata from source inspection or a retained qualification, and a session-scoped SMB recipe, are required.")
             }
         default:
             guard recipe.strategy == .linuxKernel else {
@@ -112,12 +114,16 @@ public struct BootReadinessValidator: Sendable {
                 volumeLabel: recipeVolumeLabel(for: image.classification.family),
                 architecture: coreArchitecture(image.classification.architecture),
                 release: image.classification.version,
-                rawRelativePaths: image.classification.requiredRelativePaths
+                rawRelativePaths: image.classification.requiredRelativePaths,
+                metadata: inspectedWindows ? [
+                    PXECore.BootRecipeManifest.inspectedWindowsMetadataKey:
+                        PXECore.BootRecipeManifest.inspectedWindowsMetadataValue,
+                ] : [:]
             )
             guard let layoutMatch = PXECore.RecipeMatcher.match(recipe: recipe, inspection: inspection),
                   Set(layoutMatch.resolvedAssets.values.map(\.rawValue)) == Set(image.classification.requiredRelativePaths),
                   let release = image.classification.version,
-                  recipe.validatedReleasePatterns.contains(where: { releaseMatches($0, release: release) }) else {
+                  inspectedWindows || recipe.validatedReleasePatterns.contains(where: { releaseMatches($0, release: release) }) else {
                 return failed("The image architecture, release, or asset layout does not match its recipe.")
             }
         } catch {
@@ -276,9 +282,23 @@ public struct BootReadinessValidator: Sendable {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let data = try handle.read(upToCount: 4 * 1_024 * 1_024), !data.isEmpty {
+        func hashNextChunk() throws -> Bool {
+            guard let data = try handle.read(upToCount: 4 * 1_024 * 1_024), !data.isEmpty else {
+                return false
+            }
             try interruptionCheck()
             hasher.update(data: data)
+            return true
+        }
+        while true {
+            // Drain Foundation's temporary read buffers after each chunk, rather
+            // than retaining them until a complete ISO has been validated.
+            #if canImport(Darwin)
+            let consumedChunk = try autoreleasepool(invoking: hashNextChunk)
+            #else
+            let consumedChunk = try hashNextChunk()
+            #endif
+            guard consumedChunk else { break }
         }
         try interruptionCheck()
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
@@ -297,15 +317,21 @@ enum BootImageScriptFactory {
         unattended: Bool = false,
         unattendedProfileID: UUID? = nil,
         windowsSetupProfileID: UUID? = nil,
-        windowsSourceMode: PXECore.WindowsSMBProfileMode = .authenticatedSession
+        windowsSourceMode: PXECore.WindowsSMBProfileMode = .authenticatedSession,
+        windowsDriverFiles: [PXECore.WIMBootFile] = [],
+        windowsInstallScriptProfileID: UUID? = nil
     ) throws -> PXECore.IPXEBootEntry? {
         guard image.classification.recommendation == nil,
               let recipeID = image.classification.recipeID else { return nil }
         let recipe = suppliedRecipe
             ?? PXECore.BootRecipeManifest.builtIn.recipes.first(where: { $0.id == recipeID })
+        let inspectedWindows = WindowsMediaQualificationResolver.resolve(image: image)?.isInspectedSource == true
         guard let recipe,
               recipe.id == recipeID,
-              recipe.readinessTier == .ready,
+              recipe.readinessTier == .ready || (
+                  inspectedWindows && recipe.id == PXECore.BootRecipeManifest.inspectedWindowsRecipeID
+                      && recipe.readinessTier == .experimental
+              ),
               image.classification.kernelArguments == recipe.kernelArguments else { return nil }
         let assetPrefix = "assets/\(image.id.uuidString)/"
         let paths = image.classification.requiredRelativePaths
@@ -363,6 +389,9 @@ enum BootImageScriptFactory {
                   paths == ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"],
                   kernelArguments == nil || kernelArguments == [],
                   windowsSourceMode != .guestLabNonQualifying else { return nil }
+            let installScriptName = windowsInstallScriptProfileID.map {
+                "install-\($0.uuidString).bat"
+            } ?? "install.bat"
             var files = try [
                 PXECore.WIMBootFile(
                     source: PXECore.ManagedRelativePath(assetPrefix + "boot/bcd"),
@@ -392,7 +421,7 @@ enum BootImageScriptFactory {
                     destinationName: "boot.wim"
                 ),
                 PXECore.WIMBootFile(
-                    source: PXECore.ManagedRelativePath(assetPrefix + "session/install.bat"),
+                    source: PXECore.ManagedRelativePath(assetPrefix + "session/" + installScriptName),
                     destinationName: "install.bat"
                 ),
                 PXECore.WIMBootFile(
@@ -400,6 +429,7 @@ enum BootImageScriptFactory {
                     destinationName: "winpeshl.ini"
                 ),
             ])
+            files.append(contentsOf: windowsDriverFiles)
             if windowsSourceMode == .authenticatedSession {
                 files.append(
                     try PXECore.WIMBootFile(

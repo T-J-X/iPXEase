@@ -49,6 +49,9 @@ struct RunnerSurfaceTests {
     func runnerAcceptsDataPlaneKinds() {
         let supported: Set<DaemonXPCRequestKind> = [
             .start, .stop, .heartbeat, .snapshot,
+            .localTestClientBridgeCapabilities, .prepareLocalTestClientBridge,
+            .registerLocalTestClientBridge, .revokeLocalTestClientBridge,
+            .localTestClientBridgeStatus,
             .launchTestClient, .stopTestClient, .testClientStatus,
             .migrateDataRoot,
             .installMiniTFTPPayload, .clearMiniTFTPPayload,

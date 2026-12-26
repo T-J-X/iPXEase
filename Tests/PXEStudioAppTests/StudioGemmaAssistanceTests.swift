@@ -11,7 +11,7 @@ struct StudioGemmaAssistanceTests {
     @Test("a persisted off request crosses the typed service contract")
     func persistedOffRequestReachesService() async throws {
         let service = StudioServiceStub()
-        service.gemmaAssistanceStatusResults = [.success(status(
+        service.gemmaAssistancePolicyStatusResults = [.success(status(
             policy: .enabled,
             availability: .available,
             revision: 3
@@ -33,6 +33,8 @@ struct StudioGemmaAssistanceTests {
         model.synchronizeGemmaAssistancePolicy()
         try await waitUntil { !model.isUpdatingGemmaAssistance }
 
+        #expect(service.gemmaAssistancePolicyStatusCalls == 1)
+        #expect(service.gemmaAssistanceStatusCalls == 0)
         let request = try #require(service.gemmaAssistancePolicyRequests.first)
         #expect(request.policy == .disabled)
         #expect(request.expectedRevision == 3)
@@ -41,7 +43,61 @@ struct StudioGemmaAssistanceTests {
         #expect(preferences.load().gemmaAssistancePolicy == .disabled)
     }
 
-    @Test("turning off uses the last confirmed revision without another availability probe")
+    @Test("cold persisted off observes policy without checking model readiness; enabling still checks")
+    func coldOffIsPassiveAndExplicitEnableChecksReadiness() async throws {
+        let service = StudioServiceStub()
+        service.gemmaAssistancePolicyStatusResults = [.success(status(
+            policy: .disabled, availability: .unknown, revision: 1
+        ))]
+        service.gemmaAssistanceStatusResults = [.success(status(
+            policy: .disabled, availability: .available, revision: 2
+        ))]
+        service.gemmaAssistancePolicyResults = [.success(status(
+            policy: .enabled, availability: .available, revision: 3
+        ))]
+        let preferences = VolatileStudioPreferencesStore(.init(
+            gemmaAssistancePolicy: .disabled
+        ))
+        let model = StudioAppModel(
+            service: service, preferencesStore: preferences, interfaceDiscovery: { [] }
+        )
+
+        model.synchronizeGemmaAssistancePolicy()
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        #expect(service.gemmaAssistancePolicyStatusCalls == 1)
+        #expect(service.gemmaAssistanceStatusCalls == 0)
+        #expect(service.gemmaAssistancePolicyRequests.isEmpty)
+        #expect(model.gemmaAssistanceStatus?.policy == .disabled)
+        #expect(model.gemmaAssistanceStatus?.availability == .unknown)
+        #expect(model.gemmaAssistanceStatus?.permitsModelInvocation == false)
+        #expect(model.gemmaAssistanceFailure == nil)
+
+        model.setGemmaAssistanceRequested(true)
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        #expect(service.gemmaAssistancePolicyStatusCalls == 1)
+        #expect(service.gemmaAssistanceStatusCalls == 1)
+        #expect(service.gemmaAssistancePolicyRequests.count == 1)
+        #expect(service.gemmaAssistancePolicyRequests.first?.expectedRevision == 2)
+        #expect(service.gemmaAssistancePolicyRequests.first?.policy == .enabled)
+        #expect(model.gemmaAssistanceStatus?.permitsModelInvocation == true)
+        #expect(preferences.load().gemmaAssistancePolicy == .enabled)
+    }
+
+    @Test("unverified availability still presents a confirmed off policy honestly")
+    func unverifiedOffPresentation() {
+        let presentation = StudioGemmaAssistancePresentation.resolve(
+            requestedPolicy: .disabled,
+            status: status(policy: .disabled, availability: .unknown, revision: 1),
+            isUpdating: false,
+            failure: nil
+        )
+        #expect(presentation.statusTitle == "Off · Model not checked")
+        #expect(presentation.statusDetail.contains("AI-assisted media recognition is off."))
+        #expect(presentation.statusDetail.contains("Turn it on, then choose Identify with AI"))
+        #expect(presentation.statusDetail.contains("You can still import media and use IPXease."))
+    }
+
+    @Test("turning off observes the current revision without another readiness probe")
     func turningOffUsesConfirmedRevision() async throws {
         let service = StudioServiceStub()
         service.gemmaAssistanceStatusResults = [.success(status(
@@ -59,6 +115,9 @@ struct StudioGemmaAssistanceTests {
         try await waitUntil { !model.isUpdatingGemmaAssistance }
         #expect(model.gemmaAssistanceStatus?.policy == .enabled)
 
+        service.gemmaAssistancePolicyStatusResults = [.success(status(
+            policy: .enabled, availability: .available, revision: 8
+        ))]
         service.gemmaAssistancePolicyResults = [.success(status(
             policy: .disabled,
             availability: .available,
@@ -71,6 +130,129 @@ struct StudioGemmaAssistanceTests {
         #expect(model.gemmaAssistanceStatus?.policy == .disabled)
         #expect(model.gemmaAssistanceFailure == nil)
         #expect(preferences.load().gemmaAssistancePolicy == .disabled)
+    }
+
+    @Test("default-On launch restores permission without checking the model")
+    func defaultOnLaunchRemainsPassive() async throws {
+        let service = StudioServiceStub()
+        service.gemmaAssistancePolicyStatusResults = [.success(status(
+            policy: .disabled, availability: .unknown, revision: 1
+        ))]
+        service.gemmaAssistanceRestoreResults = [.success(status(
+            policy: .enabled, availability: .unknown, revision: 2
+        ))]
+        let model = StudioAppModel(
+            service: service, preferencesStore: VolatileStudioPreferencesStore(.init()), interfaceDiscovery: { [] }
+        )
+        defer { model.handleSystemSleep() }
+        model.startHeartbeatLoop()
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        #expect(model.isGemmaAssistanceRequested)
+        #expect(model.gemmaAssistanceStatus?.policy == .enabled)
+        #expect(model.gemmaAssistanceStatus?.availability == .unknown)
+        #expect(model.gemmaAssistanceStatus?.permitsModelInvocation == false)
+        #expect(service.gemmaAssistancePolicyStatusCalls == 1)
+        #expect(service.gemmaAssistanceStatusCalls == 0)
+        #expect(service.gemmaAssistancePolicyRequests.isEmpty)
+        #expect(service.gemmaAssistanceRestoreRequests.first?.expectedRevision == 1)
+        #expect(model.gemmaAssistanceFailure == nil)
+    }
+
+    @Test("post-use passive status reports verified availability without another active read")
+    func postUseStatusIsPassive() async throws {
+        let service = StudioServiceStub()
+        service.gemmaAssistancePolicyStatusResults = [
+            .success(status(policy: .disabled, availability: .unknown, revision: 1)),
+            .success(status(policy: .enabled, availability: .available, revision: 3))
+        ]
+        service.gemmaAssistanceRestoreResults = [.success(status(
+            policy: .enabled, availability: .unknown, revision: 2
+        ))]
+        let model = StudioAppModel(service: service, preferencesStore: VolatileStudioPreferencesStore(.init()), interfaceDiscovery: { [] })
+        model.restoreSavedGemmaAssistancePolicy()
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        await model.refreshGemmaAssistancePolicyStatusAfterUse()
+        #expect(model.gemmaAssistanceStatus?.availability == .available)
+        #expect(model.gemmaAssistanceStatus?.revision == 3)
+        #expect(service.gemmaAssistanceStatusCalls == 0)
+        #expect(service.gemmaAssistancePolicyRequests.isEmpty)
+    }
+
+    @Test("older or inconsistent same-revision post-use status cannot replace current authority", arguments: [UInt64(1), UInt64(2)])
+    func stalePostUseStatusIsDiscarded(_ observedRevision: UInt64) async throws {
+        let service = StudioServiceStub()
+        service.gemmaAssistancePolicyStatusResults = [
+            .success(status(policy: .disabled, availability: .unknown, revision: 1)),
+            .success(status(policy: .enabled, availability: .available, revision: observedRevision))
+        ]
+        service.gemmaAssistanceRestoreResults = [.success(status(policy: .enabled, availability: .unknown, revision: 2))]
+        let model = StudioAppModel(service: service, preferencesStore: VolatileStudioPreferencesStore(.init()), interfaceDiscovery: { [] })
+        model.restoreSavedGemmaAssistancePolicy()
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        await model.refreshGemmaAssistancePolicyStatusAfterUse()
+        #expect(model.gemmaAssistanceStatus?.availability == .unknown)
+        #expect(model.gemmaAssistanceStatus?.revision == 2)
+        #expect(model.gemmaAssistanceFailure == nil)
+        #expect(service.gemmaAssistanceStatusCalls == 0)
+    }
+
+    @Test("a delayed post-use status cannot restore On or hide a newer Off error")
+    func delayedPostUseStatusPreservesNewPolicyError() async throws {
+        let service = StudioServiceStub()
+        service.gemmaAssistancePolicyStatusResults = [.success(status(
+            policy: .disabled, availability: .unknown, revision: 1
+        ))]
+        service.gemmaAssistanceRestoreResults = [.success(status(
+            policy: .enabled, availability: .unknown, revision: 2
+        ))]
+        let model = StudioAppModel(service: service, preferencesStore: VolatileStudioPreferencesStore(.init()), interfaceDiscovery: { [] })
+        model.restoreSavedGemmaAssistancePolicy()
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        let gate = GemmaPassiveStatusGate()
+        let enabledUnknown = status(policy: .enabled, availability: .unknown, revision: 2)
+        let enabledVerified = status(policy: .enabled, availability: .available, revision: 3)
+        service.gemmaAssistancePolicyStatusHandler = { call in
+            if call == 2 {
+                await gate.wait()
+                return enabledVerified
+            }
+            return enabledUnknown
+        }
+        service.gemmaAssistancePolicyResults = [.failure(StudioServiceStub.StubError.unimplemented)]
+        let delayed = Task { await model.refreshGemmaAssistancePolicyStatusAfterUse() }
+        defer { delayed.cancel(); Task { await gate.release() } }
+        try await waitUntil { service.gemmaAssistancePolicyStatusCalls == 2 }
+        model.setGemmaAssistanceRequested(false)
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        let newerError = try #require(model.gemmaAssistanceFailure)
+        await gate.release()
+        await delayed.value
+        #expect(!model.isGemmaAssistanceRequested)
+        #expect(model.gemmaAssistanceStatus?.availability == .unknown)
+        #expect(model.gemmaAssistanceStatus?.revision == 2)
+        #expect(model.gemmaAssistanceFailure == newerError)
+        #expect(service.gemmaAssistanceStatusCalls == 0)
+    }
+
+    @Test("cancelled passive post-use status cannot replace the last observation")
+    func cancelledPostUseStatusIsDiscarded() async throws {
+        let service = StudioServiceStub()
+        service.gemmaAssistancePolicyStatusResults = [.success(status(policy: .disabled, availability: .unknown, revision: 1))]
+        service.gemmaAssistanceRestoreResults = [.success(status(policy: .enabled, availability: .unknown, revision: 2))]
+        let model = StudioAppModel(service: service, preferencesStore: VolatileStudioPreferencesStore(.init()), interfaceDiscovery: { [] })
+        model.restoreSavedGemmaAssistancePolicy()
+        try await waitUntil { !model.isUpdatingGemmaAssistance }
+        let gate = GemmaPassiveStatusGate()
+        let verified = status(policy: .enabled, availability: .available, revision: 3)
+        service.gemmaAssistancePolicyStatusHandler = { _ in await gate.wait(); return verified }
+        let delayed = Task { await model.refreshGemmaAssistancePolicyStatusAfterUse() }
+        defer { delayed.cancel(); Task { await gate.release() } }
+        try await waitUntil { service.gemmaAssistancePolicyStatusCalls == 2 }
+        delayed.cancel()
+        await gate.release()
+        await delayed.value
+        #expect(model.gemmaAssistanceStatus?.availability == .unknown)
+        #expect(model.gemmaAssistanceStatus?.revision == 2)
     }
 
     @Test("an unavailable service is presented honestly and remains fail closed")
@@ -90,7 +272,7 @@ struct StudioGemmaAssistanceTests {
 
         #expect(model.gemmaAssistanceStatus == nil)
         #expect(model.gemmaAssistanceFailure?.contains("could not confirm") == true)
-        #expect(model.gemmaAssistanceFailure?.contains("on-device Gemma assistance policy") == true)
+        #expect(model.gemmaAssistanceFailure?.contains("on-device AI assistance policy") == true)
     }
 
     @Test("enabled presentation exposes only advisory ISO and source-evidence classification")
@@ -104,10 +286,8 @@ struct StudioGemmaAssistanceTests {
 
         #expect(enabled.statusTitle == "Available · On-device")
         #expect(enabled.symbol == "checkmark.circle")
-        #expect(
-            enabled.statusDetail
-                == "The bundled Gemma model is available only for advisory ISO and source-evidence classification on this Mac. The model does not process client-session evidence. Session-failure inference and advice are unavailable in this build."
-        )
+        #expect(enabled.statusDetail.contains("ISO identification on request"))
+        #expect(enabled.statusDetail.contains("Review any suggestions"))
         expectPass09CapabilityBoundary(enabled.statusDetail)
     }
 
@@ -165,8 +345,9 @@ struct StudioGemmaAssistanceTests {
         )
         #expect(unavailable.statusTitle == "Model unavailable")
         #expect(unavailable.symbol == "exclamationmark.triangle")
-        #expect(unavailable.statusDetail.contains("Advisory ISO and source-evidence classification is unavailable."))
+        #expect(unavailable.statusDetail.contains("Media recognition is unavailable."))
         #expect(unavailable.statusDetail.contains("The bundled model is missing."))
+        #expect(unavailable.statusDetail.contains("You can still use deterministic checks."))
         expectPass09CapabilityBoundary(unavailable.statusDetail)
     }
 
@@ -196,7 +377,7 @@ struct StudioGemmaAssistanceTests {
             failure: "The service rejected the change."
         )
         #expect(offNotConfirmed.statusTitle == "Off not confirmed")
-        #expect(offNotConfirmed.statusDetail.contains("last reported advisory ISO and source-evidence classification on"))
+        #expect(offNotConfirmed.statusDetail.contains("last reported media recognition on"))
         expectPass09CapabilityBoundary(offNotConfirmed.statusDetail)
     }
 
@@ -208,23 +389,28 @@ struct StudioGemmaAssistanceTests {
             StudioGemmaAssistancePresentation.deterministicFallbackDetail,
         ]
 
-        #expect(StudioGemmaAssistancePresentation.toggleHelp.contains("Gemma model only for advisory ISO"))
-        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains("Gemma runs only for advisory ISO"))
-        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains("never sets readiness"))
+        #expect(StudioGemmaAssistancePresentation.toggleHelp.contains("ISO media on request"))
+        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains("ISO media and source evidence"))
+        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains("never set readiness"))
         #expect(StudioGemmaAssistancePresentation.deterministicFallbackDetail.contains("PXE services"))
         #expect(
             StudioGemmaAssistancePresentation.sessionFailureUnavailableDetail
-                == "The model does not process client-session evidence. Session-failure inference and advice are unavailable in this build."
+                == "Media recognition does not use client-session data."
         )
+        let sessionScopeStatements = copy.filter {
+            $0.contains(StudioGemmaAssistancePresentation.sessionFailureUnavailableDetail)
+        }
+        #expect(sessionScopeStatements.count == 1)
+        #expect(StudioGemmaAssistancePresentation.capabilityDetail.contains(
+            StudioGemmaAssistancePresentation.sessionFailureUnavailableDetail
+        ))
         for text in copy {
             expectPass09CapabilityBoundary(text)
         }
     }
 
     private func expectPass09CapabilityBoundary(_ text: String) {
-        #expect(text.localizedCaseInsensitiveContains("ISO"))
-        #expect(text.localizedCaseInsensitiveContains("source-evidence"))
-        #expect(text.contains(StudioGemmaAssistancePresentation.sessionFailureUnavailableDetail))
+        #expect(!text.contains("Session-failure inference and advice are unavailable in this build."))
 
         let forbiddenClaims = [
             "boot-failure suggestions",
@@ -264,6 +450,20 @@ struct StudioGemmaAssistanceTests {
             if clock.now >= deadline { throw TestTimeout() }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+}
+
+private actor GemmaPassiveStatusGate {
+    private var released = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    func wait() async {
+        guard !released else { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func release() {
+        released = true
+        continuation?.resume()
+        continuation = nil
     }
 }
 

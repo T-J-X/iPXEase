@@ -110,8 +110,8 @@ enum BootGenerationKind: String, Codable, Sendable, Equatable {
 }
 
 struct BootGenerationManifest: Codable, Sendable, Equatable {
-    static let currentSchemaVersion = 5
-    static let supportedSchemaVersions: Set<Int> = [2, 3, 4, 5]
+    static let currentSchemaVersion = 6
+    static let supportedSchemaVersions: Set<Int> = [2, 3, 4, 5, 6]
 
     let schemaVersion: Int
     let generationID: UUID
@@ -145,8 +145,18 @@ struct BootGenerationManifest: Codable, Sendable, Equatable {
     /// Present on schema-v5 catalogue generations. PXECore owns the sole
     /// generation-bound selection capability and status contract.
     let catalogueSnapshot: PXECore.BootCatalogueSnapshot?
+    /// Only an explicitly selected, unqualified Windows capture may carry
+    /// this binding. Schema 6 prevents older readers ignoring its authority.
+    var windowsServicingDerivative: WindowsServicingQualificationDerivativeBinding? = nil
     let scripts: [BootGenerationScript]
     let assets: [BootGenerationAsset]
+
+    func requireReaderSupport(_ versions: Set<Int>) throws {
+        guard versions.contains(schemaVersion),
+              windowsServicingDerivative == nil || schemaVersion >= 6 else {
+            throw ServiceError.invalidConfiguration("The boot-generation schema is unsupported by this reader.")
+        }
+    }
 }
 
 struct BootPublicationPointerState: Sendable, Equatable {
@@ -708,8 +718,8 @@ struct BootPublicationStore: Sendable {
             throw ServiceError.invalidConfiguration("The boot-generation manifest failed digest validation.")
         }
         let manifest = try JSONDecoder().decode(BootGenerationManifest.self, from: data)
-        guard BootGenerationManifest.supportedSchemaVersions.contains(manifest.schemaVersion),
-              (manifest.schemaVersion == 2
+        try manifest.requireReaderSupport(BootGenerationManifest.supportedSchemaVersions)
+        guard (manifest.schemaVersion == 2
                   ? manifest.menuEntries == nil
                     && manifest.menuDefaultEntryID == nil
                     && manifest.menuTimeoutMilliseconds == nil

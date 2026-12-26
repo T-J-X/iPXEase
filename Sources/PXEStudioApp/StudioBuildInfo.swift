@@ -1,6 +1,7 @@
 import Foundation
 
 struct StudioBuildInfo: Equatable, Sendable {
+    static let buildNumberKey = "CFBundleVersion"
     static let releaseChannelKey = "PXEaseReleaseChannel"
     static let legacyReleaseChannelKey = "PXEStudioReleaseChannel"
 
@@ -17,7 +18,7 @@ struct StudioBuildInfo: Equatable, Sendable {
             infoDictionary["CFBundleShortVersionString"]
         ) ?? "Unknown"
         build = Self.nonemptyString(
-            infoDictionary[kCFBundleVersionKey as String]
+            infoDictionary[Self.buildNumberKey]
         ) ?? "Unknown"
         releaseChannel = Self.nonemptyString(
             infoDictionary[Self.releaseChannelKey]

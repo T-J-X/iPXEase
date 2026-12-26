@@ -9,199 +9,198 @@ struct ManifestValidationError: Error, CustomStringConvertible {
 
 struct Options {
     let root: URL
-    let updateMutableHashes: Bool
-}
-
-struct ValidationResult {
-    var checkedFiles = 0
+    let updateWinPE: Bool
 }
 
 func parseOptions() throws -> Options {
     var root: URL?
-    var updateMutableHashes = false
+    var updateWinPE: Bool?
     var arguments = Array(CommandLine.arguments.dropFirst())
     while !arguments.isEmpty {
-        switch arguments.removeFirst() {
+        let argument = arguments.removeFirst()
+        switch argument {
         case "--root":
-            guard let rootValue = arguments.first else {
-                throw ManifestValidationError(description: "--root requires a directory")
+            guard root == nil, let rootValue = arguments.first, !rootValue.isEmpty else {
+                throw ManifestValidationError(description: "--root requires one directory")
             }
             arguments.removeFirst()
             root = URL(fileURLWithPath: rootValue, isDirectory: true).standardizedFileURL
-        case "--update":
-            updateMutableHashes = true
-        case "--check":
-            break
+        case "--update", "--check":
+            guard updateWinPE == nil else {
+                throw ManifestValidationError(description: "choose --check or --update once")
+            }
+            updateWinPE = argument == "--update"
         case "--help", "-h":
             print("usage: validate-runtime-manifest.swift [--check|--update] --root <ThirdParty directory>")
+            print("--update refreshes only the WinPE bootstrap digest after checking the other inputs.")
             exit(0)
-        case let argument:
+        default:
             throw ManifestValidationError(description: "unknown argument: \(argument)")
         }
     }
     guard let root else {
         throw ManifestValidationError(description: "--root is required")
     }
-    return Options(root: root, updateMutableHashes: updateMutableHashes)
+    return Options(root: root, updateWinPE: updateWinPE ?? false)
 }
 
-func safeRelativeURL(_ value: String, under root: URL) throws -> URL {
-    guard !value.isEmpty,
-          !value.hasPrefix("/"),
-          !value.contains("\\"),
-          !value.split(separator: "/").contains("..") else {
-        throw ManifestValidationError(description: "unsafe manifest path: \(value)")
-    }
-    return root.appendingPathComponent(value, isDirectory: false).standardizedFileURL
-}
-
-func sha256(of url: URL) throws -> String {
-    let data: Data
-    do {
-        data = try Data(contentsOf: url, options: [.mappedIfSafe])
-    } catch {
-        throw ManifestValidationError(description: "cannot read \(url.path): \(error.localizedDescription)")
-    }
-    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-}
-
-func validateFile(
-    path: String,
-    expected: String,
-    root: URL,
-    result: inout ValidationResult
-) throws {
-    guard expected.count == 64,
-          expected.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else {
-        throw ManifestValidationError(description: "invalid SHA-256 for \(path)")
-    }
-    let url = try safeRelativeURL(path, under: root)
-    var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-        throw ManifestValidationError(description: "manifest file is missing: \(path)")
-    }
-    let actual = try sha256(of: url)
-    guard actual == expected else {
-        throw ManifestValidationError(
-            description: "manifest hash mismatch for \(path) (expected \(expected), received \(actual))"
-        )
-    }
-    result.checkedFiles += 1
-}
-
-func validateAndMaybeUpdate(
-    _ node: Any,
-    root: URL,
-    updateMutableHashes: Bool,
-    result: inout ValidationResult
-) throws -> Any {
-    if var dictionary = node as? [String: Any] {
-        if let path = dictionary["path"] as? String,
-           let expected = dictionary["sha256"] as? String {
-            try validateFile(path: path, expected: expected, root: root, result: &result)
+// Only fixed schema paths reach this function. Open each component relative
+// to the previously verified directory, including the manifest itself.
+func readFile(_ path: String, under root: Int32) throws -> Data {
+    var opened = [Int32]()
+    defer { for fd in opened { close(fd) } }
+    let parts = path.split(separator: "/")
+    for (index, part) in parts.enumerated() {
+        let kind = index == parts.count - 1 ? O_NONBLOCK : O_DIRECTORY
+        let fd = openat(opened.last ?? root, String(part), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | kind)
+        guard fd >= 0 else {
+            throw ManifestValidationError(description: "missing, unreadable or symbolic runtime path: \(path)")
         }
-
-        if let path = dictionary["binaryPath"] as? String {
-            if let expected = dictionary["binarySHA256"] as? String {
-                let url = try safeRelativeURL(path, under: root)
-                let actual = try sha256(of: url)
-                if updateMutableHashes {
-                    dictionary["binarySHA256"] = actual
-                    result.checkedFiles += 1
-                } else {
-                    try validateFile(path: path, expected: expected, root: root, result: &result)
-                }
-            } else if let expected = dictionary["releaseSHA256"] as? String {
-                try validateFile(path: path, expected: expected, root: root, result: &result)
-            }
-        }
-
-        for key in dictionary.keys {
-            guard let child = dictionary[key] else { continue }
-            dictionary[key] = try validateAndMaybeUpdate(
-                child,
-                root: root,
-                updateMutableHashes: updateMutableHashes,
-                result: &result
-            )
-        }
-        return dictionary
+        opened.append(fd)
     }
+    var metadata = stat()
+    guard let fd = opened.last, fstat(fd, &metadata) == 0,
+          metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+        throw ManifestValidationError(description: "expected a regular runtime file: \(path)")
+    }
+    return try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
+}
 
-    if let array = node as? [Any] {
-        return try array.map {
-            try validateAndMaybeUpdate(
-                $0,
-                root: root,
-                updateMutableHashes: updateMutableHashes,
-                result: &result
-            )
+// JSONSerialization can bridge true and 1.0 to Int(1).
+func integer(_ value: Any?, equals expected: Int) -> Bool {
+    guard let number = value as? NSNumber,
+          ["i", "s", "l", "q", "I", "S", "L", "Q"].contains(String(cString: number.objCType)) else {
+        return false
+    }
+    return number == NSNumber(value: expected)
+}
+
+// JSONSerialization keeps only one value per key. Compare the number of
+// member separators before and after parsing to reject ambiguous manifests.
+// Ignore colons inside strings, including escaped quotes and backslashes.
+func fieldCount(_ json: Data) -> Int {
+    var count = 0
+    var quoted = false
+    var escaped = false
+    for byte in json {
+        if escaped {
+            escaped = false
+        } else if quoted && byte == UInt8(ascii: "\\") {
+            escaped = true
+        } else if byte == UInt8(ascii: "\"") {
+            quoted.toggle()
+        } else if !quoted && byte == UInt8(ascii: ":") {
+            count += 1
         }
     }
-    return node
+    return count
 }
 
-func validateSecureBootBindings(_ manifest: [String: Any]) throws {
-    guard let components = manifest["components"] as? [String: Any],
+func validatePayloads(
+    _ manifest: inout [String: Any],
+    root: Int32,
+    updateWinPE: Bool
+) throws -> Int {
+    guard var components = manifest["components"] as? [String: Any],
           let ipxe = components["ipxe"] as? [String: Any],
           let artifacts = ipxe["artifacts"] as? [String: Any],
-          let secureBoot = components["secureBoot"] as? [String: Any] else {
-        throw ManifestValidationError(description: "manifest is missing the component graph")
+          let secureBoot = components["secureBoot"] as? [String: Any],
+          secureBoot["activationState"] as? String == "actionRequired" else {
+        throw ManifestValidationError(description: "missing component graph or invalid Secure Boot activation state")
+    }
+    guard var winPE = components["windowsSMBCredentialBootstrap"] as? [String: Any],
+          winPE["version"] as? String == "0.1.0",
+          winPE["architecture"] as? String == "x86_64",
+          integer(winPE["protocolVersion"], equals: 1) else {
+        throw ManifestValidationError(description: "missing or unsupported Windows SMB credential bootstrap")
     }
 
-    for stageName in ["firstStage", "secondStage", "wimboot"] {
+    var checked = 0
+    func verify(_ entry: Any?, _ path: String, pin: String = "sha256", refresh: Bool = false) throws -> String {
+        let pathKey = pin == "sha256" ? "path" : "binaryPath"
+        guard let record = entry as? [String: Any], record[pathKey] as? String == path,
+              let expected = record[pin] as? String, expected.utf8.count == 64,
+              expected.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw ManifestValidationError(description: "missing or invalid manifest entry for \(path)")
+        }
+        let data = try readFile(path, under: root)
+        let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard refresh || actual == expected else {
+            throw ManifestValidationError(description: "manifest hash mismatch for \(path) (expected \(expected), received \(actual))")
+        }
+        checked += 1
+        return actual
+    }
+
+    // The signed app has its own dnsmasq pin. It must always match, including
+    // when a source rebuild requests a new WinPE bootstrap digest.
+    _ = try verify(components["dnsmasq"], "dnsmasq", pin: "binarySHA256")
+    var hashes = ["wimboot": try verify(components["wimboot"], "wimboot", pin: "releaseSHA256")]
+    let roles = [
+        ("bios", "ipxeboot/x86_64/undionly.kpxe"),
+        ("uefiSNP", "ipxeboot/x86_64/snponly.efi"),
+        ("uefiFull", "ipxeboot/x86_64/ipxe.efi"),
+        ("secureBootShim", "ipxeboot/x86_64-sb/shimx64.efi"),
+        ("secureBootSNP", "ipxeboot/x86_64-sb/snponly.efi"),
+        ("secureBootFull", "ipxeboot/x86_64-sb/ipxe.efi"),
+    ]
+    guard Set(components.keys) == ["dnsmasq", "ipxe", "secureBoot", "wimboot", "windowsSMBCredentialBootstrap"],
+          Set(artifacts.keys) == Set(roles.map { $0.0 }) else {
+        throw ManifestValidationError(description: "unexpected runtime component or iPXE role")
+    }
+    for (role, path) in roles {
+        hashes[role] = try verify(artifacts[role], path)
+    }
+    for (stageName, role) in [("firstStage", "secureBootShim"), ("secondStage", "secureBootSNP"), ("wimboot", "wimboot")] {
         guard let stage = secureBoot[stageName] as? [String: Any],
-              let artifactKey = stage["artifactKey"] as? String,
-              let fileSHA256 = stage["fileSHA256"] as? String else {
-            throw ManifestValidationError(description: "secure-boot binding is inconsistent for \(stageName)")
-        }
-        let artifactSHA256: String?
-        if artifactKey == "wimboot" {
-            artifactSHA256 = (components["wimboot"] as? [String: Any])?["releaseSHA256"] as? String
-        } else {
-            artifactSHA256 = (artifacts[artifactKey] as? [String: Any])?["sha256"] as? String
-        }
-        guard fileSHA256 == artifactSHA256 else {
+              stage["artifactKey"] as? String == role,
+              let digest = stage["fileSHA256"] as? String, digest == hashes[role] else {
             throw ManifestValidationError(description: "secure-boot binding is inconsistent for \(stageName)")
         }
     }
+
+    let digest = try verify(winPE, "winpe/pxease-winpe-bootstrap.exe", pin: "binarySHA256", refresh: updateWinPE)
+    if updateWinPE {
+        winPE["binarySHA256"] = digest
+        components["windowsSMBCredentialBootstrap"] = winPE
+        manifest["components"] = components
+    }
+    return checked
 }
 
 func run() throws {
     let options = try parseOptions()
-    let manifestURL = options.root.appendingPathComponent("manifest.json")
-    let input = try Data(contentsOf: manifestURL)
+    let root = open(options.root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard root >= 0 else {
+        throw ManifestValidationError(description: "missing, unreadable or symbolic runtime directory: \(options.root.path)")
+    }
+    defer { close(root) }
+    let input = try readFile("manifest.json", under: root)
     guard var manifest = try JSONSerialization.jsonObject(with: input) as? [String: Any],
-          let schemaVersion = manifest["schemaVersion"] as? Int,
-          schemaVersion == 2 else {
+          integer(manifest["schemaVersion"], equals: 2) else {
         throw ManifestValidationError(description: "manifest schemaVersion must be 2")
     }
-
-    try validateSecureBootBindings(manifest)
-    var result = ValidationResult()
-    manifest = try validateAndMaybeUpdate(
-        manifest,
-        root: options.root,
-        updateMutableHashes: options.updateMutableHashes,
-        result: &result
-    ) as! [String: Any]
-
-    if options.updateMutableHashes {
+    guard !input.contains(0), try fieldCount(input) == fieldCount(JSONSerialization.data(withJSONObject: manifest)) else {
+        throw ManifestValidationError(description: "duplicate fields or invalid manifest encoding")
+    }
+    let checked = try validatePayloads(&manifest, root: root, updateWinPE: options.updateWinPE)
+    if options.updateWinPE {
+        let manifestURL = options.root.appendingPathComponent("manifest.json")
         var output = try JSONSerialization.data(
             withJSONObject: manifest,
             options: [.prettyPrinted, .sortedKeys]
         )
         output.append(0x0A)
         try output.write(to: manifestURL, options: .atomic)
-        print("runtime-manifest: UPDATED \(result.checkedFiles) files at \(manifestURL.path)")
+        print("runtime-manifest: UPDATED WinPE bootstrap checked=\(checked) at \(manifestURL.path)")
     } else {
-        print("runtime-manifest: PASS checked=\(result.checkedFiles) root=\(options.root.path)")
+        print("runtime-manifest: PASS checked=\(checked) root=\(options.root.path)")
     }
 }
 
 do {
     try run()
 } catch {
-    fputs("runtime-manifest: FAIL \(error)\n", stderr)
+    FileHandle.standardError.write(Data("runtime-manifest: FAIL \(error)\n".utf8))
     exit(1)
 }

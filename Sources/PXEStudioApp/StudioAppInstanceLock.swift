@@ -9,7 +9,7 @@ enum StudioAppInstanceLockError: Error, Equatable {
     case lockFailed(path: String, code: Int32)
 }
 
-/// A process-wide cooperative lock for the normal PXE Studio GUI.
+/// A process-wide cooperative lock for the normal IPXease GUI.
 ///
 /// Qualification authority is still enforced by the helper's XPC identity and
 /// the transaction-owned process checks. This lock prevents a second
@@ -25,6 +25,7 @@ final class StudioAppInstanceLock: @unchecked Sendable {
         ).first else {
             throw StudioAppInstanceLockError.defaultPathUnavailable
         }
+        // Share the existing lock with older installed versions during upgrades.
         try self.init(
             path: applicationSupport
                 .appendingPathComponent("PXE Studio", isDirectory: true)

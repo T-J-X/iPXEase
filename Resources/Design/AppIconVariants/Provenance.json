@@ -1,0 +1,49 @@
+{
+  "generatedAt": "2026-09-30T16:43:11.102221+00:00",
+  "tool": "image_gen.imagegen",
+  "originalReference": "PXEase-Website/public/ipxease-navbar-logo.png; retained historical AppIcon 8c023c25",
+  "variants": [
+    {
+      "name": "Aurora",
+      "master": "Resources/Design/AppIconVariants/PXEaseIconAurora.png",
+      "generatedSource": "/Users/terry/.codex/generated_images/01a0f119-0fec-7151-8831-d2b0cb6b4fb3/exec-08a84019-db10-4a18-a006-57aca5eb31d3.png",
+      "sha256": "cf89dd97ffc832d79ee65875deb85438ff117fb0506c1e68f197df8ec85444ce",
+      "asset": "Resources/App/Assets.xcassets/PXEaseIconAurora.imageset"
+    },
+    {
+      "name": "Glacier",
+      "master": "Resources/Design/AppIconVariants/PXEaseIconGlacier.png",
+      "generatedSource": "/Users/terry/.codex/generated_images/01a0f119-0fec-7151-8831-d2b0cb6b4fb3/exec-142c021a-cee3-48ba-afb6-9613957e1359.png",
+      "sha256": "fe22a37b6f4d0e10b405a5e24f2ce7dcee1c45d9f0adde604a4712d1e6325f2a",
+      "asset": "Resources/App/Assets.xcassets/PXEaseIconGlacier.imageset"
+    },
+    {
+      "name": "Prism",
+      "master": "Resources/Design/AppIconVariants/PXEaseIconPrism.png",
+      "generatedSource": "/Users/terry/.codex/generated_images/01a0f119-0fec-7151-8831-d2b0cb6b4fb3/exec-3f367346-3f91-48be-9902-be88d2275212.png",
+      "sha256": "99ae7892e56004cfccd4137b5a4782a4f81eaf17263e8de3993c081d868195f1",
+      "asset": "Resources/App/Assets.xcassets/PXEaseIconPrism.imageset"
+    },
+    {
+      "name": "Midnight",
+      "master": "Resources/Design/AppIconVariants/PXEaseIconMidnight.png",
+      "generatedSource": "/Users/terry/.codex/generated_images/01a0f119-0fec-7151-8831-d2b0cb6b4fb3/exec-d6198394-de9c-4f5d-8533-5798882323a1.png",
+      "sha256": "7b4fe096d343277e301200d06f4fbaed44ef4fbcf46ce5827246f4405add4625",
+      "asset": "Resources/App/Assets.xcassets/PXEaseIconMidnight.imageset"
+    },
+    {
+      "name": "Pearl",
+      "master": "Resources/Design/AppIconVariants/PXEaseIconPearl.png",
+      "generatedSource": "/Users/terry/.codex/generated_images/01a0f119-0fec-7151-8831-d2b0cb6b4fb3/exec-2ea291eb-fd94-4049-a181-796769214f93.png",
+      "sha256": "6fa9644e0388f6ec7c61a31c0afe34d73cd815a8c57919cd6ad36da4d3b39b23",
+      "asset": "Resources/App/Assets.xcassets/PXEaseIconPearl.imageset"
+    },
+    {
+      "name": "Ember",
+      "master": "Resources/Design/AppIconVariants/PXEaseIconEmber.png",
+      "generatedSource": "/Users/terry/.codex/generated_images/01a0f119-0fec-7151-8831-d2b0cb6b4fb3/exec-230c34d7-501d-4166-b9dd-45644c9ed0e0.png",
+      "sha256": "8e95e470a5d1e62e5bec5d57ea50d80edeef6b6a3e5cfb7c19f62e0013b9190a",
+      "asset": "Resources/App/Assets.xcassets/PXEaseIconEmber.imageset"
+    }
+  ]
+}

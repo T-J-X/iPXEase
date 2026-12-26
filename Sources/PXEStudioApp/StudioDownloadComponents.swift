@@ -25,7 +25,7 @@ struct StudioDownloadsSettingsView: View {
             }
 
             Section("Provider configuration") {
-                Text("Use Add Custom Source in Downloads to configure a direct HTTPS ISO. PXEase requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
+                Text("Use Add Custom Source in Downloads to configure a direct HTTPS ISO. IPXease requires provenance, exact byte size, SHA-256, architecture, and an explicit redirect allowlist; a URL alone is never accepted.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -41,13 +41,11 @@ struct StudioDownloadsSettingsView: View {
     }
 
     private func openDownloads() {
-        model.destination = .downloads
-        if let window = NSApp.windows.first(where: { $0.identifier == StudioWindowIdentity.main }) {
-            window.makeKeyAndOrderFront(nil)
-        } else {
+        model.navigate(to: .downloads)
+        if !StudioMainWindowFocus.activateExistingWorkspace() {
             openWindow(id: "main")
+            NSApp.activate()
         }
-        NSApp.activate()
     }
 }
 
@@ -91,7 +89,7 @@ struct StudioUserTrustedDownloadSourceRow: View {
                 }
             }
 
-            Text("Exact size and SHA-256 are enforced. Publisher identity and authenticity are not verified by PXEase for this source.")
+            Text("Exact size and SHA-256 are enforced. Publisher identity and authenticity are not verified by IPXease for this source.")
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -238,7 +236,7 @@ struct StudioUserTrustedDownloadSourceEditor: View {
 
                 Section("Explicit local trust") {
                     Label(
-                        "PXEase will verify the downloaded bytes against the size and SHA-256 you enter. It cannot establish that those values came from the software publisher.",
+                        "IPXease will verify the downloaded bytes against the size and SHA-256 you enter. It cannot establish that those values came from the software publisher.",
                         systemImage: "exclamationmark.shield.fill"
                     )
                     .foregroundStyle(StudioPalette.amber)
@@ -391,32 +389,25 @@ struct StudioDownloadArtifactRow: View {
                 }
             }
 
-            Text(artifact.releaseNotes)
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: StudioSpacing.medium) {
+            DisclosureGroup("Release & verification details") {
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    Text(StudioBrand.displayReleaseNotes(artifact.releaseNotes))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     provenance
                     integrity
                     sourceCount
+                    if let recipeID = artifact.compatibleRecipeID {
+                        Label("Recipe hint: \(recipeID)", systemImage: "shippingbox")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("downloads.recipeHint.\(recipeID)")
+                            .help("This provider hint is not itself boot-readiness evidence; the imported image is validated separately.")
+                    }
                 }
-                VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                    provenance
-                    integrity
-                    sourceCount
-                }
+                .padding(.top, StudioSpacing.small)
             }
             .font(StudioTypography.caption)
-
-            if let recipeID = artifact.compatibleRecipeID {
-                Label("Recipe hint: \(recipeID)", systemImage: "shippingbox")
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("downloads.recipeHint.\(recipeID)")
-                    .help("This provider hint is not itself boot-readiness evidence; the imported image is validated separately.")
-            }
+            .accessibilityIdentifier(StudioControlID.Downloads.artifact("details", id: artifact.id))
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.small) {
@@ -490,17 +481,17 @@ struct StudioDownloadArtifactRow: View {
                 )
         } else {
             Button("Download Only", action: onDownloadOnly)
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .studioControlAvailability(
                     disabledReason.map(StudioControlAvailability.disabled)
-                        ?? .enabled("Verify and retain the ISO in PXEase's managed downloads area.")
+                        ?? .enabled("Verify and retain the ISO in IPXease's managed downloads area.")
                 )
                 .accessibilityIdentifier(
                     StudioControlID.Downloads.artifact("downloadOnly", id: artifact.id)
                 )
 
             Button("Download & Import", action: onDownloadAndImport)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .tint(StudioPalette.primaryAction)
                 .studioControlAvailability(
                     disabledReason.map(StudioControlAvailability.disabled)
@@ -514,10 +505,8 @@ struct StudioDownloadArtifactRow: View {
 
     private var artifactMetadata: String {
         [
-            artifact.product,
-            artifact.version,
             artifact.edition,
-            artifact.variant,
+            artifact.variant == artifact.architecture.studioTitle ? nil : artifact.variant,
             artifact.architecture.studioTitle,
             ByteCountFormatter.string(fromByteCount: artifact.byteCount, countStyle: .file),
         ]

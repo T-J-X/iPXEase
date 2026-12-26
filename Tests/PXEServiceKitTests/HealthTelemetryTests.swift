@@ -172,7 +172,7 @@ func protectedWindowsSMBHealthProjection() async throws {
         $0.summary.contains("native SMB daemon lease")
     })
     #expect(smbRunning.healthEvidence.contains {
-        $0.summary.contains("PXEase-owned protected share/lease")
+        $0.summary.contains("IPXease-owned protected share/lease")
     })
     #expect(smbRunning.healthEvidence.contains {
         $0.summary.contains("credential broker is available")

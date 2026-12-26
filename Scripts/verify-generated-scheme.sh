@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project_root="${0:A:h:h}"
-scheme_path="$project_root/PXEStudio.xcodeproj/xcshareddata/xcschemes/PXE Studio.xcscheme"
+scheme_path="$project_root/PXEStudio.xcodeproj/xcshareddata/xcschemes/IPXease.xcscheme"
 temporary_root="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/pxease-scheme.XXXXXX")"
 xcodegen_bin="$(command -v xcodegen || true)"
 trap 'rm -rf -- "$temporary_root"' EXIT HUP INT TERM
@@ -41,5 +41,27 @@ for section_name in launch_section profile_section test_macro_section; do
     exit 65
   fi
 done
+
+python3 - "$project_root/PXEStudio.xcodeproj/project.pbxproj" <<'PY'
+import json
+import subprocess
+import sys
+
+project = json.loads(subprocess.check_output([
+    "/usr/bin/plutil", "-convert", "json", "-o", "-", sys.argv[1]
+]))
+objects = project["objects"]
+targets = [value for value in objects.values()
+           if value.get("isa") == "PBXNativeTarget"
+           and value.get("name") == "PXEStudioUITests"]
+if len(targets) != 1:
+    raise SystemExit("Expected one generated UI test target.")
+configurations = objects[targets[0]["buildConfigurationList"]]["buildConfigurations"]
+for identifier in configurations:
+    configuration = objects[identifier]
+    if configuration["buildSettings"].get("CODE_SIGN_ENTITLEMENTS") != "Resources/Tests/PXEStudioUITests.entitlements":
+        raise SystemExit(f"UI test runner entitlements missing in {configuration['name']}.")
+print("Generated UI test configurations preserve the runner-only automation entitlements.")
+PY
 
 echo "Generated scheme is deterministic and targets PXEStudioApp for run, profile, and test macro expansion."

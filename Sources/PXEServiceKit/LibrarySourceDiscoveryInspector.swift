@@ -86,7 +86,8 @@ struct BoundedLibrarySourceDiscoveryInspector: LibrarySourceDiscoveryInspecting 
         rootDescriptor: Int32
     ) async throws -> [DiscoveredLibraryImage] {
         try Task.checkCancellation()
-        guard extractor.maximumReadBytes > 0,
+        let perImageReadAllowance = extractor.maximumReadBytes
+        guard perImageReadAllowance > 0,
               let rootSeal = directorySeal(descriptor: rootDescriptor),
               rootPathSeal(at: rootURL) == rootSeal else {
             return images.map(markChanged)
@@ -96,11 +97,15 @@ struct BoundedLibrarySourceDiscoveryInspector: LibrarySourceDiscoveryInspecting 
         var remainingReadBytes = totalReadByteLimit
         for index in results.indices {
             try Task.checkCancellation()
-            guard remainingReadBytes >= extractor.maximumReadBytes else {
+            guard remainingReadBytes >= perImageReadAllowance else {
                 results[index].discoveryInspection = .unavailable
                 continue
             }
 
+            // A failed or changed inspection may already have read its full
+            // allowance. Reserve before starting and refund only a validated
+            // successful count, so those outcomes cannot bypass the total cap.
+            remainingReadBytes -= perImageReadAllowance
             let outcome = try await inspectOne(
                 results[index],
                 sourceRevision: sourceRevision,
@@ -110,13 +115,12 @@ struct BoundedLibrarySourceDiscoveryInspector: LibrarySourceDiscoveryInspecting 
             switch outcome {
             case .inspected(let family, let readByteCount):
                 guard readByteCount >= 0,
-                      readByteCount <= extractor.maximumReadBytes,
-                      readByteCount <= remainingReadBytes else {
+                      readByteCount <= perImageReadAllowance else {
                     remainingReadBytes = 0
                     results[index].discoveryInspection = .unavailable
                     continue
                 }
-                remainingReadBytes -= readByteCount
+                remainingReadBytes += perImageReadAllowance - readByteCount
                 results[index].discoveryInspection = .inspected(
                     family: family,
                     sourceRevision: sourceRevision,

@@ -6,17 +6,19 @@ import Testing
 @Suite("Local test-client operation contract", .serialized)
 @MainActor
 struct TestBootOperationTests {
-    @Test("launch is daemon-backed, tracked, and rejects a duplicate while pending")
-    func launchRejectsDuplicateWhilePending() async {
+    @Test("launch is app-owned, tracked, and rejects a duplicate while pending")
+    func launchRejectsDuplicateWhilePending() async throws {
         let service = StudioServiceStub()
         service.requiresEnabledHelper = false
 
         var continuation: CheckedContinuation<PXECore.TestClientStatus, Never>?
+        var released = false
         service.testClientLaunchHandler = { _, _, _, _ in
-            await withCheckedContinuation { continuation = $0 }
+            if released { return PXECore.TestClientStatus(running: false) }
+            return await withCheckedContinuation { continuation = $0 }
         }
 
-        let model = await readyModel(service: service)
+        let model = try await readyModel(service: service)
         #expect(model.testBootLaunchAvailability.isEnabled)
 
         let firstLaunch = Task {
@@ -26,17 +28,26 @@ struct TestBootOperationTests {
                 displayCocoa: true
             )
         }
-        await waitUntil {
-            service.testClientLaunchCalls == 1 && model.isTestClientOperationRunning
+        do {
+            try await waitUntil {
+                service.testClientLaunchCalls == 1 && model.isTestClientOperationRunning
+            }
+            #expect(!model.testBootLaunchAvailability.isEnabled)
+            await model.launchTestBoot(firmware: .legacyBIOS)
+            #expect(service.testClientLaunchCalls == 1)
+            #expect(model.presentedError?.contains("Launching local test client") == true)
+            released = true
+            continuation?.resume(returning: PXECore.TestClientStatus(running: true))
+            continuation = nil
+            await firstLaunch.value
+        } catch {
+            released = true
+            continuation?.resume(returning: PXECore.TestClientStatus(running: false))
+            continuation = nil
+            firstLaunch.cancel()
+            await firstLaunch.value
+            throw error
         }
-
-        #expect(!model.testBootLaunchAvailability.isEnabled)
-        await model.launchTestBoot(firmware: .legacyBIOS)
-        #expect(service.testClientLaunchCalls == 1)
-        #expect(model.presentedError?.contains("Launching local test client") == true)
-
-        continuation?.resume(returning: PXECore.TestClientStatus(running: true))
-        await firstLaunch.value
 
         #expect(!model.isTestClientOperationRunning)
         #expect(model.testClientStatus?.running == true)
@@ -45,11 +56,11 @@ struct TestBootOperationTests {
         #expect(service.startQualificationCaptureCalls == 0)
     }
 
-    @Test("stop is tracked and only available for a daemon-reported running client")
-    func stopRequiresRunningClient() async {
+    @Test("stop is tracked for a running owned client")
+    func stopRequiresRunningClient() async throws {
         let service = StudioServiceStub()
         service.requiresEnabledHelper = false
-        let model = await readyModel(service: service)
+        let model = try await readyModel(service: service)
 
         #expect(!model.testBootStopAvailability.isEnabled)
         await model.stopTestBoot()
@@ -66,10 +77,10 @@ struct TestBootOperationTests {
     }
 
     @Test("launch requires explicit online service, current preflight, and immutable Active publication")
-    func launchRequiresExplicitAuthorities() async {
+    func launchRequiresExplicitAuthorities() async throws {
         let service = StudioServiceStub()
         service.requiresEnabledHelper = false
-        let model = await readyModel(service: service)
+        let model = try await readyModel(service: service)
 
         model.snapshot.phase = .offline
         #expect(!model.testBootLaunchAvailability.isEnabled)
@@ -105,26 +116,49 @@ struct TestBootOperationTests {
     }
 
     @Test("production keeps Test Boot disabled without a reviewed client-only launcher")
-    func launchRequiresClientOnlyLauncherCapability() async {
+    func launchRequiresClientOnlyLauncherCapability() async throws {
         let service = StudioServiceStub()
         service.requiresEnabledHelper = false
-        let model = await readyModel(
+        let model = try await readyModel(
             service: service,
             clientOnlyLauncherAvailable: false
         )
 
         #expect(!model.testBootLaunchAvailability.isEnabled)
-        #expect(model.testBootLaunchAvailability.help.contains("client-only QEMU launcher"))
-        #expect(model.testBootLaunchAvailability.help.contains("Qualification Capture is a separate workflow"))
+        #expect(model.testBootLaunchAvailability.help.contains("Set up and review installed QEMU"))
         await model.launchTestBoot(firmware: .uefiX64)
         #expect(service.testClientLaunchCalls == 0)
         #expect(service.startQualificationCaptureCalls == 0)
     }
 
+    @Test("failed cleanup remains actionable after launch failure and a failed Stop")
+    func cleanupFailurePreservesStopRetry() async throws {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.testClientLaunchHandler = { _, _, _, _ in throw FixtureFailure.injected }
+        service.testClientStopHandler = { throw FixtureFailure.injected }
+        service.testClientStatusResult = PXECore.TestClientStatus(running: false,
+            cleanupDetail: "Network cleanup remains owned.")
+        let model = try await readyModel(service: service)
+
+        await model.launchTestBoot(firmware: .uefiX64)
+        #expect(!model.testBootLaunchAvailability.isEnabled)
+        #expect(model.testBootStopAvailability.isEnabled)
+        #expect(model.testClientStatus?.cleanupDetail != nil)
+
+        await model.stopTestBoot()
+        #expect(model.testBootStopAvailability.isEnabled)
+        #expect(model.testClientStatus?.cleanupDetail != nil)
+        service.testClientStopHandler = nil
+        await model.stopTestBoot()
+        #expect(model.testClientStatus?.cleanupDetail == nil)
+        #expect(!model.testBootStopAvailability.isEnabled)
+    }
+
     private func readyModel(
         service: StudioServiceStub,
         clientOnlyLauncherAvailable: Bool = true
-    ) async -> StudioAppModel {
+    ) async throws -> StudioAppModel {
         let snapshot = readySnapshot()
         service.initialSnapshot = snapshot
         service.diagnosticResults = [.success(snapshot)]
@@ -140,7 +174,7 @@ struct TestBootOperationTests {
             }
         )
         model.runDiagnostics()
-        await waitUntil { !model.isDiagnosticsRunning }
+        try await waitUntil { !model.isDiagnosticsRunning }
         #expect(model.preflightState == .passed)
         return model
     }
@@ -198,13 +232,12 @@ struct TestBootOperationTests {
         return snapshot
     }
 
-    private func waitUntil(
-        attempts: Int = 100,
-        condition: @escaping @MainActor () -> Bool
-    ) async {
-        for _ in 0..<attempts {
-            if condition() { return }
-            await Task.yield()
+    private enum FixtureFailure: Error { case timedOut, injected }
+    private func waitUntil(condition: @escaping @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while !condition() {
+            guard ContinuousClock.now < deadline else { throw FixtureFailure.timedOut }
+            try await Task.sleep(for: .milliseconds(1))
         }
     }
 }

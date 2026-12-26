@@ -28,7 +28,7 @@ download_url_prefix="${download_url_prefix%/}/"
 
 if [[ -z "$private_key_file" || ! -f "$private_key_file" ]]; then
   echo "Set SPARKLE_PRIVATE_KEY_FILE to the existing Sparkle Ed25519 private-key file." >&2
-  echo "PXEase never creates or exports a production update key automatically." >&2
+  echo "IPXease never creates or exports a production update key automatically." >&2
   exit 66
 fi
 private_key_mode="$(/usr/bin/stat -f '%Lp' "$private_key_file")"
@@ -47,9 +47,14 @@ if [[ ! -d "$archive_directory" ]]; then
   exit 66
 fi
 
-release_archives=("$archive_directory"/PXEStudio-*-notarized.zip(N))
+release_archives=("$archive_directory"/IPXease-*-notarized.zip(N))
+# A caller may explicitly select a retained legacy release directory. Each
+# archive still passes the same single-root, digest, product, and team checks.
+if (( ${#release_archives[@]} == 0 )) && [[ -n "${ARCHIVE_DIRECTORY:-}" ]]; then
+  release_archives=("$archive_directory"/PXEStudio-*-notarized.zip(N))
+fi
 if (( ${#release_archives[@]} == 0 )); then
-  echo "No stapled PXEase release archives exist in: $archive_directory" >&2
+  echo "No stapled IPXease release archives exist in: $archive_directory" >&2
   exit 66
 fi
 release_archive_hashes=()
@@ -75,18 +80,18 @@ for release_archive in "${release_archives[@]}"; do
   if [[ ! -f "$identity_evidence" ||
         "$(/usr/bin/grep -Fxc "bundle_identifier=$pxe_expected_bundle_identifier" "$identity_evidence")" != 1 ||
         "$(/usr/bin/grep -Fxc "team_identifier=$team_id" "$identity_evidence")" != 1 ]]; then
-    echo "Release archive is missing exact PXEase identity evidence: $identity_evidence" >&2
+    echo "Release archive is missing exact IPXease identity evidence: $identity_evidence" >&2
     exit 65
   fi
 done
 
 output_directory="${output_path:h}"
 /bin/mkdir -p "$output_directory"
-work_directory="$(/usr/bin/mktemp -d "$output_directory/.pxestudio-appcast.XXXXXX")"
+work_directory="$(/usr/bin/mktemp -d "$output_directory/.ipxease-appcast.XXXXXX")"
 
 cleanup() {
   case "$work_directory" in
-    "$output_directory"/.pxestudio-appcast.*)
+    "$output_directory"/.ipxease-appcast.*)
       /bin/rm -rf -- "$work_directory"
       ;;
     *)

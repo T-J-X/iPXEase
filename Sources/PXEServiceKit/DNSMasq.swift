@@ -136,7 +136,7 @@ public struct ProxyDHCPConfiguration: Codable, Sendable, Equatable {
             biosBootstrap: PXECore.ManagedRelativePath(biosBootstrap),
             uefiBootstrap: PXECore.ManagedRelativePath(uefiBootstrap),
             menuScript: PXECore.ManagedRelativePath("boot/menu.ipxe"),
-            pxeServiceName: "PXEase",
+            pxeServiceName: "IPXease",
             logDHCP: true,
             serviceUserName: runsWithoutPrivileges ? "" : serviceUserName,
             serviceGroupName: runsWithoutPrivileges ? "" : serviceGroupName,

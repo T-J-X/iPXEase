@@ -62,16 +62,18 @@ public struct DNSMasqRuntimeObservationParser: Sendable {
     public func parse(_ line: String) -> DNSMasqRuntimeObservation? {
         guard !line.isEmpty, line.utf8.count <= Self.maximumLineBytes else { return nil }
 
-        if let match = line.firstMatch(of: /DHCPDISCOVER(?:\([^\r\n)]{1,64}\))?\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})/) {
+        // Match whole event and address fields. Validate the complete hostname
+        // below so a long token cannot silently become a different, shorter name.
+        if let match = line.firstMatch(of: /(?:^|[\s:])DHCPDISCOVER(?:\([^\r\n)]{1,64}\))?\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})(?:\s|$)/) {
             guard let macAddress = try? PXECore.MACAddress(String(match.1)) else { return nil }
             return .discovered(macAddress: macAddress)
         }
-        if let match = line.firstMatch(of: /DHCPOFFER(?:\([^\r\n)]{1,64}\))?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})/) {
+        if let match = line.firstMatch(of: /(?:^|[\s:])DHCPOFFER(?:\([^\r\n)]{1,64}\))?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})(?:\s|$)/) {
             guard let ipAddress = try? PXECore.IPv4Address(String(match.1)),
                   let macAddress = try? PXECore.MACAddress(String(match.2)) else { return nil }
             return .offered(macAddress: macAddress, ipAddress: ipAddress)
         }
-        if let match = line.firstMatch(of: /DHCPACK(?:\([^\r\n)]{1,64}\))?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})(?:\s+([^\s\r\n]{1,255}))?/) {
+        if let match = line.firstMatch(of: /(?:^|[\s:])DHCPACK(?:\([^\r\n)]{1,64}\))?\s+([0-9]{1,3}(?:\.[0-9]{1,3}){3})\s+([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})(?:\s+(\S+)?|$)/) {
             guard let ipAddress = try? PXECore.IPv4Address(String(match.1)),
                   let macAddress = try? PXECore.MACAddress(String(match.2)) else { return nil }
             return .acknowledged(

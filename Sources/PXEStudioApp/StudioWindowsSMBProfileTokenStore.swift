@@ -26,7 +26,7 @@ enum StudioWindowsSMBProfileTokenError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .generationFailed(let status):
-            "PXEase could not generate a secure one-time SMB install token (Security status \(status))."
+            "IPXease could not generate a secure one-time SMB install token (Security status \(status))."
         case .unavailable:
             "This SMB profile's one-time install token has already been used. Regenerate it before starting another authenticated SMB transaction."
         }

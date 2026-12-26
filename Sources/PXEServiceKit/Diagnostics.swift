@@ -201,7 +201,7 @@ public actor DiagnosticEngine {
                 title: "Router DHCP",
                 detail: "The selected interface name is invalid.",
                 severity: .error,
-                remediation: "Select an interface discovered by PXEase."
+                remediation: "Select an interface discovered by IPXease."
             )
         }
         guard FileManager.default.isExecutableFile(atPath: ipconfigURL.path) else {
@@ -303,7 +303,7 @@ public actor DiagnosticEngine {
                 reports.append(BackendDiagnostic(
                     id: "port-\(probe.transport.rawValue)-\(probe.port)",
                     title: "\(probe.transport.rawValue.uppercased()) \(probe.port)",
-                    detail: "PXEase owns this port for the running service.",
+                    detail: "IPXease owns this port for the running service.",
                     severity: .information
                 ))
                 continue
@@ -348,7 +348,7 @@ public actor DiagnosticEngine {
                 title: title,
                 detail: "Required executable was not found at \(executable.path).",
                 severity: .error,
-                remediation: "Install or restore the pinned PXEase component."
+                remediation: "Install or restore the pinned IPXease component."
             )
         }
         do {
@@ -360,7 +360,7 @@ public actor DiagnosticEngine {
                 title: title,
                 detail: result.status == 0 && matches ? "Available and responding." : "The executable responded with an unexpected version or status.",
                 severity: result.status == 0 && matches ? .information : .error,
-                remediation: matches ? nil : "Use the pinned component shipped with PXEase."
+                remediation: matches ? nil : "Use the pinned component shipped with IPXease."
             )
         } catch {
             return BackendDiagnostic(id: id, title: title, detail: error.localizedDescription, severity: .error)
@@ -380,7 +380,7 @@ public actor DiagnosticEngine {
                 title: "macOS firewall",
                 detail: text.isEmpty ? "Firewall state returned no detail." : text,
                 severity: enabled ? .warning : .information,
-                remediation: enabled ? "Allow PXEase and its signed HTTP helper when macOS prompts." : nil
+                remediation: enabled ? "Allow IPXease and its signed HTTP helper when macOS prompts." : nil
             )
         } catch {
             return BackendDiagnostic(id: "firewall", title: "macOS firewall", detail: error.localizedDescription, severity: .warning)

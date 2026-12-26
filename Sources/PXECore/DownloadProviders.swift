@@ -16,7 +16,7 @@ public enum DownloadProviderError: Error, LocalizedError, Sendable, Equatable {
         case .invalidManifest(let message): message
         case .unsupportedSchema(let version): "Unsupported download-provider schema \(version)."
         case .canonicalBytesMismatch: "The download-provider manifest is not the exact canonical document."
-        case .incompatibleApplication: "The download provider is incompatible with this PXEase version."
+        case .incompatibleApplication: "The download provider is incompatible with this IPXease version."
         case .untrustedKey(let keyID): "The download-provider signing key is not trusted: \(keyID)."
         case .signatureInvalid: "The download-provider signature is invalid."
         case .artifactNotFound(let artifactID): "The provider artifact does not exist: \(artifactID)."

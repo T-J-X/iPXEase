@@ -49,6 +49,11 @@ protocol PrivilegedRunnerServicing: AnyObject {
     ) async throws -> PXECore.TestClientStatus
     func stopTestClient() async throws -> PXECore.TestClientStatus
     func testClientStatus() async throws -> PXECore.TestClientStatus
+    func localTestClientBridgeCapabilities(_ request: LocalTestClientBridgeCapabilitiesRequest) async throws -> LocalTestClientBridgeCapabilities
+    func prepareLocalTestClientBridge(_ request: LocalTestClientBridgePrepareRequest) async throws -> LocalTestClientBridgeGrant
+    func registerLocalTestClientBridge(_ request: LocalTestClientBridgeRegisterRequest) async throws -> LocalTestClientBridgeStatus
+    func revokeLocalTestClientBridge(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus
+    func localTestClientBridgeStatus(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus
     func heartbeat() async throws -> StudioSnapshot
     func prepareForApplicationTermination()
 }
@@ -62,7 +67,16 @@ protocol StudioServiceFacade: AnyObject {
     /// Whether data-plane Start and runner-owned operations require registration.
     var requiresEnabledRunner: Bool { get }
     var supportsProfileEditing: Bool { get }
+    var supportsManagedWindowsReinspection: Bool { get }
+    /// Configured root for presentation only; it grants no path authority.
+    var managedLibraryURL: URL? { get }
+    /// Reads policy and last confirmed availability. The current in-process
+    /// service performs no payload preparation for this observation.
+    func gemmaAssistancePolicyStatus() async throws -> PXECore.GemmaAssistanceStatus
     func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus
+    func restoreGemmaAssistancePolicy(
+        _ request: PXECore.GemmaAssistancePolicyRequest
+    ) async throws -> PXECore.GemmaAssistanceStatus
     func setGemmaAssistancePolicy(
         _ request: PXECore.GemmaAssistancePolicyRequest
     ) async throws -> PXECore.GemmaAssistanceStatus
@@ -79,10 +93,25 @@ protocol StudioServiceFacade: AnyObject {
         windowsSMBMode: PXECore.WindowsSMBProfileMode?,
         clientBinding: String?
     ) async throws -> StudioSnapshot
+    func startWindowsServicingQualificationCapture(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        profileID: UUID,
+        reference: WindowsServicingQualificationCandidateReference,
+        durationSeconds: Int
+    ) async throws -> StudioSnapshot
     func stop() async throws -> StudioSnapshot
     func prepareForHelperMaintenance() async throws -> StudioSnapshot
     func refreshSnapshot() async throws -> StudioSnapshot
     func importImage(from url: URL) async throws -> StudioSnapshot
+    func reinspectManagedWindowsImage(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64,
+        progress: ManagedLibrary.ProgressHandler?
+    ) async throws -> StudioSnapshot
+    func identifyImageWithGemma(
+        imageID: UUID, expectedSHA256: String, expectedByteCount: Int64
+    ) async throws -> PXECore.GemmaImageIdentificationResult
     func removeImage(id: UUID) async throws -> StudioSnapshot
     func launchTestClient(
         interfaceName: String,
@@ -92,9 +121,24 @@ protocol StudioServiceFacade: AnyObject {
     ) async throws -> PXECore.TestClientStatus
     func stopTestClient() async throws -> PXECore.TestClientStatus
     func testClientStatus() async throws -> PXECore.TestClientStatus
+    func localTestBootCapabilities() async throws -> LocalTestBootCapabilities
     func claimManagementOwner(proof: Data) async throws
     func listLibrarySources() async throws -> StudioLibrarySourceListing
+    /// Reads the app-owned payload ledger and its actual storage volume.
+    /// This does not require the PXE runner or perform a catalog mutation.
+    func bootPayloadStorageStatus() async throws -> BootPayloadStorageStatus
     func listRecipePacks() async throws -> PXECore.RecipePackListing
+    /// Explicit native local-authoring approval history. Reading never grants trust.
+    func listLocalRecipeTrust() async throws -> PXECore.LocalRecipeTrustListing
+    func approveLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustApprovalRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult
+    func revokeLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustRevocationRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult
+    func reapproveLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustReapprovalRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult
     func listQualificationAuthority() async throws -> PXECore.QualificationAuthoritySnapshot
     func acceptQualificationEvidence(
         _ record: PXECore.QualificationEvidenceRecord
@@ -111,8 +155,26 @@ protocol StudioServiceFacade: AnyObject {
         reason: String
     ) async throws -> PXECore.QualificationCampaignRecord
     func listDownloads() async throws -> PXECore.DownloadListing
+    /// Resolves a retained file by authoritative job identity in the app-owned
+    /// control plane. Callers never supply a path or gain boot publication rights.
+    func completedDownloadFileURL(for jobID: UUID) async throws -> URL
+    func prepareWindowsDriverArchiveExtraction(_ request: WindowsDriverArchivePreparationRequest) async throws -> WindowsDriverArchivePlanReview
+    func startWindowsDriverArchiveExtraction(planID: UUID, expectedRequestSHA256: String) async throws -> WindowsDriverExtractedSourceReview
+    func adoptExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String) async throws -> WindowsDriverSourceRecord
+    func prepareExtractedWindowsDriverPackage(sourceID: UUID, expectedReceiptSHA256: String, infRelativePath: String) async throws -> URL
+    func discardExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String) async throws
+    func windowsServicingStatus() async throws -> WindowsServicingWorkflowStatus
+    func enrollWindowsServicingWorker(_ request: WindowsServicingEnrollmentRequest) async throws
+    func prepareWindowsServicingPlan(_ request: WindowsServicingPreparationRequest) async throws -> WindowsServicingPlanReview
+    func startWindowsServicingPlan(planID: UUID, expectedManifestSHA256: String) async throws -> WindowsServicingCandidateReview
+    func cancelWindowsServicing() async throws
+    func reconcileWindowsServicing() async throws
+    func windowsServicingCandidateURL(id: UUID, expectedSHA256: String) async throws -> URL
+    func discardWindowsServicingCandidate(id: UUID, expectedSHA256: String) async throws
     func listWindowsDriverSources() async throws -> [PXECore.WindowsDriverSourceRecord]
     func upsertWindowsDriverSource(_ record: PXECore.WindowsDriverSourceRecord) async throws
+    /// Removes inventory metadata only; source and prepared package bytes stay intact.
+    func removeWindowsDriverSource(_ deletion: PXECore.WindowsDriverSourceDeletion) async throws
     func listImageLocations(
         for imageID: UUID
     ) async throws -> PXECore.ImageLocationDisclosureListing
@@ -148,6 +210,7 @@ protocol StudioServiceFacade: AnyObject {
     func rollbackRecipePack(_ request: PXECore.RecipePackRollbackRequest) async throws -> PXECore.RecipePackMutationResult
     func removeRecipePack(_ request: PXECore.RecipePackRemovalRequest) async throws -> PXECore.RecipePackMutationResult
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy
+    func listCatalogOperations() async throws -> [PXECore.CatalogOperation]
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight
     func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot
     func upsertLibrarySource(_ source: StudioLibrarySource) async throws -> StudioLibrarySourceListing
@@ -188,8 +251,94 @@ protocol StudioServiceFacade: AnyObject {
 }
 
 extension StudioServiceFacade {
+    func prepareWindowsDriverArchiveExtraction(_ request: WindowsDriverArchivePreparationRequest) async throws -> WindowsDriverArchivePlanReview { throw WindowsServicingError.workerUnavailable }
+    func startWindowsDriverArchiveExtraction(planID: UUID, expectedRequestSHA256: String) async throws -> WindowsDriverExtractedSourceReview { throw WindowsServicingError.workerUnavailable }
+    func adoptExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String) async throws -> WindowsDriverSourceRecord { throw WindowsServicingError.workerUnavailable }
+    func prepareExtractedWindowsDriverPackage(sourceID: UUID, expectedReceiptSHA256: String, infRelativePath: String) async throws -> URL { throw WindowsServicingError.workerUnavailable }
+    func discardExtractedWindowsDriverSource(sourceID: UUID, expectedReceiptSHA256: String) async throws { throw WindowsServicingError.workerUnavailable }
+    func windowsServicingStatus() async throws -> WindowsServicingWorkflowStatus { throw WindowsServicingError.workerUnavailable }
+    func enrollWindowsServicingWorker(_ request: WindowsServicingEnrollmentRequest) async throws { throw WindowsServicingError.workerUnavailable }
+    func prepareWindowsServicingPlan(_ request: WindowsServicingPreparationRequest) async throws -> WindowsServicingPlanReview { throw WindowsServicingError.workerUnavailable }
+    func startWindowsServicingPlan(planID: UUID, expectedManifestSHA256: String) async throws -> WindowsServicingCandidateReview { throw WindowsServicingError.workerUnavailable }
+    func cancelWindowsServicing() async throws { throw WindowsServicingError.workerUnavailable }
+    func reconcileWindowsServicing() async throws { throw WindowsServicingError.workerUnavailable }
+    func windowsServicingCandidateURL(id: UUID, expectedSHA256: String) async throws -> URL { throw WindowsServicingError.workerUnavailable }
+    func discardWindowsServicingCandidate(id: UUID, expectedSHA256: String) async throws { throw WindowsServicingError.workerUnavailable }
+
+    // The current hosted control plane implements these native-only actions.
+    // Retained facades/stubs do not fabricate an empty approval authority.
+    func listLocalRecipeTrust() async throws -> PXECore.LocalRecipeTrustListing {
+        throw ServiceError.invalidConfiguration("Local recipe trust requires the current installed IPXease application.")
+    }
+
+    func approveLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustApprovalRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        throw ServiceError.invalidConfiguration("Local recipe trust requires the current installed IPXease application.")
+    }
+
+    func revokeLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustRevocationRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        throw ServiceError.invalidConfiguration("Local recipe trust requires the current installed IPXease application.")
+    }
+
+    func reapproveLocalRecipeTrust(
+        _ request: PXECore.LocalRecipeTrustReapprovalRequest
+    ) async throws -> PXECore.LocalRecipeTrustMutationResult {
+        throw ServiceError.invalidConfiguration("Local recipe trust requires the current installed IPXease application.")
+    }
+
+    var managedLibraryURL: URL? { nil }
+    var supportsManagedWindowsReinspection: Bool { false }
+
+    func startWindowsServicingQualificationCapture(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        profileID: UUID,
+        reference: WindowsServicingQualificationCandidateReference,
+        durationSeconds: Int
+    ) async throws -> StudioSnapshot {
+        throw ServiceError.invalidConfiguration("Testing a derived Windows candidate requires the current IPXease application and its authenticated candidate capture route.")
+    }
+
+    func reinspectManagedWindowsImage(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64,
+        progress: ManagedLibrary.ProgressHandler?
+    ) async throws -> StudioSnapshot {
+        throw ServiceError.invalidConfiguration("This service cannot recheck a managed Windows ISO. Open the current installed IPXease application.")
+    }
+
+    func bootPayloadStorageStatus() async throws -> BootPayloadStorageStatus {
+        throw StudioServiceError.bootStorageStatusUnavailable
+    }
+
+    func identifyImageWithGemma(
+        imageID: UUID, expectedSHA256: String, expectedByteCount: Int64
+    ) async throws -> PXECore.GemmaImageIdentificationResult {
+        throw StudioServiceError.gemmaImageIdentificationUnavailable
+    }
+
+    func completedDownloadFileURL(for jobID: UUID) async throws -> URL {
+        _ = jobID
+        throw StudioServiceError.completedDownloadAccessUnavailable
+    }
+
+    func gemmaAssistancePolicyStatus() async throws -> PXECore.GemmaAssistanceStatus {
+        // Preserve retained facade implementations' existing status semantics.
+        try await gemmaAssistanceStatus()
+    }
+
     func gemmaAssistanceStatus() async throws -> PXECore.GemmaAssistanceStatus {
         throw StudioServiceError.gemmaAssistanceUnavailable
+    }
+
+    func restoreGemmaAssistancePolicy(
+        _ request: PXECore.GemmaAssistancePolicyRequest
+    ) async throws -> PXECore.GemmaAssistanceStatus {
+        // Retained implementations keep their existing active setter semantics.
+        try await setGemmaAssistancePolicy(request)
     }
 
     func setGemmaAssistancePolicy(
@@ -205,14 +354,23 @@ enum StudioServiceError: LocalizedError {
     case helperUnavailable
     case profileUnavailable
     case gemmaAssistanceUnavailable
+    case gemmaImageIdentificationUnavailable
+    case completedDownloadAccessUnavailable
+    case bootStorageStatusUnavailable
 
     var errorDescription: String? {
         switch self {
         case .invalidImage: "The selected file is not a readable ISO image."
-        case .helperUnavailable: "PXEase could not reach its privileged helper."
+        case .helperUnavailable: "IPXease could not reach its privileged helper."
         case .profileUnavailable: "The selected boot profile no longer exists."
         case .gemmaAssistanceUnavailable:
-            "PXEase could not confirm the on-device Gemma assistance policy."
+            "IPXease could not confirm the on-device AI assistance policy."
+        case .gemmaImageIdentificationUnavailable:
+            "Image identification is unavailable in this service connection. Use the local IPXease workspace."
+        case .bootStorageStatusUnavailable:
+            "Storage measurement is unavailable in this service connection. Use the local IPXease workspace."
+        case .completedDownloadAccessUnavailable:
+            "This service cannot reveal retained downloads. Use the installed IPXease local workspace to access them."
         }
     }
 }
@@ -826,15 +984,25 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
     }
 
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {
-        try await connect()
-        var taxonomy = StudioLibraryTaxonomy.empty
-        for kind in [
+        try await listLibraryMetadata(kinds: [
             PXECore.CatalogMetadataKind.operations,
             PXECore.CatalogMetadataKind.categories,
             .tags,
             .categoryMemberships,
             .tagMemberships,
-        ] {
+        ])
+    }
+
+    func listCatalogOperations() async throws -> [PXECore.CatalogOperation] {
+        try await listLibraryMetadata(kinds: [.operations]).operations
+    }
+
+    private func listLibraryMetadata(
+        kinds: [PXECore.CatalogMetadataKind]
+    ) async throws -> StudioLibraryTaxonomy {
+        try await connect()
+        var taxonomy = StudioLibraryTaxonomy.empty
+        for kind in kinds {
             var cursor: PXECore.CatalogMetadataCursor?
             var pageCount = 0
             repeat {
@@ -898,6 +1066,10 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         _ record: PXECore.WindowsDriverSourceRecord
     ) async throws {
         _ = try await mutateCatalogMetadata(.upsertWindowsDriverSource(record))
+    }
+
+    func removeWindowsDriverSource(_ deletion: PXECore.WindowsDriverSourceDeletion) async throws {
+        _ = try await mutateCatalogMetadata(.removeWindowsDriverSource(deletion))
     }
 
     func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
@@ -1667,6 +1839,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             let operationName: String = switch operation.kind {
             case .importImage: "Image import"
             case .prepareReferencedImage: "Referenced image preparation"
+            case .reinspectManagedWindowsImage: "Windows image preparation"
             case .removeImage: "Image removal"
             case .scanSource: "Library scan"
             case .downloadMedia: "Media download"
@@ -2253,5 +2426,57 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         let sources = backend.sources.map(StudioLibrarySource.init(core:))
         let images = backend.images.map { StudioDiscoveredLibraryImage(core: $0, sourceName: sourceNames[$0.sourceID] ?? "Unknown source") }
         return StudioLibrarySourceListing(sources: sources, discoveredImages: images)
+    }
+}
+
+// Retained/test facades must explicitly opt into the new authenticated bridge.
+// No default implementation starts a process or falls back to legacy launch.
+@MainActor
+extension PrivilegedRunnerServicing {
+    func localTestClientBridgeCapabilities(_ request: LocalTestClientBridgeCapabilitiesRequest) async throws -> LocalTestClientBridgeCapabilities { throw ServiceError.invalidConfiguration("This runner does not support Local Test Boot.") }
+    func prepareLocalTestClientBridge(_ request: LocalTestClientBridgePrepareRequest) async throws -> LocalTestClientBridgeGrant { throw ServiceError.invalidConfiguration("This runner does not support Local Test Boot.") }
+    func registerLocalTestClientBridge(_ request: LocalTestClientBridgeRegisterRequest) async throws -> LocalTestClientBridgeStatus { throw ServiceError.invalidConfiguration("This runner does not support Local Test Boot.") }
+    func revokeLocalTestClientBridge(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus { throw ServiceError.invalidConfiguration("This runner does not support Local Test Boot cleanup.") }
+    func localTestClientBridgeStatus(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus { throw ServiceError.invalidConfiguration("This runner does not support Local Test Boot.") }
+}
+
+@MainActor
+extension StudioServiceFacade {
+    func localTestBootCapabilities() async throws -> LocalTestBootCapabilities {
+        .unavailable("This service composition does not support Local Test Boot.")
+    }
+}
+
+@MainActor
+extension ProductionStudioService {
+    func localTestClientBridgeCapabilities(_ request: LocalTestClientBridgeCapabilitiesRequest) async throws -> LocalTestClientBridgeCapabilities {
+        try request.validate(); try await connect()
+        let response = try await client.send(payload: .localTestClientBridgeCapabilities(request))
+        guard case .localTestClientBridgeCapabilities(let value) = response else { throw DaemonXPCContractError.kindMismatch }
+        try value.validate(); return value
+    }
+    func prepareLocalTestClientBridge(_ request: LocalTestClientBridgePrepareRequest) async throws -> LocalTestClientBridgeGrant {
+        try request.validate(); try await connect()
+        let response = try await client.send(payload: .prepareLocalTestClientBridge(request))
+        guard case .localTestClientBridgePrepared(let value) = response else { throw DaemonXPCContractError.kindMismatch }
+        try value.validate(); return value
+    }
+    func registerLocalTestClientBridge(_ request: LocalTestClientBridgeRegisterRequest) async throws -> LocalTestClientBridgeStatus {
+        try request.validate(); try await connect()
+        let response = try await client.send(payload: .registerLocalTestClientBridge(request))
+        guard case .localTestClientBridgeRegistered(let value) = response else { throw DaemonXPCContractError.kindMismatch }
+        try value.validate(); return value
+    }
+    func revokeLocalTestClientBridge(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus {
+        try reference.validate(); try await connect()
+        let response = try await client.send(payload: .revokeLocalTestClientBridge(reference))
+        guard case .localTestClientBridgeRevoked(let value) = response else { throw DaemonXPCContractError.kindMismatch }
+        try value.validate(); return value
+    }
+    func localTestClientBridgeStatus(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus {
+        try reference.validate(); try await connect()
+        let response = try await client.send(payload: .localTestClientBridgeStatus(reference))
+        guard case .localTestClientBridgeStatus(let value) = response else { throw DaemonXPCContractError.kindMismatch }
+        try value.validate(); return value
     }
 }

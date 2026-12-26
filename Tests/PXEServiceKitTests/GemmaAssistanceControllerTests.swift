@@ -27,6 +27,43 @@ struct GemmaAssistanceControllerTests {
         #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
     }
 
+    @Test("passive policy status leaves unknown readiness and its revision unchanged")
+    func passivePolicyStatusDoesNotProbePayload() async throws {
+        let classifier = CountingClassifier()
+        let probe = ModelProbeCounter(identity: identity)
+        let controller = GemmaAssistanceController(
+            classifier: classifier, modelProbe: { probe.result() }
+        )
+        let first = try await controller.policyStatus()
+        let repeated = try await controller.policyStatus()
+        #expect(first == repeated)
+        #expect(first.policy == .disabled)
+        #expect(first.availability == .unknown)
+        #expect(first.revision == 1)
+        #expect(first.modelIdentity == nil)
+        #expect(!first.permitsModelInvocation)
+        #expect(probe.calls == 0)
+        #expect(try await controller.classify(bundle()) == nil)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+
+        let enabled = try await controller.setPolicy(.init(
+            policy: .enabled, expectedRevision: first.revision
+        ))
+        #expect(enabled.permitsModelInvocation)
+        #expect(probe.calls == 1, "Explicit enable must still verify the model payload.")
+        let observedEnabled = try await controller.policyStatus()
+        #expect(observedEnabled == enabled)
+        #expect(probe.calls == 1)
+
+        let disabled = try await controller.setPolicy(.init(
+            policy: .disabled, expectedRevision: enabled.revision
+        ))
+        let observedDisabled = try await controller.policyStatus()
+        #expect(observedDisabled == disabled)
+        #expect(!observedDisabled.permitsModelInvocation)
+        #expect(probe.calls == 1)
+    }
+
     @Test("enable and disable atomically control both model entry points")
     func policyControlsBothEntryPoints() async throws {
         let classifier = CountingClassifier()

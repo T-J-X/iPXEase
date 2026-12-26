@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Hosts the image-location manager inside the dedicated `image-locations`
 /// window scene. The manager is intentionally not presented as a sheet: see
-/// the comment in PXEaseApp for the AppKit constraint-cycle failure mode.
+/// the comment in IPXeaseApp for the AppKit constraint-cycle failure mode.
 struct StudioImageLocationsWindowContent: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.dismissWindow) private var dismissWindow
@@ -100,13 +100,13 @@ struct StudioImageLocationsSheet: View {
                             model.refreshImageLocations(for: image.id, presentsError: true)
                         }
                         .studioControlAvailability(locationMutationAvailability(
-                            enabledHelp: "Reload authoritative image-location state from the privileged helper."
+                            enabledHelp: "Reload this image’s saved locations."
                         ))
                         .accessibilityIdentifier(StudioControlID.ImageLocations.refresh)
                     }
                 }
         }
-        .frame(minWidth: 520, idealWidth: 680, minHeight: 460, idealHeight: 620)
+        .frame(minWidth: 520, idealWidth: 680, minHeight: 420, idealHeight: 540, maxHeight: 560)
         .fileImporter(
             isPresented: $isShowingReferencePicker,
             allowedContentTypes: [.pxeISOImage],
@@ -159,7 +159,7 @@ struct StudioImageLocationsSheet: View {
                 .accessibilityIdentifier(StudioControlID.ImageLocations.prepareCancel)
         } message: { candidate in
             Text(
-                "PXEase will verify \(candidate.filename) in place and create only disposable derived PXE artifacts. The original in \(candidate.sourceName) remains user-owned and untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
+                "IPXease will verify \(candidate.filename) in place and create only disposable derived PXE artifacts. The original in \(candidate.sourceName) remains user-owned and untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
             )
         }
         .alert(
@@ -304,7 +304,7 @@ struct StudioImageLocationsSheet: View {
                 .accessibilityIdentifier(StudioControlID.ImageLocations.attach)
 
                 Text(
-                    "PXEase first verifies the selected file’s exact size and SHA-256. "
+                    "IPXease first verifies the selected file’s exact size and SHA-256. "
                     + "It stores a read-only reference without copying or deleting the file. "
                     + "A referenced-only primary remains Action Required and is not served until preparation completes. "
                     + "Preparation is available only while the exact linked ISO Folder observation remains verified and available."
@@ -368,7 +368,7 @@ struct StudioImageLocationsSheet: View {
         case .cancelled:
             preparationResultNotice(
                 title: "Preparation cancelled",
-                detail: "PXEase stopped waiting for this source verification. Refresh the image locations before retrying if the helper may already have created disposable session artifacts.",
+                detail: "IPXease stopped waiting for this source verification. Refresh the image locations before retrying if the helper may already have created disposable session artifacts.",
                 symbol: "stop.circle",
                 tint: StudioPalette.amber,
                 candidate: candidate
@@ -383,6 +383,11 @@ struct StudioImageLocationsSheet: View {
                 candidate: candidate
             )
             .accessibilityIdentifier("images.locations.prepare.failed")
+            Text("For storage limits or disposable-cache cleanup, open Settings → Storage, then refresh before retrying.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("images.locations.prepare.storageHelp")
         }
     }
 
@@ -405,7 +410,7 @@ struct StudioImageLocationsSheet: View {
             Text("Create a managed boot copy")
                 .font(.body.weight(.semibold))
             Text(
-                "PXEase can copy the verified \(candidate.filename) into its managed library, validate its boot assets, and leave the original file untouched."
+                "IPXease can copy the verified \(candidate.filename) into its managed library, validate its boot assets, and leave the original file untouched."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -602,7 +607,7 @@ struct StudioImageLocationsSheet: View {
         let primaryDetail = remainingLocations.first(where: \.isPrimary).map {
             " PXE boot continues to use \($0.studioTitle) (\($0.availability.studioTitle))."
         } ?? ""
-        return "PXEase will forget \(locationName) for “\(listing.canonicalDisplayName)”. "
+        return "IPXease will forget \(locationName) for “\(listing.canonicalDisplayName)”. "
             + "The original ISO stays where it is and will not be deleted. "
             + "\(remainingLocations.count) \(remainingLocations.count == 1 ? "location remains" : "locations remain") recorded: "
             + "\(managedCopies) managed \(managedCopies == 1 ? "copy" : "copies") "
@@ -832,7 +837,7 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
                 .navigationTitle("Delete Managed Copy")
             }
         }
-        .frame(minWidth: 560, idealWidth: 720, minHeight: 440, idealHeight: 640)
+        .frame(minWidth: 560, idealWidth: 720, minHeight: 420, idealHeight: 540, maxHeight: 560)
         .interactiveDismissDisabled(isWorking)
         .onAppear {
             isNoticeFocused = true
@@ -852,7 +857,7 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
         guard preflight.canExecute(at: date) else {
             return .disabled("This confirmation expired. Return to Image Locations and request a new removal preflight.")
         }
-        return .enabled("Delete only this PXEase-managed ISO copy and preserve every user-owned referenced original.")
+        return .enabled("Delete only this IPXease-managed ISO copy and preserve every user-owned referenced original.")
     }
 }
 
@@ -919,7 +924,7 @@ private extension PXECore.ImageLocationDisclosure {
 private extension PXECore.ImageLocationOwnership {
     var studioTitle: String {
         switch self {
-        case .managed: "PXEase-managed copy"
+        case .managed: "IPXease-managed copy"
         case .referenced: "User-owned referenced ISO"
         case .legacyHybrid: "Legacy combined managed and referenced location"
         }

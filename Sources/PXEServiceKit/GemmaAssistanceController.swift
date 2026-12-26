@@ -24,19 +24,19 @@ public struct GemmaAssistanceModelProbeResult: Equatable, Sendable {
     }
 
     public static func unavailable(
-        detail: String = "The bundled Gemma model is not installed."
+        detail: String = "The bundled local model is not installed."
     ) -> Self {
         Self(availability: .unavailable, detail: detail)
     }
 
     public static func incompatible(
-        detail: String = "The bundled Gemma model failed its integrity or compatibility checks."
+        detail: String = "The bundled local model failed its integrity or compatibility checks."
     ) -> Self {
         Self(availability: .incompatible, detail: detail)
     }
 
     public static func unknown(
-        detail: String = "The Gemma model status has not been confirmed."
+        detail: String = "The local model status has not been confirmed."
     ) -> Self {
         Self(availability: .unknown, detail: detail)
     }
@@ -67,6 +67,9 @@ enum GemmaAdvisoryControllerExecution<Output: Equatable & Sendable>: Equatable, 
 /// Stronger module-internal boundary used where audit authority must derive
 /// from controller-confirmed execution rather than caller-side prediction.
 protocol GemmaAdvisoryExecutionControlling: GemmaEvidenceClassifying {
+    /// Operator-use preparation. Passive status never calls this boundary.
+    func prepareAdvisoryExecutionBinding() async throws -> GemmaAdvisoryExecutionBinding?
+
     func classify(
         _ bundle: ISOEvidenceBundle,
         boundTo executionBinding: GemmaAdvisoryExecutionBinding
@@ -83,6 +86,12 @@ protocol GemmaAdvisoryExecutionControlling: GemmaEvidenceClassifying {
 }
 
 extension GemmaAdvisoryExecutionControlling {
+    func prepareAdvisoryExecutionBinding() async throws -> GemmaAdvisoryExecutionBinding? {
+        try Task.checkCancellation()
+        let binding = advisoryExecutionBinding
+        return binding.permitsModelInvocation ? binding : nil
+    }
+
     func interpretSessionFailure(
         stageReached: String?,
         errorDescriptions: [String],
@@ -134,6 +143,85 @@ public actor GemmaAssistanceController: GemmaAdvisoryExecutionControlling {
         self.classifier = classifier
         self.modelProbe = modelProbe
         state = GemmaAssistanceAtomicState(status: Self.unconfirmedStatus)
+    }
+
+    /// Observes the current policy and last confirmed availability without
+    /// inspecting the payload, changing its revision, or opening model admission.
+    /// An unknown availability remains explicitly unverified.
+    public func policyStatus() throws -> GemmaAssistanceStatus {
+        try Task.checkCancellation()
+        let current = state.snapshot()
+        try current.validate()
+        return current
+    }
+
+    /// Restores saved permission without preparing the payload. An enabled
+    /// but unverified preference never carries an identity or permits inference.
+    @discardableResult
+    public func restoreRequestedPolicy(
+        _ request: GemmaAssistancePolicyRequest
+    ) throws -> GemmaAssistanceStatus {
+        try request.validate()
+        try Task.checkCancellation()
+        let current = state.snapshot()
+        guard request.expectedRevision == current.revision else {
+            throw GemmaAssistanceContractError.revisionMismatch(
+                expected: request.expectedRevision, actual: current.revision
+            )
+        }
+        guard current.policy != request.policy else { return current }
+        var candidate = current
+        candidate.policy = request.policy
+        if request.policy == .enabled {
+            candidate.availability = .unknown
+            candidate.modelIdentity = nil
+            candidate.detail = "Model availability has not been checked for this permission."
+        }
+        try candidate.validate()
+        if current.revision == UInt64(Int64.max) {
+            candidate.policy = .disabled
+            state.replace(with: candidate)
+            cancelActiveInference()
+            throw GemmaAssistanceContractError.revisionExhausted
+        }
+        let updated = try Self.revised(candidate, after: current.revision)
+        state.replace(with: updated)
+        cancelActiveInference()
+        return updated
+    }
+
+    /// Produces one verified, revision-bound admission for an explicit use.
+    /// Reentrant disable, re-enable, or status changes invalidate the original
+    /// request; a completed probe must never reopen a changed permission.
+    func prepareAdvisoryExecutionBinding() async throws -> GemmaAdvisoryExecutionBinding? {
+        try Task.checkCancellation()
+        let admitted = state.snapshot()
+        try admitted.validate()
+        guard admitted.policy == .enabled else { return nil }
+        if admitted.permitsModelInvocation {
+            return Self.executionBinding(for: admitted)
+        }
+        let probe = await modelProbe()
+        try Task.checkCancellation()
+        let latest = state.snapshot()
+        guard latest.revision == admitted.revision,
+              latest.policy == .enabled else { return nil }
+        let candidate = Self.makeStatus(
+            policy: latest.policy, probe: probe, revision: latest.revision
+        )
+        try candidate.validate()
+        guard candidate != latest else { return nil }
+        if latest.revision == UInt64(Int64.max) {
+            var closed = candidate
+            closed.policy = .disabled
+            state.replace(with: closed)
+            cancelActiveInference()
+            throw GemmaAssistanceContractError.revisionExhausted
+        }
+        let updated = try Self.revised(candidate, after: latest.revision)
+        state.replace(with: updated)
+        cancelActiveInference()
+        return updated.permitsModelInvocation ? Self.executionBinding(for: updated) : nil
     }
 
     /// Rechecks payload state without changing the service-owned policy.
@@ -224,10 +312,11 @@ public actor GemmaAssistanceController: GemmaAdvisoryExecutionControlling {
     }
 
     public func classify(_ bundle: ISOEvidenceBundle) async throws -> GemmaEvidenceVerdict? {
+        guard let binding = try await prepareAdvisoryExecutionBinding() else { return nil }
         let entryMarker = GemmaLegacyInvocationEntryMarker()
         switch try await executeLegacyClassification(
             bundle,
-            boundTo: advisoryExecutionBinding,
+            boundTo: binding,
             entryMarker: entryMarker
         ) {
         case .notAdmitted, .invokedAbstained, .invokedResultInvalidated:
@@ -338,8 +427,13 @@ public actor GemmaAssistanceController: GemmaAdvisoryExecutionControlling {
     }
 
     public nonisolated var advisoryExecutionBinding: GemmaAdvisoryExecutionBinding {
-        let status = state.snapshot()
-        return GemmaAdvisoryExecutionBinding(
+        Self.executionBinding(for: state.snapshot())
+    }
+
+    private nonisolated static func executionBinding(
+        for status: GemmaAssistanceStatus
+    ) -> GemmaAdvisoryExecutionBinding {
+        GemmaAdvisoryExecutionBinding(
             permitsModelInvocation: status.permitsModelInvocation,
             assistanceStatusRevision: status.revision,
             modelIdentitySHA256: status.permitsModelInvocation ? status.modelIdentity : nil
@@ -349,7 +443,7 @@ public actor GemmaAssistanceController: GemmaAdvisoryExecutionControlling {
     private static let unconfirmedStatus = GemmaAssistanceStatus(
         policy: .disabled,
         availability: .unknown,
-        detail: "The Gemma model status has not been confirmed.",
+        detail: "The local model status has not been confirmed.",
         revision: 1
     )
 

@@ -14,9 +14,18 @@ final class StudioServiceStub: StudioServiceFacade {
     var requiresEnabledHelper = true
     var requiresEnabledRunner = false
     var supportsProfileEditing = false
+    var supportsManagedWindowsReinspection = false
+    var gemmaAssistancePolicyStatusResults: [Result<GemmaAssistanceStatus, any Error>] = []
+    var gemmaAssistancePolicyStatusHandler: ((Int) async throws -> GemmaAssistanceStatus)?
+    var gemmaAssistanceRestoreResults: [Result<GemmaAssistanceStatus, any Error>] = []
+    var gemmaAssistanceRestoreRequests: [GemmaAssistancePolicyRequest] = []
+    var gemmaAssistancePolicyStatusCalls = 0
+    var gemmaAssistanceStatusCalls = 0
     var gemmaAssistanceStatusResults: [Result<GemmaAssistanceStatus, any Error>] = []
     var gemmaAssistancePolicyResults: [Result<GemmaAssistanceStatus, any Error>] = []
     var gemmaAssistancePolicyRequests: [GemmaAssistancePolicyRequest] = []
+    var gemmaImageIdentificationRequests: [(imageID: UUID, sha256: String, byteCount: Int64)] = []
+    var gemmaImageIdentificationHandler: ((UUID, String, Int64) async throws -> GemmaImageIdentificationResult)?
     var librarySourceListingResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceUpsertResults: [Result<StudioLibrarySourceListing, any Error>] = []
     var librarySourceUpsertHandler: ((StudioLibrarySource) async throws -> StudioLibrarySourceListing)?
@@ -35,6 +44,8 @@ final class StudioServiceStub: StudioServiceFacade {
     ) async throws -> ReferencedImagePreparationResult)?
     var upsertedLibrarySources: [StudioLibrarySource] = []
     var listLibrarySourcesCalls = 0
+    var bootPayloadStorageStatusCalls = 0
+    var bootPayloadStorageStatusHandler: (() async throws -> BootPayloadStorageStatus)?
     var removedLibrarySources: [StudioLibrarySource] = []
     var committedLibrarySourceScans: [LibrarySourceScanResult] = []
     var prunedLibrarySourceCaches: [StudioLibrarySource] = []
@@ -54,7 +65,12 @@ final class StudioServiceStub: StudioServiceFacade {
     var recipePackListingResults: [Result<RecipePackListing, any Error>] = []
     var qualificationAuthoritySnapshot = QualificationAuthoritySnapshot(records: [], campaigns: [])
     var windowsDriverSourceResults: [Result<[WindowsDriverSourceRecord], any Error>] = []
+    var listWindowsDriverSourcesCalls = 0
+    var windowsDriverSourceListingHandler: (() async throws -> [WindowsDriverSourceRecord])?
+    var windowsDriverSourceUpsertHandler: ((WindowsDriverSourceRecord) async throws -> Void)?
     var upsertedWindowsDriverSources: [WindowsDriverSourceRecord] = []
+    var removedWindowsDriverSources: [WindowsDriverSourceDeletion] = []
+    var windowsDriverSourceRemovalHandler: ((WindowsDriverSourceDeletion) async throws -> Void)?
     var recipePackMutationResults: [Result<RecipePackMutationResult, any Error>] = []
     var recipePackInstallCalls: [RecipePackInstallRequest] = []
     var recipePackActivationCalls: [RecipePackActivationRequest] = []
@@ -67,6 +83,8 @@ final class StudioServiceStub: StudioServiceFacade {
     var downloadSourceRemovalCalls: [UserTrustedDownloadSourceRemovalRequest] = []
     var downloadCreationCalls: [DownloadJobCreationRequest] = []
     var downloadControlCalls: [DownloadJobControlRequest] = []
+    var completedDownloadFileURLCalls: [UUID] = []
+    var completedDownloadFileURLHandler: ((UUID) async throws -> URL)?
     var imageLocationListingResults: [Result<ImageLocationDisclosureListing, any Error>] = []
     var imageLocationMutationResults: [Result<ImageLocationDisclosureListing, any Error>] = []
     var imageLocationListingCalls: [UUID] = []
@@ -78,10 +96,15 @@ final class StudioServiceStub: StudioServiceFacade {
     var imageRemovalExecutionResults: [Result<StudioSnapshot, any Error>] = []
     var imageRemovalExecutionCalls: [StudioImageRemovalPreflight] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
+    var listLibraryTaxonomyCalls = 0
+    var catalogOperationsResults: [Result<[CatalogOperation], any Error>] = []
+    var listCatalogOperationsCalls = 0
+    var catalogOperationsHandler: (() async throws -> [CatalogOperation])?
     var bulkMetadataResults: [Result<PXECore.ImageMetadataBulkResult, any Error>] = []
     var profileEnabledResults: [Result<StudioSnapshot, any Error>] = []
     var defaultProfileResults: [Result<StudioSnapshot, any Error>] = []
     var upsertProfileResults: [Result<StudioSnapshot, any Error>] = []
+    var upsertProfileHandler: ((PXECore.BootProfile) async throws -> StudioSnapshot)?
     var removeProfileResults: [Result<StudioSnapshot, any Error>] = []
     var reorderProfileResults: [Result<StudioSnapshot, any Error>] = []
     var profileEnabledCalls: [(UUID, Bool)] = []
@@ -98,7 +121,16 @@ final class StudioServiceStub: StudioServiceFacade {
     var refreshSnapshotHandler: (() async throws -> StudioSnapshot)?
     var stopResults: [Result<StudioSnapshot, any Error>] = []
     var stopCalls = 0
+    var startCalls = 0
     var startQualificationCaptureCalls = 0
+    var qualificationCaptureRequests: [(
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        profileID: UUID?,
+        firmware: PXECore.FirmwareMode,
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?,
+        clientBinding: String?
+    )] = []
     var testClientLaunchCalls = 0
     var testClientStopCalls = 0
     var testClientStatusCalls = 0
@@ -114,21 +146,35 @@ final class StudioServiceStub: StudioServiceFacade {
     var heartbeatCalls = 0
     var prepareForTerminationCalls = 0
 
+    func completedDownloadFileURL(for jobID: UUID) async throws -> URL {
+        completedDownloadFileURLCalls.append(jobID)
+        guard let completedDownloadFileURLHandler else {
+            throw StudioServiceError.completedDownloadAccessUnavailable
+        }
+        return try await completedDownloadFileURLHandler(jobID)
+    }
+
     func start(
         configuration _: StudioServerConfiguration,
         hostsProxyDHCPForUserAccount _: DaemonUserAccount?
-    ) async throws -> StudioSnapshot { initialSnapshot }
+    ) async throws -> StudioSnapshot {
+        startCalls += 1
+        return initialSnapshot
+    }
 
     func startQualificationCapture(
-        configuration _: StudioServerConfiguration,
-        imageID _: UUID,
-        profileID _: UUID?,
-        firmware _: PXECore.FirmwareMode,
+        configuration: StudioServerConfiguration,
+        imageID: UUID,
+        profileID: UUID?,
+        firmware: PXECore.FirmwareMode,
         durationSeconds _: Int,
-        windowsSMBMode _: PXECore.WindowsSMBProfileMode?,
-        clientBinding _: String?
+        windowsSMBMode: PXECore.WindowsSMBProfileMode?,
+        clientBinding: String?
     ) async throws -> StudioSnapshot {
         startQualificationCaptureCalls += 1
+        qualificationCaptureRequests.append((
+            configuration, imageID, profileID, firmware, windowsSMBMode, clientBinding
+        ))
         return initialSnapshot
     }
     func launchTestClient(
@@ -184,9 +230,35 @@ final class StudioServiceStub: StudioServiceFacade {
         guard let importImageHandler else { throw StubError.unimplemented }
         return try await importImageHandler(url)
     }
+
+    var managedWindowsReinspectionRequests: [(imageID: UUID, revision: UInt64)] = []
+    var managedWindowsReinspectionHandler: ((UUID, UInt64, ManagedLibrary.ProgressHandler?) async throws -> StudioSnapshot)?
+
+    func reinspectManagedWindowsImage(
+        imageID: UUID,
+        expectedCatalogRevision: UInt64,
+        progress: ManagedLibrary.ProgressHandler?
+    ) async throws -> StudioSnapshot {
+        managedWindowsReinspectionRequests.append((imageID, expectedCatalogRevision))
+        guard let managedWindowsReinspectionHandler else { throw StubError.unimplemented }
+        return try await managedWindowsReinspectionHandler(imageID, expectedCatalogRevision, progress)
+    }
+    func identifyImageWithGemma(
+        imageID: UUID, expectedSHA256: String, expectedByteCount: Int64
+    ) async throws -> GemmaImageIdentificationResult {
+        gemmaImageIdentificationRequests.append((imageID, expectedSHA256, expectedByteCount))
+        guard let gemmaImageIdentificationHandler else { throw StubError.unimplemented }
+        return try await gemmaImageIdentificationHandler(imageID, expectedSHA256, expectedByteCount)
+    }
     func removeImage(id _: UUID) async throws -> StudioSnapshot { throw StubError.unimplemented }
     func claimManagementOwner(proof: Data) async throws {
         managementOwnerProofs.append(proof)
+    }
+
+    func bootPayloadStorageStatus() async throws -> BootPayloadStorageStatus {
+        bootPayloadStorageStatusCalls += 1
+        guard let bootPayloadStorageStatusHandler else { throw StubError.unimplemented }
+        return try await bootPayloadStorageStatusHandler()
     }
 
     func listLibrarySources() async throws -> StudioLibrarySourceListing {
@@ -238,12 +310,26 @@ final class StudioServiceStub: StudioServiceFacade {
     }
 
     func listWindowsDriverSources() async throws -> [WindowsDriverSourceRecord] {
+        listWindowsDriverSourcesCalls += 1
+        if let windowsDriverSourceListingHandler {
+            return try await windowsDriverSourceListingHandler()
+        }
         guard !windowsDriverSourceResults.isEmpty else { return [] }
         return try windowsDriverSourceResults.removeFirst().get()
     }
 
     func upsertWindowsDriverSource(_ record: WindowsDriverSourceRecord) async throws {
         upsertedWindowsDriverSources.append(record)
+        if let windowsDriverSourceUpsertHandler {
+            try await windowsDriverSourceUpsertHandler(record)
+        }
+    }
+
+    func removeWindowsDriverSource(_ deletion: WindowsDriverSourceDeletion) async throws {
+        removedWindowsDriverSources.append(deletion)
+        if let windowsDriverSourceRemovalHandler {
+            try await windowsDriverSourceRemovalHandler(deletion)
+        }
     }
 
     func listImageLocations(for imageID: UUID) async throws -> ImageLocationDisclosureListing {
@@ -344,8 +430,16 @@ final class StudioServiceStub: StudioServiceFacade {
     }
 
     func listLibraryTaxonomy() async throws -> StudioLibraryTaxonomy {
+        listLibraryTaxonomyCalls += 1
         guard !libraryTaxonomyResults.isEmpty else { return .empty }
         return try libraryTaxonomyResults.removeFirst().get()
+    }
+
+    func listCatalogOperations() async throws -> [CatalogOperation] {
+        listCatalogOperationsCalls += 1
+        if let catalogOperationsHandler { return try await catalogOperationsHandler() }
+        guard !catalogOperationsResults.isEmpty else { return [] }
+        return try catalogOperationsResults.removeFirst().get()
     }
 
     func preflightImageRemoval(imageID _: UUID) async throws -> StudioImageRemovalPreflight {
@@ -479,6 +573,7 @@ final class StudioServiceStub: StudioServiceFacade {
 
     func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot {
         upsertProfileCalls.append(profile)
+        if let upsertProfileHandler { return try await upsertProfileHandler(profile) }
         guard !upsertProfileResults.isEmpty else { return initialSnapshot }
         return try upsertProfileResults.removeFirst().get()
     }
@@ -503,9 +598,29 @@ final class StudioServiceStub: StudioServiceFacade {
         guard !diagnosticResults.isEmpty else { return initialSnapshot }
         return try diagnosticResults.removeFirst().get()
     }
+    func gemmaAssistancePolicyStatus() async throws -> GemmaAssistanceStatus {
+        gemmaAssistancePolicyStatusCalls += 1
+        if let gemmaAssistancePolicyStatusHandler {
+            return try await gemmaAssistancePolicyStatusHandler(gemmaAssistancePolicyStatusCalls)
+        }
+        guard !gemmaAssistancePolicyStatusResults.isEmpty else {
+            return try await gemmaAssistanceStatus()
+        }
+        return try gemmaAssistancePolicyStatusResults.removeFirst().get()
+    }
     func gemmaAssistanceStatus() async throws -> GemmaAssistanceStatus {
+        gemmaAssistanceStatusCalls += 1
         guard !gemmaAssistanceStatusResults.isEmpty else { throw StubError.unimplemented }
         return try gemmaAssistanceStatusResults.removeFirst().get()
+    }
+    func restoreGemmaAssistancePolicy(
+        _ request: GemmaAssistancePolicyRequest
+    ) async throws -> GemmaAssistanceStatus {
+        gemmaAssistanceRestoreRequests.append(request)
+        guard !gemmaAssistanceRestoreResults.isEmpty else {
+            return try await setGemmaAssistancePolicy(request)
+        }
+        return try gemmaAssistanceRestoreResults.removeFirst().get()
     }
     func setGemmaAssistancePolicy(
         _ request: GemmaAssistancePolicyRequest

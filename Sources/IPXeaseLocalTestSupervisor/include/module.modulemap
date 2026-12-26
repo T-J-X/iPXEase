@@ -1,0 +1,4 @@
+module IPXeaseLocalTestSupervisorCore {
+    header "IPXeaseLocalTestSupervisorCore.h"
+    export *
+}

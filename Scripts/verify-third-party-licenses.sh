@@ -7,9 +7,14 @@ if (( $# != 1 )); then
   exit 64
 fi
 
-third_party_root="${1:A}"
+# :A would follow the very symlink this check must reject.
+third_party_root="${1:a}"
 if [[ ! -d "$third_party_root" || -L "$third_party_root" ]]; then
   print -u2 -- "Third-party resource root is missing or symbolic: $third_party_root"
+  exit 66
+fi
+if [[ ! -d "$third_party_root/licenses" || -L "$third_party_root/licenses" ]]; then
+  print -u2 -- "Third-party license directory is missing or symbolic: $third_party_root/licenses"
   exit 66
 fi
 
@@ -44,6 +49,15 @@ verify_hash "licenses/dnsmasq-COPYING-v3" "8ceb4b9ee5adedde47b31e975c1d90c73ad27
 verify_hash "licenses/gemma-PROHIBITED-USE-POLICY.txt" "d1f546d3fe5b535f72de2b6f9b62be3eb09b8d9160867f858bb28daaa9dc9f5c"
 verify_hash "licenses/gemma-TERMS-OF-USE.txt" "7d8fa6db8313d158655022344db62f373e3bd13d733e90ceade7dee2d9653bcc"
 verify_hash "licenses/ipxe-COPYING.GPLv2" "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+verify_hash "licenses/llama-b11146-LICENSE" "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+verify_hash "licenses/llama-b11146-miniaudio-LICENSE.txt" "3a0fd41237bf8341d1e4cdd89a52ff4a96228c4fad26e272840ed0ee03efcaf7"
+verify_hash "licenses/llama-b11146-stb-image-LICENSE.txt" "7587efcca32db8f95bf5860dea6dfa4be410ee723e1964db3689c8ddf2a2e4a9"
+verify_hash "licenses/llama-b11146-sheredom-subprocess-LICENSE.txt" "931b83928546167e6734ecb409f5d3094415f4c2ff69335980bd144d72b7d425"
+verify_hash "licenses/llama-b11146-xxhash-LICENSE" "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+verify_hash "licenses/llama-b11146-sha1-NOTICE.txt" "77bc62a94fcec83aed989da4ab0970816a8dd748a5500f2fb069cd109a73f42d"
+verify_hash "licenses/llama-b11146-sha256-LICENSE" "b81d0022ca6367918c67b57e9647d3513ee58809fd4b0ef0b3492f1356bced25"
+verify_hash "licenses/llama-b11146-rotate-bits-LICENSE.md" "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
+verify_hash "licenses/qwen3-1.7b-gguf-LICENSE" "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd"
 verify_hash "licenses/mingw-w64-14.0.0-COPYING" "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f"
 verify_hash "licenses/rust-1.96.1-COPYRIGHT-library.html" "78c163fcec50e64bfd85fedb850c273595602fafa2b41f30f75d4e410b80ee83"
 verify_hash "licenses/sparkle-ed25519-ALTERATIONS.txt" "ae2da6addece20761062fff5e38d85c1c3a7ac46f7d48a59f324cdf7761af0e2"

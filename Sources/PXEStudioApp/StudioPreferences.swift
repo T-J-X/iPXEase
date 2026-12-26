@@ -52,6 +52,8 @@ enum PXEaseLegacyIdentity {
 }
 
 struct StudioPreferences: Codable, Equatable, Sendable {
+    // The icon is an additive wire field. Keep shared preferences readable by
+    // Build117's schema-three reader; schema four remains an explicit migration.
     static let currentSchemaVersion = 3
     static let defaultHTTPPort = 8_080
 
@@ -61,6 +63,7 @@ struct StudioPreferences: Codable, Equatable, Sendable {
     var httpPort: Int
     var inspectorVisible: Bool
     var appearance: StudioAppearancePreference
+    var appIcon: StudioAppIconVariant
     var gemmaAssistancePolicy: GemmaAssistancePolicy
 
     init(
@@ -70,6 +73,7 @@ struct StudioPreferences: Codable, Equatable, Sendable {
         httpPort: Int = defaultHTTPPort,
         inspectorVisible: Bool = false,
         appearance: StudioAppearancePreference = .system,
+        appIcon: StudioAppIconVariant = .defaultVariant,
         gemmaAssistancePolicy: GemmaAssistancePolicy = .enabled
     ) {
         self.schemaVersion = schemaVersion
@@ -78,7 +82,25 @@ struct StudioPreferences: Codable, Equatable, Sendable {
         self.httpPort = httpPort
         self.inspectorVisible = inspectorVisible
         self.appearance = appearance
+        self.appIcon = appIcon
         self.gemmaAssistancePolicy = gemmaAssistancePolicy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, showMenuBarItem, preferredInterfaceName, httpPort
+        case inspectorVisible, appearance, appIcon, gemmaAssistancePolicy
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try values.decode(Int.self, forKey: .schemaVersion)
+        showMenuBarItem = try values.decode(Bool.self, forKey: .showMenuBarItem)
+        preferredInterfaceName = try values.decodeIfPresent(String.self, forKey: .preferredInterfaceName)
+        httpPort = try values.decode(Int.self, forKey: .httpPort)
+        inspectorVisible = try values.decode(Bool.self, forKey: .inspectorVisible)
+        appearance = try values.decode(StudioAppearancePreference.self, forKey: .appearance)
+        appIcon = try values.decodeIfPresent(StudioAppIconVariant.self, forKey: .appIcon) ?? .defaultVariant
+        gemmaAssistancePolicy = try values.decode(GemmaAssistancePolicy.self, forKey: .gemmaAssistancePolicy)
     }
 
     var validated: StudioPreferences {
@@ -153,6 +175,13 @@ final class UserDefaultsStudioPreferencesStore: StudioPreferencesStoring {
                     let validated = versionThree.validated
                     if validated != versionThree { save(validated) }
                     return validated
+                }
+            case 4:
+                if var versionFour = try? decoder.decode(StudioPreferences.self, from: payload) {
+                    versionFour.schemaVersion = StudioPreferences.currentSchemaVersion
+                    let migrated = versionFour.validated
+                    save(migrated)
+                    return migrated
                 }
             default:
                 return StudioPreferences()

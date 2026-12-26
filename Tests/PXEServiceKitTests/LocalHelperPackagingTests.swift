@@ -105,7 +105,7 @@ struct LocalHelperPackagingTests {
         #expect(localPostinstall.contains("/usr/bin/codesign --verify --deep --strict"))
         #expect(localPostinstall.contains("Signature=adhoc"))
         #expect(localPostinstall.contains("TeamIdentifier=not set"))
-        #expect(localPostinstall.contains("--help"))
+        #expect(localPostinstall.contains("helper-help"))
         #expect(localPostinstall.contains("launchctl bootstrap system"))
         #expect(localPostinstall.contains("cleanup_after_postbootstrap_failure"))
         #expect(localPostinstall.contains("launch_mutation_attempted=true"))
@@ -118,14 +118,14 @@ struct LocalHelperPackagingTests {
         #expect(localPostinstall.contains("--all-architectures -R="))
         #expect(localComponents.count == 1)
         let localAppComponent = try #require(localComponents.first as? [String: Any])
-        #expect(localAppComponent["RootRelativeBundlePath"] as? String == "Applications/PXE Studio.app")
+        #expect(localAppComponent["RootRelativeBundlePath"] as? String == "Applications/IPXease.app")
         #expect(localAppComponent["BundleIsRelocatable"] as? Bool == false)
         #expect(localAppComponent["BundleIsVersionChecked"] as? Bool == false)
         #expect(localAppComponent["BundleHasStrictIdentifier"] as? Bool == true)
         #expect(localAppComponent["BundleOverwriteAction"] as? String == "upgrade")
         #expect(localLegacyPlist["Label"] as? String == "dev.pxestudio.daemon")
         #expect((localLegacyPlist["ProgramArguments"] as? [String]) == [
-            "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+            "/Applications/IPXease.app/Contents/Library/LaunchServices/PXEStudioDaemon",
             "--runner-only",
         ])
         #expect(uninstall.contains("local_pair_root=\"/Library/Application Support/PXEase\""))
@@ -152,7 +152,7 @@ struct LocalHelperPackagingTests {
         #expect(preinstall.contains("$2 == attribute"))
         #expect(preinstall.contains("require_offline_and_quiesce_runner"))
         #expect(preinstall.contains("launchctl bootout system"))
-        #expect(preinstall.contains("Stop or repair PXEase before installation"))
+        #expect(preinstall.contains("Stop or repair IPXease before installation"))
 
         let appEntitlements = try plist("Resources/App/PXEStudioLocalAdHoc.entitlements")
         let helperEntitlements = try plist("Resources/Helper/PXEStudioDaemonLocalAdHoc.entitlements")

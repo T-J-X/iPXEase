@@ -90,6 +90,33 @@ extension CatalogStore {
         }
     }
 
+    /// Reads operation summaries from one freshly validated connection. The
+    /// reconciliation caller supplies the bounded durable journal's identifiers.
+    func catalogOperations(ids: [UUID]) throws -> [UUID: PXECore.CatalogOperation] {
+        guard Int64(ids.count) <= Self.maximumMetadataRecords else {
+            throw ServiceError.invalidConfiguration("The operation lookup exceeds the catalog metadata safety limit.")
+        }
+        let uniqueIDs = Set(ids)
+        guard !uniqueIDs.isEmpty,
+              FileManager.default.fileExists(atPath: catalogURL.path) else { return [:] }
+        return try withDatabase(allowCreate: false) { database in
+            try configureAndMigrate(database, operation: .read)
+            try execute("BEGIN DEFERRED", on: database, operation: .read)
+            var committed = false
+            defer { if !committed { try? execute("ROLLBACK", on: database, operation: .read) } }
+            try validateMetadataBounds(in: database, operation: .read)
+            var operations: [UUID: PXECore.CatalogOperation] = [:]
+            for id in uniqueIDs {
+                if let operation = try readOperation(id: id, from: database) {
+                    operations[id] = operation
+                }
+            }
+            try execute("COMMIT", on: database, operation: .read)
+            committed = true
+            return operations
+        }
+    }
+
     public func recentClientSessions(limit: Int) throws -> [PXECore.ClientSession] {
         let boundedLimit = max(1, min(limit, 256))
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return [] }
@@ -1518,6 +1545,17 @@ extension CatalogStore {
         }
         guard UInt64(currentRevision) == deletion.expectedRevision else {
             throw ServiceError.invalidConfiguration("The Windows driver source changed before removal. Refresh and try again.")
+        }
+        // Check inside the same catalog transaction as deletion. A stale UI
+        // listing must never orphan a saved profile, including disabled drafts.
+        let linkedProfiles = try readProfiles(from: database).filter {
+            $0.customization?.driverSourceID == deletion.id
+                || $0.customization?.windowsDriverPayload?.sourceID == deletion.id
+        }
+        guard linkedProfiles.isEmpty else {
+            throw ServiceError.invalidConfiguration(
+                "This driver source is still linked to a boot profile. Remove its driver selection or reference from the profile before removing the inventory entry."
+            )
         }
         try deleteID(deletion.id.uuidString, from: "windows_driver_source", database: database)
     }

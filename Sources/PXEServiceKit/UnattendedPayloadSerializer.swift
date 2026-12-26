@@ -173,7 +173,7 @@ public enum UnattendedPayloadSerializer {
             xml.append("        <AcceptEula>true</AcceptEula>")
         }
         xml.append("        <FullName>\(xmlEscaped(config.localAccountFullName ?? config.localAccountUsername))</FullName>")
-        xml.append("        <Organization>PXEase</Organization>")
+        xml.append("        <Organization>IPXease</Organization>")
         // A nil product key is the answer-file equivalent of selecting
         // “I don't have a product key” in Windows Setup. The Windows answer
         // file schema still requires the Key element, so the no-key branch

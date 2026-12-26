@@ -477,6 +477,205 @@ struct InspectorPresentationTests {
         #expect(store.preferences.inspectorVisible == false)
     }
 
+    @Test("Requesting details for the same profile switches out of Boot Menu")
+    func sameProfileDetailsRequest() {
+        let store = InspectorPreferencesStore(preferences: StudioPreferences(inspectorVisible: true))
+        let model = StudioAppModel(service: StudioServiceStub(), preferencesStore: store)
+        let profile = inspectorTestProfile(id: UUID())
+        model.snapshot.profiles = [profile]
+        model.destination = .profiles
+        model.selectedProfileID = profile.id
+        model.inspectorFitsCurrentWindow = true
+        model.inspectorTab = .bootMenu
+        #expect(model.isInspectorVisibleInWorkspace)
+
+        model.presentInspector()
+
+        #expect(model.inspectorTab == .details)
+        #expect(model.inspectorContent == .profile(profile.id))
+        #expect(model.isInspectorVisibleInWorkspace)
+        #expect(!model.isCompactInspectorPresented)
+
+        model.inspectorTab = .bootMenu
+        model.inspectorFitsCurrentWindow = false
+        #expect(!model.isCompactInspectorPresented)
+        model.presentInspector()
+
+        #expect(model.inspectorTab == .details)
+        #expect(model.isCompactInspectorPresented)
+        #expect(model.inspectorContent == .profile(profile.id))
+        #expect(store.preferences.inspectorVisible)
+    }
+
+    @Test("The inspector follows selection changes even while its view is hidden")
+    func inspectorTabWhileHidden() {
+        let store = InspectorPreferencesStore(preferences: StudioPreferences(inspectorVisible: false))
+        let model = StudioAppModel(service: StudioServiceStub(), preferencesStore: store)
+        let profileID = UUID()
+        model.destination = .profiles
+        model.selectedProfileID = profileID
+        model.inspectorTab = .bootMenu
+
+        // Refreshing the same selection must preserve the operator's tab.
+        model.destination = .profiles
+        model.selectedProfileID = profileID
+        #expect(model.inspectorTab == .bootMenu)
+
+        model.selectedProfileID = UUID()
+        #expect(model.inspectorTab == .details)
+        model.inspectorTab = .bootMenu
+        model.destination = .overview
+        #expect(model.inspectorTab == .details)
+        #expect(!model.isInspectorPresented)
+        #expect(!model.isCompactInspectorPresented)
+        #expect(!store.preferences.inspectorVisible)
+    }
+
+    @Test("compact inspection opens explicitly without changing the durable sidebar preference")
+    func compactInspectionPreservesSidebarIntent() {
+        let store = InspectorPreferencesStore(preferences: StudioPreferences(inspectorVisible: true))
+        let model = StudioAppModel(service: StudioServiceStub(), preferencesStore: store)
+        model.destination = .images
+        let image = inspectorTestImage(id: UUID(), name: "Ubuntu")
+        model.snapshot.images = [image]
+        model.selectedImageIDs = [image.id]
+        model.inspectorFitsCurrentWindow = false
+
+        #expect(model.canPresentRightPanel)
+        #expect(!model.canPresentInspector)
+        #expect(!model.isInspectorVisibleInWorkspace)
+        #expect(!model.isCompactInspectorPresented)
+
+        model.toggleRightPanel()
+        #expect(model.isCompactInspectorPresented)
+        #expect(!model.isRightPanelVisibleInWorkspace)
+        #expect(model.inspectorContent == .image(image.id))
+        #expect(model.isInspectorPresented)
+        #expect(store.preferences.inspectorVisible)
+
+        model.toggleRightPanel()
+        #expect(!model.isCompactInspectorPresented)
+        #expect(model.isInspectorPresented)
+
+        model.selectedImageIDs = []
+        model.toggleRightPanel()
+        #expect(!model.isCompactInspectorPresented)
+        model.destination = .network
+        #expect(!model.canPresentRightPanel)
+        model.toggleRightPanel()
+        #expect(!model.isCompactInspectorPresented)
+    }
+
+    @Test("compact inspector hands off organization only after its sheet closes")
+    func compactInspectorDefersSiblingPresentation() {
+        let model = StudioAppModel(service: StudioServiceStub())
+        let image = inspectorTestImage(id: UUID(), name: "Ubuntu")
+        model.snapshot.images = [image]
+        model.destination = .images
+        model.selectedImageIDs = [image.id]
+        model.isCompactInspectorPresented = true
+
+        model.presentBulkOrganizer()
+
+        #expect(!model.isCompactInspectorPresented)
+        #expect(!model.isShowingBulkOrganizer)
+        model.completeCompactInspectorDismissal()
+        #expect(model.isShowingBulkOrganizer)
+
+        model.isShowingBulkOrganizer = false
+        model.completeCompactInspectorDismissal()
+        #expect(!model.isShowingBulkOrganizer, "A dismissed inspector must not replay its action")
+    }
+
+    @Test("global commands wait for compact details to close on any destination")
+    func compactInspectorDefersGlobalCommands() {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        let model = StudioAppModel(service: service)
+        model.destination = .overview
+        model.isCompactInspectorPresented = true
+        model.presentOperations()
+        #expect(!model.isCompactInspectorPresented)
+        #expect(!model.isShowingOperations)
+        model.completeCompactInspectorDismissal()
+        #expect(model.isShowingOperations)
+        model.isShowingOperations = false
+
+        model.isCompactInspectorPresented = true
+        model.presentImporter()
+        #expect(!model.isCompactInspectorPresented)
+        #expect(!model.isShowingImporter)
+        model.completeCompactInspectorDismissal()
+        #expect(model.isShowingImporter)
+    }
+
+    @Test("search and guided setup wait for compact details and never stack over another workflow")
+    func compactInspectorDefersNewWorkflows() {
+        let model = StudioAppModel(service: StudioServiceStub())
+        model.isCompactInspectorPresented = true
+        model.presentCommandPalette()
+        #expect(!model.isCompactInspectorPresented)
+        #expect(!model.isShowingCommandPalette)
+        model.completeCompactInspectorDismissal()
+        #expect(model.isShowingCommandPalette)
+        model.presentSetupAssistant()
+        #expect(!model.isShowingSetupAssistant)
+        model.isShowingCommandPalette = false
+
+        model.isCompactInspectorPresented = true
+        model.presentSetupAssistant()
+        #expect(!model.isCompactInspectorPresented)
+        #expect(!model.isShowingSetupAssistant)
+        model.completeCompactInspectorDismissal()
+        #expect(model.destination == .profiles)
+        #expect(model.isShowingSetupAssistant)
+        model.presentCommandPalette()
+        #expect(!model.isShowingCommandPalette)
+        model.isShowingSetupAssistant = false
+        model.completeCompactInspectorDismissal()
+        #expect(!model.isShowingSetupAssistant)
+    }
+
+    @Test("search cannot reveal catalog records removed since its results were shown")
+    func searchRevealRequiresCurrentCatalogIdentity() {
+        let model = StudioAppModel(service: StudioServiceStub())
+        let image = inspectorTestImage(id: UUID(), name: "Ubuntu")
+        let profile = inspectorTestProfile(id: UUID())
+        model.snapshot.images = [image]
+        model.snapshot.profiles = [profile]
+        model.revealImage(UUID())
+        #expect(model.destination == .overview)
+        #expect(model.pendingImageRevealID == nil)
+        model.revealImage(image.id)
+        #expect(model.destination == .images)
+        #expect(model.pendingImageRevealID == image.id)
+        model.revealProfile(UUID())
+        #expect(model.destination == .images)
+        #expect(model.pendingProfileRevealID == nil)
+        model.revealProfile(profile.id)
+        #expect(model.destination == .profiles)
+        #expect(model.pendingProfileRevealID == profile.id)
+    }
+
+    @Test("navigation dismisses compact details and cancels a queued sibling workflow")
+    func navigationDismissesCompactDetails() {
+        let model = StudioAppModel(service: StudioServiceStub())
+        model.destination = .diagnostics
+        model.isCompactInspectorPresented = true
+        model.navigate(to: .diagnostics)
+        #expect(!model.isCompactInspectorPresented, "Same-route navigation must reveal the destination")
+
+        let image = inspectorTestImage(id: UUID(), name: "Ubuntu")
+        model.snapshot.images = [image]
+        model.destination = .images
+        model.selectedImageIDs = [image.id]
+        model.isCompactInspectorPresented = true
+        model.presentBulkOrganizer()
+        model.navigate(to: .profiles)
+        model.completeCompactInspectorDismissal()
+        #expect(!model.isShowingBulkOrganizer)
+    }
+
     @Test("selection-oriented inspectors only reserve space for meaningful content")
     func contentAvailabilityFollowsSelection() {
         let store = InspectorPreferencesStore(

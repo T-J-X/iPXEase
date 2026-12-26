@@ -8,7 +8,7 @@ if (( $# != 1 )); then
 fi
 
 app_path=$1
-executable_path="$app_path/Contents/MacOS/PXE Studio"
+executable_path="$app_path/Contents/MacOS/IPXease"
 
 if [[ ! -f "$executable_path" ]]; then
     print -u2 "production app executable not found: $executable_path"
@@ -33,5 +33,7 @@ for marker in "${fixture_markers[@]}"; do
         exit 1
     fi
 done
+
+/usr/bin/python3 "${0:A:h}/verify-local-model.py" --app "$app_path"
 
 print "Production app fixture guard passed: $executable_path"

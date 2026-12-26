@@ -508,9 +508,55 @@ struct SourceObservationRuntimeTests {
         #expect(locationListing.locations.count == 2)
     }
 
+    @Test("publication test injection rejects a library from a different runtime root")
+    func publicationInjectionRejectsWrongRoot() async throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEPublicationInjection-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let baseRoot = parent.appendingPathComponent("Runtime", isDirectory: true)
+        let expectedRoot = baseRoot.appendingPathComponent("Library", isDirectory: true)
+        let wrongStorage = try DeterministicManagedLibraryStorage(
+            root: parent.appendingPathComponent("OtherLibrary", isDirectory: true)
+        )
+        let wrongLibrary = try wrongStorage.makeLibrary()
+        let runtime = DaemonServiceRuntime(baseRoot: baseRoot)
+        let publisher = BootScriptPublisher(libraryRoot: expectedRoot)
+
+        await #expect(throws: ServiceError.self) {
+            try await runtime.configurePublicationContextForTesting(
+                publisher: publisher, serverAddress: "192.0.2.80", httpPort: 8080,
+                managedLibrary: wrongLibrary
+            )
+        }
+    }
+
+    @Test("publication test injection cannot replace a library during an active mutation")
+    func publicationInjectionRejectsActiveMutation() async throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PXEPublicationInjection-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let baseRoot = parent.appendingPathComponent("Runtime", isDirectory: true)
+        let libraryRoot = baseRoot.appendingPathComponent("Library", isDirectory: true)
+        let storage = try DeterministicManagedLibraryStorage(root: libraryRoot)
+        let library = try storage.makeLibrary()
+        let runtime = DaemonServiceRuntime(baseRoot: baseRoot)
+        let publisher = BootScriptPublisher(libraryRoot: libraryRoot)
+        try await runtime.beginHeldMutationForTesting()
+
+        let error = await #expect(throws: ServiceError.self) {
+            try await runtime.configurePublicationContextForTesting(
+                publisher: publisher, serverAddress: "192.0.2.80", httpPort: 8080,
+                managedLibrary: library
+            )
+        }
+        await runtime.endHeldMutationForTesting()
+
+        #expect(error == .busy(retryAfterMilliseconds: 250))
+    }
+
     @Test("preparation copies exact referenced bytes, preserves the source, and replays durably")
     func preparationCreatesManagedPrimaryAndPreservesReference() async throws {
-        let fixture = try await SourceObservationRuntimeFixture.make()
+        let fixture = try await SourceObservationRuntimeFixture.make(deterministicStorage: true)
         defer { try? FileManager.default.removeItem(at: fixture.parentRoot) }
         let runtime = try await fixture.authorizedRuntime()
 
@@ -584,10 +630,10 @@ struct SourceObservationRuntimeTests {
             issuedAt: Date().addingTimeInterval(-1),
             lifetime: 120
         )
-        let sessionLibrary = try ManagedLibrary(
-            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
-            mounter: nil
-        )
+        let sessionLibrary = try fixture.makeLibrary()
+        let storage = try #require(fixture.storage)
+        #expect(sessionLibrary.bootPayloadStorageBudget === storage.budget)
+        #expect(storage.budget.minimumFreeSpaceReserveBytes == BootPayloadStorageBudget.defaultMinimumFreeSpaceReserveBytes)
         let sessionDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
         let projectedSource = try await sessionLibrary.prepareReferencedPublicationSource(
             fromReadOnlyFileHandle: sessionDescriptor,
@@ -665,7 +711,8 @@ struct SourceObservationRuntimeTests {
         try await runtime.configurePublicationContextForTesting(
             publisher: publicationPublisher,
             serverAddress: "192.0.2.80",
-            httpPort: 8080
+            httpPort: 8080,
+            managedLibrary: fixture.makeLibrary()
         )
         #expect(await publicationPublisher.hasPublicationSourceURL(for: imageID) == false)
         let handoffRequest = DaemonXPCRequest(
@@ -696,10 +743,7 @@ struct SourceObservationRuntimeTests {
         )
         #expect(stopResponse.failure == nil)
         #expect(await publicationPublisher.hasPublicationSourceURL(for: imageID) == false)
-        let cleanupLibrary = try ManagedLibrary(
-            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
-            mounter: nil
-        )
+        let cleanupLibrary = try fixture.makeLibrary()
         let cleanup = try await cleanupLibrary.pruneLibrarySourceDerivedCache(
             .init(
                 sourceID: sessionPreparation.sourceID,
@@ -733,7 +777,8 @@ struct SourceObservationRuntimeTests {
         try await reconnectedRuntime.configurePublicationContextForTesting(
             publisher: reconnectedPublisher,
             serverAddress: "192.0.2.80",
-            httpPort: 8080
+            httpPort: 8080,
+            managedLibrary: fixture.makeLibrary()
         )
         let reconnectRequest = DaemonXPCRequest(
             commandID: UUID(uuidString: "F7C73DBD-55EE-4C34-BA6C-0BC0E9A5484B")!,
@@ -756,10 +801,7 @@ struct SourceObservationRuntimeTests {
         #expect(await reconnectedPublisher.hasPublicationSourceURL(for: imageID))
         try await reconnectedRuntime.shutdown()
         #expect(await reconnectedPublisher.hasPublicationSourceURL(for: imageID) == false)
-        let reopenedAfterRevoke = try ManagedLibrary(
-            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
-            mounter: nil
-        )
+        let reopenedAfterRevoke = try fixture.makeLibrary()
         let revokedKey = try OnDemandMediaCacheKey(
             sourceID: revokedLease.sourceID,
             generation: revokedLease.generation,
@@ -783,10 +825,7 @@ struct SourceObservationRuntimeTests {
         #expect(revokedCleanup.prunedFileCount == 1)
 
         let commandID = UUID(uuidString: "B172E5F7-98B0-448A-AE01-E6725CBE918B")!
-        let library = try ManagedLibrary(
-            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
-            mounter: nil
-        )
+        let library = try fixture.makeLibrary()
         let descriptor = try FileHandle(forReadingFrom: fixture.observedISO)
         let result = try await library.prepareReferencedISO(
             fromReadOnlyFileHandle: descriptor,
@@ -846,10 +885,7 @@ struct SourceObservationRuntimeTests {
         #expect(operation.kind == .prepareReferencedImage)
         #expect(operation.phase == .complete)
 
-        let restarted = try ManagedLibrary(
-            root: fixture.baseRoot.appendingPathComponent("Library", isDirectory: true),
-            mounter: nil
-        )
+        let restarted = try fixture.makeLibrary()
         let replayDescriptor = try FileHandle(forReadingFrom: fixture.observedISO)
         let replayed = try await restarted.prepareReferencedISO(
             fromReadOnlyFileHandle: replayDescriptor,
@@ -1180,15 +1216,20 @@ private struct SourceObservationRuntimeFixture {
     let reconciliation: LibrarySourceObservationReconciliationRequest
     let policy: ManagementOwnerPolicy
     let owner: DaemonXPCClientIdentity
+    let storage: DeterministicManagedLibraryStorage?
 
-    static func make(filename: String = "observed.iso") async throws -> Self {
+    static func make(
+        filename: String = "observed.iso", deterministicStorage: Bool = false
+    ) async throws -> Self {
         let parentRoot = FileManager.default.temporaryDirectory.appendingPathComponent(
             "PXESourceObservationRuntimeTests-\(UUID().uuidString)",
             isDirectory: true
         )
         let baseRoot = parentRoot.appendingPathComponent("Runtime", isDirectory: true)
         let libraryRoot = baseRoot.appendingPathComponent("Library", isDirectory: true)
-        _ = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        let storage = try deterministicStorage ? DeterministicManagedLibraryStorage(root: libraryRoot) : nil
+        if let storage { _ = try storage.makeLibrary() }
+        else { _ = try ManagedLibrary(root: libraryRoot, mounter: nil) }
 
         let sourceRoot = parentRoot.appendingPathComponent("User ISOs", isDirectory: true)
         try FileManager.default.createDirectory(at: sourceRoot, withIntermediateDirectories: true)
@@ -1261,7 +1302,16 @@ private struct SourceObservationRuntimeFixture {
             owner: DaemonXPCClientIdentity(
                 processIdentifier: 9_301,
                 effectiveUserIdentifier: 501
-            )
+            ),
+            storage: storage
+        )
+    }
+
+    func makeLibrary() throws -> ManagedLibrary {
+        if let storage { return try storage.makeLibrary() }
+        return try ManagedLibrary(
+            root: baseRoot.appendingPathComponent("Library", isDirectory: true),
+            mounter: nil
         )
     }
 

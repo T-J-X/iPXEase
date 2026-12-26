@@ -60,19 +60,23 @@ public struct TestClientStatus: Codable, Sendable, Equatable {
     public var qemuPID: Int32?
     public var serialTail: String
     public var startedAt: Date?
+    /// Nil for complete cleanup; a bounded detail retains an explicit retry route.
+    public var cleanupDetail: String?
 
     public init(
         evidenceRoot: String? = nil,
         running: Bool = false,
         qemuPID: Int32? = nil,
         serialTail: String = "",
-        startedAt: Date? = nil
+        startedAt: Date? = nil,
+        cleanupDetail: String? = nil
     ) {
         self.evidenceRoot = evidenceRoot
         self.running = running
         self.qemuPID = qemuPID
         self.serialTail = serialTail
         self.startedAt = startedAt
+        self.cleanupDetail = cleanupDetail
     }
 }
 
@@ -666,9 +670,33 @@ public struct BootRecipeDraft: Codable, Hashable, Sendable {
     }
 }
 
-/// Durable, typed user intent for an Action Required boot/install profile.
-/// Every field is draft metadata. It is intentionally not consulted by the
-/// publication authority to unlock an image or claim client qualification.
+/// An explicit, hash-bound selection of managed Windows driver bytes. This
+/// reference grants no image qualification or hardware-compatibility claim.
+public struct WindowsDriverDeliveryReference: Codable, Hashable, Sendable {
+    public var sourceID: UUID
+    public var manifest: BootAsset
+
+    public init(sourceID: UUID, manifest: BootAsset) {
+        self.sourceID = sourceID
+        self.manifest = manifest
+    }
+
+    public func validateForPersistence() throws {
+        guard manifest.kind == .metadata,
+              manifest.relativePath.rawValue == "DriverPayloads/\(sourceID.uuidString)/manifest.json",
+              let byteCount = manifest.byteCount, (1...65_536).contains(byteCount),
+              let sha256 = manifest.sha256, sha256.utf8.count == 64,
+              sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw CatalogMetadataContractError.invalid(
+                "The selected Windows driver package does not have a canonical, hash-bound manifest."
+            )
+        }
+    }
+}
+
+/// Durable, typed user intent for a boot/install profile. Descriptive fields
+/// remain draft metadata and never unlock an image or claim qualification.
+/// The optional driver payload is delivered only after independent byte checks.
 public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
     public var displayName: String
     public var notes: String
@@ -686,6 +714,9 @@ public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
     public var assets: [BootAsset]
     public var firmwareBranches: [BootFirmwareBranch]
     public var driverSourceID: UUID?
+    /// Optional operational driver selection. Publication independently verifies
+    /// its managed bytes; draft driver inventory IDs alone are not delivered.
+    public var windowsDriverPayload: WindowsDriverDeliveryReference?
     public var recipeDraft: BootRecipeDraft?
     public var observedFacts: [BootMetadataFact]
     public var suggestions: [BootMetadataFact]
@@ -710,6 +741,7 @@ public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
         assets: [BootAsset] = [],
         firmwareBranches: [BootFirmwareBranch] = [],
         driverSourceID: UUID? = nil,
+        windowsDriverPayload: WindowsDriverDeliveryReference? = nil,
         recipeDraft: BootRecipeDraft? = nil,
         observedFacts: [BootMetadataFact] = [],
         suggestions: [BootMetadataFact] = [],
@@ -733,6 +765,7 @@ public struct BootInstallCustomizationProfile: Codable, Hashable, Sendable {
         self.assets = assets
         self.firmwareBranches = firmwareBranches
         self.driverSourceID = driverSourceID
+        self.windowsDriverPayload = windowsDriverPayload
         self.recipeDraft = recipeDraft
         self.observedFacts = observedFacts
         self.suggestions = suggestions

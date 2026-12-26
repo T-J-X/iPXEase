@@ -146,6 +146,8 @@ struct PrivilegedRunnerLifecycleTests {
 
         #expect(PrivilegedRunnerLifecycle.handledKinds == [
             .snapshot, .start, .stop, .heartbeat,
+            .localTestClientBridgeCapabilities, .prepareLocalTestClientBridge,
+            .registerLocalTestClientBridge, .revokeLocalTestClientBridge, .localTestClientBridgeStatus,
             .launchTestClient, .stopTestClient, .testClientStatus,
             .installMiniTFTPPayload, .clearMiniTFTPPayload,
         ])

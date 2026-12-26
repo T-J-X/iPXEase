@@ -7,11 +7,16 @@ if (( $# != 1 )); then
   exit 64
 fi
 
-qualification_root="${1:A}"
+# :A would follow the very symlink this check must reject.
+qualification_root="${1:a}"
 manifest="$qualification_root/manifest.json"
 
 if [[ ! -d "$qualification_root" || -L "$qualification_root" ]]; then
   print -u2 -- "Qualification third-party root is missing or symbolic: $qualification_root"
+  exit 66
+fi
+if [[ ! -d "$qualification_root/licenses" || -L "$qualification_root/licenses" ]]; then
+  print -u2 -- "Qualification license directory is missing or symbolic: $qualification_root/licenses"
   exit 66
 fi
 if [[ ! -f "$manifest" || -L "$manifest" ]]; then
@@ -33,8 +38,13 @@ verify_hash() {
   relative_path="$(manifest_value "components.${component}.licensePath")"
   expected="$(manifest_value "components.${component}.licenseSHA256")"
   case "$relative_path" in
-    /*|*..*)
+    licenses/*/*|*..*)
       print -u2 -- "Unsafe qualification license path: $relative_path"
+      exit 65
+      ;;
+    licenses/*) ;;
+    *)
+      print -u2 -- "Expected qualification license under licenses/: $relative_path"
       exit 65
       ;;
   esac

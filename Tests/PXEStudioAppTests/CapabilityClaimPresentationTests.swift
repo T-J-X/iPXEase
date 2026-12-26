@@ -12,7 +12,7 @@ struct CapabilityClaimPresentationTests {
         #expect(StudioOverviewView.offlineStatusDetail.localizedCaseInsensitiveContains("readiness evidence"))
     }
 
-    @Test("native account and licence settings remain fail-closed without website authority")
+    @Test("native account and licence settings remain fail-closed without account verification")
     func nativeAccountShellDoesNotInferEntitlement() {
         let state = StudioNativeAccountShellState.unavailable
 
@@ -20,6 +20,11 @@ struct CapabilityClaimPresentationTests {
         #expect(state.serviceStatus == "Account services unavailable")
         #expect(state.entitlementStatus == "Not verified")
         #expect(state.recognizedPlan == nil)
+        #expect(state.planReadout == "No verified plan")
+        #expect(StudioNativeAccountAction.allCases.allSatisfy { action in
+            !action.title.localizedCaseInsensitiveContains("website") &&
+            !action.unavailableReason.localizedCaseInsensitiveContains("website")
+        })
         #expect(state.maskedLicenceKey == nil)
         #expect(StudioNativeAccountAction.allCases.allSatisfy {
             !state.availability(for: $0).isEnabled
@@ -202,7 +207,8 @@ struct CapabilityClaimPresentationTests {
             isEnabled: true,
             isDefault: true,
             timeoutSeconds: 8,
-            firmware: "uefiX64"
+            firmware: "uefiX64",
+            allowedFirmware: [.uefiX64]
         )
 
         let projection = StudioBootMenuPresentation.projection(
@@ -242,7 +248,8 @@ struct CapabilityClaimPresentationTests {
             isEnabled: true,
             isDefault: true,
             timeoutSeconds: 8,
-            firmware: "uefiX64"
+            firmware: "uefiX64",
+            allowedFirmware: [.uefiX64]
         )
 
         let projection = StudioBootMenuPresentation.projection(

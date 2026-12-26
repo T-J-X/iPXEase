@@ -95,7 +95,7 @@ struct StudioISOFoldersSheet: View {
                 Text("Folder changes are saved as they happen. Closing now will not undo them; wait for the current scan or save to finish if you want to see its final result.")
             }
         }
-        .frame(minWidth: 680, idealWidth: 760, minHeight: 520, idealHeight: 640)
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 420, idealHeight: 540, maxHeight: 560)
     }
 
     private func discoveredHeader(count: Int, missingCount: Int) -> some View {

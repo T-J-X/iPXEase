@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "providerIdentitySHA256": "c551c1880b2ba2f747b1199d1aae6a58227216fb19bcca2f1a196d022975bc6d",
+  "protocolVersion": 1,
+  "promptVersion": 2,
+  "framingVersion": 1,
+  "policyVersion": 1,
+  "groundingPolicyVersion": 2,
+  "classificationInstructionSHA256": "2d01da36c4a63b6e78ee12cb30138933fa8587cf4af681e47c2428f4af6865c1",
+  "framingSHA256": "68ca478ec7e12f9a42c88773df4e6b0cbe9ee85b2342625a312568f567503f51",
+  "outputGrammarSHA256": "88c07406859fc447ca518a8c95bf77a4b540fc88d27fad85755691ba658c76ba",
+  "samplingPolicySHA256": "08bceb987597c1ae1ab8ad4e89cdbc0daf75b23bd30afab3544f5d152b02d607",
+  "groundingPolicySHA256": "a947330b1a939f4e731ef12cd5a71a95557492dc02727915d300032856b3805a",
+  "model": {
+    "source": "Qwen/Qwen3-1.7B-GGUF",
+    "revision": "90862c4b9d2787eaed51d12237eafdfe7c5f6077",
+    "path": "Qwen3-1.7B-Q8_0.gguf",
+    "byteCount": 1834426016,
+    "sha256": "061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a"
+  },
+  "runtime": {
+    "version": "b11146",
+    "sourceURL": "https://github.com/ggml-org/llama.cpp",
+    "sourceRevision": "7fe450e19305b828c199d602c23a8337aaa1f03b",
+    "archiveURL": "https://github.com/ggml-org/llama.cpp/releases/download/b11146/llama-b11146-xcframework.zip",
+    "archiveByteCount": 58177795,
+    "archiveSHA256": "1c306afe9fe68a90c4bdc74619d8558d6e0754f085deb105dd2d70293a9a964f",
+    "universalBinarySHA256": "1ecc290695a3e99a50d9875709be52ea5e9117ebec148123823e2beb94dc7cd8",
+    "xcframeworkTreeHashVersion": 1,
+    "xcframeworkTreeSHA256": "a9e01f2fa7220d4d30be7651a8cc7fe47ee6b42c93c7c5be758795dd27af30a7",
+    "runnerFilename": "PXELocalModelRunner",
+    "runnerSigningIdentifier": "dev.pxestudio.localmodelrunner"
+  }
+}

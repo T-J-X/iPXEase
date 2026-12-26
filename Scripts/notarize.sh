@@ -13,14 +13,14 @@ if [[ ! -f "$release_security" ]]; then
   exit 66
 fi
 source "$release_security"
-app_bundle="${APP_PATH:-$project_root/dist/PXE Studio.app}"
+app_bundle="${APP_PATH:-$project_root/dist/IPXease.app}"
 output_root="${OUTPUT_ROOT:-$project_root/dist/notarization}"
 release_output_root="${RELEASE_OUTPUT_ROOT:-$project_root/dist/releases}"
 team_id="${TEAM_ID:-}"
 notarytool_bin="${NOTARYTOOL_BIN:-}"
 stapler_bin="${STAPLER_BIN:-}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
-archive="$output_root/PXEStudio-${timestamp}-$$.zip"
+archive="$output_root/IPXease-${timestamp}-$$.zip"
 
 pxe_require_team_id "$team_id"
 if [[ ! -d "$app_bundle" ]]; then
@@ -46,11 +46,11 @@ if [[ "$sparkle_key_size" != 32 ]]; then
 fi
 
 /bin/mkdir -p "$output_root" "$release_output_root"
-verification_root="$(/usr/bin/mktemp -d "$output_root/.pxestudio-source-verify.XXXXXX")"
+verification_root="$(/usr/bin/mktemp -d "$output_root/.ipxease-source-verify.XXXXXX")"
 
 cleanup() {
   case "$verification_root" in
-    "$output_root"/.pxestudio-source-verify.*)
+    "$output_root"/.ipxease-source-verify.*)
       /bin/rm -rf -- "$verification_root"
       ;;
     *)
@@ -66,10 +66,10 @@ trap 'exit 143' TERM
 source_offer_archive="${SOURCE_OFFER_ARCHIVE:-}"
 if [[ -z "$source_offer_archive" ]]; then
   source_offer_candidates=(
-    "$project_root"/dist/source-offer/PXEStudio-${app_version}-corresponding-source-*.zip(Nom)
+    "$project_root"/dist/source-offer/IPXease-${app_version}-corresponding-source-*.zip(Nom)
   )
   if (( ${#source_offer_candidates[@]} == 0 )); then
-    echo "No corresponding-source archive exists for PXEase $app_version." >&2
+    echo "No corresponding-source archive exists for IPXease $app_version." >&2
     echo "Run 'MARKETING_VERSION=$app_version make source-offer' before notarization." >&2
     exit 66
   fi
@@ -82,11 +82,15 @@ if [[ ! -f "$source_offer_archive" ]]; then
 fi
 /usr/bin/unzip -tq "$source_offer_archive"
 source_offer_listing="$(/usr/bin/unzip -Z1 "$source_offer_archive")"
-source_offer_root="PXEStudio-${app_version}-corresponding-source"
-if [[ "$source_offer_listing" != *"$source_offer_root/"* ]]; then
-  echo "Corresponding-source archive does not match app version $app_version." >&2
-  exit 65
+source_offer_root="IPXease-${app_version}-corresponding-source"
+# Older source offers are accepted only through an explicit artifact path.
+source_entries=("${(@f)source_offer_listing}")
+if (( ${#source_entries[@]} > 0 )) &&
+    [[ -n "${SOURCE_OFFER_ARCHIVE:-}" &&
+       "${source_entries[1]%%/*}" == "PXEStudio-${app_version}-corresponding-source" ]]; then
+  source_offer_root="PXEStudio-${app_version}-corresponding-source"
 fi
+typeset -A seen_source_entries
 while IFS= read -r source_entry; do
   case "$source_entry" in
     "$source_offer_root"|"$source_offer_root"/*) ;;
@@ -95,11 +99,21 @@ while IFS= read -r source_entry; do
       exit 65
       ;;
   esac
-  if [[ "$source_entry" == *"/../"* || "$source_entry" == *"/.." ||
-        "$source_entry" == *\\* ]]; then
+  if [[ -z "$source_entry" || "$source_entry" == /* ||
+        "$source_entry" == *[[:cntrl:]]* || "$source_entry" == *"//"* ||
+        "$source_entry" == *"/./"* || "$source_entry" == *"/." ||
+        "$source_entry" == *"/../"* ||
+        "$source_entry" == *"/.." || "$source_entry" == *\\* ]]; then
     echo "Corresponding-source archive contains an unsafe path." >&2
     exit 65
   fi
+  normalized_source_entry="${source_entry%/}"
+  normalized_source_entry="${normalized_source_entry:l}"
+  if [[ -n "${seen_source_entries[$normalized_source_entry]-}" ]]; then
+    echo "Corresponding-source archive contains a duplicate or case-colliding path." >&2
+    exit 65
+  fi
+  seen_source_entries[$normalized_source_entry]=1
 done <<< "$source_offer_listing"
 for required_entry in \
   source/dnsmasq-2.93.tar.gz \
@@ -107,14 +121,15 @@ for required_entry in \
   source/wimboot-2.9.0.tar.gz \
   runtime-manifest.json \
   SOURCE_SHA256SUMS; do
-  if [[ "$source_offer_listing" != *"/$required_entry"* ]]; then
+  required_source_path="$source_offer_root/$required_entry"
+  if [[ -z "${seen_source_entries[${required_source_path:l}]-}" ]]; then
     echo "Corresponding-source archive is incomplete: missing $required_entry" >&2
     exit 65
   fi
 done
 
 source_manifest_hash="$(/usr/bin/unzip -p "$source_offer_archive" \
-  "PXEStudio-${app_version}-corresponding-source/runtime-manifest.json" | \
+  "$source_offer_root/runtime-manifest.json" | \
   /usr/bin/shasum -a 256 | /usr/bin/awk '{print $1}')"
 app_manifest_hash="$(/usr/bin/shasum -a 256 \
   "$app_bundle/Contents/Resources/ThirdParty/manifest.json" | /usr/bin/awk '{print $1}')"
@@ -156,7 +171,7 @@ fi
 pxe_verify_app_identity "$app_bundle" "$team_id" false "$stapler_bin" false
 
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app_bundle" "$archive"
-notary_result="$output_root/PXEStudio-${app_version}-${app_build}-${timestamp}-notary-result.json"
+notary_result="$output_root/IPXease-${app_version}-${app_build}-${timestamp}-notary-result.json"
 if [[ -n "$notarytool_bin" ]]; then
   "$notarytool_bin" submit "$archive" \
     --keychain-profile "$NOTARY_PROFILE" \
@@ -181,7 +196,7 @@ else
 fi
 pxe_verify_app_identity "$app_bundle" "$team_id" true "$stapler_bin" true
 
-release_archive="$release_output_root/PXEStudio-${app_version}-${app_build}-${timestamp}-notarized.zip"
+release_archive="$release_output_root/IPXease-${app_version}-${app_build}-${timestamp}-notarized.zip"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app_bundle" "$release_archive"
 /usr/bin/unzip -tq "$release_archive"
 release_hash="$(/usr/bin/shasum -a 256 "$release_archive" | /usr/bin/awk '{print $1}')"

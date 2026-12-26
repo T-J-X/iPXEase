@@ -95,6 +95,7 @@ struct PXEStudioDaemonMain {
                             .prepareStateRoot()
                         try RunnerBootstrapExecutableInstallation
                             .validatePrivilegedStateRoot(preparedRoot)
+                        try await LocalTestClientCrashRecovery.recoverBeforeAdmission(stateRoot: preparedRoot)
                         let dnsmasqLedger = preparedRoot.appendingPathComponent(
                             "dnsmasq-process.json"
                         )
@@ -138,7 +139,8 @@ struct PXEStudioDaemonMain {
                                     fileURL: recovery.stateRoot
                                         .appendingPathComponent("dnsmasq.log")
                                 )
-                            )
+                            ),
+                            localTestClientStateRoot: recovery.stateRoot
                         )
                         // This actor is retained only for the one direct
                         // legacy-root migration method. No lifecycle request
@@ -337,11 +339,24 @@ struct PXEStudioDaemonMain {
             passwordData.append(chunk)
             chunk.resetBytes(in: chunk.startIndex..<chunk.endIndex)
         }
-        let result = try WindowsSMBVerificationMountProcess.mount(
-            request: request,
-            passwordData: &passwordData
-        )
-        FileHandle.standardOutput.write(try JSONEncoder().encode(result))
+        let worker = try WindowsSMBVerificationWorkerIdentity.captureCurrent()
+        let outcome: WindowsSMBVerificationMountWorkerOutcome
+        do {
+            let result = try WindowsSMBVerificationMountProcess.mount(
+                request: request,
+                passwordData: &passwordData
+            )
+            outcome = WindowsSMBVerificationMountWorkerOutcome(
+                request: request, worker: worker, result: result, nativeStatus: nil
+            )
+        } catch let failure as WindowsSMBVerificationNativeMountFailure {
+            outcome = WindowsSMBVerificationMountWorkerOutcome(
+                request: request, worker: worker, result: nil, nativeStatus: failure.status
+            )
+        }
+        // This is not an exit receipt. The privileged parent must confirm this
+        // exact PID/birth identity has exited before accepting it or retrying.
+        FileHandle.standardOutput.write(try JSONEncoder().encode(outcome))
     }
 
     private static func runWindowsSMBVerificationUnmount(

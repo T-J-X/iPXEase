@@ -13,6 +13,10 @@ public enum CatalogMetadataContractError: Error, LocalizedError, Sendable, Equat
 public enum CatalogOperationKind: String, Codable, CaseIterable, Hashable, Sendable {
     case importImage
     case prepareReferencedImage
+    /// Explicit read-only reinspection of an already managed Windows image.
+    /// SQLite schema 26 binds this reader capability; earlier readers must
+    /// refuse the catalog before decoding the new durable operation kind.
+    case reinspectManagedWindowsImage
     case removeImage
     case scanSource
     case downloadMedia
@@ -350,9 +354,9 @@ public struct WindowsDriverSourceRecord: Codable, Identifiable, Hashable, Sendab
         executableRecordCount: Int = 0,
         architectureCount: Int,
         hardwareIDCount: Int,
-        inspectedAt: Date = Date(),
-        createdAt: Date = Date(),
-        updatedAt: Date = Date(),
+        inspectedAt: Date? = nil,
+        createdAt: Date? = nil,
+        updatedAt: Date? = nil,
         revision: UInt64 = 1
     ) {
         self.id = id
@@ -366,9 +370,12 @@ public struct WindowsDriverSourceRecord: Codable, Identifiable, Hashable, Sendab
         self.executableRecordCount = executableRecordCount
         self.architectureCount = architectureCount
         self.hardwareIDCount = hardwareIDCount
-        self.inspectedAt = inspectedAt
-        self.createdAt = createdAt
-        self.updatedAt = updatedAt
+        // A newly reviewed source starts at its inspection time. Independently
+        // evaluated Date defaults could otherwise create it after inspection.
+        let inspectionTime = inspectedAt ?? Date()
+        self.inspectedAt = inspectionTime
+        self.createdAt = createdAt ?? inspectionTime
+        self.updatedAt = updatedAt ?? inspectionTime
         self.revision = revision
     }
 
@@ -386,8 +393,8 @@ public struct WindowsDriverSourceRecord: Codable, Identifiable, Hashable, Sendab
         }
         try CatalogMetadataValidation.date(inspectedAt, field: "driver source inspection time")
         try CatalogMetadataValidation.timestampPair(createdAt: createdAt, updatedAt: updatedAt, field: "driver source")
-        guard inspectedAt <= updatedAt else {
-            throw CatalogMetadataContractError.invalid("The driver source inspection time cannot follow the record update.")
+        guard createdAt <= inspectedAt, inspectedAt <= updatedAt else {
+            throw CatalogMetadataContractError.invalid("The driver source inspection time must fall between record creation and update.")
         }
         if sourceKind == .selfExtractingExecutable {
             guard disposition == .requiresExtraction else {
@@ -1102,6 +1109,7 @@ public extension BootProfile {
 
 public extension BootInstallCustomizationProfile {
     func validateForPersistence() throws {
+        try windowsDriverPayload?.validateForPersistence()
         try CatalogMetadataValidation.optionalText(
             displayName.isEmpty ? nil : displayName,
             field: "customization display name",

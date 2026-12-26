@@ -6,7 +6,7 @@
 	<string>dev.pxestudio.daemon</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon</string>
+		<string>/Applications/IPXease.app/Contents/Library/LaunchServices/PXEStudioDaemon</string>
 		<string>--runner-only</string>
 	</array>
 	<key>MachServices</key>

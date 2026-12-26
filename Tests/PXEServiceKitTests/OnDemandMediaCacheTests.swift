@@ -285,7 +285,10 @@ struct OnDemandMediaCacheTests {
         let root = try makeCacheDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
-        let library = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        let storage = try DeterministicManagedLibraryStorage(root: libraryRoot)
+        let library = try storage.makeLibrary()
+        #expect(library.bootPayloadStorageBudget === storage.budget)
+        #expect(storage.budget.minimumFreeSpaceReserveBytes == BootPayloadStorageBudget.defaultMinimumFreeSpaceReserveBytes)
         let imagesDirectory = await library.imagesDirectory
         let bytes = Data("managed-publication-source".utf8)
         let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
@@ -315,6 +318,44 @@ struct OnDemandMediaCacheTests {
         #expect(prune.prunedByteCount >= Int64(bytes.count))
         #expect(!FileManager.default.fileExists(atPath: projectedURL.path))
         #expect(try Data(contentsOf: imagesDirectory.appendingPathComponent(storedFilename)) == bytes)
+    }
+
+    @Test("an injected storage budget cannot charge a different managed library root")
+    func managedLibraryRejectsWrongBudgetRoot() throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        let storage = try DeterministicManagedLibraryStorage(
+            root: root.appendingPathComponent("OtherLibrary", isDirectory: true)
+        )
+
+        #expect(throws: ServiceError.self) {
+            _ = try ManagedLibrary(
+                root: libraryRoot, mounter: nil,
+                availableCapacity: DeterministicManagedLibraryStorage.availableCapacity,
+                storageBudget: storage.budget
+            )
+        }
+        #expect(!FileManager.default.fileExists(atPath: libraryRoot.path))
+    }
+
+    @Test("the unchanged default free-space floor rejects even one new byte at exactly 10 GiB")
+    func defaultReserveBoundaryFailsClosed() async throws {
+        let root = try makeCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let budget = try BootPayloadStorageBudget(
+            capacityRoot: root,
+            availableCapacity: { _ in BootPayloadStorageBudget.defaultMinimumFreeSpaceReserveBytes }
+        )
+
+        let error = await #expect(throws: BootPayloadStorageBudgetError.self) {
+            try await budget.reserve(
+                ownerID: "cache", chargeID: "default-reserve-boundary",
+                kind: .mediaCache, maximumPhysicalBytes: 1
+            )
+        }
+
+        #expect(error == .capacityExceeded)
     }
 
     @Test("cache rejects tampered bytes and enforces release and revocation")

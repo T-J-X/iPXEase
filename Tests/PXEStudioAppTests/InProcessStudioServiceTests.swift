@@ -51,6 +51,41 @@ struct InProcessStudioServiceTests {
         )
     }
 
+    @Test("configured storage uses this service root rather than an obsolete privileged path")
+    func configuredStorageUsesCurrentRoot() throws {
+        let (service, root) = try makeService()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(service.managedLibraryURL == root.appendingPathComponent("Library", isDirectory: true))
+        let model = StudioAppModel(service: service)
+        #expect(model.libraryLocation == root.appendingPathComponent("Library", isDirectory: true).path)
+    }
+
+    @Test("storage status reads the current library without requesting the unavailable runner")
+    func storageReadDoesNotRequestRunner() async throws {
+        let runner = PrivilegedRunnerStub()
+        runner.refreshError = RunnerTestError.refreshFailed
+        let (service, root) = try makeService(runner: runner)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: libraryRoot, withIntermediateDirectories: true)
+        _ = try ManagedLibrary(root: libraryRoot, mounter: nil)
+        // Finish initial local owner/catalog setup before taking the read-only
+        // checkpoint. Initialization is not claimed to be a filesystem read.
+        _ = try await service.listLibrarySources()
+        let catalog = CatalogStore(catalogURL: libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        let before = try await catalog.load()
+        runner.calls.removeAll()
+
+        let status = try await service.bootPayloadStorageStatus()
+
+        #expect(status.capacityRoot == libraryRoot.standardizedFileURL)
+        #expect(status.volume.volumeURL != nil)
+        #expect(status.budget.minimumFreeSpaceReserveBytes == BootPayloadStorageBudget.defaultMinimumFreeSpaceReserveBytes)
+        #expect(runner.calls.isEmpty)
+        #expect(runner.dataRootPreparationCount == 0)
+        #expect(try await catalog.load().revision == before.revision)
+    }
+
     @Test("snapshot round-trips through the in-process facade")
     func snapshotRoundTrips() async throws {
         let (service, _) = try makeService()
@@ -474,7 +509,199 @@ struct InProcessStudioServiceTests {
         #expect(!status.permitsModelInvocation)
     }
 
-    @Test("the compatibility probe executes the model ABI, caches success, and releases its engine")
+    @Test("passive in-process policy status does not inspect model readiness")
+    func passiveGemmaPolicyStatusDoesNotInspectPayload() async throws {
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = GemmaAssistanceController(
+            classifier: classifier,
+            modelProbe: {
+                Issue.record("Passive policy status must not inspect the bundled model payload.")
+                return .unknown()
+            }
+        )
+        let (service, root) = try makeService(gemmaAssistanceController: controller)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let first = try await service.gemmaAssistancePolicyStatus()
+        let repeated = try await service.gemmaAssistancePolicyStatus()
+        #expect(first == repeated)
+        #expect(first.policy == .disabled)
+        #expect(first.availability == .unknown)
+        #expect(first.revision == 1)
+        #expect(first.modelIdentity == nil)
+        #expect(!first.permitsModelInvocation)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+    }
+
+    @Test("in-process saved On restoration does not inspect model readiness")
+    func savedGemmaPolicyRestorationIsPassive() async throws {
+        let controller = GemmaAssistanceController(
+            classifier: InProcessGemmaCountingClassifier(),
+            modelProbe: {
+                Issue.record("Saved-policy restoration must not inspect model readiness.")
+                return .unknown()
+            }
+        )
+        let (service, root) = try makeService(gemmaAssistanceController: controller)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let observed = try await service.gemmaAssistancePolicyStatus()
+        let restored = try await service.restoreGemmaAssistancePolicy(.init(
+            policy: .enabled, expectedRevision: observed.revision
+        ))
+        #expect(restored.policy == .enabled)
+        #expect(restored.availability == .unknown)
+        #expect(restored.modelIdentity == nil)
+        #expect(!restored.permitsModelInvocation)
+        let repeated = try await service.gemmaAssistancePolicyStatus()
+        #expect(repeated == restored)
+    }
+
+    @Test("explicit readiness status and enabling verify the production payload without inference")
+    func explicitStatusAndEnablingDoNotInvokeInference() async throws {
+        let identity = String(repeating: "d", count: 64)
+        let payload = gemmaPayload(compositeIdentity: identity)
+        let readinessProbe = InProcessGemmaModelReadinessProbe(payloadProvider: { payload })
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = InProcessStudioService.makeProductionGemmaAssistanceController(
+            readinessProbe: readinessProbe, classifier: classifier
+        )
+        let (service, _) = try makeService(gemmaAssistanceController: controller)
+
+        let status = try await service.gemmaAssistanceStatus()
+        try status.validate()
+        #expect(status.policy == .disabled)
+        #expect(status.availability == .available)
+        #expect(status.modelIdentity == identity)
+        #expect(!status.permitsModelInvocation)
+        #expect(try await controller.classify(gemmaEvidenceBundle()) == nil)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+
+        let enabled = try await service.setGemmaAssistancePolicy(.init(
+            policy: .enabled, expectedRevision: status.revision
+        ))
+        try enabled.validate()
+        #expect(enabled.permitsModelInvocation, "Enabled means a verified payload may be used on demand, not that a prediction has qualified its runtime.")
+        #expect(enabled.modelIdentity == identity)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+        _ = try await service.gemmaAssistanceStatus()
+        #expect(classifier.counts.classifications == 0)
+
+        _ = try await controller.classify(gemmaEvidenceBundle())
+        #expect(classifier.counts.classifications == 1, "Only an authorized classification request reaches inference.")
+    }
+
+    @Test("readiness failures stay redacted and keep enabled policy from invoking a classifier")
+    func payloadReadinessFailureDoesNotInvokeInference() async throws {
+        for probe in [
+            InProcessGemmaModelReadinessProbe(payloadProvider: { nil }),
+            InProcessGemmaModelReadinessProbe(payloadProvider: { throw InProcessGemmaProbeError.incompatibleABI }),
+        ] {
+            let classifier = InProcessGemmaCountingClassifier()
+            let controller = InProcessStudioService.makeProductionGemmaAssistanceController(
+                readinessProbe: probe, classifier: classifier
+            )
+            let observed = try await controller.status()
+            #expect(observed.availability != .available)
+            #expect(observed.modelIdentity == nil)
+            let enabled = try await controller.setPolicy(.init(
+                policy: .enabled, expectedRevision: observed.revision
+            ))
+            #expect(!enabled.permitsModelInvocation)
+            #expect(try await controller.classify(gemmaEvidenceBundle()) == nil)
+            #expect(classifier.counts.classifications == 0)
+        }
+    }
+
+    @Test("prepared local factory leaves launch, passive observations and saved permission restoration inert")
+    func localGGUFFactoryPassiveLaunchAndRestoration() async throws {
+        let provider = InProcessLocalGGUFTestPayloadProvider()
+        let probe = InProcessLocalGGUFModelReadinessProbe(payloadProvider: { await provider.payload() })
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = InProcessStudioService.makeLocalGGUFProductionAssistanceController(
+            readinessProbe: probe, classifier: classifier
+        )
+        let (service, root) = try makeService(gemmaAssistanceController: controller)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await service.refreshSnapshot()
+        let initial = try await service.gemmaAssistancePolicyStatus()
+        #expect(initial.policy == .disabled)
+        #expect(initial.availability == .unknown)
+        #expect(!initial.permitsModelInvocation)
+        #expect(try await controller.classify(gemmaEvidenceBundle()) == nil)
+        let restored = try await service.restoreGemmaAssistancePolicy(.init(
+            policy: .enabled, expectedRevision: initial.revision
+        ))
+        let observed = try await service.gemmaAssistancePolicyStatus()
+        #expect(observed == restored)
+        #expect(observed.policy == .enabled)
+        #expect(observed.availability == .unknown)
+        #expect(observed.modelIdentity == nil)
+        #expect(!observed.permitsModelInvocation)
+        _ = try await service.refreshSnapshot()
+        #expect(await provider.calls == 0)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+    }
+
+    @Test("prepared local factory checks fresh readiness without inference and closes admission when resources disappear")
+    func localGGUFFactoryExplicitChecksAreFresh() async throws {
+        let provider = InProcessLocalGGUFTestPayloadProvider()
+        let probe = InProcessLocalGGUFModelReadinessProbe(payloadProvider: { await provider.payload() })
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = InProcessStudioService.makeLocalGGUFProductionAssistanceController(
+            readinessProbe: probe, classifier: classifier
+        )
+        let (service, root) = try makeService(gemmaAssistanceController: controller)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let status = try await service.gemmaAssistanceStatus()
+        #expect(status.policy == .disabled)
+        #expect(status.availability == .available)
+        #expect(status.modelIdentity == LocalModelRunnerContract.providerIdentitySHA256)
+        let enabled = try await service.setGemmaAssistancePolicy(.init(
+            policy: .enabled, expectedRevision: status.revision
+        ))
+        #expect(enabled.permitsModelInvocation)
+        #expect(await provider.calls == 2)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+        let passive = try await service.gemmaAssistancePolicyStatus()
+        #expect(passive == enabled)
+        #expect(await provider.calls == 2)
+        await provider.setAvailable(false)
+        let unavailable = try await service.gemmaAssistanceStatus()
+        #expect(unavailable.policy == .enabled)
+        #expect(unavailable.availability == .unavailable)
+        #expect(unavailable.modelIdentity == nil)
+        #expect(!unavailable.permitsModelInvocation)
+        #expect(await provider.calls == 3)
+        #expect(try await controller.classify(gemmaEvidenceBundle()) == nil)
+        #expect(await provider.calls == 4)
+        #expect(classifier.counts == .init(classifications: 0, failureInterpretations: 0))
+    }
+
+    @Test("prepared local factory verifies restored permission only when classification is explicitly requested")
+    func localGGUFFactoryExplicitClassificationPreparesRestoredPermission() async throws {
+        let provider = InProcessLocalGGUFTestPayloadProvider()
+        let probe = InProcessLocalGGUFModelReadinessProbe(payloadProvider: { await provider.payload() })
+        let classifier = InProcessGemmaCountingClassifier()
+        let controller = InProcessStudioService.makeLocalGGUFProductionAssistanceController(
+            readinessProbe: probe, classifier: classifier
+        )
+        let (service, root) = try makeService(gemmaAssistanceController: controller)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let initial = try await service.gemmaAssistancePolicyStatus()
+        _ = try await service.restoreGemmaAssistancePolicy(.init(
+            policy: .enabled, expectedRevision: initial.revision
+        ))
+        #expect(await provider.calls == 0)
+        _ = try await controller.classify(gemmaEvidenceBundle())
+        #expect(await provider.calls == 1)
+        #expect(classifier.counts == .init(classifications: 1, failureInterpretations: 0))
+        let afterUse = try await service.gemmaAssistancePolicyStatus()
+        #expect(afterUse.permitsModelInvocation)
+        #expect(afterUse.modelIdentity == LocalModelRunnerContract.providerIdentitySHA256)
+        #expect(await provider.calls == 1)
+    }
+
+    @Test("explicit compatibility qualification executes the ABI, caches success, and releases its engine")
     func compatibilityProbeExecutesAndCachesSuccess() async throws {
         let identity = String(repeating: "d", count: 64)
         let payload = gemmaPayload(compositeIdentity: identity)
@@ -861,6 +1088,23 @@ struct InProcessStudioServiceTests {
             if clock.now >= deadline { throw InProcessStudioServiceTestTimeout() }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+}
+
+private actor InProcessLocalGGUFTestPayloadProvider {
+    private var isAvailable = true
+    private(set) var calls = 0
+
+    func setAvailable(_ value: Bool) { isAvailable = value }
+
+    func payload() -> LocalGGUFModelPayload? {
+        calls += 1
+        guard isAvailable else { return nil }
+        return LocalGGUFModelPayload(
+            runnerURL: URL(fileURLWithPath: "/unopened-fixture.app/Contents/Library/LaunchServices/PXELocalModelRunner"),
+            modelURL: URL(fileURLWithPath: "/unopened-fixture.app/Contents/Resources/ThirdParty/local-model/fixture.gguf"),
+            providerIdentitySHA256: LocalModelRunnerContract.providerIdentitySHA256
+        )
     }
 }
 

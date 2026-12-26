@@ -1,7 +1,13 @@
 #!/bin/zsh
 set -euo pipefail
 
-# Hash-bound whole-package installer for PXEase Build 115 and its helper.
+# Historical Pass 10 fixture only. Never replace a newer or partial installation.
+if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then
+  print -r -- "Usage: sudo ./Scripts/install-everything.sh"
+  print -r -- "Install historical Build 115 on a fresh qualification host only."
+  exit 0
+fi
+(( $# == 0 )) || { print -u2 -- "Unexpected argument. Use --help for usage."; exit 64; }
 (( EUID == 0 )) || {
   print -u2 -- 'install-everything: run with sudo (sudo ./Scripts/install-everything.sh)'
   exit 64
@@ -18,6 +24,32 @@ observed_pkg_sha256="$(/usr/bin/shasum -a 256 "$pkg_path" | /usr/bin/awk '{print
   print -u2 -- "install-everything: Build 115 package SHA-256 mismatch: $observed_pkg_sha256"
   exit 66
 }
+
+# A missing receipt alone cannot prove that an app/helper pair is absent.
+# Normal uninstall forgets the receipts but keeps the managed library. Refuse
+# either support root itself, even if inaccessible or a dangling link. Do not
+# descend into the library or infer compatibility from a historical build.
+for marker in "/Applications/PXE Studio.app" "/Applications/IPXease.app" \
+    "/Library/Application Support/PXEase" \
+    "/Library/Application Support/PXE Studio" \
+    "/Library/LaunchDaemons/dev.pxestudio.daemon.plist"; do
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    print -u2 -- "Existing installation state at $marker. Use the current paired installer."
+    exit 65
+  fi
+done
+receipts="$(/usr/sbin/pkgutil --pkgs)" || {
+  print -u2 -- "Cannot verify installed package receipts. Refusing Build 115."
+  exit 65
+}
+for receipt in "${(@f)receipts}"; do
+  case "$receipt" in
+    dev.pxestudio.local-helper.component|dev.pxestudio.app.component|dev.pxestudio.installer)
+      print -u2 -- "Found $receipt. Use the current paired installer."
+      exit 65
+      ;;
+  esac
+done
 
 print "==> Installing package: $pkg_path"
 /usr/sbin/installer -pkg "$pkg_path" -target /

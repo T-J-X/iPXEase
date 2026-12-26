@@ -1,53 +1,69 @@
 #!/bin/zsh
 set -euo pipefail
 
-app_path="/Applications/PXE Studio.app"
+app_path="/Applications/IPXease.app"
 expected_bundle_identifier="dev.pxestudio.app"
 expected_team_identifier="__PXE_STUDIO_TEAM_ID__"
 
 if (( EUID != 0 )); then
-  echo "PXEase post-install verification must run as root." >&2
+  echo "IPXease post-install verification must run as root." >&2
   exit 77
 fi
 if [[ ! -d "$app_path" || -L "$app_path" ]]; then
-  echo "The PXEase application was not installed at its trusted path." >&2
+  echo "The IPXease application was not installed at its trusted path." >&2
   exit 66
 fi
 if [[ "$(/usr/bin/stat -f '%Su' "$app_path")" != "root" ]]; then
-  echo "The installed PXEase application is not root-owned." >&2
+  echo "The installed IPXease application is not root-owned." >&2
   exit 65
 fi
 if (( (8#$(/usr/bin/stat -f '%Lp' "$app_path") & 8#022) != 0 )); then
-  echo "The installed PXEase application is writable by group or other users." >&2
+  echo "The installed IPXease application is writable by group or other users." >&2
   exit 65
 fi
 unexpected_owner="$(/usr/bin/find -P "$app_path" ! -user root -print -quit)"
 if [[ -n "$unexpected_owner" ]]; then
-  echo "Installed PXEase content is not root-owned: $unexpected_owner" >&2
+  echo "Installed IPXease content is not root-owned: $unexpected_owner" >&2
   exit 65
 fi
-unexpected_writable="$(/usr/bin/find -P "$app_path" \
+unexpected_writable="$(/usr/bin/find -P "$app_path" ! -type l \
   \( -perm -020 -o -perm -002 \) -print -quit)"
 if [[ -n "$unexpected_writable" ]]; then
-  echo "Installed PXEase content is writable by group or other users: $unexpected_writable" >&2
+  echo "Installed IPXease content is writable by group or other users: $unexpected_writable" >&2
+  exit 65
+fi
+
+while IFS= read -r -d '' bundle_link; do
+  resolved_bundle_link="${bundle_link:A}"
+  if [[ ! -e "$bundle_link" || "$resolved_bundle_link" != "$app_path/"* ]]; then
+    echo "Installed IPXease contains a link outside its sealed bundle: $bundle_link" >&2
+    exit 65
+  fi
+done < <(/usr/bin/find -P "$app_path" -type l -print0)
+
+bundle_acl_details="$(/usr/bin/find -P "$app_path" -exec /bin/ls -lde {} +)"
+if /usr/bin/printf '%s\n' "$bundle_acl_details" | /usr/bin/awk '
+  / allow / && /(^|[ ,])(write|append|add_file|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown)(,|$)/ {bad=1}
+  END {exit !bad}'; then
+  echo "Installed IPXease content grants mutable access through an ACL." >&2
   exit 65
 fi
 
 if [[ ! "$expected_team_identifier" =~ '^[A-Z0-9]{10}$' ]]; then
-  echo "PXEase installer does not contain a valid pinned release team." >&2
+  echo "IPXease installer does not contain a valid pinned release team." >&2
   exit 65
 fi
 bundle_identifier="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - \
   "$app_path/Contents/Info.plist")"
 if [[ "$bundle_identifier" != "$expected_bundle_identifier" ]]; then
-  echo "Installed application does not have the PXEase bundle identifier." >&2
+  echo "Installed application does not have the IPXease bundle identifier." >&2
   exit 65
 fi
 signature_details="$(/usr/bin/codesign -dv --verbose=4 "$app_path" 2>&1)"
 if [[ "$signature_details" != *"Authority=Developer ID Application:"* ||
       "$signature_details" != *"TeamIdentifier=$expected_team_identifier"* ||
       "$signature_details" != *"Identifier=$expected_bundle_identifier"* ]]; then
-  echo "Installed application does not have PXEase's pinned Developer ID identity." >&2
+  echo "Installed application does not have IPXease's pinned Developer ID identity." >&2
   exit 65
 fi
 designated_requirement="identifier \"$expected_bundle_identifier\" and anchor apple generic and certificate leaf[subject.OU] = \"$expected_team_identifier\""
@@ -55,4 +71,11 @@ designated_requirement="identifier \"$expected_bundle_identifier\" and anchor ap
   -R="$designated_requirement" "$app_path"
 /usr/sbin/spctl --assess --type execute --verbose=4 "$app_path"
 
-echo "PXEase installation passed exact product identity, Gatekeeper, ownership, and mode verification."
+migration_script="${0:A:h}/product-migration.zsh"
+[[ -f "$migration_script" && ! -L "$migration_script" ]] || {
+  echo "The installer has no trusted product-migration companion." >&2
+  exit 65
+}
+/bin/zsh "$migration_script" retire --team-id "$expected_team_identifier"
+
+echo "IPXease installation passed exact product identity, Gatekeeper, ownership, and mode verification."

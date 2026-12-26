@@ -10,11 +10,14 @@ let package = Package(
     products: [
         .library(name: "PXECore", targets: ["PXECore"]),
         .library(name: "PXEServiceKit", targets: ["PXEServiceKit"]),
-        .executable(name: "PXEStudio", targets: ["PXEStudioApp"]),
+        .executable(name: "IPXease", targets: ["PXEStudioApp"]),
         .executable(name: "PXEStudioDaemon", targets: ["PXEStudioDaemon"]),
         .executable(name: "PXEHTTPServer", targets: ["PXEHTTPServer"]),
+        .executable(name: "PXELocalModelRunner", targets: ["PXELocalModelRunner"]),
+        .executable(name: "IPXeaseLocalTestSupervisor", targets: ["IPXeaseLocalTestSupervisor"]),
     ],
     dependencies: [
+        .package(path: "Packages/PXELlama"),
         .package(
             url: "https://github.com/apple/swift-nio.git",
             exact: "2.101.3"
@@ -43,6 +46,7 @@ let package = Package(
                 .linkedFramework("OpenDirectory"),
                 .linkedFramework("NetFS"),
                 .linkedFramework("Network"),
+                .linkedFramework("vmnet"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("CoreML")
@@ -66,6 +70,32 @@ let package = Package(
         .executableTarget(
             name: "PXEHTTPServer",
             dependencies: ["PXECore", "PXEServiceKit"]
+        ),
+        .executableTarget(
+            name: "PXELocalModelRunner",
+            dependencies: [
+                "PXECore",
+                .product(name: "PXELlama", package: "PXELlama"),
+            ]
+        ),
+        .target(
+            name: "IPXeaseLocalTestSupervisorCore",
+            path: "Sources/IPXeaseLocalTestSupervisor",
+            exclude: ["main.c"],
+            sources: ["GuardianCore.c"],
+            publicHeadersPath: "include"
+        ),
+        .executableTarget(
+            name: "IPXeaseLocalTestSupervisor",
+            dependencies: ["IPXeaseLocalTestSupervisorCore"],
+            path: "Sources/IPXeaseLocalTestSupervisor",
+            exclude: ["GuardianCore.c", "include"],
+            sources: ["main.c"],
+            linkerSettings: [.linkedFramework("Security")]
+        ),
+        .testTarget(
+            name: "IPXeaseLocalTestSupervisorTests",
+            dependencies: ["IPXeaseLocalTestSupervisorCore"]
         ),
         .testTarget(
             name: "PXECoreTests",

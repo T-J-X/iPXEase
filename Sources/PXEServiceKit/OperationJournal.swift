@@ -24,6 +24,7 @@ public enum LibraryOperationTerminalDisposition: String, Codable, Hashable, Send
 public enum LibraryOperationKind: String, Codable, Hashable, Sendable {
     case importImage
     case prepareReferencedImage
+    case reinspectManagedWindowsImage
     case removeImage
 }
 
@@ -459,6 +460,37 @@ public struct LibraryOperationStageEvent: Codable, Hashable, Sendable {
     }
 }
 
+/// The existing source is evidence only, never a rollback/deletion target.
+/// Result fingerprints distinguish an in-place preparation commit from the
+/// image record that already existed before the operation began.
+public struct ManagedWindowsReinspectionJournalBinding: Codable, Hashable, Sendable {
+    public var source: LibraryOperationTarget
+    public var requestedCatalogRevision: UInt64
+    public var inspectionSHA256: String?
+    public var assetIntegritySHA256: String?
+    /// Nil preserves the original preparation wire format. A metadata refresh
+    /// owns no cleanup paths; existing boot files are evidence only.
+    public var metadataRefresh: Bool?
+    public var originalInspectionSHA256: String?
+    public var originalAssetIntegritySHA256: String?
+    public var preservedAssets: LibraryOperationTarget?
+
+    public init(
+        source: LibraryOperationTarget, requestedCatalogRevision: UInt64,
+        metadataRefresh: Bool? = nil, originalInspectionSHA256: String? = nil,
+        originalAssetIntegritySHA256: String? = nil, preservedAssets: LibraryOperationTarget? = nil
+    ) {
+        self.source = source
+        self.requestedCatalogRevision = requestedCatalogRevision
+        self.inspectionSHA256 = nil
+        self.assetIntegritySHA256 = nil
+        self.metadataRefresh = metadataRefresh
+        self.originalInspectionSHA256 = originalInspectionSHA256
+        self.originalAssetIntegritySHA256 = originalAssetIntegritySHA256
+        self.preservedAssets = preservedAssets
+    }
+}
+
 public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable {
     public static let currentSchemaVersion = 1
 
@@ -479,6 +511,7 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
     /// restart-safe replay receipt for preparation commands.
     public var referencedImagePreparationRequest: PXECore.ReferencedImagePreparationRequest?
     public var referencedImagePreparationResult: PXECore.ReferencedImagePreparationResult?
+    public var managedWindowsReinspection: ManagedWindowsReinspectionJournalBinding?
     public var stage: LibraryOperationStage
     public var requestedAt: Date
     public var updatedAt: Date
@@ -507,6 +540,7 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
         requestFingerprintSHA256: String? = nil,
         referencedImagePreparationRequest: PXECore.ReferencedImagePreparationRequest? = nil,
         referencedImagePreparationResult: PXECore.ReferencedImagePreparationResult? = nil,
+        managedWindowsReinspection: ManagedWindowsReinspectionJournalBinding? = nil,
         targets: [LibraryOperationTarget] = [],
         workingPaths: [String] = [],
         publicationRequired: Bool = false,
@@ -526,6 +560,7 @@ public struct LibraryOperationRecord: Codable, Hashable, Sendable, Identifiable 
         self.requestFingerprintSHA256 = requestFingerprintSHA256
         self.referencedImagePreparationRequest = referencedImagePreparationRequest
         self.referencedImagePreparationResult = referencedImagePreparationResult
+        self.managedWindowsReinspection = managedWindowsReinspection
         self.stage = .requested
         self.requestedAt = requestedAt
         self.updatedAt = requestedAt
@@ -638,7 +673,8 @@ public actor LibraryOperationJournal {
         guard var record = recordsByID[operationID] else {
             throw LibraryOperationJournalError.missingOperation(operationID)
         }
-        guard record.kind == .importImage || record.kind == .prepareReferencedImage,
+        guard record.kind == .importImage || record.kind == .prepareReferencedImage
+                || record.kind == .reinspectManagedWindowsImage,
               record.stage == .requested || record.stage == .staged || record.stage == .validated,
               reservedCapacityBytes >= 0 else {
             throw LibraryOperationJournalError.invalidRecord(
@@ -647,6 +683,32 @@ public actor LibraryOperationJournal {
         }
         record.reservedCapacityBytes = reservedCapacityBytes
         record.updatedAt = max(date, record.updatedAt)
+        recordsByID[operationID] = record
+        try persistResolvingOutcome()
+        return record
+    }
+
+    @discardableResult
+    func recordManagedWindowsReinspectionEvidence(
+        _ operationID: UUID,
+        inspectionSHA256: String,
+        assetIntegritySHA256: String,
+        at date: Date = Date()
+    ) throws -> LibraryOperationRecord {
+        guard var record = recordsByID[operationID],
+              record.kind == .reinspectManagedWindowsImage,
+              record.stage == .staged,
+              var binding = record.managedWindowsReinspection,
+              binding.inspectionSHA256 == nil, binding.assetIntegritySHA256 == nil else {
+            throw LibraryOperationJournalError.invalidRecord(
+                "Reinspection evidence can only be bound once before its catalog commit."
+            )
+        }
+        binding.inspectionSHA256 = inspectionSHA256
+        binding.assetIntegritySHA256 = assetIntegritySHA256
+        record.managedWindowsReinspection = binding
+        record.updatedAt = max(date, record.updatedAt)
+        try Self.validate(record)
         recordsByID[operationID] = record
         try persistResolvingOutcome()
         return record
@@ -962,7 +1024,8 @@ public actor LibraryOperationJournal {
         }
         switch record.kind {
         case .prepareReferencedImage:
-            guard record.referencedLocationID != nil,
+            guard record.managedWindowsReinspection == nil,
+                  record.referencedLocationID != nil,
                   let request = record.referencedImagePreparationRequest,
                   (try? request.validate()) != nil,
                   request.imageID == record.imageID,
@@ -1008,8 +1071,70 @@ public actor LibraryOperationJournal {
                     "A committed referenced-image preparation is missing its durable result receipt."
                 )
             }
+        case .reinspectManagedWindowsImage:
+            guard let binding = record.managedWindowsReinspection,
+                  binding.requestedCatalogRevision > 0,
+                  binding.requestedCatalogRevision < UInt64.max,
+                  record.expectedCatalogRevision == binding.requestedCatalogRevision + 1,
+                  binding.source.role == .managedISO,
+                  binding.source.identity.type == .regularFile,
+                  binding.source.identity.byteCount > 0,
+                  Self.isDigest(binding.source.identity.sha256),
+                  binding.source.originalPath.hasPrefix("/"),
+                  binding.source.originalPath == binding.source.stagedPath,
+                  URL(fileURLWithPath: binding.source.originalPath).lastPathComponent == record.imageID.uuidString + ".iso",
+                  binding.source.imageLocationID == nil,
+                  record.referencedLocationID == nil,
+                  record.requestFingerprintSHA256 == nil,
+                  record.referencedImagePreparationRequest == nil,
+                  record.referencedImagePreparationResult == nil,
+                  !record.catalogRecordRemovalRequested,
+                  !record.publicationRequired,
+                  record.targets.count <= 1,
+                  record.targets.allSatisfy({ $0.role == .extractedAssets && $0.identity.type == .directory }),
+                  binding.inspectionSHA256.map(Self.isDigest) ?? true,
+                  binding.assetIntegritySHA256.map(Self.isDigest) ?? true else {
+                throw LibraryOperationJournalError.invalidRecord(
+                    "A managed Windows reinspection has invalid read-only source or result bindings."
+                )
+            }
+            if binding.metadataRefresh == true {
+                guard record.targets.isEmpty, record.workingPaths.isEmpty,
+                      binding.originalInspectionSHA256.map(Self.isDigest) == true,
+                      binding.originalAssetIntegritySHA256.map(Self.isDigest) == true,
+                      let assets = binding.preservedAssets,
+                      assets.role == .extractedAssets, assets.identity.type == .directory,
+                      assets.identity.byteCount >= 0,
+                      assets.originalPath.hasPrefix("/"), assets.originalPath == assets.stagedPath,
+                      URL(fileURLWithPath: assets.originalPath).lastPathComponent == record.imageID.uuidString,
+                      assets.imageLocationID == nil, Self.isDigest(assets.identity.sha256) else {
+                    throw LibraryOperationJournalError.invalidRecord(
+                        "A Windows metadata refresh cannot own existing assets or cleanup paths."
+                    )
+                }
+            } else {
+                guard binding.originalInspectionSHA256 == nil,
+                      binding.originalAssetIntegritySHA256 == nil, binding.preservedAssets == nil else {
+                    throw LibraryOperationJournalError.invalidRecord("Preparation cannot carry metadata-refresh authority.")
+                }
+            }
+            if record.history.contains(where: { $0.stage == .validated }) {
+                let resultPreservesTargets = binding.metadataRefresh == true
+                    ? (record.targets.isEmpty
+                       && binding.inspectionSHA256 != binding.originalInspectionSHA256
+                       && binding.assetIntegritySHA256 == binding.originalAssetIntegritySHA256)
+                    : record.targets.count == 1
+                guard binding.inspectionSHA256 != nil,
+                      binding.assetIntegritySHA256 != nil,
+                      resultPreservesTargets else {
+                    throw LibraryOperationJournalError.invalidRecord(
+                        "A validated Windows reinspection is missing its exact result evidence."
+                    )
+                }
+            }
         case .importImage, .removeImage:
-            guard record.referencedLocationID == nil,
+            guard record.managedWindowsReinspection == nil,
+                  record.referencedLocationID == nil,
                   record.requestFingerprintSHA256 == nil,
                   record.referencedImagePreparationRequest == nil,
                   record.referencedImagePreparationResult == nil else {
@@ -1031,6 +1156,12 @@ public actor LibraryOperationJournal {
             throw LibraryOperationJournalError.invalidRecord(
                 "A library operation contains a non-absolute working path."
             )
+        }
+    }
+
+    private static func isDigest(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (97...102).contains($0)
         }
     }
 

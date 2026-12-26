@@ -1,7 +1,9 @@
 #!/bin/zsh
 set -euo pipefail
 
-app_path="/Applications/PXE Studio.app"
+app_path="/Applications/IPXease.app"
+legacy_app_path="/Applications/PXE Studio.app"
+app_paths=("$app_path" "$legacy_app_path")
 support_root="/Library/Application Support/PXE Studio"
 local_pair_root="/Library/Application Support/PXEase"
 local_pair_path="$local_pair_root/peer-pair.plist"
@@ -9,6 +11,7 @@ legacy_daemon_root="/Library/LaunchDaemons"
 legacy_daemon_plist="$legacy_daemon_root/dev.pxestudio.daemon.plist"
 expected_helper_identifier="dev.pxestudio.daemon"
 expected_legacy_program="$app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
+previous_legacy_program="$legacy_app_path/Contents/Library/LaunchServices/PXEStudioDaemon"
 service_name="_pxestudio"
 component_receipt="dev.pxestudio.app.component"
 local_component_receipt="dev.pxestudio.local-helper.component"
@@ -20,19 +23,88 @@ usage() {
 }
 
 refuse_managed_mounts() {
-  local mount_line
-  local mount_point
-
+  local mount_line mount_point inventory
+  if ! inventory="$(/sbin/mount)" || [[ -z "$inventory" ]]; then
+    echo "Could not enumerate mounted filesystems. Managed data was retained." >&2
+    return 65
+  fi
   while IFS= read -r mount_line; do
-    [[ "$mount_line" == *" on "*" ("* ]] || continue
-    mount_point="${mount_line##* on }"
+    if [[ "$mount_line" != *" on /"*" ("*")" ]]; then
+      echo "Could not verify a mount point. Managed data was retained." >&2
+      return 65
+    fi
+    mount_point="${mount_line#* on }"
     mount_point="${mount_point% \(*}"
     if [[ "$mount_point" == "$support_root" ||
           "$mount_point" == "$support_root"/* ]]; then
       echo "Refusing to purge managed data containing a mounted filesystem: $mount_point" >&2
       return 65
     fi
-  done < <(/sbin/mount)
+  done <<< "$inventory"
+}
+
+require_idle_runtime() {
+  local job images active_ledger share_ledger shares mount_ledger_root pending
+  if job="$(/bin/launchctl print system/dev.pxestudio.daemon 2>&1)"; then
+    echo "The privileged helper is still registered or running." >&2
+    if [[ -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
+      echo "This helper is installer-managed. Stop services, quit the app and have the administrator verify removal of the registered job before retrying." >&2
+    else
+      echo "Stop services, remove the helper in Settings → Security, then quit the app and retry." >&2
+    fi
+    return 65
+  elif [[ "$job" != *'Could not find service "dev.pxestudio.daemon"'* || "$job" != *'domain for system'* ]]; then
+    echo "Could not verify the helper's registration. Nothing was removed." >&2
+    return 65
+  fi
+  if /usr/bin/pgrep -f '^/Applications/(IPXease|PXE Studio)[.]app/' >/dev/null 2>&1; then
+    echo "An application process is still running. Quit the app and retry." >&2
+    return 65
+  elif (( $? != 1 )); then
+    echo "Could not verify that the application has quit." >&2
+    return 65
+  fi
+  if [[ -L "$support_root" || -L "$support_root/State" ||
+        ( -e "$support_root" && ! -d "$support_root" ) ||
+        ( -e "$support_root/State" && ! -d "$support_root/State" ) ]]; then
+    echo "Cannot verify managed state through an unexpected path." >&2
+    return 65
+  fi
+  [[ -d "$support_root" ]] || return 0
+  if ! images="$(/usr/bin/hdiutil info)" || [[ -z "$images" ]]; then
+    echo "Could not verify mounted disk images. Nothing was removed." >&2
+    return 65
+  fi
+  if [[ "$images" == *"$support_root"* ]]; then
+    echo "A managed image is still mounted. Run Stop or repair before uninstalling." >&2
+    return 65
+  fi
+  for active_ledger in \
+    "$support_root/State/dnsmasq-process.json" \
+    "$support_root/State/http-process.json"; do
+    if [[ -e "$active_ledger" || -L "$active_ledger" ]]; then
+      echo "An owned-process ledger remains: $active_ledger" >&2
+      echo "Run Stop or repair so exact PID cleanup can complete." >&2
+      return 65
+    fi
+  done
+  share_ledger="$support_root/State/smb-shares.json"
+  if [[ -e "$share_ledger" || -L "$share_ledger" ]]; then
+    if [[ -L "$share_ledger" || ! -f "$share_ledger" ]] ||
+        ! shares="$(/usr/bin/tr -d '[:space:]' < "$share_ledger")" || [[ "$shares" != "[]" ]]; then
+      echo "Cannot confirm an empty SMB share ledger. Run Stop or repair first." >&2
+      return 65
+    fi
+  fi
+  mount_ledger_root="$support_root/State/windows-mounts"
+  if [[ -e "$mount_ledger_root" || -L "$mount_ledger_root" ]]; then
+    if [[ -L "$mount_ledger_root" || ! -d "$mount_ledger_root" ]] ||
+        ! pending="$(/usr/bin/find "$mount_ledger_root" -mindepth 1 -maxdepth 1 -print -quit)" ||
+        [[ -n "$pending" ]]; then
+      echo "Cannot confirm an empty Windows mount ledger. Run Stop or repair first." >&2
+      return 65
+    fi
+  fi
 }
 
 if (( $# > 1 )); then
@@ -47,54 +119,30 @@ if (( $# == 1 )); then
   purge=true
 fi
 if (( EUID != 0 )); then
-  echo "PXEase uninstall must run as root." >&2
+  echo "IPXease uninstall must run as root." >&2
   exit 77
 fi
 
-if /bin/launchctl print system/dev.pxestudio.daemon >/dev/null 2>&1; then
-  echo "The privileged helper is still registered or running." >&2
-  echo "Open PXEase → Settings → Security, stop services, and remove the helper first." >&2
-  exit 65
-fi
-if /usr/bin/pgrep -f '^/Applications/PXE Studio[.]app/' >/dev/null 2>&1; then
-  echo "A PXEase process is still running. Quit the app and retry." >&2
-  exit 65
-fi
-if [[ -d "$support_root" ]]; then
-  if /usr/bin/hdiutil info | /usr/bin/grep -F "$support_root" >/dev/null 2>&1; then
-    echo "A PXEase managed image is still mounted. Reinstall and run Stop/repair before uninstalling." >&2
-    exit 65
-  fi
-  for active_ledger in \
-    "$support_root/State/dnsmasq-process.json" \
-    "$support_root/State/http-process.json"; do
-    if [[ -e "$active_ledger" ]]; then
-      echo "An owned-process ledger remains: $active_ledger" >&2
-      echo "Reinstall and run helper repair so exact PID cleanup can complete." >&2
+require_idle_runtime
+
+for app_path in "${app_paths[@]}"; do
+  if [[ -e "$app_path" || -L "$app_path" ]]; then
+    if [[ ! -d "$app_path" || -L "$app_path" ||
+          "$(/usr/bin/stat -f '%Su' "$app_path")" != root ||
+          $(( 8#$(/usr/bin/stat -f '%Lp' "$app_path") & 8#022 )) != 0 ||
+          ! -f "$app_path/Contents/Info.plist" || -L "$app_path/Contents/Info.plist" ||
+          "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_path/Contents/Info.plist")" != dev.pxestudio.app ]]; then
+      echo "Refusing to remove an unexpected or non-root-owned application path: $app_path" >&2
       exit 65
     fi
-  done
-  share_ledger="$support_root/State/smb-shares.json"
-  if [[ -f "$share_ledger" &&
-        "$(/bin/cat "$share_ledger" | /usr/bin/tr -d '[:space:]')" != "[]" ]]; then
-    echo "The helper still records PXEase-owned SMB shares. Reinstall and run Stop/repair first." >&2
-    exit 65
+    /usr/bin/codesign --verify --deep --strict --all-architectures "$app_path"
+    signature_details="$(/usr/bin/codesign -dv --verbose=4 "$app_path" 2>&1)"
+    if ! /usr/bin/printf '%s\n' "$signature_details" | /usr/bin/grep -Fxq 'Identifier=dev.pxestudio.app'; then
+      echo "Refusing to remove an application with another signing identity: $app_path" >&2
+      exit 65
+    fi
   fi
-  mount_ledger_root="$support_root/State/windows-mounts"
-  if [[ -d "$mount_ledger_root" &&
-        -n "$(/usr/bin/find "$mount_ledger_root" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-    echo "Windows mount recovery ledgers remain. Reinstall and run Stop/repair first." >&2
-    exit 65
-  fi
-fi
-
-if [[ -e "$app_path" || -L "$app_path" ]]; then
-  if [[ ! -d "$app_path" || -L "$app_path" ||
-        "$(/usr/bin/stat -f '%Su' "$app_path")" != "root" ]]; then
-    echo "Refusing to remove an unexpected or non-root-owned application path: $app_path" >&2
-    exit 65
-  fi
-fi
+done
 
 if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
   local_pair_root_mode="$(/usr/bin/stat -f '%Lp' "$local_pair_root")"
@@ -107,6 +155,7 @@ if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
     echo "Refusing to remove a writable local helper pair path: $local_pair_root" >&2
     exit 65
   fi
+  if [[ -e "$local_pair_path" || -L "$local_pair_path" ]]; then
   local_pair_mode="$(/usr/bin/stat -f '%Lp' "$local_pair_path")"
   if [[ ! -f "$local_pair_path" || -L "$local_pair_path" ||
         "$(/usr/bin/stat -f '%Su' "$local_pair_path")" != "root" ||
@@ -118,7 +167,17 @@ if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
     echo "Refusing to remove a writable local helper pairing manifest." >&2
     exit 65
   fi
-  unexpected_pair_content="$(/usr/bin/find -P "$local_pair_root" -mindepth 1 -maxdepth 1 ! -name peer-pair.plist -print -quit)"
+  fi
+  migration_journal="$local_pair_root/BrandingMigration"
+  if [[ -e "$migration_journal" || -L "$migration_journal" ]]; then
+    if [[ ! -d "$migration_journal" || -L "$migration_journal" ||
+          "$(/usr/bin/stat -f '%Su' "$migration_journal")" != root ||
+          "$(/usr/bin/stat -f '%Lp' "$migration_journal")" != 700 ]]; then
+      echo "Refusing to inspect an untrusted branding migration journal." >&2
+      exit 65
+    fi
+  fi
+  unexpected_pair_content="$(/usr/bin/find -P "$local_pair_root" -mindepth 1 -maxdepth 1 ! -name peer-pair.plist ! -name BrandingMigration -print -quit)"
   if [[ -n "$unexpected_pair_content" ]]; then
     echo "Refusing to remove unexpected content beside the local helper pairing manifest." >&2
     exit 65
@@ -142,11 +201,19 @@ if [[ "$purge" == true ]]; then
       exit 65
     fi
     refuse_managed_mounts
-    if [[ -n "$(/usr/bin/find -P "$support_root" -type l -print -quit)" ]]; then
+    if ! unsafe_path="$(/usr/bin/find -P "$support_root" -type l -print -quit)"; then
+      echo "Could not check managed data for symbolic links. Nothing was removed." >&2
+      exit 65
+    fi
+    if [[ -n "$unsafe_path" ]]; then
       echo "Refusing to purge managed data containing a symbolic link." >&2
       exit 65
     fi
-    if [[ -n "$(/usr/bin/find -P "$support_root" -type f -links +1 -print -quit)" ]]; then
+    if ! unsafe_path="$(/usr/bin/find -P "$support_root" -type f -links +1 -print -quit)"; then
+      echo "Could not check managed data for hard-linked files. Nothing was removed." >&2
+      exit 65
+    fi
+    if [[ -n "$unsafe_path" ]]; then
       echo "Refusing to purge managed data containing a hard-linked file." >&2
       exit 65
     fi
@@ -177,7 +244,7 @@ if [[ "$purge" == true ]]; then
           "$hidden" != "1" || "$password" != "*" ||
           (-n "$group_members" && "$group_members" != "$service_name") ||
           -n "$explicit_groups" ]]; then
-      echo "The existing _pxestudio identity does not match PXEase's locked contract and was not deleted." >&2
+      echo "The existing _pxestudio identity does not match IPXease's locked contract and was not deleted." >&2
       exit 65
     fi
     if [[ "$(/usr/bin/dscl . -search /Users UniqueID "$uid" | /usr/bin/awk '$2 == "UniqueID" { print $1 }')" != "$service_name" ||
@@ -219,9 +286,11 @@ if [[ -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
     exit 65
   fi
   escaped_helper_identifier="${expected_helper_identifier//./\\.}"
+  registered_program="$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")"
+  mach_service="$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")"
   if [[ "$(/usr/bin/plutil -extract Label raw -o - "$legacy_daemon_plist")" != "$expected_helper_identifier" ||
-        "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$legacy_daemon_plist")" != "$expected_legacy_program" ||
-        "$(/usr/bin/plutil -extract "MachServices.${escaped_helper_identifier}" raw -o - "$legacy_daemon_plist")" != "true" ]]; then
+        ( "$registered_program" != "$expected_legacy_program" && "$registered_program" != "$previous_legacy_program" ) ||
+        ( "$mach_service" != true && "$mach_service" != 1 ) ]]; then
     echo "Refusing to remove a local launch daemon plist with an unexpected contract." >&2
     exit 65
   fi
@@ -242,13 +311,20 @@ fi
 
 # Every refusal above is read-only. Mutations begin only after the complete
 # retain or purge preflight has succeeded.
-if [[ -e "$app_path" || -L "$app_path" ]]; then
-  /bin/rm -rf -- "$app_path"
-  echo "Removed: $app_path"
+for app_path in "${app_paths[@]}"; do
+  if [[ -e "$app_path" || -L "$app_path" ]]; then
+    /bin/rm -rf -- "$app_path"
+    echo "Removed: $app_path"
+  fi
+done
+if [[ -e "$local_pair_path" || -L "$local_pair_path" ]]; then
+  /bin/rm -f -- "$local_pair_path"
+  echo "Removed: $local_pair_path"
 fi
-if [[ -e "$local_pair_root" || -L "$local_pair_root" ]]; then
-  /bin/rm -rf -- "$local_pair_root"
-  echo "Removed: $local_pair_root"
+if [[ -d "$local_pair_root/BrandingMigration" ]]; then
+  echo "Retained protected upgrade and rollback evidence: $local_pair_root/BrandingMigration"
+elif [[ -d "$local_pair_root" ]]; then
+  /bin/rmdir -- "$local_pair_root"
 fi
 if [[ -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
   /bin/rm -f -- "$legacy_daemon_plist"
@@ -264,7 +340,7 @@ fi
 
 if [[ -e "$support_root" || -L "$support_root" ]]; then
   /bin/rm -rf -- "$support_root"
-  echo "Purged PXEase-managed data: $support_root"
+  echo "Purged IPXease-managed data: $support_root"
 fi
 
 if [[ "$user_exists" == true ]]; then
@@ -277,4 +353,4 @@ fi
 /usr/sbin/pkgutil --forget "$component_receipt" >/dev/null 2>&1 || true
 /usr/sbin/pkgutil --forget "$local_component_receipt" >/dev/null 2>&1 || true
 
-echo "PXEase full uninstall completed."
+echo "IPXease full uninstall completed."

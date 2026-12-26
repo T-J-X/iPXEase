@@ -553,16 +553,16 @@ public struct BootCatalogueDiscoveryReference: Codable, Hashable, Sendable {
         switch availability {
         case .available:
             category == .needsReview
-                ? "Media family is unknown. Add and verify in PXEase."
-                : "Add and verify in PXEase."
+                ? "Media family is unknown. Add and verify in IPXease."
+                : "Add and verify in IPXease."
         case .offline:
-            "The source folder is offline. Reconnect it, then add and verify in PXEase."
+            "The source folder is offline. Reconnect it, then add and verify in IPXease."
         case .missing:
-            "The source item is missing. Restore it, then add and verify in PXEase."
+            "The source item is missing. Restore it, then add and verify in IPXease."
         case .changed:
-            "The source item changed. Verify its current bytes in PXEase."
+            "The source item changed. Verify its current bytes in IPXease."
         case .permissionBlocked:
-            "Folder permission is required before PXEase can verify this item."
+            "Folder permission is required before IPXease can verify this item."
         }
     }
 

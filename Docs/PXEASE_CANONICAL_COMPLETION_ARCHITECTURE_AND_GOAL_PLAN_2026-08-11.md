@@ -1,5 +1,14 @@
 # PXEase canonical completion architecture and Goal Mode execution plan
 
+> **Current reading note — 30 September 2026:** The complete original plan and
+> companion handoff were reread for the current whole-project reconciliation.
+> The August snapshots and prompts below remain historical. Use the
+> [dated reconciliation in Section 23](#23-whole-project-reconciliation--30-september-2026),
+> [v5 scope](validation/R0_EXECUTION_SCOPE_2026-08-29-v5.md), and
+> [current completion runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
+> before acting. Section 15 and Section 19.1 remain the full completion criteria;
+> the September UI campaign does not close them. **R0 remains OPEN.**
+
 **Plan ID:** PXEASE-CAP-2026-08-11
 **Prepared:** 11 August 2026, Europe/London
 **Repository:** `/Users/terry/Documents/PXE`
@@ -1637,3 +1646,366 @@ Re-open these sources on the implementation/release day because versions, beta n
 ## 22. Final handoff sentence
 
 PXEase begins this execution plan with a strong native control plane, catalog, UI, publication, and local-helper foundation, but no production-unlocked OS family; the only honest path to “finished” is to preserve those foundations while earning exact source, API, VM, physical, security, lifecycle, UI, performance, distribution, and soak evidence in the order above.
+
+## 23. Whole-project reconciliation — 30 September 2026
+
+### 23.1 Full reading, authority and historical boundaries
+
+This addendum follows a complete reading of the original 1,639-line plan and
+2,232-line [whole-project handoff](PXEASE_COMPLETE_PROJECT_STATUS_AND_NEXT_CHAT_HANDOFF_2026-08-11.md),
+plus the current README, Development guide, AGENTS/SKILLS, v4/v5 scope records,
+current gate audit, retained Pass 10/11 handovers, and both September 30 audit
+and modernization records. It is a documentation/source reconciliation, not a
+new build, installed-app test, client boot or qualification result.
+
+The [v5 scope](validation/R0_EXECUTION_SCOPE_2026-08-29-v5.md) supersedes v1–v4
+for current status and routing. Section 1.3's v4 pointer describes its earlier
+checkpoint. The [current operational runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
+applies the later accepted V14 route, including physical qualification in
+Pass 14 and unattended-first protected-SMB replacement. The finalized V14
+packet remains unchanged; this addendum does not alter its hashes or attestation.
+The current user authorization permits new redesign and implementation work;
+historical instructions to confirm a frozen design do not prohibit that work.
+
+The August statements that no VM route had been accepted are historical.
+Exact Ubuntu Q1 attended/unattended and Windows Q2 protected-SMB
+attended/unattended results were subsequently retained in the
+[Q1/Q2 completion record](PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md).
+[Build 116's final identity](validation/PASS10_FINAL_IDENTITY.env) binds its
+fresh protected-SMB replacement and accepted Pass 10/S35 lifecycle. These
+results establish their exact candidate/media/profile/firmware/topology paths,
+not blanket Linux, Windows, BIOS, driver, physical or Secure Boot support.
+Changed product bytes require affected qualification to be evaluated separately;
+historical passes are neither erased nor silently assigned to the new candidate.
+
+The [entry completion audit](validation/APP_COMPLETION_AUDIT_2026-09-30.md)
+describes opening source `39e5497a`; the
+[modernization record](validation/UI_MODERNIZATION_2026-09-30.md) describes
+the subsequent source and GUI checks. Neither replaces this plan's entire
+completion boundary. [AGENTS.md](../AGENTS.md) governs current ownership and
+implementation invariants; [SKILLS.md](../SKILLS.md) routes applicable skills.
+
+### 23.2 Current source, package and installed checkpoints
+
+- Corrected Build 117 product source:
+  `76e52ec4fdc5a9aaaa3bd7cd1213dc3287ffa72f`, tree
+  `325e8caf78f0a63516005ac4c2b3732f401d77d0`.
+- Corrected private universal Release package:
+  `dist/app-completion-build117-20260930-final/PXEStudio-local-helper-0.1.0-117-20260930T085111Z.pkg`,
+  81,263,530 bytes, SHA-256
+  `f97a7994ba73215eb5c2c0af7c23874c89ad06a7de4909f18b048afc0314d6ce`.
+  Package/content/license/signature/exact-pair checks passed. Later
+  documentation commits do not change this product-byte identity.
+- The earlier Build 117 package from `0f3c2d8` is
+  **SUPERSEDED_UNINSTALLED**, not the corrected candidate.
+- At this reconciliation checkpoint, the last verified installed receipt was
+  116. The first authorized 117 install failed before installation with an
+  invalid Documents package-path error. A same-hash staged retry is **OPEN**;
+  protected-folder access is a possible cause, not an established diagnosis.
+  Inspect the current runbook and exact installer/readback evidence before
+  asserting which candidate is installed.
+- v8's repository gate passed 1,447 Swift Testing tests plus one XCTest and
+  universal `arm64 x86_64` compilation. The subsequent label-only correction
+  passed ten assistant tests and signed v5 GUI checks. Signed v3/v4/v5 manual
+  evidence is bounded to its recorded routes and actions. The first nine-test
+  GUI campaign remains **3 PASS / 6 FAIL**; later fixes and manual checks do not
+  relabel it or close complete installed CP11 acceptance.
+
+The retained evidence root is
+`/Users/terry/Documents/PXE-Evidence/2026-09-30/app-completion-01`.
+New installed UI/lifecycle/SMB acceptance, physical qualification, soak and
+final audit are independent results. Packaging and preview GUI checks do not
+establish them.
+
+### 23.3 Whole-project work remaining
+
+The following reconciles actual current implementation with the full plan.
+“Open” means acceptance is not established by this campaign; it does not mean
+all underlying code is absent. No requirement is silently removed because the
+UI now looks finished.
+
+| Plan boundary | Current implementation and remaining work | Acceptance / dependency |
+| --- | --- | --- |
+| A/B — baseline, currency and evidence; S00–S10, S19/S19N | Current build/payload/license/project checks exist and passed their recorded snapshots. Reconcile all current API/advisory/provider/verifier/update decisions, production security findings, actual test selection and exact final evidence identities. August versions/counts/tool paths are not current defaults. | Current-tip Debug/Release and applicable Xcode/security/runtime gates; deterministic locks/project; exact SBOM/source-offer, fixtures and retained evidence. A scaffold, hash validator or test count alone is insufficient. |
+| C/D/E/R — installed identity and lifecycle; S02/S12–S15/S35/S44 | Native shell, stable compatibility identifiers, explicit Start/Stop, exact private pairing and lifecycle infrastructure exist. Build 116's applicable lifecycle is accepted. Corrected 117 still needs installed-byte verification and affected launch/readiness/close/Quit/repair/replace/rollback/reboot/uninstall/cleanup acceptance. | One exact installed app/helper/receipt/pair, no automatic Start, truthful readiness and cleanup. Retained internal `PXEStudio` identifiers are deliberate compatibility identities, not automatic rebrand defects. |
+| F — source lease/cache; S16 | Descriptor-bound source handling and `OnDemandMediaCache` are implemented: quota/free-space reservations, generation keys, pins, persisted recovery, LRU and revoke/prune. Sources expose Ask Every Time, one-use authorization, Release Access and Prune Derived Cache. The full operator lease/quota/expected-space view, explicit prune-missing and separate eject/lease-release affordances are not established. | Reconcile those operator requirements; measure large-media storage consequences and full crash/revoke/quota/concurrency/no-delete behavior on the final candidate. Do not rebuild the existing cache or claim its controls are absent. |
+| G — source/import lifecycle; S13/S17 | Multi-source observation, revalidation, transactional mutations, durable receipts, cancellation, wake refresh and import selection exist. The revamp repaired authority renewal and selection/history behavior. A filesystem watcher/durable event cursor was not found; scans are bounded to 32,768 entries and 2,048 ISO candidates, not demonstrated unlimited discovery. | Complete the intended durable event/reconciliation path and installed Apply/Cancel semantics, large-tree/large-selection convergence, sleep/wake, move/rename/offline/reconnect and durable progress/recovery matrix, preserving original media. |
+| H — metadata/customization; S18 | The Action Required profile customization editor already exposes facts/provenance, metadata intent, firmware arguments, relative assets and driver-source association; the inspector opens a disabled draft. Setup Assistant adds deterministic review and optional bounded advice. | Reconcile the complete requested image/editor field and validation matrix; distinguish facts, overrides, local readiness and exact publication evidence. Advice and a disabled draft do not qualify boot support or replace the editor. |
+| I/J/K/L/N — exact publication and install outcomes; S19–S25/S28 | Exact Q1/Q2 VM and unattended routes have accepted predecessor evidence. Current publication/automation guards remain. Broader media, firmware, editions, recipes and automated variants are not covered by those exact results. | Adjudicate required BIOS/UEFI and other selected dimensions against current scope; rerun affected current-candidate data-plane and terminal install/first-boot/secret-cleanup paths. Keep unproved paths out of client menus. |
+| M — Windows drivers; S26/S27 | Bounded advisory INF/PE inventory, HWID/architecture facts, package/trust types and selection guards exist. The engineering DISM qualification script already derives and verifies a selected-driver output without changing the original. Product extraction/trust verification, authenticated target inventory, reviewed compatible-worker orchestration and session delivery are incomplete. | Exact signed INF/CAT/payload closure, HWID/architecture/OS match, supported Windows/ADK/WinPE/DISM worker, immutable output, positive storage/NIC/bootstrap and negative matrix, target boot/install, rollback and cleanup. Existing advisory inventory or a script is not integrated injection acceptance. |
+| O — custom recipes; S29 | Signed declarative pack verification, trust store, install/activate/rollback and bounded assets are implemented. Metadata recipe notes are not full executable local recipe authoring. | Complete bounded local authoring/trust/signing/lint/preview/export/activation/rollback where required, followed by exact custom client outcome. Signed-pack controls are preserved rather than rebuilt. |
+| P/Q — physical and Secure Boot; S30–S34 | Representative physical IPv4 and positive complete-chain Secure Boot results are not established by this revamp. ASUS/RST/VMD-specific hardware is not a mandatory R0 dependency. | Exact wired device/NIC/firmware/topology/media/profile evidence and restoration. S30/S33/S34 use their explicit predicates and target approval; an accepted Unsupported disposition may close only the applicable conditional row. VM success and rejection evidence never prove positive physical/Secure Boot support. |
+| S — installed UI/accessibility/performance; S37/S38 and CP11/CP12 | Professional nine-route redesign, command palette, assistant, adaptive details and actionable local configuration exist. Bounded Dark/Light/AX/advice/startup checks passed. Protected Windows still has the fixed stabilization hold; complete keyboard/typed input was obstructed by an unrelated SecurityAgent prompt. | Full installed route/control/state/appearance/accessibility/localization/VoiceOver matrix, actual preference restoration and focus/keyboard flows; measured large-library/import/transfer/Gemma and Start/Stop resource budgets. Condition-based startup changes must preserve authorization, SMB readiness, ordering and rollback, with fresh affected qualification. |
+| B/R — runtimes and distribution; S08P/S08A/S08B/S11/S36/S42 | Private universal package compilation is proven for its artifact. It is not Intel runtime, minimum-version runtime, public signing/notary, deployed appcast or successful update evidence. | Record selected-host applicability and any broader claimed macOS/architecture matrix explicitly; qualify actual supported runtimes and chosen updater/full-delta/interruption/rollback lane. Public Developer ID distribution is declared OUT for personal R0, not PASS; a later public release requires its separate credentials and acceptance. |
+| T — frozen soak/final audit; S39–S44 and CP13–CP16 | No final 117 freeze, uninterrupted 24-hour acceptance or final fresh-clone/release audit is established. Current doc/source improvements do not supply elapsed time or final installed outcomes. | Complete applicable prior gates, freeze exact source/package/installed/config/media identities, run 24 accountable hours unchanged, then fresh-clone/full final matrix, licenses/security/claims/cleanup and authorized remote/release identity reconciliation. A candidate-affecting fix requires requalification and a new freeze/soak. |
+
+Two additional current product gaps require explicit treatment in a whole-app
+completion claim:
+
+- **Native account/licensing integration:** sign-in, purchase recognition,
+  activation and entitlement refresh are unavailable. This needs both client
+  implementation and an actual reviewed service/origin/redirect/verification-key
+  contract, plus offline/cancel/error/expiry/revocation behavior. Website work
+  is a separate product and does not validate these native workflows. Missing
+  external services must be identified, not replaced by simulated success.
+- **Generic client-only Test Boot:** both the app capability and privileged
+  runner currently report unavailable. A façade does not provide a launcher.
+  Implement and review bounded owner/PID handling against the already-running
+  immutable generation, actual BIOS/UEFI network boot and exact client cleanup;
+  never make the command start/reconfigure the server or inject a host kernel.
+
+### 23.4 Stopping rule and next handoff
+
+The catalogue still has **49 named gates**, including S08P/S08A/S08B,
+S14A/S14B and S19N. Current personal R0 declares Windows BIOS and public
+Developer ID distribution out of scope. This does not remove other applicable
+rows, driver servicing or any Section 19.1 statement. Record each requirement's
+current authority, applicability, implemented/integrated/qualified distinction,
+exact candidate and direct evidence rather than assigning one aggregate “done”.
+
+Continue using the [current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
+for CP11–CP16 and affected earlier qualification. Source work can proceed in
+owned parallel lanes; shared builds, installer/helper changes and foreground
+GUI interaction retain one owner. External service/signing/physical dependencies
+and real elapsed soak time remain distinct from work that can be completed in
+source. Neither R0 nor the separately scoped post-R0 X0 expansion is closed by
+this addendum.
+
+
+### 23.5 September 30, 22:21 UTC — IPXease naming and compatibility decision
+
+The owner has chosen **IPXease** as the sole current product brand and expressly
+required preserving relationships with older versions. Current visible copy,
+application entry type, product/executable and primary scheme use IPXease.
+Existing authenticated bundle/helper identifiers, private peer pairing, durable
+preferences keys, media roots, protocol values and historical qualification
+identities retain their compatibility roles. Historical document and packet
+filenames are not rewritten as if the earlier candidates had different identities.
+
+The current Build 119 source writes backward-readable schema-3 preferences with
+an optional icon field and keeps catalog schema 24. The frozen Build 117 reader
+can read the shared preferences; a later old-app save drops the unfamiliar icon
+choice, so IPXease then uses Aurora. This is not an unrestricted data downgrade
+guarantee. Source-watch schema-25 work remains an external draft; it is not
+integrated into 119, and its later compatibility/rollback impact needs a separate
+review before publication.
+
+Fresh `build119-make-check-v5` passed 1,713 Swift tests and the native repository
+gate without source drift. Real GUI work found and repaired native icon-button
+actions, factually incorrect optional advice, a Settings resize lock and ISO
+evidence limits. Six requested icon choices and actual Dock changes have bounded
+manual proof. Optional identification does not change readiness or boot profiles;
+Setup Assistant remains available when identification cannot help. Installed 117,
+current Debug builds, future Release 119 packaging and independent R0 acceptance
+remain separate. Exact current artifacts and still-open outcomes are in the
+[current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md).
+
+Sections 23.3–23.4 and the Section 19.1 stopping rule remain applicable. This
+compatibility/refactor milestone does not silently close account/driver/Test Boot,
+physical/Secure Boot, performance, clean-tip, fresh-clone, immutable soak or
+final-release gates.
+
+### 23.6 October 1 — retained Release 119 and continuing source 120
+
+The current campaign has a clean attributable Release 119 checkpoint at
+`c75491f5c119945345d3b3c49d672df664bdd9e6`, on local `master`. Its
+[Release build](/Users/terry/Documents/PXE-Evidence/2026-09-30/app-completion-03/release119-build-v1.json)
+and [expanded paired-package verification](/Users/terry/Documents/PXE-Evidence/2026-09-30/app-completion-03/release119-expanded-private-verification-v4.json)
+passed without input drift. The package is
+`IPXease-local-helper-0.1.0-119-20260930T223728Z.pkg`, SHA-256
+`ed929c1c4d1f498b3e9f3419dbc0804fe5597209034e7018a6aa1b23673cfa71`.
+Exact origin/copy equivalence permits qualification of the retained bytes on
+internal storage; it is not a rebuild, public distribution or installed result.
+
+Optional recognition has actual bounded Release evidence, with a significant
+limit: **raw Qwen corpus FAIL, 12/16**. Release grounding withheld every one of
+the four wrong positive answers, giving nine advisory acceptances and seven
+abstentions across the retained corpus. Actual Ubuntu evidence supports an
+advisory; actual Windows ISO9660 evidence lacks setup-family facts and abstains.
+The [corpus result](/Users/terry/Documents/PXE-Evidence/2026-09-30/app-completion-03/corpus-grounding-release119-v1.json)
+and [actual-media provenance](/Users/terry/Documents/PXE-Evidence/2026-09-30/app-completion-03/production-media-grounding-release119-correlation-v1.json)
+preserve these distinctions. This is not unrestricted useful recognition,
+readiness, model-generated correction, profile publication or boot acceptance.
+
+The native 119 installation is **BLOCKED by cancelled local administrator
+authentication**. [Read-only reconciliation](/Users/terry/Documents/PXE-Evidence/2026-09-30/app-completion-03/install119-auth-cancel-reconciliation-v1.json)
+records `NOT_STARTED_OBSERVED`: the protected stage and modern app are absent,
+and the receipt/app remain 117. The original controller UNKNOWN record is not
+rewritten. No retry or installed upgrade/rollback qualification occurred.
+
+Source 120 is a dirty successor based on c754, with
+[attributed integration](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/source-integration-v1.json)
+of boot-storage visibility/recovery guidance, mounted Linux identity precedence,
+negative architecture readiness vetoes and internal package assembly/exclusive
+publication. These changes preserve the admission reserve, user media, catalog
+schema 24 and compatibility identities. The separate website configuration
+patch does not implement native accounts. Validation is **OPEN/in progress**;
+the [first focused native compile](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/source120-focused-native-v1.json)
+failed on an SDK property, with no test-run PASS. Earlier 119 results cannot
+qualify changed 120 bytes or prove improved packaging performance.
+
+Sections 23.3–23.4, the 49 named gates and every Section 19.1 condition remain
+applicable. CP11–CP16, installed lifecycle/upgrade/rollback, measured runtime,
+account/driver/Test Boot and recipe integration, supported boot/runtime claims,
+physical/Secure Boot, clean-tip/fresh-clone, immutable soak and final release
+remain independently **OPEN**. Continue through the
+[current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md);
+historical accepted routes and V14 packet attestation remain unchanged.
+
+### 23.7 October 1 — source 120 native gate milestone
+
+The [full source-120 gate](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/source120-make-check-v1.json)
+passed 1,758 Swift cases, production resources/signatures and universal
+`arm64 x86_64` Debug validation without input drift. [Focused v4](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/source120-focused-native-v4.json)
+passed 121 cases; earlier v1/v2 compilation failures and v3's one fixture failure
+remain part of the record. Source is still c754 plus attributed dirty changes.
+The [signed120 Debug manifest](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/build120-debug-candidate-v1.json)
+binds the current preview; GUI acceptance is OPEN/in progress. A read-only
+[pre-GUI user-state comparison](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/pre-GUI120-user-state-v1.json)
+preserves all 34 catalog tables/seven profiles, schema 24 and canonical preferences.
+
+Storage/admission visibility, mounted identity precedence and negative
+architecture vetoes have source regression evidence. Three helper-dependent
+help messages for saved image locations, source-folder Retry and empty recipe
+packs now reflect the app-owned control plane without weakening protected
+runner requirements. Internal package publication passes
+[19 bounded synthetic cases](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/remaining-work/installer-publication-runtime-v1/RESULT_VALIDATION.json);
+actual Release120 packaging and measured performance remain NOT_RUN.
+
+The separate [website configuration lane](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/website-validation-v1/validation-summary-v3.json)
+passes 31 tests/typecheck, not live billing or native account acceptance. Larger
+watcher, client Test Boot and account proposals remain NOT_APPLIED. Installed117
+and the cancelled119 attempt are unchanged, with no retry. Source tests and
+Debug signing do not close installed lifecycle, current-model/boot/runtime,
+physical/Secure Boot, clean-tip/fresh-clone, immutable soak, final release or
+any other applicable Section 19.1 gate. Use the
+[current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md) for the next boundary.
+
+### 23.8 October 1 — final source 120 gate and bounded GUI milestone
+
+[Full gate v2](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/source120-make-check-v2.json)
+passes 1,758 Swift cases, universal Debug and production resource/signature/
+tooling checks without input drift. It validates the final source changes;
+earlier v1 gate and failed disclosure prototypes keep their original scope.
+[Signed Debug v4](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/build120-debug-candidate-v4.json)
+has bounded [native storage-action](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/gui120-v4/storage-control-contract-v2.json)
+and [16-capture visible-layout PASS](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/remaining-work/gui120-v4-visual-review-v1/VISUAL_REVIEW-v2.json),
+including all 12 minimum-size Settings pages and wider Storage. Normal Quit
+and [post-GUI state](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/post-GUI120-v4-user-state.json)
+preserve the 34-table/seven-profile schema-24 catalog and canonical preferences.
+Independent native review has zero material findings within its stated scope.
+
+This is source and bounded Debug UI acceptance. Complete installed interaction,
+keyboard/VoiceOver/appearance, active lifecycle, measured performance and the
+other applicable Section 19.1 gates remain OPEN. Private Release120 packaging
+is planned after a clean attributable local commit, not yet run; installed117
+and the cancelled119 request are unchanged. No new current-model, boot, physical/
+Secure Boot, immutable-soak or final-release qualification is supplied here.
+Follow the [current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
+without changing historical attestation or treating external feature drafts as applied.
+
+
+### 23.9 October 1 — accepted Release120 and final tooling gate
+
+The actual [Release120 expanded package](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/remaining-work/release120-verification-v1/expanded-package-verification-v2.json)
+is PASS, bound to clean `174f840249abf4d4db1f733527bb452260262acc`.
+Later build-only commit `feca9ac01291fbcea03759d21ecc82242e43c259` passes
+[full gate v4](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/source120-make-check-v4.json): all 1,758 Swift/nine added
+lifecycle fixtures, metadata/signatures/universal Debug/Q2 scaffold, 629 unchanged
+inputs. Actual commit-boundary signing proof passes; v3 seal FAIL and the
+owner-cancelled USB package attempt stay retained. The slow USB Q2 scaffold
+ultimately passes; it is not live-client/installation acceptance. No app/domain/
+service/resource source or installer-payload change is included in the later
+five-file tooling commit; accepted package/model remain source 174f.
+
+Current signed raw classifier is FAIL 12/16; all four wrong answers are withheld
+by grounded mapping (nine advisory-only/seven abstained). Three boundaries,
+identity and all 19 worker exits pass, within synthetic scope. Fresh state
+preservation passes; installed 117/cancelled 119 remain unchanged, no retry.
+
+**BUILT_NOT_QUALIFIED** includes installed pairing/migration/rollback, complete
+UI/lifecycle, whole-app performance and Intel/minimum-OS execution. Useful model
+recognition remains FAIL/OPEN; bounded Windows UDF/setup facts remain missing.
+**NOT_APPLIED / NOT_BUILT** product additions remain source-watch/schema 25,
+account foundation, client Test Boot and executable recipe-authoring external
+drafts. Their syntax/source reviews do not establish product implementation.
+Backend/OAuth, complete driver worker/servicing/distribution/hardware, boot and
+physical/Secure Boot/soak/fresh-clone/final release remain independent applicable
+Section 19.1/CP11–CP16 gates. Follow the [current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
+and [exact external report](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/RELEASE120_QUALIFICATION_2026-10-01.md), preserving historical authority.
+
+
+### 23.10 October 1 — continuation121 integrated source and GUI boundary
+
+The [current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md#october-1--continuation121-integration-and-exact-debug-gui-findings)
+now records source-watch/schema 25, native account foundation and local recipe
+authoring integrated on `cef840ac9d6f7e94446f8a1b5665af1a1e2f345a` plus
+retained dirty inputs. This explicitly supersedes their earlier current-queue
+NOT_APPLIED/NOT_BUILT labels; client Test Boot/XPC23 remains NOT_APPLIED.
+[Focused339](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/continuation121-focused-v8.json) and
+[full-gate1902](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/continuation121-make-check-v1.json)
+pass, with only expected generated-project drift; native fixtures are
+41 PASS / one root-only skip. The [exact Debug 121 GUI report](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/continuation-01/gui121/GUI121-REPORT-v1.md)
+records recipe keyboard/resize/validation/Save/Open/Export, real folder automatic
+update/Apply/Cancel and normal idle Quit/state-preservation PASS. Folder settings
+accessibility remains FAIL; its later correction and catalog-lifetime changes
+need fresh regression/full-gate/GUI evidence and are not yet accepted.
+
+Actual frozen 24 refusal preserves main database bytes and typed schema 25 rows,
+but strict directory equality remains FAIL due to empty Apple persistent-WAL
+auxiliaries; the read-only installer guard now handles the verified safe shape.
+Separate website 289/four-skip source evidence does not deploy or enable native
+accounts/licensing. Unsigned recipe review does not establish signing or boot
+qualification. Installed 117, cancelled 119/no retry and retained Release 120
+remain unchanged; raw model 12/16 FAIL and grounded withholding retain their
+scope. Real backend, signed recipes, Windows servicing, installed UI/lifecycle,
+performance, required boot/runtime/physical/Secure Boot, immutable soak,
+fresh-clone/clean-tip and applicable Section 19.1/CP11–CP16 release gates remain
+OPEN. No historical attestation, R0 stopping condition or X0 scope is changed.
+
+
+### 23.11 October 1 — clean Build122 successor and bounded retest
+
+The [current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md#october-1--clean-source122-and-bounded-gui-retest)
+now records clean native `78a5328de2d26caab1940b1a8a94807265623ae6`, following
+separate website `3671a941b315120bad68078e51e554914466ece1`. Full gate 122
+passes 1,903 Swift tests with no drift; the catalog-statement rejection regression
+has genuine SQLITE_BUSY red→focused 42/full-gate green proof. Earlier 121
+source/GUI and Apple persistent-WAL findings retain their original scope.
+
+[Exact GUI122](/Users/terry/Documents/PXE-Evidence/2026-10-01/app-completion-04/continuation-01/gui122/GUI122-REPORT-v1.md)
+passes advertised native Button action/state transitions, physical label click,
+real typing/resize/Cancel, bounded layout, persisted source reload and idle
+Quit/state preservation. AX expansion return-code inconsistency stays OPEN;
+Button keyboard activation was NOT_RUN. This is not complete installed UI/AX
+or active lifecycle acceptance.
+
+Actual private Release 122 build, coordinator acceptance and expanded package
+verification PASS for exact package `36be3aa4…b2ee42`. Fresh protected backup
+and idle installed 117 observations PASS. Installation 122 remains NOT_RUN;
+one-attempt controller review and later actual disposition are separate.
+Installed 117, cancelled 119/no retry and retained Release 120 keep their identities. Live account/licence endpoints, signed recipes,
+client Test Boot/XPC23 NOT_APPLIED, driver/boot/runtime, physical/Secure Boot,
+measured performance, immutable soak, fresh clone and applicable Section 19.1
+remain open. No historical attestation or stopping condition is changed.
+
+
+### 23.12 October 1 — Release 122 attempt stopped before installation
+
+The [current runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md#october-1--release122-authorization-timeout-installation-not-started)
+records the fresh 122 180-second authorization timeout and two separated
+NOT_STARTED_OBSERVED observations 74.31 seconds apart, preserving original
+UNKNOWN. The second confirms absent stages/app/journal and no SecurityAgent. Installed
+app/pair/receipt 117 and helper PID 521 remain; no automatic retry. Post-timeout
+state comparison passes all 34 schema 24 tables/seven profiles and preferences.
+Accepted Release 122 and its verified removable package archive remain prepared
+artifacts; installed 122, real-catalog migration and installed GUI remain NOT_RUN.
+
+Existing installation authorization persists. The accepted artifact remains
+source `78a5328de2d26caab1940b1a8a94807265623ae6`; a documentation-only
+checkout successor requires reviewed binding, not a reset to that commit.
+A new attended macOS authentication request needs fresh baseline/reconciliation
+and a new spent-attempt namespace; never repeat v1. Installed GUI/v2 input and
+state-comparison harnesses are prepared, live runtime NOT_RUN.
+All broader plan gates retain their recorded scope; no release or R0 completion
+is asserted.

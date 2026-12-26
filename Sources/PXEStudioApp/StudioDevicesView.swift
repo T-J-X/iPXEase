@@ -110,14 +110,15 @@ struct StudioDevicesView: View {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 StudioPageHeader(
                     title: "Deployments & Clients",
-                    subtitle: "Monitor concurrent clients on the selected local wired interface using daemon-issued session and publication identities.",
+                    subtitle: "Follow client boot progress, results, and transfers on your wired network.",
                     symbol: StudioDestination.devices.symbol,
                     accessibilityIdentifier: "screen.deployments"
                 )
 
+                StudioDeploymentActions()
                 runHeader
 
-                if let notice = telemetryNotice {
+                if !model.snapshot.sessions.isEmpty, let notice = telemetryNotice {
                     notice
                 }
 
@@ -229,8 +230,13 @@ struct StudioDevicesView: View {
                         .accessibilityIdentifier("deployments.noMatches")
                     }
                 }
-                .contextMenu {
-                    if let session = model.selectedSession {
+                .tableStyle(.inset)
+                .alternatingRowBackgrounds(.disabled)
+                .scrollContentBackground(.hidden)
+                .background(StudioPalette.canvas)
+                .contextMenu(forSelectionType: UUID.self) { targetIDs in
+                    if targetIDs.count == 1,
+                       let session = displayedSessions.first(where: { targetIDs.contains($0.id) }) {
                         Button("Copy Redacted Evidence", systemImage: "doc.on.doc") {
                             StudioSessionClipboard.copyRedactedEvidence(
                                 session,
@@ -253,12 +259,18 @@ struct StudioDevicesView: View {
 
                         Divider()
 
-                        Button("Show in Inspector", systemImage: "sidebar.trailing") {
-                            model.isInspectorPresented = true
+                        Button("Show Details", systemImage: "info.circle") {
+                            model.selectedSessionID = session.id
+                            model.presentInspector()
                         }
-                        .studioControlAvailability(model.inspectorControlAvailability)
+                        .help("Review this client's observed boot progress and available evidence.")
                         .accessibilityIdentifier(StudioControlID.Dynamic.session("inspect", id: session.id))
                     }
+                } primaryAction: { targetIDs in
+                    guard targetIDs.count == 1,
+                          let sessionID = targetIDs.first else { return }
+                    model.selectedSessionID = sessionID
+                    model.presentInspector()
                 }
                 .padding(.horizontal, StudioSpacing.xLarge)
                 .padding(.bottom, StudioSpacing.xLarge)
@@ -280,29 +292,33 @@ struct StudioDevicesView: View {
 
     private var runHeader: some View {
         GroupBox {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: StudioSpacing.section) {
-                    runHeaderColumn("Service", model.shellStatus.title, detail: serviceIdentityText)
-                    runHeaderColumn("Wired interface", interfaceText, detail: "Local switch-facing selection")
-                    runHeaderColumn("Active publication", activeGenerationText, detail: activePublicationDetail)
-                    runHeaderColumn("Client telemetry", telemetryAvailabilityText, detail: telemetryObservedText)
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: StudioSpacing.large) {
+                        runHeaderColumn("Server", model.shellStatus.title, detail: "Current service status")
+                        runHeaderColumn("Connection", interfaceText, detail: model.isConfirmedOnline ? "Running wired binding" : "Selected locally")
+                        runHeaderColumn("Client observations", telemetryAvailabilityText, detail: telemetryObservedText)
+                    }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        runHeaderColumn("Server", model.shellStatus.title, detail: "Current service status")
+                        runHeaderColumn("Connection", interfaceText, detail: model.isConfirmedOnline ? "Running wired binding" : "Selected locally")
+                        runHeaderColumn("Client observations", telemetryAvailabilityText, detail: telemetryObservedText)
+                    }
                 }
-                VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    runHeaderColumn("Service", model.shellStatus.title, detail: serviceIdentityText)
-                    runHeaderColumn("Wired interface", interfaceText, detail: "Local switch-facing selection")
-                    runHeaderColumn("Active publication", activeGenerationText, detail: activePublicationDetail)
-                    runHeaderColumn("Client telemetry", telemetryAvailabilityText, detail: telemetryObservedText)
+                DisclosureGroup("Publication and service details") {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        LabeledContent("Service identity", value: serviceIdentityText)
+                        LabeledContent("Active publication", value: activeGenerationText)
+                        Text(activePublicationDetail)
+                        Text("Client observations come from the selected wired network. IPXease does not scan the LAN.")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .textSelection(.enabled)
+                    .padding(.top, StudioSpacing.small)
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-
-            Text("PXEase observes clients only through its selected local wired data plane. It does not report switch ports, VLAN authority, switch health, or remote-node state.")
-                .font(StudioTypography.caption)
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, StudioSpacing.small)
-        } label: {
-            Label("Current local deployment run", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(StudioTypography.groupTitle)
         }
         .accessibilityIdentifier("deployments.runHeader")
     }
@@ -313,7 +329,7 @@ struct StudioDevicesView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(StudioTypography.caption)
+                .font(.callout.weight(.medium))
                 .lineLimit(1)
             Text(detail)
                 .font(.caption2)
@@ -364,22 +380,22 @@ struct StudioDevicesView: View {
         return GroupBox {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.section) {
-                    summaryValue("Active", String(active))
+                    summaryValue("Active", model.presentedSessionTelemetryAvailability == .available ? String(active) : "—")
                     summaryValue("Completed", String(completed))
                     summaryValue("Failed", String(failed))
                     summaryValue("Ended / expired", String(ended))
-                    summaryValue("Exact runs", String(completeRuns.count))
+                    summaryValue("Runs", String(completeRuns.count))
                     summaryValue("Transfer rate", aggregateTransferRateText)
                 }
                 Grid(alignment: .leading, horizontalSpacing: StudioSpacing.section, verticalSpacing: StudioSpacing.small) {
                     GridRow {
-                        summaryValue("Active", String(active))
+                        summaryValue("Active", model.presentedSessionTelemetryAvailability == .available ? String(active) : "—")
                         summaryValue("Completed", String(completed))
                         summaryValue("Failed", String(failed))
                     }
                     GridRow {
                         summaryValue("Ended / expired", String(ended))
-                        summaryValue("Exact runs", String(completeRuns.count))
+                        summaryValue("Runs", String(completeRuns.count))
                         summaryValue("Transfer rate", aggregateTransferRateText)
                     }
                 }
@@ -512,12 +528,14 @@ struct StudioDevicesView: View {
 
     private var emptyHistory: some View {
         ScrollView {
-            StudioEmptyState(
+            StudioDeploymentEmptyState(
                 symbol: emptyHistorySymbol,
                 title: emptyHistoryTitle,
-                detail: emptyHistoryDetail
+                detail: emptyHistoryDetail,
+                isOnline: model.isConfirmedOnline,
+                onOpenNetwork: { model.navigate(to: .network) },
+                onOpenActivity: { model.navigate(to: .activity) }
             )
-            .frame(maxWidth: .infinity, minHeight: 260, alignment: .top)
             .padding(StudioSpacing.xLarge)
         }
         .accessibilityIdentifier("deployments.empty")
@@ -527,7 +545,7 @@ struct StudioDevicesView: View {
         switch model.presentedSessionTelemetryAvailability {
         case .unavailable: "Client telemetry unavailable"
         case .stale: "No retained sessions"
-        case .available: model.isConfirmedOnline ? "Waiting for network-boot clients" : "Service is offline"
+        case .available: model.isConfirmedOnline ? "Waiting for network-boot clients" : "No deployments yet"
         }
     }
 
@@ -540,12 +558,12 @@ struct StudioDevicesView: View {
     private var emptyHistoryDetail: String {
         if let reason = model.snapshot.sessionTelemetryMessage { return reason }
         if model.presentedSessionTelemetryAvailability == .unavailable {
-            return "The daemon has not supplied authoritative session evidence. Unavailable is not presented as zero clients."
+            return "Client activity cannot be confirmed yet. Review the helper and network setup to restore observations."
         }
         if model.isConfirmedOnline {
-            return "A session appears after a client on the selected wired interface requests network boot. PXEase does not scan the LAN."
+            return "A session appears after a client on the selected wired interface requests network boot. IPXease does not scan the LAN."
         }
-        return "Start PXE services after selecting and validating the switch-facing wired interface."
+        return "Select a wired interface and run preflight in Network & Services. Then start the server and choose network boot on a client."
     }
 
     private var serviceIdentityText: String {
@@ -553,13 +571,12 @@ struct StudioDevicesView: View {
     }
 
     private var interfaceText: String {
-        let interface = model.snapshot.selectedInterface == "—"
-            ? "Interface not reported"
-            : model.snapshot.selectedInterface
-        let address = model.snapshot.serverAddress == "Not configured"
-            ? "Address not configured"
-            : model.snapshot.serverAddress
-        return "\(interface) · \(address)"
+        if !model.isConfirmedOnline {
+            let interface = model.interfaceName.isEmpty ? "Choose Ethernet" : model.interfaceName
+            let address = model.serverAddress.isEmpty ? "Address not configured" : model.serverAddress
+            return "\(interface) · \(address)"
+        }
+        return "\(model.snapshot.selectedInterface) · \(model.snapshot.serverAddress)"
     }
 
     private var activeGenerationText: String {
@@ -587,7 +604,7 @@ struct StudioDevicesView: View {
 
     private var telemetryAvailabilityText: String {
         switch model.presentedSessionTelemetryAvailability {
-        case .available: "Live"
+        case .available: "Current"
         case .stale: "Stale history"
         case .unavailable: "Unavailable"
         }
@@ -595,7 +612,7 @@ struct StudioDevicesView: View {
 
     private var telemetryObservedText: String {
         guard let observedAt = model.snapshot.sessionTelemetryObservedAt else {
-            return "Observation time not reported"
+            return "No observation time reported"
         }
         return observedAt.formatted(date: .abbreviated, time: .standard)
     }
@@ -603,7 +620,7 @@ struct StudioDevicesView: View {
     private var aggregateTransferRateText: String {
         guard model.snapshot.connectionState == .available,
               model.snapshot.throughputTelemetryAvailability == .available else {
-            return "Unavailable"
+            return "—"
         }
         return model.snapshot.currentThroughputText
     }
@@ -872,7 +889,7 @@ struct StudioSessionInspector: View {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel("Transfer is active; total size and deterministic progress are unavailable")
-                Text("PXEase has no authoritative total-byte contract for this client, so progress remains indeterminate.")
+                Text("IPXease has no authoritative total-byte contract for this client, so progress remains indeterminate.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -882,7 +899,7 @@ struct StudioSessionInspector: View {
     private func advisoryInsight(_ insight: PXECore.GemmaFailureVerdict) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             HStack {
-                Label("Gemma diagnosis", systemImage: "brain.head.profile")
+                Label("AI diagnosis", systemImage: "brain.head.profile")
                     .font(StudioTypography.groupTitle)
                 Spacer()
                 Text("AI-suggested")
@@ -955,6 +972,66 @@ struct StudioSessionInspector: View {
     }
 }
 
+private struct StudioDeploymentActions: View {
+    @Environment(StudioAppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Button("Refresh", systemImage: "arrow.clockwise", action: model.reconcileServiceState)
+                .buttonStyle(.glass)
+                .help("Refresh observed client and service state without starting the server.")
+                .accessibilityIdentifier("deployments.refresh")
+            Button("Network & Services", systemImage: "network") { model.navigate(to: .network) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("deployments.networkSetup")
+            Spacer(minLength: StudioSpacing.small)
+            if !model.snapshot.sessions.isEmpty {
+                Text("\(model.snapshot.sessions.count) recorded \(model.snapshot.sessions.count == 1 ? "session" : "sessions")")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct StudioDeploymentEmptyState: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let isOnline: Bool
+    let onOpenNetwork: () -> Void
+    let onOpenActivity: () -> Void
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: StudioSpacing.large) {
+                Label(title, systemImage: symbol)
+                    .font(StudioTypography.sectionTitle)
+                Text(detail)
+                    .font(StudioTypography.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: StudioSpacing.small) { actions }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) { actions }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(StudioSpacing.small)
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button(isOnline ? "Review Network Status" : "Review Network Setup", systemImage: "network", action: onOpenNetwork)
+            .buttonStyle(.glassProminent)
+            .accessibilityIdentifier("deployments.openNetwork")
+        Button("Open Activity", systemImage: "waveform.path", action: onOpenActivity)
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("deployments.openActivity")
+    }
+}
+
 private enum StudioSessionClipboard {
     static func copy(_ value: String) {
         NSPasteboard.general.clearContents()
@@ -969,7 +1046,7 @@ private enum StudioSessionClipboard {
             "[\(evidenceTimestamp($0.date))] \($0.stage.rawValue): \($0.message)"
         }
         let lines = [
-            "PXEase client-session evidence (network identity redacted)",
+            "IPXease client-session evidence (network identity redacted)",
             "Telemetry: \(telemetryAvailabilityText(telemetryAvailability))",
             "Session ID: \(session.id.uuidString.lowercased())",
             "Client address: [redacted]",

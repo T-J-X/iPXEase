@@ -12,17 +12,20 @@ public struct WindowsSMBVerificationMountRequest: Codable, Sendable, Equatable {
     public let serverAddress: PXECore.IPv4Address
     public let mountPoint: URL
     public let ownerUserID: UInt32
+    public let attemptID: UUID
 
     public init(
         admission: WindowsSMBSessionAdmission,
         serverAddress: PXECore.IPv4Address,
         mountPoint: URL,
-        ownerUserID: UInt32
+        ownerUserID: UInt32,
+        attemptID: UUID = UUID()
     ) throws {
         self.admission = admission
         self.serverAddress = serverAddress
         self.mountPoint = mountPoint
         self.ownerUserID = ownerUserID
+        self.attemptID = attemptID
         try validate()
     }
 
@@ -33,6 +36,7 @@ public struct WindowsSMBVerificationMountRequest: Codable, Sendable, Equatable {
             .standardizedFileURL
         guard admission.principal == MacOSWindowsSMBRoleAccountStore.stablePrincipal,
               ownerUserID > 0,
+              attemptID != PXECoreContractIdentifiers.zeroUUID,
               mountPoint.isFileURL,
               mountPoint.standardizedFileURL.path == expected.path else {
             throw ServiceError.invalidConfiguration(
@@ -120,6 +124,161 @@ public struct WindowsSMBVerificationMountResult: Codable, Sendable, Equatable {
             )
         }
         try securityEvidence.validate()
+    }
+}
+
+/// Only the native NetFS return site emits this value, after policy cleanup.
+/// Positive values are documented errno; negative values are OSStatus.
+public struct WindowsSMBVerificationNativeMountFailure: Error, Sendable {
+    public let status: Int32
+
+    public init(status: Int32) {
+        self.status = status
+    }
+}
+
+/// Bind an explicit signed mounter to its kernel birth identity. The wrapper's
+/// termination event and a JSON response are not evidence of this child's exit.
+public struct WindowsSMBVerificationWorkerIdentity: Codable, Sendable, Equatable {
+    public let processIdentifier: Int32
+    public let startTimeSeconds: UInt64
+    public let startTimeMicroseconds: UInt64
+    public let ownerUserID: UInt32
+
+    public static func captureCurrent() throws -> Self {
+        guard let identity = try inspect(processIdentifier: getpid()),
+              identity.ownerUserID == getuid(),
+              getuid() == geteuid() else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        return identity
+    }
+
+    func validate(ownerUserID: UInt32) throws {
+        guard processIdentifier > 1,
+              startTimeSeconds > 0,
+              startTimeMicroseconds < 1_000_000,
+              self.ownerUserID == ownerUserID,
+              ownerUserID > 0 else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+
+    func requireExited(
+        inspect: (Int32) throws -> Self? = Self.inspect(processIdentifier:)
+    ) throws {
+        guard try hasExited(inspect: inspect) else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+
+    /// Valid stdout can arrive just before main returns. Allow that final exit
+    /// briefly within the caller's remaining deadline; uncertain inspection is
+    /// terminal and timeout retains durable ownership instead of retrying.
+    func waitForExit(
+        timeout: Duration,
+        clock: any WindowsSMBReadinessClock = WindowsSMBContinuousReadinessClock(),
+        inspect: @Sendable (Int32) throws -> Self? = Self.inspect(processIdentifier:)
+    ) async throws {
+        guard timeout >= .zero, timeout <= .seconds(2) else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        let deadline = (await clock.now()) + timeout
+        while true {
+            try Task.checkCancellation()
+            if try hasExited(inspect: inspect) { return }
+            let now = await clock.now()
+            try Task.checkCancellation()
+            guard now < deadline else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            try await clock.sleep(for: min(.milliseconds(25), deadline - now))
+        }
+    }
+
+    private func hasExited(inspect: (Int32) throws -> Self?) throws -> Bool {
+        guard let current = try inspect(processIdentifier) else { return true }
+        guard current.processIdentifier == processIdentifier else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        // A reused PID proves this earlier birth exited. Never signal it.
+        return current.startTimeSeconds != startTimeSeconds
+            || current.startTimeMicroseconds != startTimeMicroseconds
+    }
+
+    private static func inspect(processIdentifier: Int32) throws -> Self? {
+        guard processIdentifier > 1 else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        let count = proc_pidinfo(processIdentifier, PROC_PIDTBSDINFO, 0, &info, size)
+        if count == size {
+            return Self(
+                processIdentifier: processIdentifier,
+                startTimeSeconds: info.pbi_start_tvsec,
+                startTimeMicroseconds: info.pbi_start_tvusec,
+                ownerUserID: info.pbi_uid
+            )
+        }
+        // Failure to inspect is not absence. Only an explicit ESRCH establishes
+        // disappearance; denied/partial/unknown observations remain blocked.
+        errno = 0
+        if kill(processIdentifier, 0) == -1, errno == ESRCH { return nil }
+        throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+    }
+}
+
+/// Bounded, non-secret response of the private signed-worker protocol. It is
+/// bound to one fresh attempt; a status error never contains success evidence.
+public struct WindowsSMBVerificationMountWorkerOutcome: Codable, Sendable, Equatable {
+    public let attemptID: UUID
+    public let sessionID: UUID
+    public let mountPoint: URL
+    public let ownerUserID: UInt32
+    public let worker: WindowsSMBVerificationWorkerIdentity
+    public let result: WindowsSMBVerificationMountResult?
+    public let nativeStatus: Int32?
+
+    static func decodeCompletedCommand(
+        _ command: CommandResult,
+        for request: WindowsSMBVerificationMountRequest
+    ) throws -> Self {
+        guard command.status == 0, command.standardOutput.count <= 16 * 1_024,
+              let outcome = try? JSONDecoder().decode(Self.self, from: command.standardOutput) else {
+            throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
+        }
+        try outcome.validate(for: request)
+        return outcome
+    }
+
+    public init(
+        request: WindowsSMBVerificationMountRequest,
+        worker: WindowsSMBVerificationWorkerIdentity,
+        result: WindowsSMBVerificationMountResult?,
+        nativeStatus: Int32?
+    ) {
+        attemptID = request.attemptID
+        sessionID = request.admission.sessionID
+        mountPoint = request.mountPoint
+        ownerUserID = request.ownerUserID
+        self.worker = worker
+        self.result = result
+        self.nativeStatus = nativeStatus
+    }
+
+    public func validate(for request: WindowsSMBVerificationMountRequest) throws {
+        try request.validate()
+        guard attemptID == request.attemptID,
+              sessionID == request.admission.sessionID,
+              mountPoint == request.mountPoint,
+              ownerUserID == request.ownerUserID,
+              (result == nil) != (nativeStatus == nil),
+              nativeStatus != 0 else {
+            throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
+        }
+        try worker.validate(ownerUserID: request.ownerUserID)
+        if let result { try result.validate(for: request) }
     }
 }
 
@@ -431,7 +590,10 @@ public enum WindowsSMBVerificationMountProcess {
             return status
         }
         guard status == 0 else {
-            throw WindowsSMBPreparationFailure(stage: .loopbackAuthentication)
+            // The installed policy has already been restored and removed.
+            // Only this exact native return site may produce retry probation;
+            // policy, request, topology and permission errors stay terminal.
+            throw WindowsSMBVerificationNativeMountFailure(status: status)
         }
         try validateMountedNamespace(request.mountPoint)
         return WindowsSMBVerificationMountResult(

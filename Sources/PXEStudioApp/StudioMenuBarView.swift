@@ -145,9 +145,7 @@ struct StudioMenuBarView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: StudioSpacing.medium) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
+            StudioApplicationIcon()
                 .frame(width: 42, height: 42)
                 .accessibilityHidden(true)
 

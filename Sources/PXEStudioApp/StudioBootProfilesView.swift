@@ -1,11 +1,45 @@
 import PXECore
+import PXEServiceKit
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum StudioBootMenuPanel: String, CaseIterable, Identifiable, Sendable {
+    case preview = "Preview"
+    case published = "Published"
+    var id: String { rawValue }
+}
+
+private typealias MenuPanel = StudioBootMenuPanel
 
 struct StudioBootProfilesView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var editorContext: StudioProfileEditorContext?
     @State private var profilePendingDeletion: StudioBootProfile?
     @State private var hoveredProfileID: UUID?
+    @State private var searchText = ""
+    @State private var profileFilter: ProfileFilter = .all
+    @State private var menuPanel: MenuPanel = .published
+    @State private var isShowingMenuPreview = false
+    @State private var assistantDraft: PXECore.BootProfile?
+    @State private var assistantRequestsImport = false
+    @State private var assistantWorkflowDestination: StudioDestination?
+    @State private var profilePendingPCBoot: StudioBootProfile?
+
+    private enum ProfileFilter: String, CaseIterable, Identifiable {
+        case all = "All Profiles"
+        case enabled = "Enabled"
+        case disabled = "Disabled"
+        var id: String { rawValue }
+    }
+
+    private var displayedProfiles: [StudioBootProfile] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.snapshot.profiles.filter { profile in
+            (query.isEmpty || "\(profile.name) \(profile.subtitle) \(profile.firmwareDisplay)"
+                .localizedCaseInsensitiveContains(query))
+                && (profileFilter == .all || (profileFilter == .enabled ? profile.isEnabled : !profile.isEnabled))
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -14,51 +48,84 @@ struct StudioBootProfilesView: View {
             images: model.snapshot.images
         )
 
-        return ScrollView {
-            VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
-                StudioPageHeader(
-                    title: "Profiles",
-                    subtitle: "Create install profiles and review the generated client menu.",
-                    symbol: StudioDestination.profiles.symbol,
-                    accessibilityIdentifier: "screen.profiles"
+        return GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack(spacing: StudioSpacing.medium) {
+                    StudioPageHeader(
+                        title: "Boot Profiles",
+                        subtitle: "\(model.snapshot.profiles.count) profiles · \(enabledProfileCount) enabled",
+                        symbol: StudioDestination.profiles.symbol,
+                        accessibilityIdentifier: "screen.profiles"
+                    )
+                    Spacer(minLength: StudioSpacing.small)
+                    Button("Setup Assistant", systemImage: "sparkles") {
+                        model.presentSetupAssistant()
+                    }
+                    .buttonStyle(.glass)
+                    .help("Plan a deployment and review a disabled profile draft.")
+                    .accessibilityIdentifier("profiles.setupAssistant")
+                    Button("New Profile", systemImage: "plus") {
+                        if let profile = newProfile() {
+                            editorContext = StudioProfileEditorContext(profile: profile)
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .studioControlAvailability(profileCreationAvailability)
+                    .accessibilityIdentifier(StudioControlID.Profiles.create)
+                }
+
+                profileCommandStrip(
+                    availableWidth: max(
+                        0,
+                        geometry.size.width - 2 * StudioSpacing.xLarge - 2 * StudioSpacing.small
+                    ),
+                    showsPreviewButton: !model.isInspectorVisibleInWorkspace || model.snapshot.profiles.isEmpty
                 )
 
                 if model.snapshot.connectionState != .available,
                    !model.snapshot.profiles.isEmpty {
-                    StudioNotice(
-                        title: "Profiles loaded · verification catching up",
-                        detail: "PXEase displayed the last local catalog immediately. Enabled state and profile settings are visible now; publication and service authority remain pending until the helper refresh completes.",
-                        symbol: "arrow.trianglehead.2.clockwise.rotate.90",
-                        tint: StudioPalette.cyan
-                    )
-                }
-
-                if let selectedAuthenticatedSMBProfile {
-                    StudioWindowsSMBProfileTokenCard(
-                        profileID: selectedAuthenticatedSMBProfile.id
-                    )
-                    .accessibilityIdentifier("profiles.smbToken.selectedProfile")
+                    Label("Showing saved profiles while server status refreshes", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 if !model.canEditProfiles {
-                    StudioNotice(
-                        title: "Profiles are read-only",
-                        detail: "This service connection does not expose profile mutations. Connect to the current privileged helper to edit persistent profiles.",
-                        symbol: "lock.fill",
-                        tint: StudioPalette.indigo
-                    )
+                    StudioSectionContainer {
+                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            Label("Profile editing needs attention", systemImage: "info.circle")
+                                .font(StudioTypography.groupTitle)
+                            Text(model.profileEditingHelp)
+                                .font(StudioTypography.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if model.usesPrivilegedService,
+                               model.helperStatus != .enabled || !model.hasManagementOwner {
+                                SettingsLink {
+                                    Label("Open Settings", systemImage: "gearshape")
+                                }
+                                .help("Approve the helper in General, then authorize management access in Security.")
+                                .accessibilityIdentifier("profiles.openSettings")
+                            } else if model.usesPrivilegedService {
+                                Button("Refresh Connection", systemImage: "arrow.clockwise") {
+                                    model.reconcileServiceState()
+                                }
+                                .accessibilityIdentifier("profiles.refreshConnection")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
 
                 if model.snapshot.profiles.isEmpty {
-                    GroupBox {
+                    StudioSectionContainer {
                         VStack(spacing: StudioSpacing.medium) {
                             ContentUnavailableView(
                                 "No boot profiles",
                                 systemImage: "list.bullet.rectangle",
                                 description: Text(
                                     profileCreationImages.isEmpty
-                                        ? "Import media before creating a profile. Draft creation and daemon publication remain separate operations."
-                                        : "Create a profile and choose Manual or Automated explicitly in the editor."
+                                        ? "Add an installation ISO, then choose how clients should boot it."
+                                        : "Choose your image, firmware, and installation options to create a profile."
                                 )
                             )
                             if profileCreationImages.isEmpty {
@@ -69,50 +136,67 @@ struct StudioBootProfilesView: View {
                                 .buttonStyle(.borderedProminent)
                                 .studioControlAvailability(model.importImageControlAvailability)
                                 .accessibilityIdentifier(StudioControlID.Profiles.importImage)
-                            } else {
-                                Button("Create Profile", systemImage: "plus") {
-                                    if let profile = newProfile() {
-                                        editorContext = StudioProfileEditorContext(profile: profile)
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .studioControlAvailability(profileCreationAvailability)
-                                .accessibilityIdentifier(StudioControlID.Profiles.create)
                             }
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, StudioSpacing.large)
                     }
-                    .accessibilityIdentifier("profiles.emptyState")
                 } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: StudioSpacing.large) {
-                            profileList(selection: $model.selectedProfileID, projection: menuProjection)
-                                .frame(minWidth: 420, maxWidth: .infinity, minHeight: 360)
-                            bootMenuPreview(menuProjection)
-                                .frame(width: 310)
-                        }
-
-                        VStack(alignment: .leading, spacing: StudioSpacing.large) {
-                            profileList(selection: $model.selectedProfileID, projection: menuProjection)
-                                .frame(minHeight: 330)
-                            bootMenuPreview(menuProjection)
-                        }
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        selectedProfileNextStep(projection: menuProjection)
+                        profileList(selection: $model.selectedProfileID, projection: menuProjection)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             }
-            .studioContentWidth()
             .padding(StudioSpacing.xLarge)
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+        }
+        .sheet(isPresented: $model.isShowingSetupAssistant, onDismiss: {
+            if assistantRequestsImport {
+                assistantRequestsImport = false
+                model.navigate(to: .images)
+                model.presentImporter()
+            } else if let draft = assistantDraft {
+                assistantDraft = nil
+                editorContext = StudioProfileEditorContext(profile: draft)
+            } else if let destination = assistantWorkflowDestination {
+                assistantWorkflowDestination = nil
+                model.navigate(to: destination)
+            }
+        }) {
+            StudioSetupAssistantView(
+                onReviewDraft: { draft in
+                    assistantDraft = draft
+                    model.isShowingSetupAssistant = false
+                },
+                onImportMedia: {
+                    assistantRequestsImport = true
+                    model.isShowingSetupAssistant = false
+                },
+                onOpenWorkflow: { destination in
+                    assistantWorkflowDestination = destination
+                    model.isShowingSetupAssistant = false
+                }
+            )
+            .environment(model)
         }
         .sheet(item: $editorContext) { context in
             StudioProfileEditor(
                 profile: context.profile,
                 images: model.snapshot.images.filter {
                     $0.readiness == .ready || $0.id == context.profile.imageID
+                },
+                saveControlAvailability: { profileID in
+                    model.profileSaveControlAvailability(for: profileID)
                 }
             ) { profile, completion in
-                model.saveProfile(profile, completion: completion)
+                model.saveProfileFromEditor(profile, completion: completion)
             }
+        }
+        .sheet(item: $profilePendingPCBoot) { profile in
+            StudioPhysicalPCBootSheet(profileID: profile.id)
+                .environment(model)
         }
         .confirmationDialog(
             "Delete this boot profile?",
@@ -134,6 +218,217 @@ struct StudioBootProfilesView: View {
         } message: {
             Text("The profile leaves the client menu immediately. Imported media is retained.")
         }
+        .task(id: model.pendingProfileRevealID) {
+            guard let profileID = model.pendingProfileRevealID else { return }
+            await Task.yield()
+            guard !Task.isCancelled, model.destination == .profiles,
+                  model.pendingProfileRevealID == profileID,
+                  model.snapshot.profiles.contains(where: { $0.id == profileID }) else { return }
+            searchText = ""
+            profileFilter = .all
+            model.selectedProfileID = profileID
+            model.pendingProfileRevealID = nil
+            model.presentInspector()
+        }
+    }
+
+    private func profileCommandStrip(availableWidth: CGFloat, showsPreviewButton: Bool) -> some View {
+        // Use the actual post-padding detail width, including space taken by
+        // the sidebar and inspector, rather than the overall window width.
+        let usesStackedLayout = availableWidth < 600
+        let layout = usesStackedLayout
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: StudioSpacing.small))
+            : AnyLayout(HStackLayout(spacing: StudioSpacing.small))
+
+        // Keep one search field and one action group alive while resizing.
+        // Avoid separate ViewThatFits branches for the active field editor.
+        return layout {
+            profileSearchField
+            HStack(spacing: StudioSpacing.small) {
+                profileFilterPicker
+                Spacer(minLength: 0)
+                    .frame(width: usesStackedLayout ? nil : 0)
+                profileDetailsButton
+                if showsPreviewButton { menuPreviewButton }
+            }
+            .fixedSize(horizontal: !usesStackedLayout, vertical: false)
+        }
+        .padding(StudioSpacing.small)
+        .background(StudioPalette.groupedSurface, in: RoundedRectangle(cornerRadius: StudioRadius.group))
+    }
+
+    private var profileSearchField: some View {
+        HStack(spacing: StudioSpacing.small) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search profiles", text: $searchText)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Search boot profiles")
+                .accessibilityIdentifier("profiles.search")
+        }
+        .frame(minWidth: 150, maxWidth: .infinity)
+    }
+
+    private var profileFilterPicker: some View {
+        Picker("Show profiles", selection: $profileFilter) {
+            ForEach(ProfileFilter.allCases) { filter in
+                Text(filter.rawValue).tag(filter)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("profiles.filter")
+    }
+
+    private var profileDetailsButton: some View {
+        Button("Details", systemImage: "info.circle") {
+            model.presentInspector()
+        }
+        .studioControlAvailability(
+            model.selectedProfile == nil
+                ? .disabled("Select a profile to review its settings and deployment requirements.")
+                : .enabled("Review the selected profile, installation mode, and deployment requirements.")
+        )
+        .accessibilityIdentifier("profiles.details")
+    }
+
+    private var menuPreviewButton: some View {
+        Button("Client Menu", systemImage: "display") {
+            isShowingMenuPreview = true
+        }
+        .popover(isPresented: $isShowingMenuPreview) {
+            StudioBootMenuPreviewView()
+                .frame(width: 340, height: 500)
+        }
+        .accessibilityIdentifier("profiles.menuPreview")
+    }
+
+    @ViewBuilder
+    private func selectedProfileNextStep(projection: StudioBootMenuProjection) -> some View {
+        if let profile = model.selectedProfile, profile.imageID != nil {
+            let reason = projection.configurationUnavailableReason(for: profile.id)
+            let image = model.snapshot.images.first { $0.id == profile.imageID }
+            if image?.family.coreFamily == .windows {
+                windowsProfileNextStep(profile)
+            } else {
+            HStack(alignment: .top, spacing: StudioSpacing.small) {
+                Image(systemName: reason == nil ? "checkmark.circle" : "exclamationmark.triangle")
+                    .foregroundStyle(reason == nil ? StudioPalette.mint : StudioPalette.amber)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(reason == nil ? "Profile settings ready" : "\(profile.name) needs attention")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    Text(reason ?? "The server verifies the complete client route before publication.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .help(reason ?? "Run Preflight to inspect the current network boot prerequisites.")
+                }
+                Spacer(minLength: 0)
+                if reason != nil, image == nil || image?.readiness != .ready {
+                    Button("Review Media", systemImage: "opticaldisc") {
+                        if let imageID = profile.imageID { model.selectedImageIDs = [imageID] }
+                        model.navigate(to: .images)
+                    }
+                    .accessibilityIdentifier("profiles.reviewMedia")
+                } else if reason != nil {
+                    Button("Edit Profile", systemImage: "pencil") {
+                        if let core = coreProfile(profile) {
+                            editorContext = StudioProfileEditorContext(profile: core)
+                        }
+                    }
+                    .studioControlAvailability(profileContentOperationAvailability(profile, operation: "edit"))
+                    .accessibilityIdentifier("profiles.resolveSettings")
+                } else {
+                    if image?.family.coreFamily == .windows {
+                        Button("Try on a PC", systemImage: "laptopcomputer.and.arrow.down") {
+                            profilePendingPCBoot = profile
+                        }
+                        .studioControlAvailability(model.physicalPCBootAvailability(profileID: profile.id))
+                        .accessibilityIdentifier(StudioControlID.Profiles.control("tryOnPC", id: profile.id))
+                    } else {
+                        Button("Run Checks", systemImage: "checkmark.shield") {
+                            model.navigate(to: .diagnostics)
+                            model.runDiagnostics()
+                        }
+                        .studioControlAvailability(model.diagnosticsControlAvailability)
+                        .accessibilityIdentifier("profiles.checkPublication")
+                    }
+                }
+            }
+            .buttonStyle(.borderless)
+            .padding(StudioSpacing.medium)
+            .background(StudioPalette.groupedSurface, in: RoundedRectangle(cornerRadius: StudioRadius.group))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("profiles.nextStep")
+            }
+        }
+    }
+
+    private func windowsProfileNextStep(_ profile: StudioBootProfile) -> some View {
+        let image = model.snapshot.images.first { $0.id == profile.imageID }
+        let step = StudioProfileWorkflowPresentation.windowsNextStep(
+            profile: profile, image: image,
+            current: model.physicalPCBootPresentation(profileID: profile.id)
+        )
+        return VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            Label(step.title, systemImage: step.action == .tryOnPC ? "checkmark.circle" : "info.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(step.action == .tryOnPC ? StudioPalette.mint : StudioPalette.amber)
+            Text(step.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            switch step.action {
+            case .tryOnPC:
+                Button("Try on a PC", systemImage: "laptopcomputer.and.arrow.down") { profilePendingPCBoot = profile }
+                    .buttonStyle(.borderedProminent)
+                    .studioControlAvailability(model.physicalPCBootAvailability(profileID: profile.id))
+                    .accessibilityIdentifier(StudioControlID.Profiles.control("tryOnPC", id: profile.id))
+            case .enableProfile:
+                Button("Enable Profile", systemImage: "eye") { model.setProfileEnabled(profile.id, enabled: true) }
+                    .studioControlAvailability(profileOperationAvailability(profile, enabledHelp: "Enable the saved profile for a PC installation."))
+            case .prepareMedia:
+                Button("Prepare ISO", systemImage: "opticaldisc") {
+                    if let imageID = profile.imageID { model.selectedImageIDs = [imageID] }
+                    model.navigate(to: .images)
+                }
+            case .editProfile:
+                Button("Edit Profile", systemImage: "pencil") {
+                    if let core = coreProfile(profile) { editorContext = StudioProfileEditorContext(profile: core) }
+                }
+                .studioControlAvailability(profileContentOperationAvailability(profile, operation: "edit"))
+            case .selectNetwork:
+                Button("Choose Ethernet", systemImage: "network") { model.navigate(to: .network) }
+            case .refreshHelper:
+                Button("Refresh Helper", systemImage: "arrow.clockwise") { model.reconcileServiceState() }
+            case .regenerateToken:
+                Button("Refresh Access", systemImage: "key.horizontal.fill") { model.regenerateWindowsSMBToken(for: profile.id) }
+            case .stopServer:
+                Button("Stop Server", systemImage: "stop.fill") { model.toggleServer() }
+                    .disabled(!model.canToggleServer)
+            case .wait:
+                EmptyView()
+            }
+            Divider()
+            let drivers = StudioProfileWorkflowPresentation.drivers(
+                customization: profile.customization, sources: model.windowsDriverSources
+            )
+            Label(drivers.title, systemImage: drivers.isAttached ? "cpu.fill" : "cpu")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Button(drivers.isAttached ? "Edit Driver Package…" : "Attach Drivers…", systemImage: "folder.badge.plus") {
+                if let core = coreProfile(profile) { editorContext = StudioProfileEditorContext(profile: core) }
+            }
+            .studioControlAvailability(profileContentOperationAvailability(profile, operation: "edit"))
+            .accessibilityIdentifier(StudioControlID.Profiles.control("editDrivers", id: profile.id))
+        }
+        .padding(StudioSpacing.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(StudioPalette.groupedSurface, in: RoundedRectangle(cornerRadius: StudioRadius.group))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profiles.nextStep")
     }
 
     private func profileList(
@@ -142,16 +437,16 @@ struct StudioBootProfilesView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             HStack {
-                Text("Client menu order").font(StudioTypography.sectionTitle)
+                Text("\(displayedProfiles.count) profiles").font(StudioTypography.caption.weight(.medium))
                 Spacer()
-                Text("\(projection.entries.count) eligible · \(enabledProfileCount) enabled")
+                Text("Ordered for the client menu")
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
             }
 
             ScrollView {
                 LazyVStack(spacing: 2) {
-                ForEach(model.snapshot.profiles) { profile in
+                ForEach(displayedProfiles) { profile in
                         profileRow(
                             profile,
                             selection: selection,
@@ -173,16 +468,19 @@ struct StudioBootProfilesView: View {
                     .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
             }
             .accessibilityIdentifier(StudioControlID.Profiles.list)
-
-            HStack {
-                Button("Create Profile", systemImage: "plus") {
-                    if let profile = newProfile() {
-                        editorContext = StudioProfileEditorContext(profile: profile)
+            .overlay {
+                if displayedProfiles.isEmpty {
+                    ContentUnavailableView {
+                        Label("No matching profiles", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Change the search or reset the state filter.")
+                    } actions: {
+                        Button("Reset Filters") {
+                            searchText = ""
+                            profileFilter = .all
+                        }
                     }
                 }
-                .studioControlAvailability(profileCreationAvailability)
-                .accessibilityIdentifier(StudioControlID.Profiles.create)
-
             }
         }
     }
@@ -201,20 +499,15 @@ struct StudioBootProfilesView: View {
             Button {
                 selection.wrappedValue = profile.id
             } label: {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: StudioSpacing.medium) {
-                        profileIcon(profile)
-                        profileDetails(profile, projection: projection)
-                        Spacer(minLength: StudioSpacing.small)
-                        profileStatus(profile, projection: projection)
-                    }
-
-                    HStack(alignment: .top, spacing: StudioSpacing.medium) {
-                        profileIcon(profile)
-                        VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                            profileDetails(profile, projection: projection)
-                            profileStatus(profile, projection: projection)
-                        }
+                HStack(spacing: StudioSpacing.medium) {
+                    profileIcon(profile)
+                    profileDetails(profile, projection: projection)
+                    Spacer(minLength: StudioSpacing.small)
+                    if profile.imageID != nil,
+                       let reason = projection.configurationUnavailableReason(for: profile.id) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(StudioPalette.amber)
+                            .help(reason)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +524,8 @@ struct StudioBootProfilesView: View {
             profileControls(profile, projection: projection)
         }
         .padding(.horizontal, StudioSpacing.medium)
-        .padding(.vertical, StudioSpacing.small)
+        .frame(minHeight: 44)
+        .padding(.vertical, 6)
         .background { StudioContentRowBackground(state: visualState) }
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous))
         .onHover { isHovering in
@@ -260,58 +554,37 @@ struct StudioBootProfilesView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: StudioSpacing.small) {
-                Text(profile.name).font(StudioTypography.groupTitle)
-                if projection.effectiveDefaultProfileID == profile.id {
-                    Label("Next menu default", systemImage: "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(StudioPalette.mint)
-                } else if profile.isDefault {
-                    Label("Configured default", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(StudioPalette.amber)
-                        .help("This configured default is waiting for current client-menu validation.")
+                Text(profile.name)
+                    .font(StudioTypography.groupTitle)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(profile.name)
+                if profile.isDefault {
+                    Image(systemName: "star.fill")
+                        .font(.caption2)
+                        .foregroundStyle(StudioPalette.cyan)
+                        .help("Your preferred default is saved. The server validates the next published menu.")
+                        .accessibilityLabel("Configured default")
                 }
             }
-            Text(profile.subtitle)
+            Text("\(profile.subtitle) · \(profile.installMode == .manual ? "Manual" : "Automated") · \(profile.firmwareDisplay)")
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            if let reason = projection.unavailableReason(for: profile.id) {
-                Label("Qualification pending", systemImage: "checkmark.circle.badge.questionmark")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(StudioPalette.amber)
-                    .help(reason)
-                    .lineLimit(1)
-            }
-            Text("\(profile.installMode == .manual ? "Manual" : "Automated") · \(profile.firmwareDisplay) · \(profile.timeoutSeconds)s")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.tertiary)
-            if let target = profile.customization?.hardwareTarget {
-                Label(target.title, systemImage: "cpu")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
         }
-    }
-
-    private func profileStatus(
-        _ profile: StudioBootProfile,
-        projection: StudioBootMenuProjection
-    ) -> some View {
-        let validation = profileValidation(profile, projection: projection)
-        return StudioStatusPill(
-            text: validation.title,
-            symbol: validation.symbol,
-            color: validation.color
-        )
     }
 
     private func profileControls(
         _ profile: StudioBootProfile,
         projection: StudioBootMenuProjection
     ) -> some View {
-        let publicationFailure = projection.unavailableReason(for: profile.id)
-        let enablingFailure = profile.isEnabled ? nil : publicationFailure
+        let enablingFailure = profile.isEnabled
+            ? nil
+            : (projection.configurationUnavailableReason(for: profile.id)
+               ?? StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+                   image: model.snapshot.images.first { $0.id == profile.imageID },
+                   sourceMode: profile.windowsSMBMode, customization: profile.customization
+               ))
         return HStack(spacing: StudioSpacing.small) {
             Toggle(
                 "",
@@ -328,7 +601,7 @@ struct StudioBootProfilesView: View {
                 profileOperationAvailability(
                     profile,
                     additionalFailure: enablingFailure,
-                    enabledHelp: profile.isEnabled ? "Disable this client-menu entry." : "Enable this client-menu entry."
+                    enabledHelp: profile.isEnabled ? "Disable this profile." : "Enable this profile in your catalog. The server checks network boot eligibility before publication."
                 )
             )
             .accessibilityLabel("Enable \(profile.name)")
@@ -351,8 +624,12 @@ struct StudioBootProfilesView: View {
         _ profile: StudioBootProfile,
         projection: StudioBootMenuProjection
     ) -> some View {
-        let publicationFailure = projection.unavailableReason(for: profile.id)
-        let enablingFailure = profile.isEnabled ? nil : publicationFailure
+        let configurationFailure = projection.configurationUnavailableReason(for: profile.id)
+            ?? StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+                image: model.snapshot.images.first { $0.id == profile.imageID },
+                sourceMode: profile.windowsSMBMode, customization: profile.customization
+            )
+        let enablingFailure = profile.isEnabled ? nil : configurationFailure
         if !profile.isDefault {
             Button("Make Default", systemImage: "checkmark.circle") {
                 model.makeDefaultProfile(profile.id)
@@ -360,13 +637,18 @@ struct StudioBootProfilesView: View {
             .studioControlAvailability(
                 profileOperationAvailability(
                     profile,
-                    additionalFailure: publicationFailure,
-                    enabledHelp: "Use this eligible entry as the default in the next published client menu."
+                    additionalFailure: configurationFailure,
+                    enabledHelp: "Enable this profile and save it as your preferred default. The server checks network boot eligibility before publication."
                 )
             )
             .accessibilityIdentifier(StudioControlID.Profiles.control("makeDefault", id: profile.id))
         }
         if isAuthenticatedWindowsSMBProfile(profile) {
+            Button("Try on a PC…", systemImage: "laptopcomputer.and.arrow.down") {
+                profilePendingPCBoot = profile
+            }
+            .studioControlAvailability(physicalPCBootControlAvailability(profile))
+            .accessibilityIdentifier(StudioControlID.Profiles.control("tryOnPCMenu", id: profile.id))
             Button("Regenerate SMB Install Token", systemImage: "key.horizontal.fill") {
                 model.regenerateWindowsSMBToken(for: profile.id)
             }
@@ -386,7 +668,7 @@ struct StudioBootProfilesView: View {
             profileOperationAvailability(
                 profile,
                 additionalFailure: enablingFailure,
-                enabledHelp: profile.isEnabled ? "Disable this client-menu entry." : "Enable this client-menu entry."
+                enabledHelp: profile.isEnabled ? "Disable this profile." : "Enable this profile in your catalog. The server checks network boot eligibility before publication."
             )
         )
         .accessibilityIdentifier(StudioControlID.Profiles.control("toggle", id: profile.id))
@@ -432,174 +714,7 @@ struct StudioBootProfilesView: View {
     }
 
     private func bootMenuPreview(_ projection: StudioBootMenuProjection) -> some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.large) {
-            activeClientMenuCard
-            if let catalogue = StudioBootCatalogueStatusSource.resolve(
-                model.snapshot.activeBootMenu
-            ) {
-                StudioBootCatalogueStatusView(catalogue: catalogue)
-            }
-            nextEligiblePlanCard(projection)
-        }
-    }
-
-    private var activeClientMenuCard: some View {
-        let presentation = StudioActiveBootMenuPresentation.resolve(model.snapshot.activeBootMenu)
-        return GroupBox {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(presentation.title)
-                            .font(StudioTypography.groupTitle)
-                            .accessibilityIdentifier("profiles.activeClientMenu.title")
-                        Text("Immutable daemon publication")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: presentation.state == .active ? "antenna.radiowaves.left.and.right" : "questionmark.circle")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-
-                Text(presentation.detail)
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if presentation.entries.isEmpty {
-                    Text(presentation.state == .none ? "No entries are currently advertised." : "No immutable entries are available to display.")
-                        .font(StudioTypography.body.monospaced().weight(.medium))
-                        .foregroundStyle(.primary)
-                        .padding(.vertical, StudioSpacing.small)
-                } else {
-                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                        ForEach(presentation.entries, id: \.id) { entry in
-                            let isDefault = entry.id == presentation.defaultEntryID
-                            HStack(spacing: StudioSpacing.small) {
-                                Image(systemName: isDefault ? "chevron.right" : "circle.fill")
-                                    .font(.system(size: isDefault ? 10 : 4, weight: .bold))
-                                Text(entry.title)
-                                    .font(.system(size: 11, weight: isDefault ? .bold : .regular, design: .monospaced))
-                                Spacer()
-                                Text(entry.allowedFirmware.map(\.rawValue).joined(separator: ", "))
-                                    .font(.system(size: 9, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .foregroundStyle(isDefault ? StudioPalette.mint : .primary)
-                            .padding(.vertical, StudioSpacing.xSmall)
-                        }
-                    }
-                }
-
-                if presentation.desiredMatchesActive == false {
-                    Label(
-                        "Desired settings differ from this on-wire generation. Publish again before treating the menu as current.",
-                        systemImage: "exclamationmark.triangle.fill"
-                    )
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(StudioPalette.amber)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .background(
-            StudioPalette.groupedSurface,
-            in: RoundedRectangle(cornerRadius: StudioRadius.group, style: .continuous)
-        )
-        .accessibilityIdentifier("profiles.activeClientMenu")
-        .accessibilityElement(children: .contain)
-    }
-
-    private func nextEligiblePlanCard(_ projection: StudioBootMenuProjection) -> some View {
-        let timeout = projection.entries.first(where: \.isDefault)?.profile.timeoutSeconds ?? 8
-        return GroupBox {
-            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Network boot entries").font(StudioTypography.groupTitle)
-                        Text("Desired catalog · not active until publication")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "display").foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-
-                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                    ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
-                        let entries = projection.entries(for: mode)
-                        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-                            Text(mode == .legacyBIOS ? "LEGACY BIOS" : "UEFI X86-64")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            if entries.isEmpty {
-                                Label("No compatible entry · local boot fallback", systemImage: "arrow.uturn.backward.circle")
-                                    .font(StudioTypography.caption)
-                                    .foregroundStyle(StudioPalette.amber)
-                            } else {
-                                ForEach(entries) { entry in
-                                    HStack(spacing: StudioSpacing.small) {
-                                        Image(systemName: entry.isDefault ? "chevron.right" : "circle.fill")
-                                            .font(.system(size: entry.isDefault ? 10 : 4, weight: .bold))
-                                        Text(entry.profile.name)
-                                            .font(.system(size: 11, weight: entry.isDefault ? .bold : .regular, design: .monospaced))
-                                        Spacer()
-                                    }
-                                    .foregroundStyle(entry.isDefault ? StudioPalette.cyan : .primary)
-                                    .padding(.vertical, StudioSpacing.xSmall)
-                                }
-                            }
-                        }
-                    }
-
-                    Text(
-                        projection.entries.isEmpty
-                            ? "Returning to local boot in \(timeout) seconds…"
-                            : "Preferred default in \(timeout) seconds…"
-                    )
-                        .font(StudioTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, StudioSpacing.xSmall)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Eligible entries planned for the next iPXE publication, separated by firmware")
-
-                Label(
-                    model.canEditProfiles
-                        ? "BIOS and UEFI menus are generated at publish time; an incompatible branch returns to local boot. The live menu changes only after the privileged helper publishes it."
-                        : "This service connection is read-only.",
-                    systemImage: "checkmark.shield"
-                )
-                .font(StudioTypography.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func profileValidation(
-        _ profile: StudioBootProfile,
-        projection: StudioBootMenuProjection
-    ) -> (title: String, symbol: String, color: Color) {
-        if projection.unavailableReason(for: profile.id) != nil {
-            return profile.isEnabled
-                ? ("Enabled · verify", "checkmark.circle.fill", StudioPalette.amber)
-                : ("Verification needed", "checkmark.circle.badge.questionmark", StudioPalette.amber)
-        }
-        guard let imageID = profile.imageID else {
-            return ("Built in", "internaldrive", StudioPalette.cyan)
-        }
-        guard let image = model.snapshot.images.first(where: { $0.id == imageID }) else {
-            return ("Missing image", "xmark.octagon.fill", StudioPalette.rose)
-        }
-        switch image.readiness {
-        case .ready: return ("Ready", "checkmark.circle.fill", StudioPalette.mint)
-        case .actionRequired: return ("Review", "exclamationmark.triangle.fill", StudioPalette.amber)
-        case .importing: return ("Verifying", "clock.fill", StudioPalette.cyan)
-        case .unsupported: return ("Unsupported", "nosign", StudioPalette.rose)
-        }
+        StudioBootMenuPreviewView()
     }
 
     private var enabledProfileCount: Int {
@@ -680,11 +795,14 @@ struct StudioBootProfilesView: View {
         )
     }
 
-    private var selectedAuthenticatedSMBProfile: StudioBootProfile? {
-        guard let selectedProfileID = model.selectedProfileID,
-              let profile = model.snapshot.profiles.first(where: { $0.id == selectedProfileID }),
-              isAuthenticatedWindowsSMBProfile(profile) else { return nil }
-        return profile
+    private func physicalPCBootControlAvailability(_ profile: StudioBootProfile) -> StudioControlAvailability {
+        let availability = model.physicalPCBootAvailability(profileID: profile.id)
+        guard availability.isEnabled else { return availability }
+        if let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: model.snapshot.images.first { $0.id == profile.imageID },
+            sourceMode: profile.windowsSMBMode, customization: profile.customization
+        ) { return .disabled(reason) }
+        return availability
     }
 
     private func isAuthenticatedWindowsSMBProfile(_ profile: StudioBootProfile) -> Bool {
@@ -720,15 +838,14 @@ struct StudioBootProfilesView: View {
             allowedFirmware: StudioProfileEditorPolicy.suggestedFirmware(for: image),
             kernelArguments: StudioProfileEditorPolicy.suggestedKernelArguments(for: image),
             installMode: mode,
-            // Windows profiles start in the Rufus-style local-media lane. The
-            // authenticated SMB route remains an explicit choice in the
-            // separate Source access tab for the Q2 network transaction.
-            windowsSMBMode: image.family.coreFamily == .windows ? .notRequired : .authenticatedSession,
+            // New network profiles select the protected installer source.
+            // Editing an existing profile retains its saved source choice.
+            windowsSMBMode: .authenticatedSession,
             automatedInstall: mode == .automated
                 ? StudioProfileEditorPolicy.automatedInstallReference(for: image)
                 : nil,
             unattendedPayload: image.family.coreFamily == .windows
-                ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration(imageName: image.presentationTitle))
+                ? .windowsUnattend(StudioProfileEditorPolicy.windowsDefaultUnattendConfiguration(imageName: image.presentationTitle))
                 : nil,
             customization: StudioProfileEditorPolicy.customizationDraft(for: image)
         )
@@ -759,6 +876,175 @@ struct StudioBootProfilesView: View {
     }
 }
 
+struct StudioBootMenuPreviewView: View {
+    @Environment(StudioAppModel.self) private var model
+    @State private var menuPanel: StudioBootMenuPanel = .published
+
+    var body: some View {
+        let projection = StudioBootMenuPresentation.projection(
+            profiles: model.snapshot.profiles,
+            images: model.snapshot.images
+        )
+        ScrollView {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                Picker("Client menu view", selection: $menuPanel) {
+                    ForEach(StudioBootMenuPanel.allCases) { panel in
+                        Text(panel.rawValue).tag(panel)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("profiles.menuPanel")
+
+                switch menuPanel {
+                case .published:
+                    activeClientMenuCard
+                    if let catalogue = StudioBootCatalogueStatusSource.resolve(model.snapshot.activeBootMenu) {
+                        DisclosureGroup("Media cache status") {
+                            StudioBootCatalogueStatusView(catalogue: catalogue)
+                        }
+                        .font(.caption)
+                    }
+                case .preview:
+                    nextEligiblePlanCard(projection)
+                }
+            }
+            .padding(StudioSpacing.large)
+        }
+    }
+
+    private var activeClientMenuCard: some View {
+        let presentation = StudioActiveBootMenuPresentation.resolve(model.snapshot.activeBootMenu)
+        return StudioSectionContainer {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(presentation.title)
+                            .font(StudioTypography.groupTitle)
+                            .accessibilityIdentifier("profiles.activeClientMenu.title")
+                        Text("Reported by the server")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: presentation.state == .active ? "antenna.radiowaves.left.and.right" : "questionmark.circle")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+
+                Text(presentation.state == .active
+                     ? "\(presentation.entries.count) entries in the server's published menu"
+                     : "The server has not reported a published menu. Run Preflight before starting a deployment.")
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if presentation.entries.isEmpty {
+                    Button("Open Network", systemImage: "network") { model.navigate(to: .network) }
+                        .accessibilityIdentifier("profiles.openNetwork")
+                } else {
+                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                        ForEach(presentation.entries, id: \.id) { entry in
+                            let isDefault = entry.id == presentation.defaultEntryID
+                            HStack(spacing: StudioSpacing.small) {
+                                Image(systemName: isDefault ? "chevron.right" : "circle.fill")
+                                    .font(.system(size: isDefault ? 10 : 4, weight: .bold))
+                                Text(entry.title)
+                                    .font(.system(size: 11, weight: isDefault ? .bold : .regular, design: .monospaced))
+                                Spacer()
+                                Text(entry.allowedFirmware.map(\.rawValue).joined(separator: ", "))
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .foregroundStyle(isDefault ? StudioPalette.mint : .primary)
+                            .padding(.vertical, StudioSpacing.xSmall)
+                        }
+                    }
+                }
+
+                if presentation.desiredMatchesActive == false {
+                    Label(
+                        "Saved profile settings differ from the published menu. Check Network before deploying.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityIdentifier("profiles.activeClientMenu")
+        .accessibilityElement(children: .contain)
+    }
+
+    private func nextEligiblePlanCard(_ projection: StudioBootMenuProjection) -> some View {
+        let timeout = projection.entries.first(where: \.isDefault)?.profile.timeoutSeconds ?? 8
+        return StudioSectionContainer {
+            VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Planned client menu").font(StudioTypography.groupTitle)
+                        Text("Planned menu · updates after server publication")
+                            .font(StudioTypography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "display").foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    ForEach(PXECore.FirmwareMode.allCases, id: \.self) { mode in
+                        let entries = projection.entries(for: mode)
+                        VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                            Text(mode == .legacyBIOS ? "LEGACY BIOS" : "UEFI X86-64")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            if entries.isEmpty {
+                                Label("Server verification required", systemImage: "checkmark.shield")
+                                    .font(StudioTypography.caption)
+                                    .foregroundStyle(StudioPalette.amber)
+                            } else {
+                                ForEach(entries) { entry in
+                                    HStack(spacing: StudioSpacing.small) {
+                                        Image(systemName: entry.isDefault ? "chevron.right" : "circle.fill")
+                                            .font(.system(size: entry.isDefault ? 10 : 4, weight: .bold))
+                                        Text(entry.profile.name)
+                                            .font(.system(size: 11, weight: entry.isDefault ? .bold : .regular, design: .monospaced))
+                                        Spacer()
+                                    }
+                                    .foregroundStyle(entry.isDefault ? StudioPalette.cyan : .primary)
+                                    .padding(.vertical, StudioSpacing.xSmall)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        projection.entries.isEmpty
+                            ? "\(model.snapshot.profiles.filter(\.isEnabled).count) enabled in your catalog. The server confirms eligible entries when it publishes."
+                            : "Preferred default in \(timeout) seconds…"
+                    )
+                        .font(StudioTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, StudioSpacing.xSmall)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Eligible entries planned for the next iPXE publication, separated by firmware")
+
+                Label(
+                    model.canEditProfiles
+                        ? "The server offers only entries verified for each client's firmware. Changes take effect after the server publishes a new menu."
+                        : model.profileEditingHelp,
+                    systemImage: "checkmark.shield"
+                )
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct StudioBootMenuEntry: Identifiable, Hashable, Sendable {
     var profile: StudioBootProfile
     var isDefault: Bool
@@ -769,10 +1055,17 @@ struct StudioBootMenuEntry: Identifiable, Hashable, Sendable {
 struct StudioBootMenuProjection: Hashable, Sendable {
     var entries: [StudioBootMenuEntry]
     var unavailableReasons: [UUID: String]
+    // Configuration permits editing local intent; publication adds client
+    // qualification. Never use publication-only reasons to lock these actions.
+    var configurationUnavailableReasons: [UUID: String] = [:]
     var effectiveDefaultProfileID: UUID?
 
     func unavailableReason(for profileID: UUID) -> String? {
         unavailableReasons[profileID]
+    }
+
+    func configurationUnavailableReason(for profileID: UUID) -> String? {
+        configurationUnavailableReasons[profileID]
     }
 
     /// Returns the deterministic menu branch for one firmware family. The
@@ -789,6 +1082,33 @@ struct StudioBootMenuProjection: Hashable, Sendable {
 }
 
 enum StudioBootMenuPresentation {
+    static func publicationExplanation(_ detail: String) -> String {
+        let explanations: [(PXECore.BootClientPublicationBlockReason, String)] = [
+            (.ubuntuQ0Q1EvidenceRequired,
+             "Ubuntu network boot requires a verified complete client route. The server checks this before offering the image to PCs. Review Boot Profiles and Preflight for the current result."),
+            (.windowsQ2EvidenceRequired,
+             "Windows network boot requires a verified Windows PE boot and installer connection. The server checks this before offering the image to PCs. Review Boot Profiles and Preflight for the current result."),
+            (.familyQualificationEvidenceRequired,
+             "The server checks this image's complete network boot route before offering it to PCs. Review Boot Profiles and Preflight for the current result."),
+        ]
+        return explanations.reduce(detail) { result, explanation in
+            result.replacingOccurrences(of: explanation.0.serviceMessage, with: explanation.1)
+        }
+    }
+
+    /// Local enabled/default intent can be saved once media and profile
+    /// configuration are valid. Client qualification is checked separately
+    /// when the service publishes the network menu.
+    static func configurationUnavailableReason(
+        for profile: StudioBootProfile,
+        images: [StudioBootImage]
+    ) -> String? {
+        let imagesByID = images.reduce(into: [UUID: StudioBootImage]()) {
+            $0[$1.id] = $1
+        }
+        return configurationUnavailableReason(for: profile, imagesByID: imagesByID)
+    }
+
     static func projection(
         profiles: [StudioBootProfile],
         images: [StudioBootImage]
@@ -796,8 +1116,17 @@ enum StudioBootMenuPresentation {
         let imagesByID = images.reduce(into: [UUID: StudioBootImage]()) {
             $0[$1.id] = $1
         }
+        var configurationUnavailableReasons: [UUID: String] = [:]
         let unavailableReasons = profiles.reduce(into: [UUID: String]()) { result, profile in
-            if let reason = publicationUnavailableReason(for: profile, imagesByID: imagesByID) {
+            let configurationReason = configurationUnavailableReason(for: profile, imagesByID: imagesByID)
+            if let configurationReason {
+                configurationUnavailableReasons[profile.id] = configurationReason
+            }
+            if let reason = publicationUnavailableReason(
+                for: profile,
+                imagesByID: imagesByID,
+                configurationReason: configurationReason
+            ) {
                 result[profile.id] = reason
             }
         }
@@ -815,6 +1144,7 @@ enum StudioBootMenuPresentation {
                 StudioBootMenuEntry(profile: $0, isDefault: $0.id == effectiveDefaultID)
             },
             unavailableReasons: unavailableReasons,
+            configurationUnavailableReasons: configurationUnavailableReasons,
             effectiveDefaultProfileID: effectiveDefaultID
         )
     }
@@ -833,10 +1163,24 @@ enum StudioBootMenuPresentation {
         let imagesByID = images.reduce(into: [UUID: StudioBootImage]()) {
             $0[$1.id] = $1
         }
-        return publicationUnavailableReason(for: profile, imagesByID: imagesByID)
+        return publicationUnavailableReason(
+            for: profile,
+            imagesByID: imagesByID,
+            configurationReason: configurationUnavailableReason(for: profile, imagesByID: imagesByID)
+        )
     }
 
     private static func publicationUnavailableReason(
+        for profile: StudioBootProfile,
+        imagesByID: [UUID: StudioBootImage],
+        configurationReason: String?
+    ) -> String? {
+        if let configurationReason { return configurationReason }
+        guard let imageID = profile.imageID, let image = imagesByID[imageID] else { return nil }
+        return PXECore.BootClientPublicationPolicy.blockReason(for: image.family.coreFamily)?.serviceMessage
+    }
+
+    private static func configurationUnavailableReason(
         for profile: StudioBootProfile,
         imagesByID: [UUID: StudioBootImage]
     ) -> String? {
@@ -846,12 +1190,12 @@ enum StudioBootMenuPresentation {
         guard profile.customScript == nil else {
             return "Custom iPXE scripts are not enabled in the production client menu."
         }
+        guard profile.windowsSMBMode != .guestLabNonQualifying else {
+            return "Guest SMB profiles can be saved only as disabled drafts. Choose protected SMB or local media before enabling this profile."
+        }
         guard let imageID = profile.imageID,
               let image = imagesByID[imageID] else {
             return "The profile does not resolve to a current boot image."
-        }
-        if let block = PXECore.BootClientPublicationPolicy.blockReason(for: image.family.coreFamily) {
-            return block.serviceMessage
         }
         guard image.readiness == .ready else {
             return image.readinessDetail
@@ -861,6 +1205,72 @@ enum StudioBootMenuPresentation {
             return "The profile enables firmware that the image has not validated."
         }
         return nil
+    }
+}
+
+private struct StudioPhysicalPCBootSheet: View {
+    @Environment(StudioAppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let profileID: UUID
+
+    private var availability: StudioControlAvailability {
+        model.physicalPCBootAvailability(profileID: profileID)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+            Label("Try on a PC", systemImage: "laptopcomputer.and.arrow.down")
+                .font(.title2.weight(.semibold))
+            Text(model.snapshot.profiles.first(where: { $0.id == profileID })?.name ?? "Windows installation")
+                .font(.headline)
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                    Label("\(model.interfaceName) · \(model.serverAddress)", systemImage: "network")
+                        .font(.body.monospaced())
+                    Text("Connect the PC to the same wired network. After starting, choose IPv4 network boot on the PC and select this profile from its menu.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("IPXease detects the PC and prepares its protected Windows source when you select the profile. Preflight runs before the server starts.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Label("Windows Setup stays interactive. You choose the target disk on the PC.", systemImage: "cursorarrow.click")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("This starts one profile for a first hardware test, for up to four hours. Compatibility is confirmed by the result on your PC. Stop Server closes the installation source and network services.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !availability.isEnabled {
+                Label(availability.help, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier(StudioControlID.PhysicalPC.cancel)
+                Spacer()
+                Button("Start Network Installation", systemImage: "play.fill") {
+                    if model.startPhysicalPCBoot(profileID: profileID) { dismiss() }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .studioControlAvailability(availability)
+                .accessibilityIdentifier(StudioControlID.PhysicalPC.start)
+            }
+        }
+        .padding(StudioSpacing.xLarge)
+        .frame(width: 520)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(StudioControlID.PhysicalPC.sheet)
     }
 }
 
@@ -945,6 +1355,48 @@ enum StudioProfileEditorPolicy {
         )
     }
 
+    /// Ordinary drafts keep compatibility changes opt-in. Qualification-only
+    /// defaults remain in the explicitly named lab helper below.
+    static func windowsDefaultUnattendConfiguration(
+        imageName: String? = nil
+    ) -> PXECore.WindowsUnattendConfiguration {
+        PXECore.WindowsUnattendConfiguration(
+            imageName: imageName ?? "Windows 11 IoT Enterprise LTSC 2024",
+            localAccountUsername: "Admin",
+            localAccountFullName: "Administrator",
+            localAccountPassword: "",
+            autoLogon: false,
+            compatibilityOverrides: PXECore.WindowsCompatibilityOverrides(),
+            firstLogonCommands: []
+        )
+    }
+
+    static func applyWindowsCompatibilityOverride(
+        _ keyPath: WritableKeyPath<PXECore.WindowsCompatibilityOverrides, Bool>,
+        enabled: Bool,
+        to configuration: inout PXECore.WindowsUnattendConfiguration
+    ) {
+        var overrides = configuration.compatibilityOverrides
+            ?? PXECore.WindowsCompatibilityOverrides()
+        overrides[keyPath: keyPath] = enabled
+        configuration.compatibilityOverrides = overrides
+    }
+
+    static func isWindowsProductKeyRequested(
+        in configuration: PXECore.WindowsUnattendConfiguration
+    ) -> Bool {
+        configuration.productKey != nil
+    }
+
+    static func isValidWindowsProductKey(_ productKey: String?) -> Bool {
+        guard let productKey else { return true }
+        let compact = productKey
+            .replacingOccurrences(of: "-", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        return compact.count == 25 && compact.allSatisfy { $0.isNumber || ("A"..."Z").contains($0) }
+    }
+
     static func windowsLabCompatibilityOverrides() -> PXECore.WindowsCompatibilityOverrides {
         PXECore.WindowsCompatibilityOverrides(
             bypassTPMCheck: true,
@@ -991,7 +1443,7 @@ enum StudioProfileEditorPolicy {
             if imageFamily == .windows {
                 if profile.unattendedPayload == nil {
                     profile.unattendedPayload = .windowsUnattend(
-                        windowsLabUnattendConfiguration(imageName: imageName)
+                        windowsDefaultUnattendConfiguration(imageName: imageName)
                     )
                 }
             } else {
@@ -1007,7 +1459,7 @@ enum StudioProfileEditorPolicy {
             profile.isDefault = false
             if imageFamily == .windows, profile.unattendedPayload == nil {
                 profile.unattendedPayload = .windowsUnattend(
-                    windowsLabUnattendConfiguration(imageName: imageName)
+                    windowsDefaultUnattendConfiguration(imageName: imageName)
                 )
             }
             return true
@@ -1146,17 +1598,9 @@ enum StudioProfileEditorPolicy {
 
 struct StudioCustomizationDraftSections: View {
     @Binding var draft: PXECore.BootInstallCustomizationProfile
+    @Binding var assetPathsText: String
+    @Binding var driverSourceText: String
     let image: StudioBootImage?
-    @State private var driverSourceText: String
-
-    init(
-        draft: Binding<PXECore.BootInstallCustomizationProfile>,
-        image: StudioBootImage?
-    ) {
-        self._draft = draft
-        self.image = image
-        self._driverSourceText = State(initialValue: draft.wrappedValue.driverSourceID?.uuidString ?? "")
-    }
 
     var body: some View {
         Section {
@@ -1226,11 +1670,10 @@ struct StudioCustomizationDraftSections: View {
                     StudioControlID.Profiles.Editor.Customization.firmware("arguments", mode: mode)
                 )
             }
-            TextField("Driver source ID (optional)", text: $driverSourceText)
-                .accessibilityIdentifier(StudioControlID.Profiles.Editor.Customization.driverSourceID)
-                .onChange(of: driverSourceText) { _, value in
-                    draft.driverSourceID = UUID(uuidString: value.trimmingCharacters(in: .whitespacesAndNewlines))
-                }
+            if image?.family.coreFamily != .windows {
+                TextField("Driver source ID (optional)", text: $driverSourceText)
+                    .accessibilityIdentifier(StudioControlID.Profiles.Editor.Customization.driverSourceID)
+            }
         } header: {
             Text("Source, firmware, and drivers")
         } footer: {
@@ -1238,15 +1681,18 @@ struct StudioCustomizationDraftSections: View {
         }
 
         Section {
-            TextEditor(text: assetPathsBinding())
+            TextEditor(text: $assetPathsText)
                 .font(.system(.body, design: .monospaced))
                 .frame(minHeight: 90)
                 .accessibilityLabel("Boot asset paths")
                 .accessibilityIdentifier(StudioControlID.Profiles.Editor.Customization.assetPaths)
             if draft.assets.isEmpty {
-                Text("No boot assets selected in this draft.")
+                Text("No existing asset records.")
                     .foregroundStyle(.secondary)
             } else {
+                Text("Existing asset records")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 ForEach(draft.assets) { asset in
                     Label("\(asset.kind.rawValue): \(asset.relativePath.rawValue)", systemImage: "shippingbox")
                         .font(.caption)
@@ -1271,21 +1717,33 @@ struct StudioCustomizationDraftSections: View {
         } header: {
             Text("Assets and recipe draft")
         } footer: {
-            Text("One relative asset path per line. Recipe drafts are never equivalent to a verified recipe pack.")
+            Text("One relative asset path per line. Save applies path changes; unchanged asset records are preserved. Recipe drafts are never equivalent to a verified recipe pack.")
         }
 
-        Section("Authoritative review") {
-            if let image {
-                Label("Image readiness remains \(image.readiness.rawValue)", systemImage: image.readiness.symbol)
-                    .foregroundStyle(StudioPalette.readinessColor(image.readiness))
+        Section("Current image checks") {
+            let review = StudioProfileWorkflowPresentation.authorityReview(image: image, customization: draft)
+            if let readiness = review.readiness {
+                Label("Image readiness: \(readiness.rawValue)", systemImage: readiness.symbol)
+                    .foregroundStyle(StudioPalette.readinessColor(readiness))
             }
-            ForEach(draft.blockedReasons, id: \.self) { reason in
-                Label(reason, systemImage: "lock.trianglebadge.exclamationmark")
-                    .foregroundStyle(StudioPalette.amber)
-            }
-            ForEach(draft.warnings, id: \.self) { warning in
-                Label(warning, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
+            Text(review.currentDetail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            let displayNotes = review.savedNotes
+            if !displayNotes.isEmpty || !draft.warnings.isEmpty {
+                DisclosureGroup("Earlier draft notes (\(displayNotes.count + draft.warnings.count))") {
+                    Text("These notes were saved with this draft. Current image checks above determine its preparation status.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(displayNotes.enumerated()), id: \.offset) { _, reason in
+                        Text(reason).font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(draft.warnings.enumerated()), id: \.offset) { _, warning in
+                        Text(warning).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("profiles.editor.review.savedNotes")
             }
             if !draft.observedFacts.isEmpty {
                 DisclosureGroup("Observed facts (\(draft.observedFacts.count))") {
@@ -1351,18 +1809,6 @@ struct StudioCustomizationDraftSections: View {
         )
     }
 
-    private func assetPathsBinding() -> Binding<String> {
-        Binding(
-            get: { draft.assets.map { $0.relativePath.rawValue }.joined(separator: "\n") },
-            set: { value in
-                draft.assets = value.split(whereSeparator: \.isNewline).compactMap { line in
-                    guard let path = try? PXECore.ManagedRelativePath(String(line).trimmingCharacters(in: .whitespaces)) else { return nil }
-                    return PXECore.BootAsset(kind: .other, relativePath: path)
-                }
-            }
-        )
-    }
-
     private func recipeDraftBinding() -> Binding<Bool> {
         Binding(
             get: { draft.recipeDraft != nil },
@@ -1401,31 +1847,50 @@ struct StudioCustomizationDraftSections: View {
     }
 }
 
+enum StudioProfileEditorPersistencePresentation {
+    static func failureMessage(blockingReason: String?) -> String {
+        blockingReason ?? "The profile could not be saved. Your draft remains open; try again."
+    }
+}
+
 struct StudioProfileEditor: View {
+    @Environment(StudioAppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var profile: PXECore.BootProfile
     @State private var argumentsText: String
     @State private var customScriptDraftEnabled: Bool
     @State private var customScriptText: String
     @State private var customization: PXECore.BootInstallCustomizationProfile
+    @State private var assetPathsText: String
+    @State private var driverSourceText: String
     @State private var windowsPasswordEnabled: Bool
     @State private var isSaving = false
     @State private var persistenceError: String?
+    @State private var isShowingDriverPicker = false
+    @State private var driverImportTask: Task<Void, Never>?
+    @State private var driverImportFailure: String?
     let images: [StudioBootImage]
-    let onSave: (PXECore.BootProfile, @escaping (Bool) -> Void) -> Void
+    let saveControlAvailability: @MainActor (UUID) -> StudioControlAvailability
+    let onSave: (PXECore.BootProfile, @escaping (Bool, String?) -> Void) -> Void
 
     init(
         profile: PXECore.BootProfile,
         images: [StudioBootImage],
-        onSave: @escaping (PXECore.BootProfile, @escaping (Bool) -> Void) -> Void
+        saveControlAvailability: @escaping @MainActor (UUID) -> StudioControlAvailability,
+        onSave: @escaping (PXECore.BootProfile, @escaping (Bool, String?) -> Void) -> Void
     ) {
         _profile = State(initialValue: profile)
         _argumentsText = State(initialValue: profile.kernelArguments.joined(separator: "\n"))
         _customScriptDraftEnabled = State(initialValue: profile.customScript != nil)
         _customScriptText = State(initialValue: profile.customScript ?? "")
         self.images = images
+        self.saveControlAvailability = saveControlAvailability
         self.onSave = onSave
-        _customization = State(initialValue: profile.customization ?? StudioProfileEditorPolicy.customizationDraft(for: images.first { $0.id == profile.imageID }))
+        let customization = profile.customization
+            ?? StudioProfileEditorPolicy.customizationDraft(for: images.first { $0.id == profile.imageID })
+        _customization = State(initialValue: customization)
+        _assetPathsText = State(initialValue: customization.assets.map { $0.relativePath.rawValue }.joined(separator: "\n"))
+        _driverSourceText = State(initialValue: customization.driverSourceID?.uuidString ?? "")
         let hasWindowsPassword: Bool
         if case let .windowsUnattend(configuration)? = profile.unattendedPayload {
             hasWindowsPassword = !configuration.localAccountPassword.isEmpty
@@ -1451,25 +1916,6 @@ struct StudioProfileEditor: View {
             return "This imported image does not have the matching hash-bound configuration record."
         }
         return nil
-    }
-
-    private var canSave: Bool {
-        !profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && selectedImage != nil
-            && (!profile.isEnabled || selectedImage?.readiness == .ready)
-            && (!profile.isEnabled || !profile.allowedFirmware.isEmpty)
-            && (!customScriptDraftEnabled || !profile.isEnabled)
-            && (!customScriptDraftEnabled || !customScriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && automationUnavailableReason == nil
-            && (!windowsPasswordEnabled || !windowsConfiguration().localAccountPassword.isEmpty)
-            && (!windowsProductKeyEnabled || windowsProductKeyIsValid)
-            && (!windowsPostInstallEnabled || !windowsPostInstallCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            && (
-                profile.windowsSMBMode == .authenticatedSession
-                    || profile.windowsSMBMode == .notRequired
-                    || !profile.isEnabled
-            )
-            && installModeCanPersist
     }
 
     private var selectedImageFamily: PXECore.OperatingSystemFamily {
@@ -1517,7 +1963,7 @@ struct StudioProfileEditor: View {
         }
         guard selectedAutomatedReference != nil else {
             if let recommendation = selectedAutomatedRecommendation {
-                return "Gemma suggests \(recommendation.displayName). The choice is pre-filled for review, but Automated unlocks only after import confirms the exact signed recipe and bundle hashes."
+                return "AI suggests \(recommendation.displayName). The choice is pre-filled for review, but Automated unlocks only after import confirms the exact signed recipe and bundle hashes."
             }
             return "This imported image must finish deterministic media verification before Unattended can be enabled."
         }
@@ -1544,7 +1990,7 @@ struct StudioProfileEditor: View {
         if case let .windowsUnattend(configuration)? = profile.unattendedPayload {
             return configuration
         }
-        return StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
+        return StudioProfileEditorPolicy.windowsDefaultUnattendConfiguration(
             imageName: selectedImage?.presentationTitle
         )
     }
@@ -1559,10 +2005,9 @@ struct StudioProfileEditor: View {
             },
             set: { enabled in
                 var configuration = windowsConfiguration()
-                var overrides = configuration.compatibilityOverrides
-                    ?? StudioProfileEditorPolicy.windowsLabCompatibilityOverrides()
-                overrides[keyPath: keyPath] = enabled
-                configuration.compatibilityOverrides = overrides
+                StudioProfileEditorPolicy.applyWindowsCompatibilityOverride(
+                    keyPath, enabled: enabled, to: &configuration
+                )
                 profile.unattendedPayload = .windowsUnattend(configuration)
             }
         )
@@ -1596,17 +2041,11 @@ struct StudioProfileEditor: View {
     }
 
     private var windowsProductKeyEnabled: Bool {
-        guard let productKey = windowsConfiguration().productKey else { return false }
-        return !productKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        StudioProfileEditorPolicy.isWindowsProductKeyRequested(in: windowsConfiguration())
     }
 
     private var windowsProductKeyIsValid: Bool {
-        guard let productKey = windowsConfiguration().productKey else { return true }
-        let compact = productKey
-            .replacingOccurrences(of: "-", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased()
-        return compact.count == 25 && compact.allSatisfy { $0.isNumber || ("A"..."Z").contains($0) }
+        StudioProfileEditorPolicy.isValidWindowsProductKey(windowsConfiguration().productKey)
     }
 
     private var windowsProductKeyToggleBinding: Binding<Bool> {
@@ -1710,8 +2149,8 @@ struct StudioProfileEditor: View {
 
                     Label(
                         windowsPasswordEnabled
-                            ? "The local account password is separate from, and never used as, an SMB credential."
-                            : "This local account uses a blank password; PXEase never uses it as an SMB credential.",
+                            ? "This password belongs to the Windows login account. Network source access is managed separately."
+                            : "This local account uses a blank password; IPXease never uses it as an SMB credential.",
                         systemImage: "person.badge.key"
                     )
                     .font(.caption)
@@ -1851,7 +2290,7 @@ struct StudioProfileEditor: View {
                     }
 
                     Label(
-                        "Rufus/iVentoy-style compatibility switches apply to both attended and unattended Windows test profiles. They do not prove or replace the authenticated SMB Q2 network route.",
+                        "Compatibility options apply to both manual and unattended Windows installation. Network installation also requires a protected source under Windows source access.",
                         systemImage: "lock.trianglebadge.exclamationmark"
                     )
                     .font(.caption)
@@ -1865,17 +2304,40 @@ struct StudioProfileEditor: View {
     }
 
     var body: some View {
-        NavigationStack {
+        let currentSaveAvailability = saveAvailability
+
+        return NavigationStack {
             Form {
+                if !isSaving, let reason = currentSaveAvailability.disabledReason {
+                    Section("Before saving") {
+                        Label(reason, systemImage: "info.circle")
+                            .foregroundStyle(StudioPalette.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(StudioControlID.Profiles.Editor.saveBlocker)
+                    }
+                }
+
                 Section("Profile") {
                     TextField("Name", text: $profile.name)
                         .accessibilityIdentifier(StudioControlID.Profiles.Editor.name)
                     Picker("Boot image", selection: $profile.imageID) {
                         ForEach(images) { image in
-                            Text("\(image.presentationTitle) — \(image.metadataSummary)").tag(image.id)
+                            Text(image.presentationTitle)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .tag(image.id)
                         }
                     }
+                    .pickerStyle(.menu)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .accessibilityIdentifier(StudioControlID.Profiles.Editor.image)
+                    if let selectedImage {
+                        Text(selectedImage.metadataSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Picker("Hardware target", selection: hardwareTargetBinding()) {
                         ForEach(PXECore.BootHardwareTarget.allCases, id: \.self) { target in
                             Text(target.title).tag(target)
@@ -1913,8 +2375,14 @@ struct StudioProfileEditor: View {
                     .accessibilityIdentifier(StudioControlID.Profiles.Editor.timeout)
                 }
 
+                if selectedImageFamily == .windows {
+                    windowsDriverSection
+                }
+
                 StudioCustomizationDraftSections(
                     draft: $customization,
+                    assetPathsText: $assetPathsText,
+                    driverSourceText: $driverSourceText,
                     image: selectedImage
                 )
 
@@ -1962,8 +2430,8 @@ struct StudioProfileEditor: View {
                         Label(
                             selectedImageFamily == .windows
                                 ? (profile.windowsSMBMode == .notRequired
-                                    ? "Attended Windows profile: Setup remains interactive and uses the local ISO/VM source without SMB."
-                                    : "Attended Windows profile: Setup remains interactive and the network source uses provider-managed authenticated SMB.")
+                                    ? "Local installer: Setup remains interactive and requires the ISO attached to the PC or VM."
+                                    : "Network installer: Setup remains interactive and IPXease supplies a protected installation source.")
                                 : "The client opens the validated interactive installer, live environment, or recovery flow.",
                             systemImage: "person.crop.circle"
                         )
@@ -1983,7 +2451,7 @@ struct StudioProfileEditor: View {
                     if let recommendation = selectedAutomatedRecommendation {
                         VStack(alignment: .leading, spacing: 6) {
                             Label(
-                                "Gemma recommends \(recommendation.displayName)",
+                                "AI recommends \(recommendation.displayName)",
                                 systemImage: "brain.head.profile"
                             )
                             .foregroundStyle(StudioPalette.interactiveTiffany)
@@ -2052,7 +2520,7 @@ struct StudioProfileEditor: View {
                 } header: {
                     Text("Installation")
                 } footer: {
-                    Text("Unattended options are available for supported imported media. Client publication is verified separately, and PXEase never silently falls back to Manual.")
+                    Text("Unattended options are available for supported imported media. Client publication is verified separately, and IPXease never silently falls back to Manual.")
                 }
 
                 if selectedImageFamily == .windows {
@@ -2069,7 +2537,7 @@ struct StudioProfileEditor: View {
                                         .foregroundStyle(.secondary)
                                         .fixedSize(horizontal: false, vertical: true)
                                     if profile.windowsSMBMode == .authenticatedSession {
-                                        Label("Network source selected: authenticated SMB is required for PXE/Q2.", systemImage: "checkmark.shield.fill")
+                                        Label("Network installer selected: IPXease manages protected source access for each PC.", systemImage: "checkmark.shield.fill")
                                             .foregroundStyle(StudioPalette.mint)
                                     } else {
                                         Label("Local source selected: this profile does not request an SMB credential.", systemImage: "externaldrive.fill")
@@ -2106,8 +2574,8 @@ struct StudioProfileEditor: View {
                                     if profile.windowsSMBMode != .authenticatedSession {
                                         Label(
                                             profile.windowsSMBMode == .guestLabNonQualifying
-                                                ? "Lab-only guest/no-password mode. The profile is forced disabled and cannot satisfy Q2."
-                                                : "Local-source mode: no SMB credential is requested; the Windows ISO/VM source is used instead for this Rufus-style test.",
+                                                ? "Guest access is a disabled lab draft and cannot be offered to network clients."
+                                                : "Local installer: attach the Windows ISO directly to the PC or VM before booting this profile.",
                                             systemImage: profile.windowsSMBMode == .guestLabNonQualifying
                                                 ? "exclamationmark.shield.fill"
                                                 : "externaldrive.fill"
@@ -2120,7 +2588,7 @@ struct StudioProfileEditor: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                     } else {
                                         Label(
-                                            "Credential: provider-managed at client admission. No static password field is exposed here.",
+                                            "IPXease creates temporary access credentials when the PC connects.",
                                             systemImage: "key.fill"
                                         )
                                         .foregroundStyle(StudioPalette.mint)
@@ -2135,7 +2603,7 @@ struct StudioProfileEditor: View {
                     } header: {
                         Text("Windows source access")
                     } footer: {
-                        Text("For Rufus-style attended and unattended Windows testing, choose Local source and use the ISO/VM directly without SMB. For the separate Q2 network transaction, choose Provider-managed authenticated SMB. The local Windows account and SMB credential are separate.")
+                        Text("Choose Provider-managed authenticated SMB to install over the network. Local source requires the ISO attached directly to the PC or VM. Windows login settings are separate from installation-source access.")
                     }
                 }
 
@@ -2167,7 +2635,7 @@ struct StudioProfileEditor: View {
                             .accessibilityLabel("Custom iPXE script draft")
                             .accessibilityIdentifier(StudioControlID.Profiles.Editor.customScript)
                         Label(
-                            "Stored as an explicit disabled draft. The production publisher rejects custom scripts until their escaping, asset binding, and Q2 qualification path are complete.",
+                            "You can save this script for later editing. Running custom scripts from the boot menu is not available yet.",
                             systemImage: "lock.trianglebadge.exclamationmark"
                         )
                         .foregroundStyle(StudioPalette.amber)
@@ -2175,13 +2643,14 @@ struct StudioProfileEditor: View {
                 } header: {
                     Text("Custom boot")
                 } footer: {
-                    Text("Custom boot is visible and editable for experimentation, but it cannot be enabled or advertised by the current fail-closed client publisher.")
+                    Text("Custom scripts are saved as disabled drafts and stay out of the client boot menu.")
                 }
 
                 if let persistenceError {
                     Section {
                         Label(persistenceError, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(StudioPalette.amber)
+                            .accessibilityIdentifier(StudioControlID.Profiles.Editor.saveError)
                     }
                 }
             }
@@ -2203,66 +2672,45 @@ struct StudioProfileEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        profile.kernelArguments = argumentsText
-                            .split(whereSeparator: \.isNewline)
-                            .map { String($0).trimmingCharacters(in: .whitespaces) }
-                            .filter { !$0.isEmpty }
-                        let trimmedCustomScript = customScriptText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        profile.customScript = customScriptDraftEnabled && !trimmedCustomScript.isEmpty
-                            ? trimmedCustomScript
-                            : nil
-                        if profile.installMode == .manual {
-                            profile.automatedInstall = nil
-                            // Windows Setup options are shared by attended and
-                            // unattended profiles. Preserve the Windows
-                            // answer-file configuration when switching back to
-                            // attended mode. Schema-21 profiles lost this field
-                            // on restart, so saving one also materializes the
-                            // exact defaults currently shown by the editor.
-                            if selectedImageFamily == .windows,
-                               profile.unattendedPayload == nil {
-                                profile.unattendedPayload = .windowsUnattend(
-                                    StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
-                                        imageName: selectedImage?.presentationTitle
-                                    )
-                                )
-                            } else if selectedImageFamily != .windows {
-                                profile.unattendedPayload = nil
-                            }
-                        } else if selectedImageFamily == .windows,
-                                  profile.unattendedPayload == nil {
-                            profile.unattendedPayload = .windowsUnattend(
-                                StudioProfileEditorPolicy.windowsLabUnattendConfiguration(
-                                    imageName: selectedImage?.presentationTitle
-                                )
-                            )
+                        let availability = saveAvailability
+                        guard availability.isEnabled else {
+                            persistenceError = availability.disabledReason
+                            return
                         }
-                        profile.customization = customization
-                        profile.updatedAt = Date()
+                        do {
+                            profile = try profileForPersistence()
+                        } catch {
+                            persistenceError = error.localizedDescription
+                            return
+                        }
                         persistenceError = nil
                         isSaving = true
-                        onSave(profile) { succeeded in
+                        onSave(profile) { succeeded, blockingReason in
                             isSaving = false
                             if succeeded {
                                 dismiss()
                             } else {
-                                persistenceError = "The profile was not saved. Review the reported error and try again."
+                                persistenceError = StudioProfileEditorPersistencePresentation.failureMessage(
+                                    blockingReason: blockingReason
+                                )
                             }
                         }
                     }
-                    .studioControlAvailability(saveAvailability)
+                    .studioControlAvailability(currentSaveAvailability)
                     .accessibilityIdentifier(StudioControlID.Profiles.Editor.save)
                 }
             }
             .onChange(of: profile.imageID) { _, imageID in
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
-                StudioProfileEditorPolicy.applyImageSelection(image, to: &profile)
-                profile.unattendedPayload = selectedImageFamily == .windows
-                    ? .windowsUnattend(StudioProfileEditorPolicy.windowsLabUnattendConfiguration(imageName: image.presentationTitle))
-                    : nil
+                StudioProfileDraftRules.selectImage(
+                    image,
+                    profile: &profile,
+                    windowsPasswordRequested: &windowsPasswordEnabled
+                )
                 customization = profile.customization
                     ?? StudioProfileEditorPolicy.customizationDraft(for: image)
+                assetPathsText = customization.assets.map { $0.relativePath.rawValue }.joined(separator: "\n")
+                driverSourceText = customization.driverSourceID?.uuidString ?? ""
                 argumentsText = image.kernelArguments.joined(separator: "\n")
             }
             .onChange(of: profile.windowsSMBMode) { _, mode in
@@ -2275,8 +2723,147 @@ struct StudioProfileEditor: View {
                 if !enabled { profile.isDefault = false }
             }
         }
-        .frame(minWidth: 760, minHeight: 720)
+        // Native sheet chrome sits outside this scrolling viewport. Leave room
+        // for its title and persistent Cancel/Save actions at the minimum window.
+        .frame(
+            minWidth: 720, idealWidth: 760, maxWidth: 840,
+            minHeight: 420, idealHeight: 480, maxHeight: 500
+        )
         .interactiveDismissDisabled(isSaving)
+        .fileImporter(
+            isPresented: $isShowingDriverPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first { prepareDriverPackage(url) }
+            case .failure(let error):
+                driverImportFailure = error.localizedDescription
+            }
+        }
+        .onDisappear { driverImportTask?.cancel() }
+    }
+
+    private func prepareDriverPackage(_ url: URL) {
+        guard driverImportTask == nil else { return }
+        let admittedImageID = profile.imageID
+        driverImportFailure = nil
+        driverImportTask = Task { @MainActor in
+            defer { driverImportTask = nil }
+            do {
+                let reference = try await model.importWindowsDriverPayload(from: url)
+                try Task.checkCancellation()
+                guard profile.imageID == admittedImageID, selectedImageFamily == .windows else { return }
+                customization.windowsDriverPayload = reference
+                customization.driverSourceID = reference.sourceID
+                driverSourceText = reference.sourceID.uuidString
+            } catch is CancellationError {
+                return
+            } catch {
+                driverImportFailure = error.localizedDescription
+            }
+        }
+    }
+
+    private func reviewExtractedDriverPackage(_ handoff: StudioExtractedDriverPackageHandoff) {
+        guard driverImportTask == nil else { return }
+        let admittedIdentity = extractedDriverPackageDraftIdentity
+        let admittedDraft: PXECore.BootProfile
+        do { admittedDraft = try admittedIdentity.materialized(at: Date()) }
+        catch { driverImportFailure = error.localizedDescription; return }
+        guard let admittedCustomization = admittedDraft.customization,
+              handoff.matchesCurrentBindings(snapshot: model.snapshot, draft: admittedDraft) else {
+            driverImportFailure = "The saved profile or image changed. Review the extracted package again from Drivers."
+            return
+        }
+        driverImportFailure = nil
+        driverImportTask = Task { @MainActor in
+            defer { driverImportTask = nil }
+            do {
+                let reference = try await model.importExtractedWindowsDriverPayload(handoff)
+                try Task.checkCancellation()
+                guard model.pendingExtractedDriverPackageHandoff?.id == handoff.id,
+                      handoff.matchesCurrentBindings(snapshot: model.snapshot, draft: admittedDraft),
+                      extractedDriverPackageDraftIdentity == admittedIdentity else {
+                    throw WindowsServicingError.sourceChanged
+                }
+                // Keep the asset identities created by the single admitted
+                // materialization; Save will reuse them for untouched paths.
+                customization = admittedCustomization
+                customization.windowsDriverPayload = reference
+                customization.driverSourceID = reference.sourceID
+                driverSourceText = reference.sourceID.uuidString
+                model.dismissExtractedDriverPackageHandoff(handoff.id)
+            } catch is CancellationError { return }
+            catch { driverImportFailure = error.localizedDescription }
+        }
+    }
+
+    private var windowsDriverSection: some View {
+        let info = StudioProfileWorkflowPresentation.drivers(
+            customization: customization, sources: model.windowsDriverSources
+        )
+        let requirement = StudioProfileWorkflowPresentation.driverDeliveryRequirement(
+            image: selectedImage, sourceMode: profile.windowsSMBMode
+        )
+        let blocked = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: selectedImage, sourceMode: profile.windowsSMBMode, customization: customization
+        )
+        return Section("Windows drivers") {
+            if let handoff = model.pendingExtractedDriverPackageHandoff, handoff.savedProfile.id == profile.id {
+                Text("Prepared extracted package: \(handoff.selection.infRelativePath)")
+                    .font(.body.weight(.medium))
+                Text("Review the exact retained closure before attaching it to this unsaved draft. Save and Enable remain separate; extraction does not establish signed-driver or hardware compatibility.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Review Prepared Driver Package", systemImage: "checklist") { reviewExtractedDriverPackage(handoff) }
+                    .disabled(driverImportTask != nil || isSaving)
+                    .accessibilityIdentifier("profiles.editor.windows.reviewExtractedPackage")
+                Button("Dismiss Prepared Package", role: .cancel) { model.dismissExtractedDriverPackageHandoff(handoff.id) }
+                    .disabled(driverImportTask != nil || isSaving)
+                    .accessibilityIdentifier("profiles.editor.windows.dismissExtractedPackage")
+            }
+            Label(info.title, systemImage: info.isAttached ? "cpu.fill" : "cpu")
+            Text(info.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if customization.windowsDriverPayload != nil {
+                Button("Remove Driver Package", systemImage: "minus.circle") {
+                    customization.windowsDriverPayload = nil
+                    customization.driverSourceID = nil
+                    driverSourceText = ""
+                    driverImportFailure = nil
+                }
+                .accessibilityIdentifier(StudioControlID.Profiles.Editor.Windows.removeDrivers)
+            }
+            Button(driverImportTask == nil ? "Choose Driver Package Folder…" : "Preparing Drivers…", systemImage: "folder.badge.plus") {
+                isShowingDriverPicker = true
+            }
+            .disabled(driverImportTask != nil || model.isAddingWindowsDriverSource
+                      || model.isRefreshingWindowsDriverSources || (profile.isEnabled && requirement != nil))
+            .accessibilityIdentifier(StudioControlID.Profiles.Editor.Windows.chooseDrivers)
+            Text("Choose the extracted x64 package folder. For Intel VMD, choose the VMD folder containing iaStorVD.inf and its companion files. Save attaches the prepared package to this profile.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let reason = blocked ?? (profile.isEnabled ? requirement : nil) {
+                Label(reason, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("You can remove the package or disable this profile to retain it as a draft.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let driverImportFailure {
+                Label(driverImportFailure, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task { await model.refreshWindowsDriverSources() }
     }
 
     private func firmwareBinding(_ mode: PXECore.FirmwareMode) -> Binding<Bool> {
@@ -2294,50 +2881,37 @@ struct StudioProfileEditor: View {
     }
 
     private var profileEnabledAvailability: StudioControlAvailability {
-        if isSaving { return .disabled("Wait for the profile save to finish.") }
-        if let automationUnavailableReason { return .disabled(automationUnavailableReason) }
-        if profile.windowsSMBMode == .guestLabNonQualifying {
-            return .disabled("Guest SMB is a visible lab-only draft and cannot be enabled for client publication.")
-        }
-        if selectedImage?.readiness != .ready {
-            return .disabled("Keep this profile disabled until deterministic media verification reports the selected image Ready.")
-        }
-        return .enabled(profile.installMode == .automated
-            ? "Advertise this exact hash-bound unattended profile in the client boot menu."
-            : "Advertise this profile in the client boot menu.")
+        if !profile.isEnabled, let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: selectedImage, sourceMode: profile.windowsSMBMode, customization: customization
+        ) { return .disabled(reason) }
+        return StudioProfileDraftRules.enabledControlAvailability(
+            for: profile, image: selectedImage,
+            automationUnavailableReason: automationUnavailableReason, isSaving: isSaving
+        )
     }
 
     private var defaultEntryAvailability: StudioControlAvailability {
         if isSaving { return .disabled("Wait for the profile save to finish.") }
         guard profile.isEnabled else {
-            return .disabled("Enable this qualified profile before making it the default client entry.")
+            return .disabled("Enable this profile before making it the default client entry.")
         }
+        if let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: selectedImage, sourceMode: profile.windowsSMBMode, customization: customization
+        ) { return .disabled(reason) }
         if let automationUnavailableReason { return .disabled(automationUnavailableReason) }
         if profile.windowsSMBMode == .guestLabNonQualifying {
             return .disabled("A guest-SMB lab draft cannot become the default client entry.")
         }
-        return .enabled("Use this enabled profile as the configured default client entry.")
+        return .enabled("Save this enabled profile as your preferred default. The server checks network boot eligibility before publication.")
     }
 
     private func firmwareAvailability(
         _ mode: PXECore.FirmwareMode
     ) -> StudioControlAvailability {
-        if isSaving { return .disabled("Wait for the profile save to finish.") }
-        guard let selectedImage else {
-            return .disabled("Select an imported boot image before choosing firmware modes.")
-        }
-        guard StudioProfileEditorPolicy.isFirmwareModeSelectable(
-            mode,
-            image: selectedImage,
-            profileEnabled: profile.isEnabled
-        ) else {
-            return .disabled(profile.isEnabled
-                ? "The verified image does not support \(firmwareLabel(mode)). Disable the profile to record draft intent without publishing it."
-                : "The selected image does not support \(firmwareLabel(mode)).")
-        }
-        return .enabled(profile.isEnabled
-            ? "Offer this verified profile to \(firmwareLabel(mode)) clients."
-            : "Record \(firmwareLabel(mode)) as draft intent; disabled drafts are not published.")
+        StudioProfileDraftRules.firmwareControlAvailability(
+            mode, for: profile, image: selectedImage,
+            isSaving: isSaving, modeLabel: firmwareLabel(mode)
+        )
     }
 
     private var installationModeAvailability: StudioControlAvailability {
@@ -2351,13 +2925,22 @@ struct StudioProfileEditor: View {
     }
 
     private var editorFormAvailability: StudioControlAvailability {
-        isSaving
+        if driverImportTask != nil {
+            return .disabled("Wait for the selected driver package to finish preparing before changing another field.")
+        }
+        return isSaving
             ? .disabled("Wait for the profile save to finish before changing another field.")
-            : .enabled("Edit this local profile draft. Changes take effect only after Save succeeds through the privileged helper.")
+            : .enabled("Edit this local profile draft. Changes take effect only after Save succeeds.")
     }
 
     private var saveAvailability: StudioControlAvailability {
+        if driverImportTask != nil { return .disabled("Wait for the selected driver package to finish preparing before saving.") }
         if isSaving { return .disabled("The profile save is already in progress.") }
+        if profile.isEnabled, let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: selectedImage, sourceMode: profile.windowsSMBMode, customization: customization
+        ) { return .disabled(reason) }
+        let persistenceAvailability = saveControlAvailability(profile.id)
+        guard persistenceAvailability.isEnabled else { return persistenceAvailability }
         let trimmedName = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedName.isEmpty { return .disabled("Enter a profile name before saving.") }
         guard let selectedImage else {
@@ -2377,13 +2960,14 @@ struct StudioProfileEditor: View {
             return .disabled("Enter the custom iPXE draft or turn off custom-script mode.")
         }
         if let automationUnavailableReason { return .disabled(automationUnavailableReason) }
-        if windowsPasswordEnabled, windowsConfiguration().localAccountPassword.isEmpty {
+        if selectedImageFamily == .windows,
+           windowsPasswordEnabled, windowsConfiguration().localAccountPassword.isEmpty {
             return .disabled("Enter the requested local-account password or turn off password creation.")
         }
-        if windowsProductKeyEnabled, !windowsProductKeyIsValid {
+        if selectedImageFamily == .windows, windowsProductKeyEnabled, !windowsProductKeyIsValid {
             return .disabled("Enter a valid Windows product key or turn off product-key entry.")
         }
-        if windowsPostInstallEnabled,
+        if selectedImageFamily == .windows, windowsPostInstallEnabled,
            windowsPostInstallCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .disabled("Enter the requested post-install command or turn off that step.")
         }
@@ -2393,10 +2977,34 @@ struct StudioProfileEditor: View {
         if !installModeCanPersist {
             return .disabled("Resolve the selected installation-mode requirements before saving.")
         }
-        guard canSave else {
-            return .disabled("Resolve the remaining highlighted profile requirements before saving.")
+        do {
+            _ = try profileForPersistence()
+        } catch {
+            return .disabled(error.localizedDescription)
         }
-        return .enabled("Save this profile through the privileged helper and refresh authoritative profile state.")
+        return persistenceAvailability
+    }
+
+    private var extractedDriverPackageDraftIdentity: StudioExtractedDriverPackageDraftIdentity {
+        .init(profile: profile, image: selectedImage, argumentsText: argumentsText,
+            customScriptDraftEnabled: customScriptDraftEnabled, customScriptText: customScriptText,
+            customization: customization, assetPathsText: assetPathsText, driverSourceText: driverSourceText,
+            windowsPasswordRequested: windowsPasswordEnabled)
+    }
+
+    private func profileForPersistence(at reviewDate: Date = Date()) throws -> PXECore.BootProfile {
+        try StudioProfileDraftRules.profileForPersistence(
+            profile,
+            image: selectedImage,
+            argumentsText: argumentsText,
+            customScriptDraftEnabled: customScriptDraftEnabled,
+            customScriptText: customScriptText,
+            customization: customization,
+            assetPathsText: assetPathsText,
+            driverSourceText: driverSourceText,
+            windowsPasswordRequested: windowsPasswordEnabled,
+            updatedAt: reviewDate
+        )
     }
 
     private func firmwareLabel(_ mode: PXECore.FirmwareMode) -> String {
@@ -2409,6 +3017,7 @@ struct StudioProfileEditor: View {
 
 struct StudioProfileInspector: View {
     @Environment(StudioAppModel.self) private var model
+    @State private var isShowingPCBoot = false
     let profile: StudioBootProfile
 
     private var image: StudioBootImage? {
@@ -2430,15 +3039,9 @@ struct StudioProfileInspector: View {
                     .foregroundStyle(StudioPalette.cyan)
                 Text(profile.subtitle).font(StudioTypography.caption).foregroundStyle(.secondary)
                 StudioStatusPill(
-                    text: profile.isEnabled && publicationFailure != nil
-                        ? "Enabled · qualification pending"
-                        : (profile.isEnabled ? "Enabled" : "Disabled"),
-                    symbol: profile.isEnabled && publicationFailure != nil
-                        ? "network"
-                        : (profile.isEnabled ? "eye.fill" : "eye.slash.fill"),
-                    color: profile.isEnabled && publicationFailure != nil
-                        ? StudioPalette.amber
-                        : (profile.isEnabled ? StudioPalette.mint : .secondary)
+                    text: profile.isEnabled ? "Enabled" : "Disabled",
+                    symbol: profile.isEnabled ? "eye.fill" : "eye.slash.fill",
+                    color: profile.isEnabled ? StudioPalette.mint : .secondary
                 )
                 Divider()
                 StudioPropertyRow(title: "Configured default", value: profile.isDefault ? "Yes" : "No")
@@ -2466,57 +3069,91 @@ struct StudioProfileInspector: View {
                    profile.windowsSMBMode == .authenticatedSession {
                     StudioWindowsSMBProfileTokenCard(profileID: profile.id)
                 }
-                if let publicationFailure {
+                if image?.family.coreFamily == .windows, profile.installMode == .manual {
+                    let nextStep = StudioProfileWorkflowPresentation.windowsNextStep(
+                        profile: profile, image: image,
+                        current: model.physicalPCBootPresentation(profileID: profile.id)
+                    )
                     StudioNotice(
-                        title: "Enabled; qualification still required",
-                        detail: publicationFailure,
+                        title: nextStep.title,
+                        detail: nextStep.detail,
+                        symbol: nextStep.action == .tryOnPC ? "desktopcomputer" : "arrow.right.circle",
+                        tint: nextStep.action == .tryOnPC ? StudioPalette.mint : StudioPalette.amber
+                    )
+                    if nextStep.action == .tryOnPC {
+                        Button("Try on a PC", systemImage: "desktopcomputer") { isShowingPCBoot = true }
+                            .buttonStyle(.borderedProminent)
+                            .tint(StudioPalette.activeBlue)
+                            .studioControlAvailability(model.physicalPCBootAvailability(profileID: profile.id))
+                            .accessibilityIdentifier(StudioControlID.Profiles.control("tryOnPCInspector", id: profile.id))
+                    } else {
+                        Button("Open Boot Profiles", systemImage: "rectangle.stack") {
+                            model.selectedProfileID = profile.id
+                            model.navigate(to: .profiles)
+                        }
+                    }
+                } else if let publicationFailure {
+                    StudioNotice(
+                        title: "Server verifies network boot",
+                        detail: StudioBootMenuPresentation.publicationExplanation(publicationFailure),
                         symbol: "checkmark.circle.badge.questionmark",
                         tint: StudioPalette.amber
                     )
                     Button("Run Preflight Checks", systemImage: "checkmark.shield") {
-                        model.destination = .diagnostics
+                        model.navigate(to: .diagnostics)
                         model.runDiagnostics()
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(StudioPalette.activeBlue)
                     .studioControlAvailability(StudioControlAvailability(
                         isEnabled: model.canRunDiagnostics,
-                        enabledHelp: "Verify the current helper, interface, media, and publication prerequisites. A live Windows SMB install remains the Q2 proof.",
+                        enabledHelp: "Check the connection, interface, media, and network boot prerequisites.",
                         disabledReason: model.diagnosticsActionHelp
                     ))
                     .accessibilityIdentifier(StudioControlID.Profiles.control("runPreflight", id: profile.id))
                 }
                 StudioPropertyRow(title: "Image", value: image?.name ?? (profile.imageID == nil ? "Local disk" : "Missing"))
                 StudioPropertyRow(title: "Image readiness", value: image?.readiness.rawValue ?? (profile.imageID == nil ? "Built in" : "Unavailable"))
+                if image?.family.coreFamily == .windows {
+                    let drivers = StudioProfileWorkflowPresentation.drivers(
+                        customization: profile.customization, sources: model.windowsDriverSources
+                    )
+                    StudioPropertyRow(title: "Windows drivers", value: drivers.title)
+                    Text(drivers.detail).font(.caption).foregroundStyle(.secondary)
+                }
                 StudioNotice(
-                    title: "Daemon-owned profile",
-                    detail: "Enabled and default changes are validated and committed by the privileged helper.",
+                    title: "Saved profile settings",
+                    detail: "Enabled and default choices are saved in your catalog. The server verifies compatibility before offering the profile to network clients.",
                     symbol: "checkmark.shield.fill",
                     tint: StudioPalette.indigo
                 )
                 if !profile.isDefault {
                     Button("Make Default") { model.makeDefaultProfile(profile.id) }
-                        .studioControlAvailability(makeDefaultAvailability(
-                            publicationFailure: publicationFailure
-                        ))
+                        .studioControlAvailability(makeDefaultAvailability)
                         .accessibilityIdentifier(StudioControlID.Profiles.control("makeDefault", id: profile.id))
                 }
             }
             .padding(StudioSpacing.xLarge)
         }
+        .sheet(isPresented: $isShowingPCBoot) {
+            StudioPhysicalPCBootSheet(profileID: profile.id)
+        }
     }
 
-    private func makeDefaultAvailability(
-        publicationFailure: String?
-    ) -> StudioControlAvailability {
+    private var makeDefaultAvailability: StudioControlAvailability {
         if model.isProfileOperationRunning(profile.id) {
             return .disabled("Wait for the current operation on this profile to finish.")
         }
         if model.isProfileOrderRunning {
             return .disabled("Wait for the client-menu order update to finish.")
         }
-        if let publicationFailure { return .disabled(publicationFailure) }
+        if let reason = StudioBootMenuPresentation.configurationUnavailableReason(
+            for: profile, images: model.snapshot.images
+        ) { return .disabled(reason) }
+        if let reason = StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: image, sourceMode: profile.windowsSMBMode, customization: profile.customization
+        ) { return .disabled(reason) }
         if !model.canEditProfiles { return .disabled(model.profileEditingHelp) }
-        return .enabled("Make this qualified enabled profile the configured default client entry.")
+        return .enabled("Enable this profile and save it as your preferred default. Network boot eligibility is checked before publication.")
     }
 }

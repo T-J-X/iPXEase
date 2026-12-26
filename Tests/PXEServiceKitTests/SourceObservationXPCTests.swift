@@ -71,7 +71,7 @@ struct SourceObservationXPCTests {
             issuedAt: timestamp,
             payload: .reconcileLibrarySourceObservation(reconciliationRequest())
         )
-        #expect(BackendCapabilities.protocolVersion == 22)
+        #expect(BackendCapabilities.protocolVersion == 23)
         #expect(request.kind.workClass == .importDescriptor)
         #expect(request.deadline.timeIntervalSince(request.issuedAt) == 7_200)
         try request.validate(at: timestamp)

@@ -84,6 +84,245 @@ struct ISOEvidenceBundleExtractorTests {
         return (bundle, events)
     }
 
+    private static func makeShortDirectoryBridge() -> Data {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
+        let rootOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.rootDirectorySector
+        )
+        var root = Data(fixture.image[rootOffset..<(rootOffset + 68)])
+        for offset in [10, 44] {
+            ISO9660FixtureBuilder.replaceBothEndianUInt32(112, at: offset, in: &root)
+        }
+        var readme = Data(count: 44)
+        readme[0] = 44
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(
+            ISO9660FixtureBuilder.bootManagerSector, at: 2, in: &readme
+        )
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(135, at: 10, in: &readme)
+        ISO9660FixtureBuilder.replaceBothEndianUInt16(1, at: 28, in: &readme)
+        readme[32] = 10
+        readme.replaceSubrange(33..<43, with: Data("README.TXT".utf8))
+        root.append(readme)
+        root.append(Data(count: Self.sectorSize - root.count))
+        fixture.image.replaceSubrange(rootOffset..<(rootOffset + Self.sectorSize), with: root)
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(
+            112, at: Self.pvdOffset + 166, in: &fixture.image
+        )
+        let tableOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.typeLPathTableSector
+        )
+        let rootTable = Data(fixture.image[tableOffset..<(tableOffset + 10)])
+        ISO9660FixtureBuilder.replaceTypeLPathTable(rootTable, in: &fixture.image)
+        // The valid ISO terminator precedes the UDF recognition sequence.
+        for (sector, identifier) in [(19, "BEA01"), (20, "NSR02"), (21, "TEA01")] {
+            let offset = sector * Self.sectorSize
+            fixture.image[offset] = 0
+            fixture.image.replaceSubrange((offset + 1)..<(offset + 6), with: Data(identifier.utf8))
+            fixture.image[offset + 6] = 1
+        }
+        return fixture.image
+    }
+
+    @Test("Microsoft short-directory ISO/UDF bridge yields only its actual ISO view")
+    func shortDirectoryBridgeDoesNotInventWindowsFacts() throws {
+        let image = Self.makeShortDirectoryBridge()
+        let (bundle, events) = try Self.extractWithEvents(image)
+        #expect(bundle.iso9660)
+        #expect(bundle.windowsMedia == .none)
+        #expect(bundle.kernelCandidates.isEmpty && bundle.initrdCandidates.isEmpty)
+        #expect(bundle.efiFiles.isEmpty && bundle.interestingFiles.isEmpty)
+        let directoryRead = try #require(events.first { $0.purpose == .directory })
+        #expect(directoryRead.offset == UInt64(ISO9660FixtureBuilder.rootDirectorySector) * UInt64(Self.sectorSize))
+        #expect(directoryRead.requestedByteCount == 112 && directoryRead.actualByteCount == 112)
+        #expect(events.reduce(0) { $0 + $1.actualByteCount } <= ISOEvidenceBundleExtractor.maximumTotalReadBytes)
+        let windowsNamedBundle = try Self.extract(image, filename: "windows-11-x64.iso")
+        let proposed = GemmaEvidenceVerdict(family: .windows, architecture: .x86_64, confidence: 1)
+        #expect(LocalModelVerdictGrounding.validate(proposed, against: windowsNamedBundle)
+            == .abstained(.missingFamilyEvidence))
+    }
+
+    @Test("short declared directory spans still reject incomplete records", arguments: [UInt32(67), UInt32(111)])
+    func rejectsTruncatedShortDirectoryRecords(length: UInt32) throws {
+        var image = Self.makeShortDirectoryBridge()
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(length, at: Self.pvdOffset + 166, in: &image)
+        #expect(try Self.extractionError(image) == .malformedDirectoryRecord)
+    }
+
+    @Test("short-directory compatibility preserves zero and oversized extent rejection",
+          arguments: [UInt32(0), UInt32.max])
+    func rejectsInvalidShortDirectoryExtents(length: UInt32) throws {
+        var image = Self.makeShortDirectoryBridge()
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(length, at: Self.pvdOffset + 166, in: &image)
+        #expect(try Self.extractionError(image) == .malformedVolumeDescriptor)
+    }
+
+    @Test("unaligned directory lengths retain the 64 KiB byte ceiling")
+    func rejectsOversizedUnalignedDirectory() throws {
+        var image = Self.makeShortDirectoryBridge()
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(
+            UInt32(ISOEvidenceBundleExtractor.maximumDirectoryBytes + 1),
+            at: Self.pvdOffset + 166, in: &image
+        )
+        #expect(try Self.extractionError(image) == .resourceLimitExceeded)
+    }
+
+    @Test("a short physical directory cannot satisfy its exact declared span")
+    func rejectsShortPhysicalDirectory() throws {
+        let image = Self.makeShortDirectoryBridge()
+        let rootOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.rootDirectorySector
+        )
+        let truncated = Data(image.prefix(rootOffset + 111))
+        #expect(try Self.extractionError(truncated, declaredByteCount: Int64(image.count))
+            == .malformedDirectoryRecord)
+    }
+
+    private static func makeWideDirectoryISO(
+        directoryCount: Int = 273,
+        directoryByteCount: Int = sectorSize
+    ) -> Data {
+        var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO(volumeSectorCount: 1_024)
+        let rootOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.rootDirectorySector
+        )
+        let tableOffset = ISO9660FixtureBuilder.absoluteOffset(
+            sector: ISO9660FixtureBuilder.typeLPathTableSector
+        )
+        var table = Data(fixture.image[tableOffset..<(tableOffset + fixture.pathTableByteCount)])
+        var records: [Data] = []
+        var cursor = rootOffset
+        while fixture.image[cursor] != 0 {
+            let count = Int(fixture.image[cursor])
+            records.append(Data(fixture.image[cursor..<(cursor + count)]))
+            cursor += count
+        }
+        let additionalCount = directoryCount - fixture.directorySectors.count
+        let blocks = directoryByteCount / Self.sectorSize
+        precondition(additionalCount > 0 && blocks > 0)
+        var additional: [(UInt32, Data)] = []
+        for index in 1...additionalCount {
+            let name = Data(String(format: "D%03d", index).utf8)
+            let extent = UInt32(200 + index * blocks)
+            var pathRecord = Data(count: 8 + name.count + name.count % 2)
+            pathRecord[0] = UInt8(name.count)
+            ISO9660FixtureBuilder.replaceLittleEndianUInt32(extent, at: 2, in: &pathRecord)
+            pathRecord[6] = 1
+            pathRecord.replaceSubrange(8..<(8 + name.count), with: name)
+            table.append(pathRecord)
+            records.append(Self.fixtureDirectoryRecord(name, extent: extent, length: UInt32(directoryByteCount)))
+            additional.append((extent, name))
+        }
+        var root = Data()
+        for record in records {
+            let remaining = Self.sectorSize - root.count % Self.sectorSize
+            if record.count > remaining { root.append(Data(count: remaining)) }
+            root.append(record)
+        }
+        if root.count % Self.sectorSize != 0 {
+            root.append(Data(count: Self.sectorSize - root.count % Self.sectorSize))
+        }
+        let rootLength = UInt32(root.count)
+        for offset in [10, 44] {
+            ISO9660FixtureBuilder.replaceBothEndianUInt32(rootLength, at: offset, in: &root)
+        }
+        fixture.image.replaceSubrange(rootOffset..<(rootOffset + root.count), with: root)
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(rootLength, at: Self.pvdOffset + 166, in: &fixture.image)
+        for sector in [ISO9660FixtureBuilder.efiDirectorySector,
+                       ISO9660FixtureBuilder.windowsBootDirectorySector,
+                       ISO9660FixtureBuilder.casperDirectorySector,
+                       ISO9660FixtureBuilder.sourcesDirectorySector] {
+            ISO9660FixtureBuilder.replaceBothEndianUInt32(
+                rootLength, at: ISO9660FixtureBuilder.absoluteOffset(sector: sector, byte: 44),
+                in: &fixture.image
+            )
+        }
+        for (extent, _) in additional {
+            var directory = Self.fixtureDirectoryRecord(Data([0]), extent: extent, length: UInt32(directoryByteCount))
+            directory.append(Self.fixtureDirectoryRecord(Data([1]),
+                extent: ISO9660FixtureBuilder.rootDirectorySector, length: rootLength))
+            directory.append(Data(count: directoryByteCount - directory.count))
+            let offset = ISO9660FixtureBuilder.absoluteOffset(sector: extent)
+            fixture.image.replaceSubrange(offset..<(offset + directory.count), with: directory)
+        }
+        ISO9660FixtureBuilder.replaceTypeLPathTable(table, in: &fixture.image)
+        // Keep the mandatory Type-M table consistent in this complete fixture.
+        var typeM = table
+        cursor = 0
+        while cursor < typeM.count {
+            typeM.replaceSubrange((cursor + 2)..<(cursor + 6), with: table[(cursor + 2)..<(cursor + 6)].reversed())
+            typeM.replaceSubrange((cursor + 6)..<(cursor + 8), with: table[(cursor + 6)..<(cursor + 8)].reversed())
+            let count = Int(table[cursor])
+            cursor += 8 + count + count % 2
+        }
+        let typeMOffset = ISO9660FixtureBuilder.absoluteOffset(sector: ISO9660FixtureBuilder.typeMPathTableSector)
+        fixture.image.replaceSubrange(typeMOffset..<(typeMOffset + typeM.count), with: typeM)
+        return fixture.image
+    }
+
+    private static func fixtureDirectoryRecord(_ identifier: Data, extent: UInt32, length: UInt32) -> Data {
+        var record = Data(count: 33 + identifier.count + (identifier.count % 2 == 0 ? 1 : 0))
+        record[0] = UInt8(record.count)
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(extent, at: 2, in: &record)
+        ISO9660FixtureBuilder.replaceBothEndianUInt32(length, at: 10, in: &record)
+        record[25] = 2
+        ISO9660FixtureBuilder.replaceBothEndianUInt16(1, at: 28, in: &record)
+        record[32] = UInt8(identifier.count)
+        record.replaceSubrange(33..<(33 + identifier.count), with: identifier)
+        return record
+    }
+
+    @Test("all 273 directories are inspected within the unchanged shared I/O budget")
+    func completeWideEvidenceSharesReadBudget() throws {
+        let image = Self.makeWideDirectoryISO()
+        let (bundle, events) = try Self.extractWithEvents(image)
+        #expect(events.filter { $0.purpose == .directory }.count == 273)
+        #expect(events.filter { $0.purpose == .directory }.reduce(0) { $0 + $1.actualByteCount } > 512 * 1_024)
+        #expect(events.reduce(0) { $0 + $1.actualByteCount } <= 854_016)
+        #expect(bundle.windowsMedia.sourcesBootWIM && bundle.windowsMedia.bootBCD)
+        #expect(bundle.windowsMedia.bootSDI && bundle.windowsMedia.bootManager)
+        #expect(bundle.kernelCandidates == ["CASPER/VMLINUZ"])
+        #expect(bundle.initrdCandidates == ["CASPER/INITRD.IMG"])
+        #expect(bundle.interestingFiles[".TREEINFO"]?.contains("family = Ubuntu") == true)
+    }
+
+    @Test("a malformed final directory beyond the previous count limit still fails closed")
+    func validatesLastWideDirectory() throws {
+        var image = Self.makeWideDirectoryISO()
+        let additionalCount = 273 - ISO9660FixtureBuilder.makeStandardsShapedISO().directorySectors.count
+        let lastOffset = ISO9660FixtureBuilder.absoluteOffset(sector: UInt32(200 + additionalCount), byte: 6)
+        image[lastOffset] ^= 1
+        #expect(try Self.extractionError(image) == .malformedDirectoryRecord)
+    }
+
+    @Test("shared directory/prefix reads cannot exceed the original aggregate ceiling")
+    func preservesAggregateReadCeiling() throws {
+        let image = Self.makeWideDirectoryISO(directoryByteCount: 4_096)
+        var events: [ISOEvidenceBundleExtractor.ReadEvent] = []
+        let failure = try Self.withISO(image) { handle, count -> ISOEvidenceBundleExtractor.ExtractionError? in
+            do {
+                _ = try ISOEvidenceBundleExtractor.extract(from: handle, filename: "fixture.iso", byteCount: count,
+                    readObserver: { events.append($0) })
+                return nil
+            } catch let error as ISOEvidenceBundleExtractor.ExtractionError { return error }
+        }
+        #expect(failure == .resourceLimitExceeded)
+        #expect(events.reduce(0) { $0 + $1.actualByteCount } <= 854_016)
+        #expect(events.filter { $0.purpose == .directory }.reduce(0) { $0 + $1.actualByteCount } > 512 * 1_024)
+    }
+
+    @Test("cached directory spans consume scan work even when they need no physical read")
+    func cachedDirectoryWorkIsBounded() throws {
+        var budget = ISOEvidenceBundleExtractor.DirectoryScanBudget()
+        let cachedDirectory = Data(count: 65_536)
+        for _ in 0..<13 { try budget.consume(cachedDirectory.count) }
+        try budget.consume(2_048)
+        #expect(budget.remainingByteCount == 0)
+        #expect(throws: ISOEvidenceBundleExtractor.ExtractionError.resourceLimitExceeded) {
+            try budget.consume(68)
+        }
+        #expect(budget.remainingByteCount == 0)
+    }
+
     @Test("standards-shaped metadata produces bounded boot evidence")
     func extractsStandardsShapedEvidence() throws {
         let fixture = ISO9660FixtureBuilder.makeStandardsShapedISO()
@@ -340,7 +579,7 @@ struct ISOEvidenceBundleExtractorTests {
         #expect(try Self.extractionError(fixture.image) == .resourceLimitExceeded)
     }
 
-    @Test("path-table directory count is bounded")
+    @Test("path-table entry work is bounded by its 64 KiB encoded table")
     func rejectsExcessiveDirectoryCount() throws {
         var fixture = ISO9660FixtureBuilder.makeStandardsShapedISO(
             volumeSectorCount: 512

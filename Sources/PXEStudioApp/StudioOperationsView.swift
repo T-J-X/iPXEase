@@ -6,26 +6,40 @@ struct StudioOperationsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
 
+    private var historyPresentation: StudioOperationHistoryPresentation {
+        .resolve(
+            hasUsableSnapshot: model.catalogOperationsHaveUsableSnapshot,
+            isStale: model.catalogOperationsAreStale,
+            failure: model.catalogOperationsFailure
+        )
+    }
+
     private var durableDownloads: [DownloadJob] {
         model.downloadListing.jobs
             .filter { $0.state != .completed }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    private var completedDownloads: [DownloadJob] {
+        model.downloadListing.jobs
+            .filter { $0.state == .completed }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
     private var activeCatalogOperations: [CatalogOperation] {
-        model.libraryTaxonomy.operations
-            .filter { !$0.phase.isTerminal }
+        model.catalogOperations
+            .filter { $0.phase == .queued || $0.phase == .running }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     private var attentionCatalogOperations: [CatalogOperation] {
-        model.libraryTaxonomy.operations
+        model.catalogOperations
             .filter { $0.phase == .failed || $0.phase == .awaitingAction }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
     private var catalogOperationHistory: [CatalogOperation] {
-        model.libraryTaxonomy.operations
+        model.catalogOperations
             .filter { $0.phase == .complete || $0.phase == .cancelled }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
@@ -54,13 +68,67 @@ struct StudioOperationsView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let failure = model.libraryTaxonomyFailure {
+                if historyPresentation == .initialLoading {
+                    Section("Operation history") {
+                        HStack(spacing: StudioSpacing.small) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading operation history…")
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityIdentifier("operations.catalog.loading")
+                    }
+                }
+                if let failure = model.downloadFailure {
+                    Section("Download status") {
+                        StudioNotice(
+                            title: model.downloadListing.jobs.isEmpty
+                                ? "Download history unavailable"
+                                : "Showing last-known downloads",
+                            detail: failure,
+                            symbol: "exclamationmark.triangle",
+                            tint: StudioPalette.amber,
+                            actionTitle: "Open Downloads",
+                            action: {
+                                dismiss()
+                                Task { @MainActor in
+                                    await Task.yield()
+                                    model.navigate(to: .downloads)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                if let failure = model.catalogOperationsFailure {
                     Section("Catalog data status") {
-                        StudioLibraryMetadataFailureNotice(
-                            failure: failure,
-                            isStale: model.libraryTaxonomyIsStale,
-                            unavailableTitle: "Catalog operation history is unavailable",
-                            staleTitle: "Showing last-known catalog operation history"
+                        StudioNotice(
+                            title: model.catalogOperationsAreStale
+                                ? "Showing last-known catalog operation history"
+                                : "Catalog operation history is unavailable",
+                            detail: failure,
+                            symbol: "exclamationmark.triangle",
+                            tint: StudioPalette.amber,
+                            actionTitle: "Refresh operation history",
+                            action: { Task { await model.refreshCatalogOperations() } },
+                            actionAccessibilityIdentifier: "operations.catalog.retry",
+                            actionAvailability: model.isRefreshingCatalogOperations
+                                ? .disabled("Wait for the current operation-history refresh to finish.")
+                                : .enabled("Refresh durable catalog operation history.")
+                        )
+                    }
+                } else if historyPresentation == .refreshNeeded {
+                    Section("Operation history status") {
+                        StudioNotice(
+                            title: "Operation history needs a refresh",
+                            detail: "These are the last-known records. Refresh to check the current state.",
+                            symbol: "clock.badge.exclamationmark",
+                            tint: StudioPalette.amber,
+                            actionTitle: "Refresh operation history",
+                            action: { Task { await model.refreshCatalogOperations() } },
+                            actionAccessibilityIdentifier: "operations.catalog.retry",
+                            actionAvailability: model.isRefreshingCatalogOperations
+                                ? .disabled("Wait for the current operation-history refresh to finish.")
+                                : .enabled("Refresh saved operation history.")
                         )
                     }
                 }
@@ -82,7 +150,7 @@ struct StudioOperationsView: View {
                 }
 
                 if !daemonImportJobs.isEmpty {
-                    Section("Daemon import jobs") {
+                    Section("Image imports") {
                         ForEach(daemonImportJobs) { job in
                             importJobRow(job)
                         }
@@ -98,8 +166,16 @@ struct StudioOperationsView: View {
                 }
 
                 if !durableDownloads.isEmpty {
-                    Section("Durable background work") {
+                    Section("Downloads") {
                         ForEach(durableDownloads) { job in
+                            downloadRow(job)
+                        }
+                    }
+                }
+
+                if !completedDownloads.isEmpty {
+                    Section("Completed downloads") {
+                        ForEach(completedDownloads) { job in
                             downloadRow(job)
                         }
                     }
@@ -130,11 +206,14 @@ struct StudioOperationsView: View {
                 }
             }
             .overlay {
-                if model.activeOperations.isEmpty,
+                if historyPresentation == .ready,
+                   model.activeOperations.isEmpty,
                    durableDownloads.isEmpty,
+                   completedDownloads.isEmpty,
                    model.operations.history.isEmpty,
-                   model.libraryTaxonomy.operations.isEmpty,
-                   model.libraryTaxonomyFailure == nil,
+                   model.catalogOperations.isEmpty,
+                   model.catalogOperationsFailure == nil,
+                   model.downloadFailure == nil,
                    daemonImportJobs.isEmpty {
                     StudioEmptyState(
                         symbol: "clock.arrow.circlepath",
@@ -146,18 +225,31 @@ struct StudioOperationsView: View {
             }
             .navigationTitle("Operations")
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Refresh", systemImage: "arrow.clockwise") {
+                        Task {
+                            await model.refreshCatalogOperations()
+                            guard !Task.isCancelled else { return }
+                            await model.refreshDownloads()
+                        }
+                    }
+                    .studioControlAvailability(
+                        model.isRefreshingCatalogOperations || model.isRefreshingDownloads
+                            ? .disabled("Wait for the current history refresh to finish.")
+                            : .enabled("Refresh operation history and downloads without changing active work.")
+                    )
+                    .accessibilityIdentifier("operations.refresh")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                        .help("Close Operations. Durable work continues in the privileged service.")
+                        .keyboardShortcut(.cancelAction)
+                        .help("Close Operations. Active work continues.")
                         .accessibilityIdentifier(StudioControlID.Operations.done)
                 }
             }
         }
         .frame(minWidth: 680, minHeight: 520)
-        .task {
-            await model.refreshDownloads()
-            await model.refreshLibraryTaxonomy()
-        }
+        .task { await pollOperations() }
     }
 
     private func operationRow(_ operation: StudioOperationRecord) -> some View {
@@ -179,7 +271,7 @@ struct StudioOperationsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack {
-                    Text("Requested by PXEase")
+                    Text("Requested by IPXease")
                     Spacer()
                     Text(operation.updatedAt.formatted(date: .abbreviated, time: .shortened))
                 }
@@ -191,6 +283,10 @@ struct StudioOperationsView: View {
                         .font(.caption)
                         .foregroundStyle(StudioPalette.amber)
                         .fixedSize(horizontal: false, vertical: true)
+
+                    if let destination = recoveryDestination(for: operation.key) {
+                        workflowButton(destination)
+                    }
                 }
 
                 if operation.key == .imageImport, operation.isActive {
@@ -253,9 +349,12 @@ struct StudioOperationsView: View {
                 .foregroundStyle(.tertiary)
 
                 if operation.phase == .failed, operation.isRetryable {
-                    Label("Retry is supported by the originating workflow", systemImage: "arrow.clockwise")
+                    Text("Review the source workflow to resolve the issue and retry.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+                if operation.phase == .failed || operation.phase == .awaitingAction {
+                    workflowButton(recoveryDestination(for: operation.kind))
                 }
             }
         }
@@ -325,6 +424,10 @@ struct StudioOperationsView: View {
                     .foregroundStyle(StudioPalette.amber)
             }
 
+            if job.state == .completed {
+                workflowButton(.downloads)
+            }
+
             HStack {
                 Text("Updated \(job.updatedAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption2)
@@ -379,6 +482,68 @@ struct StudioOperationsView: View {
         if !model.canManageDownloads { return .disabled(model.downloadManagementHelp) }
         return .enabled(help)
     }
+
+    private func pollOperations() async {
+        var nextHistoryRefresh = ContinuousClock.now
+        while !Task.isCancelled {
+            // Durable history is paginated. It need not be read at the faster
+            // transfer-progress cadence, especially after a failed refresh.
+            if ContinuousClock.now >= nextHistoryRefresh {
+                await model.refreshCatalogOperations()
+                let delay: Duration = model.catalogOperationsFailure != nil
+                    ? .seconds(30)
+                    : activeCatalogOperations.isEmpty ? .seconds(15) : .seconds(5)
+                nextHistoryRefresh = .now.advanced(by: delay)
+            }
+            guard !Task.isCancelled else { return }
+            await model.refreshDownloads()
+            guard !Task.isCancelled else { return }
+            let hasActiveWork = (!model.catalogOperationsAreStale && !activeCatalogOperations.isEmpty)
+                || !model.activeOperations.isEmpty
+                || StudioDownloadCatalogPresentation.hasActiveTransfer(in: model.downloadListing.jobs)
+            do {
+                try await Task.sleep(for: model.downloadFailure != nil
+                    ? .seconds(15) : hasActiveWork ? .seconds(1) : .seconds(5))
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func workflowButton(_ destination: StudioDestination) -> some View {
+        Button("Open \(destination.title)", systemImage: "arrow.up.forward") {
+            dismiss()
+            Task { @MainActor in
+                await Task.yield()
+                model.navigate(to: destination)
+            }
+        }
+        .font(.caption)
+        .help("Open the workflow that owns this operation.")
+    }
+
+    private func recoveryDestination(for kind: CatalogOperationKind) -> StudioDestination {
+        switch kind {
+        case .downloadMedia: .downloads
+        case .publishCatalog: .profiles
+        case .importImage, .prepareReferencedImage, .reinspectManagedWindowsImage,
+             .removeImage, .scanSource, .verifyCompatibility: .images
+        }
+    }
+
+    private func recoveryDestination(for key: StudioOperationKey) -> StudioDestination? {
+        switch key {
+        case .imageImport, .imagePreparation, .imageRemoval, .imageLocation,
+             .librarySource, .taxonomy, .imageMetadata: .images
+        case .download: .downloads
+        case .profile, .profileOrder: .profiles
+        case .diagnostics: .diagnostics
+        case .server: .network
+        case .testClient: .devices
+        case .windowsDriverSource: .drivers
+        case .recipePack, .managementOwner, .updateAuthorization, .legacy: nil
+        }
+    }
 }
 
 private extension StudioOperationKey {
@@ -393,6 +558,7 @@ private extension StudioOperationKey {
         case .recipePack(let id): "Recipe pack \(id)"
         case .managementOwner: "Management ownership"
         case .librarySource(let id): "Library source \(id.uuidString)"
+        case .windowsDriverSource(let id): "Driver source \(id.uuidString)"
         case .diagnostics: "Diagnostics"
         case .taxonomy(let id): "Library metadata \(id.uuidString)"
         case .imageMetadata: "Bulk image metadata"
@@ -439,6 +605,7 @@ private extension CatalogOperationKind {
         switch self {
         case .importImage: "Image import"
         case .prepareReferencedImage: "Referenced image preparation"
+        case .reinspectManagedWindowsImage: "Windows image preparation"
         case .removeImage: "Image removal"
         case .scanSource: "Library scan"
         case .downloadMedia: "Media download"

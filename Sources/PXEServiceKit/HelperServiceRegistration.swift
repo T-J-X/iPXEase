@@ -13,7 +13,7 @@ public enum HelperServiceRegistrationError: LocalizedError, Sendable, Equatable 
     case didNotActivate
 
     public var errorDescription: String? {
-        "macOS did not activate the PXEase LaunchDaemon. The current app build may require notarization or Login Items approval."
+        "macOS did not activate the IPXease LaunchDaemon. The current app build may require notarization or Login Items approval."
     }
 }
 
@@ -37,7 +37,12 @@ public extension HelperServiceManaging {
 public final class HelperServiceRegistration: HelperServiceManaging {
     private static let expectedLabel = "dev.pxestudio.daemon"
     private static let expectedBundleProgram = "Contents/Library/LaunchServices/PXEStudioDaemon"
-    private static let expectedLegacyProgram = "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon"
+    // Exact installed layouts are retained across the product rename. This
+    // projection does not authorize XPC: the current private pair still does.
+    private static let expectedInstalledPrograms: Set<String> = [
+        "/Applications/IPXease.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+        "/Applications/PXE Studio.app/Contents/Library/LaunchServices/PXEStudioDaemon",
+    ]
     private static let legacyServiceURL = URL(
         fileURLWithPath: "/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
     )
@@ -192,7 +197,8 @@ public final class HelperServiceRegistration: HelperServiceManaging {
               ) as? [String: Any],
               plist["Label"] as? String == expectedLabel,
               let arguments = plist["ProgramArguments"] as? [String],
-              arguments.first == expectedLegacyProgram,
+              let program = arguments.first,
+              expectedInstalledPrograms.contains(program),
               arguments.count <= 2,
               arguments.count == 1 || arguments[1] == "--runner-only",
               let machServices = plist["MachServices"] as? [String: Any],

@@ -189,7 +189,7 @@ public enum IPXEScriptRenderer {
     ) throws -> String {
         guard let defaultEntryID,
               let entry = entries.first(where: { $0.id == defaultEntryID }) else {
-            let noProfileMessage = quote("PXEase: no compatible capture profile")
+            let noProfileMessage = quote("IPXease: no compatible capture profile")
             return [
                 "#!ipxe",
                 "",
@@ -198,7 +198,7 @@ public enum IPXEScriptRenderer {
                 "",
             ].joined(separator: "\n")
         }
-        let bootMessage = quote("PXEase: booting capture default")
+        let bootMessage = quote("IPXease: booting capture default")
         return [
             "#!ipxe",
             "",
@@ -215,7 +215,7 @@ public enum IPXEScriptRenderer {
     public static func renderMenu(
         endpoint: HTTPServerEndpoint,
         entries: [IPXEMenuEntry],
-        title: String = "PXEase",
+        title: String = "IPXease",
         defaultEntryID: String? = nil,
         timeoutMilliseconds: Int = 8_000
     ) throws -> String {

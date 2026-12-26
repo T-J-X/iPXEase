@@ -5,10 +5,29 @@ import OSLog
 import PXECore
 
 enum PrivilegedWindowsSMBTiming {
-    /// macOS publishes a newly registered share and refreshes account/ACL
-    /// authorization asynchronously. Keep that exact protected share alive
-    /// before the helper's first authenticated NetFS verification mount.
+    /// Retained legacy allowance, not a mandatory hold or performance budget.
+    /// The previous transaction waited 90 seconds, then allowed 45 for NetFS.
     static let shareActivationStabilizationSeconds = 90
+    static let verificationAttemptTimeout: Duration = .seconds(45)
+    static let verificationReadinessBudget: Duration = .seconds(
+        shareActivationStabilizationSeconds + 45
+    )
+}
+
+/// Actionable startup failures remain terminal; this message never opens XPC
+/// admission or replaces physical process/mount recovery proof.
+enum WindowsSMBStartupRecoveryFailure: Error, Equatable, Sendable, LocalizedError {
+    case unidentifiedWorkerRequiresMacRestart
+    case verificationWorkerExitUnconfirmed
+
+    var errorDescription: String? {
+        switch self {
+        case .unidentifiedWorkerRequiresMacRestart:
+            return "Windows Setup recovery cannot identify a retained verification process from this Mac startup. Restart the Mac, then reopen IPXease to complete cleanup. Restarting or reinstalling the helper alone cannot confirm that process exited. Recovery evidence is retained and helper admission stays closed."
+        case .verificationWorkerExitUnconfirmed:
+            return "Windows Setup recovery has not confirmed that its verification process exited. Recovery evidence is retained and helper admission stays closed. Let the process finish, then retry; if exit remains unconfirmed, restart the Mac before retrying cleanup."
+        }
+    }
 }
 
 public struct DaemonWindowsSMBSessionPreparePayload: Codable, Sendable, Equatable {
@@ -225,6 +244,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
 #endif
 
     private enum StartupRecoveryFailurePhase: Hashable {
+        case verificationWorker
         case verificationMount
         case share
         case nativeService
@@ -239,6 +259,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
     private let verificationMountReconciler: PrivilegedWindowsSMBVerificationMountReconciler
     private let shareReconciler: PrivilegedWindowsSMBShareReconciler
     private let credentialReconciler: PrivilegedWindowsSMBCredentialReconciler
+    private let verificationBootSessionIDProvider: @Sendable () throws -> UUID
     private var pendingSessions: [UUID: OwnedSession] = [:]
     private var sessions: [UUID: OwnedSession] = [:]
     private var expiryTasks: [UUID: ExpiryOperation] = [:]
@@ -256,6 +277,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
         self.verificationMounterExecutable = verificationWorkerExecutable
         self.smbServiceController = MacOSSMBServiceController()
+        self.verificationBootSessionIDProvider = { try WindowsSMBVerificationBootSession.current() }
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
         self.verificationMountReconciler = { mountPoint, ownerUserID, action in
@@ -302,6 +324,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
         self.verificationMounterExecutable = verificationWorkerExecutable
         self.smbServiceController = smbServiceController
+        self.verificationBootSessionIDProvider = { try WindowsSMBVerificationBootSession.current() }
         self.requiredEffectiveUserID = 0
         self.recoveryLayoutProvider = { try PrivilegedWindowsSMBRecoveryLayout.openSystem() }
         self.verificationMountReconciler = { mountPoint, ownerUserID, action in
@@ -347,7 +370,10 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         recoveryLayoutProvider: @escaping PrivilegedWindowsSMBRecoveryLayoutProvider,
         verificationMountReconciler: @escaping PrivilegedWindowsSMBVerificationMountReconciler,
         shareReconciler: @escaping PrivilegedWindowsSMBShareReconciler,
-        credentialReconciler: @escaping PrivilegedWindowsSMBCredentialReconciler
+        credentialReconciler: @escaping PrivilegedWindowsSMBCredentialReconciler,
+        verificationBootSessionIDProvider: @escaping @Sendable () throws -> UUID = {
+            try WindowsSMBVerificationBootSession.current()
+        }
     ) {
         self.thirdPartyRoot = thirdPartyRoot.standardizedFileURL
         self.verificationMounterExecutable = verificationMounterExecutable.standardizedFileURL
@@ -357,6 +383,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
         self.verificationMountReconciler = verificationMountReconciler
         self.shareReconciler = shareReconciler
         self.credentialReconciler = credentialReconciler
+        self.verificationBootSessionIDProvider = verificationBootSessionIDProvider
     }
 
     public func reconciliationState() -> PrivilegedWindowsSMBStartupReconciliationState {
@@ -384,6 +411,33 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             let layout = try recoveryLayoutProvider()
             let snapshot = try layout.scan()
             var failedPhases: Set<StartupRecoveryFailurePhase> = []
+            var unidentifiedWorkerRequiresMacRestart = false
+            let bootSessionID: UUID?
+            if snapshot.sessions.contains(where: { $0.verificationAttempt != nil }) {
+                bootSessionID = try verificationBootSessionIDProvider()
+            } else { bootSessionID = nil }
+            for session in snapshot.sessions where session.verificationAttempt != nil {
+                do {
+                    guard let bootSessionID else {
+                        throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+                    }
+                    try session.requireVerificationWorkerExit(currentBootSessionID: bootSessionID)
+                }
+                catch {
+                    failedPhases.insert(.verificationWorker)
+                    if session.verificationWorkerReceipt == nil,
+                       session.verificationAttempt?.bootSessionID == bootSessionID {
+                        unidentifiedWorkerRequiresMacRestart = true
+                        Self.logger.error(
+                            "protected SMB verification worker identity is unknown on this Mac boot; helper restart cannot confirm exit; restart the Mac before retrying cleanup session=\(session.sessionID.uuidString, privacy: .public)"
+                        )
+                    } else {
+                        Self.logger.error(
+                            "protected SMB verification worker exit is unconfirmed; ownership and recovery evidence retained session=\(session.sessionID.uuidString, privacy: .public)"
+                        )
+                    }
+                }
+            }
 
             for session in snapshot.sessions {
                 guard let mountPoint = session.verificationMountPoint else { continue }
@@ -458,6 +512,7 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                 let requiresRoleIdentity = snapshot.sessions.contains {
                     $0.serviceRecord != nil
                         || $0.verificationMountPoint != nil
+                        || $0.verificationAttempt != nil
                         || $0.shares.contains(where: \.isActive)
                 }
                 do {
@@ -479,9 +534,15 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             }
 
             guard failedPhases.isEmpty else {
+                if unidentifiedWorkerRequiresMacRestart {
+                    throw WindowsSMBStartupRecoveryFailure.unidentifiedWorkerRequiresMacRestart
+                }
+                if failedPhases.contains(.verificationWorker) {
+                    throw WindowsSMBStartupRecoveryFailure.verificationWorkerExitUnconfirmed
+                }
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
-            try layout.removeRecoveredState(snapshot)
+            try layout.removeRecoveredState(snapshot, verificationBootSessionID: bootSessionID)
             let remaining = try layout.scan()
             guard remaining.sessions.isEmpty,
                   remaining.ownerDirectories.isEmpty else {
@@ -497,6 +558,9 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             startupReconciliationState = .ready
         } catch {
             startupReconciliationState = .blocked
+            if let recovery = error as? WindowsSMBStartupRecoveryFailure {
+                throw recovery
+            }
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
     }
@@ -587,7 +651,8 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
             )
             let localProvider = MacOSLocalWindowsSMBSessionAdmissionProvider(
                 configuration: configuration,
-                verificationWorkerExecutable: verificationMounterExecutable
+                verificationWorkerExecutable: verificationMounterExecutable,
+                verificationJournal: paths
             )
             provider = localProvider
             let admitted = try await localProvider.admit(request)
@@ -610,17 +675,43 @@ public actor PrivilegedWindowsSMBSessionCoordinator {
                     try paths.persistServiceRecovery(record)
                 }
             )
-            Self.logger.notice(
-                "APFS snapshot SMB share stabilization started seconds=\(PrivilegedWindowsSMBTiming.shareActivationStabilizationSeconds, privacy: .public)"
+            let workerExecutable = verificationMounterExecutable
+            let readiness = WindowsSMBReadinessPolicy(
+                budget: PrivilegedWindowsSMBTiming.verificationReadinessBudget,
+                maximumAttemptDuration: PrivilegedWindowsSMBTiming.verificationAttemptTimeout
             )
-            try await Task.sleep(
-                for: .seconds(PrivilegedWindowsSMBTiming.shareActivationStabilizationSeconds)
-            )
-            Self.logger.notice("APFS snapshot SMB share stabilization completed")
-            let challenge = try await localProvider.beginAppAttributedVerification(
-                admitted,
-                ownerUserID: ownerUserID,
-                mounterExecutable: verificationMounterExecutable
+            let challenge = try await readiness.verify(
+                validateAuthority: {
+                    try Task.checkCancellation()
+                    guard admitted.expiresAt > Date() else {
+                        throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                    }
+                    try paths.validatePathAuthority()
+                },
+                observe: { event in
+                    switch event {
+                    case .attempt(let number, let elapsed, let timeout):
+                        Self.logger.notice(
+                            "protected SMB verification attempt=\(number, privacy: .public) elapsed=\(String(describing: elapsed), privacy: .public) timeout=\(String(describing: timeout), privacy: .public)"
+                        )
+                    case .retry(let number, let elapsed, let retry):
+                        Self.logger.notice(
+                            "protected SMB verification retry after confirmed worker/mount cleanup attempt=\(number, privacy: .public) elapsed=\(String(describing: elapsed), privacy: .public) cause=\(retry.cause.rawValue, privacy: .public) nativeStatus=\(retry.nativeStatus, privacy: .public)"
+                        )
+                    case .verified(let number, let elapsed):
+                        Self.logger.notice(
+                            "protected SMB mount challenge ready attempt=\(number, privacy: .public) elapsed=\(String(describing: elapsed), privacy: .public) appContentProof=pending"
+                        )
+                    }
+                },
+                attempt: { timeout in
+                    try await localProvider.beginAppAttributedVerification(
+                        admitted,
+                        ownerUserID: ownerUserID,
+                        mounterExecutable: workerExecutable,
+                        attemptTimeout: timeout
+                    )
+                }
             )
             try paths.validatePathAuthority()
             let lifecycleToken = Self.makeLifecycleToken()

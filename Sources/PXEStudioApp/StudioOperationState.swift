@@ -10,6 +10,7 @@ enum StudioOperationDomain: String, CaseIterable, Sendable {
     case recipePack
     case managementOwner
     case librarySource
+    case windowsDriverSource
     case diagnostics
     case taxonomy
     case imageMetadata
@@ -38,6 +39,7 @@ enum StudioOperationKey: Hashable, Sendable {
     case recipePack(String)
     case managementOwner
     case librarySource(UUID)
+    case windowsDriverSource(UUID)
     case diagnostics
     case taxonomy(UUID)
     case imageMetadata
@@ -58,6 +60,7 @@ enum StudioOperationKey: Hashable, Sendable {
         case .recipePack: .recipePack
         case .managementOwner: .managementOwner
         case .librarySource: .librarySource
+        case .windowsDriverSource: .windowsDriverSource
         case .diagnostics: .diagnostics
         case .taxonomy: .taxonomy
         case .imageMetadata: .imageMetadata

@@ -14,6 +14,9 @@ struct StudioCatalogPresentationCacheRecord: Codable, Equatable, Sendable {
 /// receipts. The helper's first authoritative snapshot always replaces it.
 actor StudioCatalogPresentationCache {
     nonisolated let fileURL: URL
+    // Renew an unchanged, actively observed catalog well before load's
+    // thirty-day expiration without rewriting it on every status heartbeat.
+    nonisolated static let renewalInterval: TimeInterval = 24 * 60 * 60
     private let fileManager: FileManager
     private var lastSavedRecord: StudioCatalogPresentationCacheRecord?
 
@@ -63,6 +66,13 @@ actor StudioCatalogPresentationCache {
             profiles: profiles
         )
         guard record != lastSavedRecord else { return }
+        if let lastSavedRecord,
+           record.schemaVersion == lastSavedRecord.schemaVersion,
+           images == lastSavedRecord.images,
+           profiles == lastSavedRecord.profiles {
+            let elapsed = date.timeIntervalSince(lastSavedRecord.savedAt)
+            if elapsed >= 0, elapsed < Self.renewalInterval { return }
+        }
         do {
             let directory = fileURL.deletingLastPathComponent()
             try fileManager.createDirectory(

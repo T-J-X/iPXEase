@@ -98,6 +98,9 @@ struct ActionCapabilityTests {
         let model = StudioAppModel(
             service: service,
             clientOnlyTestBootLauncherAvailable: true,
+            interfaceDiscovery: {
+                [StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.168.50.21")]
+            },
             currentDate: { now.addingTimeInterval(1) }
         )
         model.helperStatus = .notRegistered
