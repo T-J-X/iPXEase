@@ -12,8 +12,8 @@ let package = Package(
         .executableTarget(name: "UpdateArchiveVerifier"),
         .target(name: "PXEServiceKit", dependencies: ["PXECore"], path: "PortableSources/PXEServiceKit"),
         .testTarget(name: "PXEServiceKitTests", dependencies: ["PXECore", "PXEServiceKit"]),
-        .target(name: "PXEStudioApp", path: "PortableSources/PXEStudioApp"),
-        .testTarget(name: "PXEStudioAppTests", dependencies: ["PXEStudioApp"]),
+        .target(name: "PXEStudioApp", dependencies: ["PXECore"], path: "PortableSources/PXEStudioApp"),
+        .testTarget(name: "PXEStudioAppTests", dependencies: ["PXECore", "PXEStudioApp"]),
         .testTarget(name: "PXECoreTests", dependencies: ["PXECore"]),
         .testTarget(name: "PXEStudioIntegrationTests"),
     ],
@@ -28,7 +28,7 @@ package.targets.append(.target(name: "PortablePOSIX"))
 package.targets.append(.systemLibrary(name: "SQLite3", pkgConfig: "sqlite3"))
 package.targets.append(.systemLibrary(name: "zlib", pkgConfig: "zlib"))
 for target in package.targets {
-    if ["PXECore", "PXECoreTests", "RuntimeManifestVerifier", "UpdateArchiveVerifier"].contains(target.name) {
+    if ["PXECore", "PXECoreTests", "PXEServiceKit", "RuntimeManifestVerifier", "UpdateArchiveVerifier"].contains(target.name) {
         target.dependencies.append("CryptoKit")
     }
     if ["PXEServiceKit", "PXEServiceKitTests"].contains(target.name) {

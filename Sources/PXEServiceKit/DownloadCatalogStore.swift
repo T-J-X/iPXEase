@@ -411,26 +411,29 @@ extension CatalogStore {
         jobID: UUID,
         attemptEventID: UUID,
         receivedByteCount: Int64,
-        observedAt: Date
+        observedAt: Date,
+        strongETag: String? = nil
     ) throws -> Bool {
-        guard receivedByteCount >= 0, observedAt.timeIntervalSince1970.isFinite else {
+        guard receivedByteCount >= 0, observedAt.timeIntervalSince1970.isFinite,
+              strongETag.map(DownloadTransferRequest.isStrongETag) ?? true else {
             throw ServiceError.invalidConfiguration("Download progress metadata is invalid.")
         }
         return try withDatabase(allowCreate: false) { database in
             try configureAndMigrate(database, operation: .write)
             let sql = """
                 UPDATE download_job
-                SET received_byte_count = ?, updated_at = ?
-                WHERE id = ?
+                SET received_byte_count = ?1, updated_at = MAX(updated_at, ?2), etag = COALESCE(?5, etag)
+                WHERE id = ?3
                   AND state = 'downloading'
-                  AND received_byte_count < ?
-                  AND ? <= expected_byte_count
+                  AND received_byte_count < ?1
+                  AND ?1 <= expected_byte_count
+                  AND (?5 IS NULL OR (?1 < expected_byte_count AND (etag IS NULL OR etag = ?5)))
                   AND (
                       SELECT id FROM download_job_event
                       WHERE job_id = download_job.id
                       ORDER BY length(sequence) DESC, sequence DESC
                       LIMIT 1
-                  ) = ?
+                  ) = ?4
                 """
             return try withStatement(
                 sql,
@@ -441,9 +444,8 @@ extension CatalogStore {
                 guard sqlite3_bind_int64(statement, 1, receivedByteCount) == SQLITE_OK,
                       bind(observedAt, at: 2, to: statement) == SQLITE_OK,
                       bind(jobID.uuidString, at: 3, to: statement) == SQLITE_OK,
-                      sqlite3_bind_int64(statement, 4, receivedByteCount) == SQLITE_OK,
-                      sqlite3_bind_int64(statement, 5, receivedByteCount) == SQLITE_OK,
-                      bind(attemptEventID.uuidString, at: 6, to: statement) == SQLITE_OK,
+                      bind(attemptEventID.uuidString, at: 4, to: statement) == SQLITE_OK,
+                      bind(strongETag, at: 5, to: statement) == SQLITE_OK,
                       sqlite3_step(statement) == SQLITE_DONE else {
                     throw currentSQLiteError(
                         database,
@@ -466,7 +468,8 @@ extension CatalogStore {
     func commitDownloadJobControl(
         _ request: DownloadJobControlRequest,
         partial observation: DownloadPartialFileObservation,
-        proposedAt: Date
+        proposedAt: Date,
+        checkpoint: DownloadResumeCheckpoint? = nil
     ) throws -> DownloadJobControlCommit {
         do { try request.validate() }
         catch { throw ServiceError.invalidConfiguration(error.localizedDescription) }
@@ -486,6 +489,15 @@ extension CatalogStore {
                 throw ServiceError.invalidConfiguration("Immutable download-job staging identity changed.")
             }
             let previousJob = job
+            if request.action == .pause || (request.action == .cancel && request.keepReusablePartial),
+               let checkpoint, job.state == .downloading, job.events.last?.id == checkpoint.eventID,
+               checkpoint.byteCount > 0, checkpoint.byteCount >= job.receivedByteCount,
+               checkpoint.byteCount < job.expectedByteCount, observation.regularFileByteCount == checkpoint.byteCount,
+               DownloadTransferRequest.isStrongETag(checkpoint.strongETag),
+               job.etag.map({ $0.utf8.elementsEqual(checkpoint.strongETag.utf8) }) ?? true {
+                job.receivedByteCount = checkpoint.byteCount
+                job.etag = checkpoint.strongETag
+            }
             let now = max(proposedAt, job.updatedAt)
             var shouldRemoveStagingFile = false
             var removeHistory = false
@@ -514,6 +526,10 @@ extension CatalogStore {
                     )
                 }
                 job.state = .queued
+                // An interrupted import may have verified an earlier file.
+                // A queued transfer has to establish its own digest.
+                job.verificationState = .pending
+                job.actualSHA256 = nil
                 job.completedAt = nil
                 job.failureCode = nil
                 job.failureMessage = nil
@@ -921,13 +937,7 @@ extension CatalogStore {
                   bind(provider.manifest.trustTier.rawValue, at: 6, to: statement) == SQLITE_OK,
                   bind(provider.signatureAlgorithm.rawValue, at: 7, to: statement) == SQLITE_OK,
                   bind(provider.keyID, at: 8, to: statement) == SQLITE_OK,
-                  sqlite3_bind_blob(
-                    statement,
-                    9,
-                    (provider.canonicalManifest as NSData).bytes,
-                    Int32(provider.canonicalManifest.count),
-                    sqliteTransient
-                  ) == SQLITE_OK,
+                  bind(provider.canonicalManifest, at: 9, to: statement) == SQLITE_OK,
                   sqlite3_bind_int64(statement, 10, Int64(provider.manifest.artifacts.count)) == SQLITE_OK,
                   bind(installedAt, at: 11, to: statement) == SQLITE_OK,
                   sqlite3_step(statement) == SQLITE_DONE else {
@@ -1172,7 +1182,7 @@ extension CatalogStore {
         job: DownloadJob,
         observation: DownloadPartialFileObservation
     ) -> Bool {
-        job.receivedByteCount > 0 &&
+        job.receivedByteCount > 0 && job.receivedByteCount < job.expectedByteCount &&
             job.etag.map(DownloadTransferRequest.isStrongETag) == true &&
             observation.regularFileByteCount == job.receivedByteCount
     }

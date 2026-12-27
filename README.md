@@ -1,77 +1,139 @@
-<p align="center">
-  <img src="Resources/Design/AppIconVariants/PXEaseIconAurora.png" alt="iPXEase Aurora app icon" width="132">
-</p>
-
-<h1 align="center">iPXEase</h1>
-<p align="center"><strong>Network booting, with a native macOS control plane.</strong></p>
-<p align="center">Apple Silicon · Swift / SwiftUI · Wired PXE · R0 qualification</p>
-<p align="center"><a href="#overview">Overview</a> · <a href="#how-it-works">Workflow</a> · <a href="#build--test">Build</a> · <a href="#verification--release-status">Status</a></p>
-
-> **Source recovery — December 26, 2026.** This review branch reconciles the saved October Build 125 application and subsequent working-copy edits with the verified cloud patch. It is not an installed release or a physical network-boot qualification. The Drive provider refused one WinPE bootstrap executable; it is intentionally excluded. Source is retained, but the binary must be independently reviewed and reproducibly rebuilt before a complete build or release. The original GitHub history remains intact.
-
-## Overview
-
-iPXEase is a native Apple Silicon Mac application for preparing operating-system images and provisioning compatible PCs over your wired LAN. Its SwiftUI workspace owns images, boot profiles, client sessions, diagnostics and help—without turning your Mac into a replacement DHCP router.
-
-| Capability | Purpose |
-| --- | --- |
-| Managed image library | Inspect original media and prepare eligible image candidates without overwriting the input. |
-| Boot profiles | Configure reviewed firmware and operating-system paths; keep new profiles disabled until explicitly enabled. |
-| Network control | Use proxyDHCP only; authorized helper operations are separate from the GUI process. |
-| Session visibility | Follow client and transfer observations, then reconcile temporary shares, listeners and mounts. |
-| Native interface | Liquid Glass commands, adaptable workspace, command search, diagnostics and accessibility controls. |
-
-## How it works
-
 <picture>
-  <source media="(max-width: 600px)" srcset="Docs/readme-assets/ipxe-flow-narrow.svg">
-  <img width="820" alt="Conceptual iPXEase workflow: media library, boot profile, Mac host and network client" src="Docs/readme-assets/ipxe-flow-wide.svg">
+  <source media="(max-width: 640px)" srcset="Docs/readme-assets/ipxease-narrow.svg">
+  <img src="Docs/readme-assets/ipxease-wide.svg" width="100%" alt="">
 </picture>
 
-This is a conceptual workflow, not a screenshot of a released build.
+<h1 align="center">IPXEase</h1>
+<p align="center">
+  <strong>Manage network boot for wired x86 PCs from your Mac.</strong><br>
+  macOS 26+ &nbsp;·&nbsp; SwiftUI &nbsp;·&nbsp; IPv4
+</p>
+<p align="center">
+  <a href="#the-mac-app">The&nbsp;app</a> ·
+  <a href="#tested-configurations">Guests</a> ·
+  <a href="#build-and-install">Build</a> ·
+  <a href="#next-steps">Roadmap</a>
+</p>
 
-```mermaid
-flowchart LR
-    Media[Original media] --> Library[Managed image library]
-    Library --> Profile[Reviewed boot profile]
-    Profile --> Control[SwiftUI control plane]
-    Control --> Helper[Authorized helper]
-    Helper --> Network[ProxyDHCP + boot payloads]
-    Network --> Client[Wired client]
-    Client --> Sessions[Session evidence]
-```
+Keep Windows and Linux installers on one Mac. Choose what each boot profile
+offers and preview the menu a PC will see. Your router assigns IP addresses
+through DHCP. When you start the server, the Mac supplies boot instructions
+through **proxyDHCP**. Opening the app leaves the server off.
 
-## Build & test
+> **R0 qualification in progress** · [Draft recovery #4](https://github.com/T-J-X/iPXEase/pull/4)
+> brings the October source back into review. The current candidate has no
+> qualified installer. [Check the remaining Mac work](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md).
 
-Use an isolated checkout with the supported Mac developer tools. Never install an older app/helper pair over a later catalog.
+<picture>
+  <source media="(max-width: 740px)" srcset="Docs/readme-assets/ipxe-flow-narrow.svg">
+  <img src="Docs/readme-assets/ipxe-flow-wide.svg" width="100%" alt="Inspect an ISO, review the boot profile, start the Mac host explicitly, then monitor the wired client and verify cleanup.">
+</picture>
+
+## The Mac app
+
+**Image Library** inspects an ISO while preserving the original. In **Boot
+Profiles**, choose the firmware and review any blockers. **Setup Assistant**
+can open a disabled draft for review. Only eligible entries reach the
+published menu.
+
+**Network & Services** works through an authenticated helper. The app runs
+as the signed-in user. Before Start, check the selected wired interface and
+preflight results. Confirm a current **Online** status and the **Published**
+menu before booting a PC. After Stop, wait for cleanup confirmation before
+changing profiles.
+
+<details>
+<summary>Private design archive · Image Library and Boot Profiles, 29 July 2026</summary>
+
+These two windows show **PXE Studio** on Apple silicon before the
+[interface redesign](Docs/validation/UI_MODERNIZATION_2026-09-30.md).
+Both show the server offline.
+
+<p align="center">
+  <a href="Docs/validation/evidence/S6_IMAGE_LIBRARY_EMPTY_2026-07-29.jpg">
+    <img src="Docs/validation/evidence/S6_IMAGE_LIBRARY_EMPTY_2026-07-29.jpg" width="100%" alt="Historical Image Library window with the server offline, an empty library, Import ISO and the image inspector.">
+  </a>
+</p>
+
+**Image Library** offers Import ISO beside the view controls and in the empty grid.
+
+[![Boot Profiles with no enabled entries, an empty client menu preview and the server offline.](Docs/validation/evidence/S5_BOOT_PROFILES_EMPTY_2026-07-29.jpg)](Docs/validation/evidence/S5_BOOT_PROFILES_EMPTY_2026-07-29.jpg)
+
+**Boot Profiles** shows an empty menu because no validated entries are available.
+
+</details>
+
+[Operator guide](Docs/Using-IPXease.md) ·
+[Windows drivers](Docs/Using-IPXease.md#add-drivers-when-needed) ·
+[Private support summary](Docs/Using-IPXease.md#prepare-a-support-request)
+
+## Tested configurations
+
+The [August qualification runs](Docs/PXEASE_R0_Q1_Q2_COMPLETION_2026-08-29.md)
+completed attended and unattended installation through local-disk boot in
+**QEMU with UEFI** for two specific guest images.
+
+- **Ubuntu 24.04.4 Desktop amd64** used a NoCloud seed for unattended setup.
+- **Windows 11 IoT Enterprise LTSC 2024 x64** used build 26100.1742, WIM
+  index 2. Setup read `install.wim` over signed, encrypted, read-only SMB3.
+  A separate read-only ISO supplied the media layout.
+
+[Build 116](Docs/validation/PASS10_S35_FINAL_2026-09-04.md#protected-smb-result)
+later repeated unattended Windows setup through first logon and cleanup.
+The [image matrix](Docs/SUPPORTED_IMAGE_MATRIX_2026-08-29.md) records the
+exact configurations. [Physical PCs and Secure Boot](Docs/KNOWN_LIMITATIONS_2026-08-29.md#compatibility-boundaries)
+remain unqualified. The recovered candidate needs its own tests.
+
+## Build and install
+
+**Check the source on Linux or macOS.** Use a separate checkout of the revision
+under review with Swift 6.4 and the [portable dependencies](Docs/Development.md#portable-checks).
 
 ```sh
-git clone https://github.com/T-J-X/iPXEase.git
-cd iPXEase
-# Select the verified recovered review branch.
-make check-portable
+git status --short --branch
+git rev-parse HEAD
+make check-portable-source
 ```
 
-The validated portable gate exercises domain and release-fixture logic on Linux/macOS; the full native app, privileged helper, catalog migrations and network lifecycle require a supported macOS/Xcode environment. Read [Development](Docs/Development.md) before fetching pinned dependencies or invoking installed workflows.
+The source checks use inert boot fixtures. They exercise the domain model,
+journal replay, update policy and packaging contracts without starting PXE.
+The [workboard](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
+records the tests, Mac-only skips and catalog upgrade findings for each
+reviewed source tree.
 
-## Verification & release status
+**Before building the Mac app**, resolve the [excluded WinPE executable](Docs/import/IMPORT_STATUS_2026-12-26.md)
+through a [trusted rebuild and private scan](Docs/Development.md#review-the-winpe-bootstrap).
+Keep `make check-portable` blocked until the real payloads match their pins.
+The full `make check` requires macOS 26+, Xcode 27, Apple Swift 6.4, XcodeGen
+and the verified model and runtime. Follow the
+[Mac build checklist](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#reproduce-software-checks).
 
-| Evidence | Result |
-| --- | --- |
-| Earlier GitHub-based cloud review | 223 portable tests passed. It is a separate earlier source baseline. |
-| Recovered October cloud review | 480 portable tests passed, with 2 macOS-only skips; the complete installed workflow was not demonstrated. |
-| Current Mac | Latest worktree, exact S3 fix, Xcode qualification, signed installer and installed lifecycle remain unconfirmed. |
-| Real network boot | Live hardware, Secure Boot, protected SMB, physical client, performance and soak qualification remain open. |
+**Keep the app, helper and catalog together.** The native bundle is named
+`IPXease.app`. A Debug build may fail to authenticate with an installed helper.
+Review [paired upgrades and rollback](Docs/Development.md#product-name-upgrade-and-rollback)
+before replacing an existing installation.
 
-Source tests and historical records are not proof of installed behavior. The retired standalone website is not a dependency of this native review branch.
+## Next steps
 
-## Under the hood
+1. Reconcile the latest Mac edits and finish the combined native gate for the
+   Build 125 source. The last recorded installed pair was Build 123.
+2. Verify the upgrade, [nine app destinations and accessibility](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#mac-acceptance-checklist),
+   update interruption and cleanup on the same installed candidate.
+3. Measure performance and qualify wired clients, Secure Boot and a 24-hour
+   soak before the final release review.
 
-- [Architecture](Docs/Architecture.md) explains the app-owned control plane and production service.
-- [Security](Docs/Security.md) describes trust boundaries and privileged operations.
-- [Import status and missing runtime gate](Docs/import/IMPORT_STATUS_2026-12-26.md) records the exact source recovery exception.
-- [Current cloud handoff](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md) records exact evidence and native next steps.
-- [Recovered project handover](README.recovered.md) retains the original detailed contributor guide and historical references.
-- [Third-party notices](THIRD_PARTY_NOTICES.md) and [Licence](LICENSE) remain separate from signing and redistribution qualification.
+[Current workboard](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue) ·
+[Architecture](Docs/Architecture.md) · [Security](Docs/Security.md) ·
+[Recovered handover](README.recovered.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) ·
+[Licence](LICENSE)
 
-The Aurora image above is a recovered genuine native icon variant, not a newly fabricated UI or replacement brand.
+<p align="center">
+  <img src="Resources/App/Assets.xcassets/PXEaseIconAurora.imageset/icon_512.png" width="36" alt="Aurora">
+  <img src="Resources/App/Assets.xcassets/PXEaseIconGlacier.imageset/icon_512.png" width="36" alt="Glacier">
+  <img src="Resources/App/Assets.xcassets/PXEaseIconPrism.imageset/icon_512.png" width="36" alt="Prism">
+  <img src="Resources/App/Assets.xcassets/PXEaseIconMidnight.imageset/icon_512.png" width="36" alt="Midnight">
+  <img src="Resources/App/Assets.xcassets/PXEaseIconPearl.imageset/icon_512.png" width="36" alt="Pearl">
+  <img src="Resources/App/Assets.xcassets/PXEaseIconEmber.imageset/icon_512.png" width="36" alt="Ember">
+  <br>
+  <sub>Six Dock icons in <a href="Docs/Using-IPXease.md#settings-and-activity">Settings</a></sub>
+</p>

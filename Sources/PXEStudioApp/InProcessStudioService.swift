@@ -333,6 +333,29 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     private enum PrivilegedRunnerObservation {
         case available(StudioSnapshot)
         case unavailable(String)
+
+        // Local work and event replay can suspend after an authenticated
+        // runner read. Recheck that read at the point of use.
+        func checked(at now: Date) -> Self {
+            guard case .available(let report) = self else { return self }
+            let roles: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
+            let rows = report.services.filter { roles.contains($0.kind) }
+            guard rows.count == roles.count, Set(rows.map(\.kind)) == roles else {
+                return .unavailable("The runner did not report each service exactly once. Refresh status.")
+            }
+            guard report.connectionState == .available,
+                  StudioEvidenceTime.isCurrent(report.generatedAt, at: now, lifetime: report.staleAfter),
+                  rows.allSatisfy({ row in
+                      guard row.observationAvailability == .available, let date = row.observedAt else { return false }
+                      return StudioEvidenceTime.isCurrent(date, at: now, lifetime: report.staleAfter)
+                  }) else {
+                return .unavailable("Runner status could not be confirmed. Refresh status before continuing.")
+            }
+            if report.phase != .offline, rows.allSatisfy({ $0.lifecycle == .stopped }) {
+                return .unavailable("The runner has not confirmed that it stopped. Retry Stop.")
+            }
+            return self
+        }
     }
 
     private enum DataRootPreparationRequirement: Equatable {
@@ -361,7 +384,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     private let gemmaAssistanceController: GemmaAssistanceController
     private var snapshot = StudioSnapshot.empty
     private var throughputHistory: [StudioThroughputPoint] = []
-    private var gemmaAdvisoryEventCursor: PXECore.ServiceEventCursor?
+    private let advisoryEventReplay = StudioEventReplay()
     private var gemmaAdvisoryHistoryReplay = StudioGemmaAdvisoryHistoryReplay()
     private var initializationState: InitializationState = .idle
     private var folderReconciler: LibrarySourceReconciler?
@@ -606,7 +629,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
 
     private func adapt(
         _ backend: PXECore.ServiceSnapshot,
-        runnerObservation: PrivilegedRunnerObservation? = nil,
+        runnerObservation: PrivilegedRunnerObservation,
         now: Date = Date()
     ) -> StudioSnapshot {
         let images = backend.images.map(StudioSnapshotPresentation.adaptImage)
@@ -652,9 +675,9 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
         } else {
             presentation = ("Not configured", "—", "—")
         }
+        let runnerObservation = runnerObservation.checked(at: now)
         let services = StudioServiceKind.allCases.map { kind in
-            if kind == .proxyDHCP || kind == .tftp,
-               let runnerObservation {
+            if kind == .proxyDHCP || kind == .tftp {
                 switch runnerObservation {
                 case .available(let runnerSnapshot):
                     if let runnerService = runnerSnapshot.services.first(where: { $0.kind == kind }) {
@@ -714,7 +737,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             staleAfter: backend.staleAfter,
             connectionChangedAt: now
         )
-        if now.timeIntervalSince(backend.updatedAt) > backend.staleAfter {
+        if !StudioEvidenceTime.isCurrent(backend.updatedAt, at: now, lifetime: backend.staleAfter) {
             adapted.markConnectionStale(at: now)
         }
         if case .unavailable(let reason) = runnerObservation {
@@ -754,23 +777,15 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     ) -> StudioServerPhase {
         switch backendState {
         case .stopped:
-            let runnerKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
-            let runnerServices = services.filter { runnerKinds.contains($0.kind) }
-            guard runnerServices.count == runnerKinds.count,
-                  runnerServices.allSatisfy({
-                      $0.observationAvailability == .available
-                          && $0.lifecycle == .stopped
-                  }) else {
-                return .degraded
-            }
-            return .offline
+            return hasStoppedRunnerComponents(services) ? .offline : .degraded
         case .starting: return .starting
         case .stopping: return .stopping
         case .degraded, .failed: return .degraded
         case .running:
             let requiredKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp, .http]
             let required = services.filter { requiredKinds.contains($0.kind) }
-            guard required.count == requiredKinds.count else { return .degraded }
+            guard required.count == requiredKinds.count,
+                  Set(required.map(\.kind)) == requiredKinds else { return .degraded }
             if required.allSatisfy(\.isHealthy) { return .online }
             if required.contains(where: {
                 $0.observationAvailability != .available
@@ -797,7 +812,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
 
     private func adaptWithGemmaAdvisoryHistory(
         _ backend: PXECore.ServiceSnapshot,
-        runnerObservation: PrivilegedRunnerObservation? = nil
+        runnerObservation: PrivilegedRunnerObservation
     ) async -> StudioSnapshot {
         await refreshGemmaAdvisoryHistory()
         return adapt(backend, runnerObservation: runnerObservation)
@@ -820,50 +835,26 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             PXECore.ServiceEventListingRequest
         ) async throws -> PXECore.ServiceEventPage
     ) async {
-        do {
-            try await synchronizeGemmaAdvisoryHistory(fetchPage: fetchPage)
-        } catch {
-            gemmaAdvisoryEventCursor = nil
-            gemmaAdvisoryHistoryReplay.reset()
-            snapshot.activity = []
-        }
+        try? await synchronizeGemmaAdvisoryHistory(
+            resetOnFailure: { [self] in
+                gemmaAdvisoryHistoryReplay.reset()
+                snapshot.activity = []
+            },
+            fetchPage: fetchPage
+        )
     }
 
     /// Replays only the in-process runtime's durable advisory events. The
     /// privileged runner is intentionally absent from this path.
     func synchronizeGemmaAdvisoryHistory(
+        resetOnFailure: (@MainActor () -> Void)? = nil,
         fetchPage: @MainActor (
             PXECore.ServiceEventListingRequest
         ) async throws -> PXECore.ServiceEventPage
     ) async throws {
-        var pageCount = 0
-        while true {
-            guard pageCount < 128 else {
-                throw PXECore.ServiceEventContractError.invalid(
-                    "The bounded Gemma advisory replay did not terminate."
-                )
-            }
-            pageCount += 1
-            let request = PXECore.ServiceEventListingRequest(
-                cursor: gemmaAdvisoryEventCursor
-            )
-            let page = try await fetchPage(request)
-            try page.validate(for: request)
-
-            if page.discontinuity != .none {
-                gemmaAdvisoryEventCursor = nil
-            }
+        try await advisoryEventReplay.synchronize(fetchPage: fetchPage, resetOnFailure: resetOnFailure) { page, request in
             try gemmaAdvisoryHistoryReplay.ingest(page, for: request)
             snapshot.activity = gemmaAdvisoryHistoryReplay.activityEvents
-
-            let previousSequence = gemmaAdvisoryEventCursor?.afterSequence
-            gemmaAdvisoryEventCursor = page.cursor
-            if !page.hasMore { return }
-            guard page.cursor.afterSequence > (previousSequence ?? 0) else {
-                throw PXECore.ServiceEventContractError.invalid(
-                    "The Gemma advisory replay cursor did not advance."
-                )
-            }
         }
     }
 
@@ -1199,6 +1190,11 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             } runnerStop: {
                 try await self.stopRunnerAndConfirm()
             }
+            if holdForMaintenance {
+                // Event replay is unavailable during the reservation. Keep
+                // the previous activity and return both Stop results promptly.
+                return adapt(stopped.local, runnerObservation: .available(stopped.runner))
+            }
             return await adaptWithGemmaAdvisoryHistory(
                 stopped.local,
                 runnerObservation: .available(stopped.runner)
@@ -1239,23 +1235,31 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
 
     private func stopRunnerAndConfirm() async throws -> StudioSnapshot {
         let stopped = try await runner.stop()
+        return try requireStoppedRunner(stopped)
+    }
+
+    private nonisolated static func hasStoppedRunnerComponents(_ services: [StudioServiceState]) -> Bool {
         let runnerKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
-        let runnerServices = stopped.services.filter { runnerKinds.contains($0.kind) }
+        let runnerServices = services.filter { runnerKinds.contains($0.kind) }
         // The runner surface deliberately reports aggregate session and
         // transfer telemetry as unavailable: it owns only proxy-DHCP and the
         // sealed mini-TFTP listener. Exact Stop evidence therefore comes from
         // those two authoritative component observations, including the
         // absence of both process and bind-endpoint residue.
-        guard stopped.connectionState == .available,
+        return runnerServices.count == runnerKinds.count
+            && Set(runnerServices.map(\.kind)) == runnerKinds
+            && runnerServices.allSatisfy {
+                $0.observationAvailability == .available
+                    && $0.lifecycle == .stopped
+                    && $0.processIdentifier == nil
+                    && $0.bindEndpoints.isEmpty
+            }
+    }
+
+    private func requireStoppedRunner(_ stopped: StudioSnapshot) throws -> StudioSnapshot {
+        guard case .available = PrivilegedRunnerObservation.available(stopped).checked(at: Date()),
               stopped.phase == .offline,
-              runnerServices.count == runnerKinds.count,
-              Set(runnerServices.map(\.kind)) == runnerKinds,
-              runnerServices.allSatisfy({
-                  $0.observationAvailability == .available
-                      && $0.lifecycle == .stopped
-                      && $0.processIdentifier == nil
-                      && $0.bindEndpoints.isEmpty
-              }) else {
+              Self.hasStoppedRunnerComponents(stopped.services) else {
             throw ServiceError.invalidConfiguration(
                 "The privileged runner did not return exact Offline, zero-work Stop evidence."
             )
@@ -2419,18 +2423,40 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             address: configuration.address,
             httpPort: configuration.httpPort
         )))
-        return await adaptWithGemmaAdvisoryHistory(try snapshotPayload(payload))
+        return await presentCompletedDiagnostics(try snapshotPayload(payload))
+    }
+
+    // Local diagnostics can describe the control plane, but their placeholder
+    // rows cannot establish the privileged runner's state.
+    func presentCompletedDiagnostics(_ local: PXECore.ServiceSnapshot) async -> StudioSnapshot {
+        let runnerObservation = await observeRunner {
+            try await runner.refreshSnapshot()
+        }
+        return await adaptWithGemmaAdvisoryHistory(local, runnerObservation: runnerObservation)
     }
 
     func heartbeat() async throws -> StudioSnapshot {
-        let runnerObservation = await observeRunner {
-            try await runner.heartbeat()
+        var confirmStopped = false
+        var runnerObservation = await observeRunner {
+            do {
+                return try await runner.heartbeat()
+            } catch let error as PXECore.ServiceErrorDTO
+                where error.code == "leaseRejected" || error.code == "cancelled" {
+                confirmStopped = true
+                throw error
+            }
         }
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        return await adaptWithGemmaAdvisoryHistory(
-            try snapshotPayload(payload),
-            runnerObservation: runnerObservation
-        )
+        let local = try snapshotPayload(payload)
+        // A heartbeat crossing Stop can be retired. A stopped runner rejects
+        // renewals, so confirm idle with one authorized read before reporting it.
+        if confirmStopped, local.state == .stopped, !Task.isCancelled {
+            runnerObservation = await observeRunner {
+                let refreshed = try await runner.refreshSnapshot()
+                return try requireStoppedRunner(refreshed)
+            }
+        }
+        return await adaptWithGemmaAdvisoryHistory(local, runnerObservation: runnerObservation)
     }
 
     func prepareForApplicationTermination() {

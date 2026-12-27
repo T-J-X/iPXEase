@@ -265,8 +265,9 @@ struct HeartbeatMonitoringTests {
         model.prepareForApplicationTermination()
     }
 
-    @Test("warmup grace expires into a nonmodal interruption notice")
-    func warmupGraceExpirySurfacesInlineNotice() async {
+    @Test("warmup ends after expiry or clock rollback with a nonmodal interruption notice",
+          arguments: [20.0, -20.0])
+    func warmupGraceExpirySurfacesInlineNotice(clockAdjustment: TimeInterval) async {
         let service = StudioServiceStub()
         var starting = StudioSnapshot.empty
         starting.phase = .online
@@ -302,9 +303,8 @@ struct HeartbeatMonitoringTests {
         #expect(model.serviceObservationNotice == nil)
         #expect(model.snapshot.connectionState == .unavailable)
 
-        // The 15 s deadline passes; the next failure counts and surfaces
-        // inline without opening a modal action-error alert.
-        clock.now = clock.now.addingTimeInterval(20)
+        // The next failure outside the grace window surfaces inline.
+        clock.now = clock.now.addingTimeInterval(clockAdjustment)
         await waitUntil {
             model.serviceObservationNotice != nil
         }

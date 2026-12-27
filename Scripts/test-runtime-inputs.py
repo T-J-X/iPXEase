@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import runpy
 import shutil
 import subprocess
 import sys
@@ -10,13 +11,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from runtime_test_fixture import malformed_manifests, write_runtime_fixture
+
 
 SCRIPTS = Path(__file__).resolve().parent
-SOURCE = SCRIPTS.parent / "Resources/App/ThirdParty"
 VERIFIER = SCRIPTS / "verify-runtime-inputs.py"
 
 
 class RuntimeInputsTests(unittest.TestCase):
+    source = SCRIPTS.parent / "Resources/App/ThirdParty"
+
+    def test_checked_in_manifest_declares_all_nine_bindings(self):
+        # Always inspect the repository metadata, even when the payload
+        # comparisons below are limited to synthetic files. Keep the verifier
+        # CLI strictly responsible for checking all actual bytes.
+        verifier = runpy.run_path(str(VERIFIER))
+        manifest = verifier["read_manifest"](verifier["SOURCE"])
+        self.assertEqual(len(verifier["payload_pins"](manifest)), 9)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -24,11 +36,11 @@ class RuntimeInputsTests(unittest.TestCase):
         # Do not copy ignored model weights or unrelated architectures.
         for relative in ("winpe", "ipxeboot/x86_64", "ipxeboot/x86_64-sb"):
             shutil.copytree(
-                SOURCE / relative, self.root / relative,
+                self.source / relative, self.root / relative,
                 symlinks=True, copy_function=shutil.copyfile,
             )
         for relative in ("dnsmasq", "wimboot", "manifest.json"):
-            shutil.copyfile(SOURCE / relative, self.root / relative)
+            shutil.copyfile(self.source / relative, self.root / relative)
         self.manifest = self.root / "manifest.json"
         self.data = json.loads(self.manifest.read_bytes())
         self.components = self.data["components"]
@@ -37,6 +49,8 @@ class RuntimeInputsTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(self.data, sort_keys=True), encoding="utf-8")
 
     def check(self, *args, code=0, message=""):
+        if "--root" not in args:
+            args = ("--root", self.source, *args)
         result = subprocess.run([sys.executable, VERIFIER, *args], capture_output=True, text=True)
         self.assertEqual(result.returncode, code, result.stderr or result.stdout)
         self.assertIn(message, result.stderr)
@@ -97,6 +111,13 @@ class RuntimeInputsTests(unittest.TestCase):
             self.check("--root", self.root, code=65, message="unexpected runtime component")
             del group["extra"]
 
+    def test_malformed_json_is_rejected_before_payload_admission(self):
+        for reason, text in malformed_manifests(self.data):
+            with self.subTest(reason=reason):
+                self.manifest.write_text(text, encoding="utf-8")
+                self.check("--root", self.root, code=65)
+                self.check("--staged-root", self.root, code=65)
+
     def test_duplicate_manifest_keys_are_ambiguous(self):
         duplicate = '{"schemaVersion":1,' + json.dumps(self.data)[1:]
         self.manifest.write_text(duplicate, encoding="utf-8")
@@ -120,7 +141,7 @@ class RuntimeInputsTests(unittest.TestCase):
         (self.root / "dnsmasq").write_bytes(changed)
         self.check("--staged-root", self.root, code=65, message="SHA-256 mismatch")
         self.check(
-            "--root", self.root, "--staged-root", SOURCE, "--signed-dnsmasq-sha256", digest,
+            "--root", self.root, "--staged-root", self.source, "--signed-dnsmasq-sha256", digest,
             code=65, message="SHA-256 mismatch",
         )
         self.components["dnsmasq"]["binarySHA256"] = digest
@@ -138,8 +159,8 @@ class RuntimeInputsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("zsh"), "license checks require zsh")
     def test_license_roots_and_directories_cannot_be_symbolic(self):
         alias = self.root.parent / "alias"
-        alias.symlink_to(SOURCE)
-        (self.root / "licenses").symlink_to(SOURCE / "licenses")
+        alias.symlink_to(self.source)
+        (self.root / "licenses").symlink_to(self.source / "licenses")
         for script in (
             "verify-third-party-licenses.sh",
             "verify-qualification-third-party-licenses.sh",
@@ -156,4 +177,10 @@ class RuntimeInputsTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--source-only"]:
+        with tempfile.TemporaryDirectory() as directory:
+            RuntimeInputsTests.source = Path(directory) / "Synthetic ThirdParty"
+            write_runtime_fixture(RuntimeInputsTests.source)
+            unittest.main(argv=sys.argv[:1])
+    else:
+        unittest.main()

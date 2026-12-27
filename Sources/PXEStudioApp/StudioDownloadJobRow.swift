@@ -2,6 +2,35 @@ import Foundation
 import PXECore
 import SwiftUI
 
+enum StudioDownloadActionHelp {
+    static let pause = "Pause this download. Resume will check whether saved bytes can be reused."
+    static let cancel = "Cancel this transfer and retain a reusable partial file when safe."
+    static let retry = "Retry this download. Saved bytes are reused only after validation."
+    static let resume = "Continue from saved bytes if the file and source still match. Otherwise start again."
+}
+
+struct StudioDownloadEvidenceLabel: View {
+    let job: DownloadJob
+
+    var body: some View {
+        let status = StudioDownloadEvidence(job)
+        switch status {
+        case .verified:
+            Label(status.rawValue, systemImage: "checkmark.shield.fill")
+                .foregroundStyle(StudioPalette.mint)
+        case .failed:
+            Label(status.rawValue, systemImage: "exclamationmark.shield.fill")
+                .foregroundStyle(StudioPalette.rose)
+        case .partial:
+            Label(status.rawValue, systemImage: "arrow.clockwise")
+                .foregroundStyle(.secondary)
+        case .pending:
+            Label(status.rawValue, systemImage: "shield")
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct StudioDownloadJobRow: View {
     let job: DownloadJob
     let isBusy: Bool
@@ -97,16 +126,7 @@ struct StudioDownloadJobRow: View {
 
     @ViewBuilder
     private var evidence: some View {
-        if job.verificationState == .verified {
-            Label("SHA-256 verified", systemImage: "checkmark.shield.fill")
-                .foregroundStyle(StudioPalette.mint)
-        } else if job.receivedByteCount > 0, job.etag != nil {
-            Label("Strong-validator resume available", systemImage: "arrow.clockwise")
-                .foregroundStyle(.secondary)
-        } else {
-            Label("Verification pending", systemImage: "shield")
-                .foregroundStyle(.secondary)
-        }
+        StudioDownloadEvidenceLabel(job: job)
 
         if let host = job.resolvedURL?.host ?? job.sourceURL?.host {
             Label(host, systemImage: "network")
@@ -119,24 +139,24 @@ struct StudioDownloadJobRow: View {
         switch job.state {
         case .queued, .preflighting, .downloading:
             Button("Pause") { onControl(.pause, false) }
-                .studioControlAvailability(controlAvailability("Pause this transfer without discarding its reusable partial file."))
+                .studioControlAvailability(controlAvailability(StudioDownloadActionHelp.pause))
                 .accessibilityIdentifier(controlIdentifier("pause"))
             Button("Cancel", role: .destructive) { onControl(.cancel, true) }
-                .studioControlAvailability(controlAvailability("Cancel this transfer and retain a reusable partial file when safe."))
+                .studioControlAvailability(controlAvailability(StudioDownloadActionHelp.cancel))
                 .accessibilityIdentifier(controlIdentifier("cancel"))
         case .verifying, .importing:
-            Text("Finalizing verified content…")
+            Text(job.state == .verifying ? "Checking SHA-256…" : "Importing into Image Library…")
                 .foregroundStyle(.secondary)
         case .paused, .interrupted:
             Button("Resume") { onControl(.resume, false) }
-                .studioControlAvailability(controlAvailability("Resume this transfer from its verified reusable partial file."))
+                .studioControlAvailability(controlAvailability(StudioDownloadActionHelp.resume))
                 .accessibilityIdentifier(controlIdentifier("resume"))
             Button("Cancel", role: .destructive) { onControl(.cancel, true) }
-                .studioControlAvailability(controlAvailability("Cancel this transfer and retain a reusable partial file when safe."))
+                .studioControlAvailability(controlAvailability(StudioDownloadActionHelp.cancel))
                 .accessibilityIdentifier(controlIdentifier("cancel"))
         case .failed, .cancelled:
             Button("Retry") { onControl(.retry, false) }
-                .studioControlAvailability(controlAvailability("Retry this job using its retained provenance and safe partial file."))
+                .studioControlAvailability(controlAvailability(StudioDownloadActionHelp.retry))
                 .accessibilityIdentifier(controlIdentifier("retry"))
             Button("Remove History", role: .destructive) { onControl(.removeHistory, false) }
                 .studioControlAvailability(controlAvailability("Review and confirm removal of this job history."))
@@ -189,11 +209,6 @@ extension DownloadJob {
 
     var expectedSizeTitle: String {
         ByteCountFormatter.string(fromByteCount: expectedByteCount, countStyle: .file)
-    }
-
-    var progressAccessibilityValue: String {
-        guard expectedByteCount > 0 else { return "No progress" }
-        return "\(Int((Double(receivedByteCount) / Double(expectedByteCount) * 100).rounded())) percent"
     }
 
     var hasAvailableControl: Bool {

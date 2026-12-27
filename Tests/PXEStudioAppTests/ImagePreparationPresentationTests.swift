@@ -388,7 +388,6 @@ struct ImagePreparationPresentationTests {
     ) -> StudioSnapshot {
         var snapshot = fixture.model.snapshot
         snapshot.revision += 1
-        snapshot.generatedAt = snapshot.generatedAt.addingTimeInterval(1)
         snapshot.images[0].readiness = readiness
         snapshot.images[0].note = note
         return snapshot

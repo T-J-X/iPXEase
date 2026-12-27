@@ -10,7 +10,8 @@ import unittest
 from pathlib import Path
 
 
-WINPE = "windowsSMBCredentialBootstrap"
+from runtime_test_fixture import WINPE, malformed_manifests, write_runtime_fixture
+
 SWIFT_SOURCE = Path(__file__).with_name("validate-runtime-manifest.swift")
 
 
@@ -32,40 +33,11 @@ class RuntimeManifestTests(unittest.TestCase):
         self.root = Path(temp.name) / "Synthetic ThirdParty"
         self.manifest = self.root / "manifest.json"
 
-        def payload(relative, pin="sha256"):
-            path = self.root / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            content = ("inert fixture: " + relative).encode()
-            path.write_bytes(content)
-            key = "path" if pin == "sha256" else "binaryPath"
-            return {key: relative, pin: hashlib.sha256(content).hexdigest()}
-
-        self.artifacts = {
-            "bios": payload("ipxeboot/x86_64/undionly.kpxe"),
-            "uefiSNP": payload("ipxeboot/x86_64/snponly.efi"),
-            "uefiFull": payload("ipxeboot/x86_64/ipxe.efi"),
-            "secureBootShim": payload("ipxeboot/x86_64-sb/shimx64.efi"),
-            "secureBootSNP": payload("ipxeboot/x86_64-sb/snponly.efi"),
-            "secureBootFull": payload("ipxeboot/x86_64-sb/ipxe.efi"),
-        }
-        wimboot = payload("wimboot", "releaseSHA256")
-        self.boot = {
-            "activationState": "actionRequired",
-            "firstStage": {"artifactKey": "secureBootShim", "fileSHA256": self.artifacts["secureBootShim"]["sha256"]},
-            "secondStage": {"artifactKey": "secureBootSNP", "fileSHA256": self.artifacts["secureBootSNP"]["sha256"]},
-            "wimboot": {"artifactKey": "wimboot", "fileSHA256": wimboot["releaseSHA256"]},
-        }
-        self.components = {
-            WINPE: {"version": "0.1.0", "architecture": "x86_64", "protocolVersion": 1,
-                    **payload("winpe/pxease-winpe-bootstrap.exe", "binarySHA256")},
-            "dnsmasq": payload("dnsmasq", "binarySHA256"),
-            "wimboot": wimboot,
-            "ipxe": {"artifacts": self.artifacts},
-            "secureBoot": self.boot,
-        }
-        self.data = {"schemaVersion": 2, "components": self.components, "note": 'fixture: "quotes" and \\: slash'}
+        self.data = write_runtime_fixture(self.root)
+        self.components = self.data["components"]
+        self.artifacts = self.components["ipxe"]["artifacts"]
+        self.boot = self.components["secureBoot"]
         self.winpe = self.root / self.components[WINPE]["binaryPath"]
-        self.save()
 
     def save(self):
         self.manifest.write_text(json.dumps(self.data), encoding="utf-8")
@@ -166,6 +138,13 @@ class RuntimeManifestTests(unittest.TestCase):
             self.run_checker("--check")
             self.run_checker("--update")
             del group["extra"]
+
+    def test_malformed_json_is_never_checked_or_rewritten(self):
+        for reason, text in malformed_manifests(self.data):
+            with self.subTest(reason=reason):
+                self.manifest.write_text(text, encoding="utf-8")
+                self.run_checker("--check")
+                self.run_checker("--update")
 
     def test_duplicate_keys_are_not_silently_rewritten(self):
         original = json.dumps(self.data)

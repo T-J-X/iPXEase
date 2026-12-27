@@ -153,6 +153,7 @@ struct StudioSettingsView: View {
     @State private var hoveredSection: SettingsSection?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var isConfirmingHelperRemoval = false
+    @State private var reportCopyStatus: String?
     @State private var recipePackPendingRemoval: PXECore.RecipePackRecord?
     @State private var isConfirmingRecipeRollback = false
     @State private var isShowingRecipeAuthoring = false
@@ -774,7 +775,7 @@ struct StudioSettingsView: View {
                     .foregroundStyle(record.state == .active ? StudioPalette.mint : .secondary)
             }
 
-            Text(StudioBrand.displayReleaseNotes(record.releaseNotes))
+            Text(verbatim: record.releaseNotes)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -902,10 +903,10 @@ struct StudioSettingsView: View {
         Form {
             Section("Secure updates") {
                 LabeledContent("Update status", value: model.updateState.title)
-                LabeledContent("Release channel", value: buildInfo.releaseChannel == "Unspecified" ? "Stable" : buildInfo.releaseChannel)
+                LabeledContent("Release channel", value: buildInfo.declaredReleaseChannel ?? "Stable")
                 LabeledContent("Current version", value: buildInfo.version)
                 LabeledContent("Build", value: buildInfo.build)
-                LabeledContent("HTTPS feed", value: model.updateConfiguration.feedHost ?? "github.com")
+                LabeledContent("HTTPS feed", value: model.updateConfiguration.feedHost ?? "Not configured")
                 Button("Check for Updates…") { model.checkForUpdates() }
                     .buttonStyle(.borderedProminent)
                     .studioControlAvailability(model.updateCheckControlAvailability)
@@ -1019,9 +1020,32 @@ struct StudioSettingsView: View {
         Form {
             Section("Diagnostics") {
                 LabeledContent("Service logging", value: "Default")
-                Button("Copy Diagnostic Summary") { copyDiagnosticSummary() }
-                    .studioControlAvailability(diagnosticCopyAvailability)
-                    .accessibilityIdentifier(StudioControlID.Settings.copyDiagnostics)
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    Button("Copy Support Summary", systemImage: "doc.on.doc") {
+                        copyReport(model.supportSummary(build: buildInfo), confirming: .summary)
+                    }
+                    .help("Copy app version, build, status and counts only.")
+                    .accessibilityHint("Excludes names, addresses, paths and log text.")
+                    .accessibilityIdentifier(StudioControlID.Settings.copySupportSummary)
+                    Text("Includes app version, build, status and counts. Excludes names, addresses, paths and log text.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                    Button("Copy Diagnostics and Activity") { copyDetailedReport() }
+                        .studioControlAvailability(diagnosticCopyAvailability)
+                        .accessibilityIdentifier(StudioControlID.Settings.copyDiagnostics)
+                    Text("This detailed report can include addresses, file paths and device details. Review it before sharing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let reportCopyStatus {
+                    Text(reportCopyStatus)
+                        .font(.callout)
+                        .accessibilityIdentifier(StudioControlID.Settings.reportCopyStatus)
+                }
             }
             Section("Onboarding") {
                 Button(hasCompletedOnboarding ? "Review Guided App Setup" : "Resume Guided App Setup", action: showGuidedAppSetup)
@@ -1034,6 +1058,7 @@ struct StudioSettingsView: View {
             }
         }
         .studioSettingsFormSurface()
+        .onDisappear { reportCopyStatus = nil }
     }
 
     private func settingsRow(_ section: SettingsSection) -> some View {
@@ -1129,11 +1154,18 @@ struct StudioSettingsView: View {
         .studioSettingsFormSurface()
     }
 
-    private func copyDiagnosticSummary() {
+    private func copyDetailedReport() {
         let checks = model.snapshot.diagnostics.map { "[\($0.status.rawValue)] \($0.title): \($0.detail)" }
         let activity = model.snapshot.activity.map { "[Activity] \($0.title): \($0.detail)" }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString((checks + activity).joined(separator: "\n"), forType: .string)
+        let report = StudioDetailedReport.text(
+            preflight: model.preflightState, diagnostics: checks, activity: activity
+        )
+        copyReport(report, confirming: .detailed)
+    }
+
+    private func copyReport(_ text: String, confirming action: StudioReportClipboard.Confirmation) {
+        let copied = StudioReportClipboard.copy(text, confirming: action)
+        reportCopyStatus = copied ? action.rawValue : StudioReportClipboard.failureMessage
     }
 
     private func binding<Value>(_ keyPath: ReferenceWritableKeyPath<StudioAppModel, Value>) -> Binding<Value> {
@@ -1222,7 +1254,7 @@ struct StudioSettingsView: View {
     private var diagnosticCopyAvailability: StudioControlAvailability {
         model.snapshot.diagnostics.isEmpty && model.snapshot.activity.isEmpty
             ? .disabled("No diagnostic or activity evidence is available to copy.")
-            : .enabled("Copy the current diagnostic and activity summary to the clipboard.")
+            : .enabled("Copy all diagnostics and activity. Review addresses, paths and device details before sharing.")
     }
 
     private func chooseRecipePack() {

@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -38,33 +39,51 @@ def regular_file(root, relative):
 def unique_fields(pairs):
     result = {}
     for key, value in pairs:
+        key.encode("utf-8")  # Reject unpaired surrogate escapes, even in keys.
         if key in result:
             raise ValueError(f"duplicate manifest field: {key}")
         result[key] = value
     return result
 
 
+def validate_json(value, depth=0):
+    # Match Foundation's nesting and Unicode limits. Python also accepts
+    # nonfinite literals and overflows such as 1e999 in otherwise unused fields.
+    if isinstance(value, (dict, list)):
+        if depth >= 512:
+            raise ValueError("runtime manifest exceeds 512 nested containers")
+        children = value.values() if isinstance(value, dict) else value
+        for child in children:
+            validate_json(child, depth + 1)
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("nonfinite number in runtime manifest")
+    elif isinstance(value, str):
+        value.encode("utf-8")
+
+
 def read_manifest(root):
     path = regular_file(root, "manifest.json")
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+        validate_json(data)
+    except RecursionError as error:
+        raise ValueError("excessive runtime manifest nesting") from error
+    return data
 
 
-def verify_file(root, entry, relative, path_key="path", hash_key="sha256"):
-    # Never use a manifest-provided path until it agrees with the runtime role.
-    if entry[path_key] != relative:
-        raise ValueError(f"expected manifest path {relative}")
-    expected = entry[hash_key]
-    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
-        raise ValueError(f"invalid {hash_key} for {relative}")
-    digest = hashlib.sha256()
-    with regular_file(root, relative).open("rb") as payload:
-        for block in iter(lambda: payload.read(1024 * 1024), b""):
-            digest.update(block)
-    if digest.hexdigest() != expected:
-        raise ValueError(f"SHA-256 mismatch for {root / relative}")
+def payload_pins(manifest):
+    """Validate the required metadata without consulting payload bytes."""
+    pins = {}
 
+    def require(entry, relative, path_key="path", hash_key="sha256"):
+        # Never use a manifest-provided path to locate a runtime file.
+        if entry[path_key] != relative:
+            raise ValueError(f"expected manifest path {relative}")
+        expected = entry[hash_key]
+        if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
+            raise ValueError(f"invalid {hash_key} for {relative}")
+        pins[relative] = expected
 
-def verify_payloads(root, manifest):
     # Enumerate the complete graph required by BundledComponentLocator.
     # Walking whichever path/hash pairs happen to exist misses omitted records.
     if type(manifest["schemaVersion"]) is not int or manifest["schemaVersion"] != 2:
@@ -78,12 +97,12 @@ def verify_payloads(root, manifest):
         or winpe["protocolVersion"] != 1
     ):
         raise ValueError("unexpected Windows SMB credential bootstrap identity")
-    verify_file(root, winpe, "winpe/pxease-winpe-bootstrap.exe", "binaryPath", "binarySHA256")
-    verify_file(root, components["dnsmasq"], "dnsmasq", "binaryPath", "binarySHA256")
-    verify_file(root, components["wimboot"], "wimboot", "binaryPath", "releaseSHA256")
+    require(winpe, "winpe/pxease-winpe-bootstrap.exe", "binaryPath", "binarySHA256")
+    require(components["dnsmasq"], "dnsmasq", "binaryPath", "binarySHA256")
+    require(components["wimboot"], "wimboot", "binaryPath", "releaseSHA256")
     artifacts = components["ipxe"]["artifacts"]
     for key, relative in IPXE_PATHS.items():
-        verify_file(root, artifacts[key], relative)
+        require(artifacts[key], relative)
 
     secure_boot = components["secureBoot"]
     if (set(components) != {"dnsmasq", "ipxe", "secureBoot", "wimboot", "windowsSMBCredentialBootstrap"}
@@ -98,6 +117,17 @@ def verify_payloads(root, manifest):
     ):
         if secure_boot[stage]["artifactKey"] != key or secure_boot[stage]["fileSHA256"] != digest:
             raise ValueError(f"incorrect Secure Boot binding for {stage}")
+    return pins
+
+
+def verify_payloads(root, manifest):
+    for relative, expected in payload_pins(manifest).items():
+        digest = hashlib.sha256()
+        with regular_file(root, relative).open("rb") as payload:
+            for block in iter(lambda: payload.read(1024 * 1024), b""):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"SHA-256 mismatch for {root / relative}")
 
 
 def main():

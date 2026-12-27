@@ -15,38 +15,89 @@
 - `Tests`: Swift Testing suites.
 - `project.yml`: XcodeGen source of truth for the application/archive project.
 
-Start current work with the
-[`October 10 software workboard`](validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md),
-[`September 30 project completion runbook`](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
+Start with the [current native queue](validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
+and [source comparison](validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md).
+For campaign evidence read the
+[September 30 project completion runbook](validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
 and [`native redesign validation`](validation/UI_MODERNIZATION_2026-09-30.md).
 The broader acceptance plan is
 [`PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md`](PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md).
 Historical frozen scopes, the V14 packet and
-[`R0_EXECUTION_LEDGER_2026-08-11.md`](validation/R0_EXECUTION_LEDGER_2026-08-11.md)
+[archived R0 execution ledger](https://github.com/T-J-X/iPXEase/blob/39e5497a5aa30637e6a37435652bf94d28700b6c/Docs/validation/R0_EXECUTION_LEDGER_2026-08-11.md)
 retain their exact candidate boundaries. Newly authorized source improvements
 need fresh evidence; a Build 116 qualification result does not validate Build 117.
 
 ## Portable checks
 
-Run `make check-portable` with Swift 6.4, Git, Python 3.9 or later,
+Use `make check-portable-source` for a source review without the boot binaries.
+The Python and Swift packaging verifiers run against inert files in disposable
+directories. Metadata tests check all nine recorded payload bindings. Native
+manifest tests also check component versions, trust and provenance fields.
+The command never supplies a missing production input. It cannot qualify
+boot payloads, signing, installation or a network route.
+
+Run `make check-portable` to also verify the real runtime files against the
+checked-in manifest. It stops if any required payload is missing or damaged.
+Keep `make check` as the full macOS gate. Never fill in a missing executable
+from an old build or a quarantined copy.
+
+Both portable commands require Swift 6.4, Git, Python 3.9 or later,
 `/bin/zsh`, `/usr/bin/shasum` and the standard build toolchain. Linux needs
 `pkg-config` and the development headers for SQLite and zlib.
 On Debian the extra packages are `pkg-config`, `libsqlite3-dev`, `zlib1g-dev`,
 `zsh` and `libdigest-sha-perl`.
 
+Check the active checkout and toolchain before using a shared build directory.
+
+```sh
+git status --short --branch
+git rev-parse HEAD 'HEAD^{tree}'
+swift --version
+python3 --version
+/bin/zsh --version
+command -v make git /usr/bin/shasum
+if [ "$(uname -s)" = Linux ]; then pkg-config --modversion sqlite3 zlib; fi
+make check-portable-source
+```
+
 The script copies complete files into a temporary package and checks Swift
-Testing reports for executed tests. Linux uses the pinned Apple swift-crypto
+Testing reports for executed tests. If a required regression is missing or
+skipped, the gate names it and stops. Keep `REQUIRED_CASES` in
+`Scripts/check-portable.py` aligned with deliberate test renames.
+Linux uses the pinned Apple swift-crypto
 and swift-asn1 dependencies, the system SQLite library and a test-only POSIX
 adapter. The first run needs access to the pinned dependencies or a populated
 cache. The product keeps its own dependency graph and signing settings.
 
-Coverage includes PXECore, the service event journal, telemetry parsing,
-bundle metadata, update admission, setup progress, operation history,
-loading state, local model packaging fixtures, update archive verification,
-selected release tests, boot payload and licence verification, and disposable
+The portable service target compiles the production catalog and exercises
+schema 19 rollback, retry, attachment deletion and rejection of broken
+relationships on disposable databases. It also checks rejection of altered
+schema 24 inventories and mismatched provider proofs. Those negative cases
+cannot establish a successful upgrade to reader 28. Run the
+[catalog upgrade checks](validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#verify-catalog-upgrades)
+on the target Mac before replacing the installed pair.
+
+Coverage includes PXECore, migration contracts, the service event journal,
+overlapping polls, transfer rates, clock corrections and bundle metadata.
+The lease tests use simulated time. The session inventory and maintenance
+tests use inert clients. The complete privileged runner still needs the
+[Mac lifecycle tests](validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md).
+
+The app checks cover pause and follow behavior, support summaries, retained
+diagnostic context, custom source identity, download confirmations, update
+policy, guided setup, operation history and feature loading. Transfer
+fixtures build requests without sending them. They check byte ranges,
+validators, file identity and concurrent writes during Pause and Cancel.
+Packaging coverage includes local model fixtures, update archive verification,
+selected release tests, runtime verifier contracts, licence hashes and disposable
 launcher and uninstall checks. The suite does not start the app or a PXE
-service. Run bootstrap unit tests separately with the locked crate cache.
-Use the fetch step once when network access is available. Rust 1.96.1 was
+service. The installer publication cleanup suite reports `PARTIAL` when
+Darwin cases are skipped. For a separate receipt, run
+`python3 -B Scripts/test-package-publication-exit-cleanup.py --result-json "$evidence/cleanup.json"`
+with `evidence` set to an existing private directory and a new filename.
+The native gate requires complete coverage under an unprivileged user.
+Run bootstrap unit tests separately with the locked crate cache.
+Skip the fetch step when cached or offline. Rust 1.96.1 was
 used for the cloud run.
 
 ```sh
@@ -484,6 +535,36 @@ public package preparation additionally needs a matching Developer ID Applicatio
 `Scripts/fetch-boot-assets.sh` downloads the official iPXE 2.0.0 signed bundle and wimboot 2.9.0 release, verifies the release bytes, then verifies each boot-critical artifact before copying it into the runtime directory.
 
 Do not casually update versions or hashes. Inspect upstream release notes, licensing, Secure Boot signatures, and the generated configuration first; then repeat the complete VM and hardware matrix.
+
+### Review the WinPE bootstrap
+
+The [recovery record](import/IMPORT_STATUS_2026-12-26.md) identifies the
+excluded executable. Leave it excluded. Review the Rust source, locked
+dependencies and notices in a clean, trusted checkout. Run the
+[portable checks](#portable-checks) and locked Rust tests first.
+
+On an approved Mac builder, verify Rust 1.96.1 (`31fca3adb`), the installed
+`x86_64-pc-windows-gnu` target, Homebrew `mingw-w64 14.0.0_3`, GCC 16.2.0
+and an existing Cargo cache for that target. With no concurrent edits, run
+
+```sh
+./Scripts/build-winpe-bootstrap.sh --candidate-only
+```
+
+Cargo uses the lockfile and builds offline in a new
+`build/WinPEBootstrap-review.*` directory. Retain the Git revision, tool versions, input hashes, output size
+and SHA-256 with the review. Stop if the tool probes fail, the input inventory
+changes or a source path is symbolic. Independently rebuild and compare the
+bytes. Scan the candidate with approved private tooling before considering it
+for staging. A file type check alone cannot clear the candidate.
+
+**The no-argument script stages a new build and rewrites its manifest pin.**
+Use that mode only for approved promotion in a disposable trusted checkout.
+Compare the staged SHA-256 to the scanned output before accepting any changes.
+If the bytes differ, keep them out of the release and investigate the build
+and scan again. Review the digest and notice changes. Require
+`make check-portable` against all nine real inputs, then the macOS gate.
+Windows and protected-source qualification remain separate.
 
 ## Controlled data-plane testing
 

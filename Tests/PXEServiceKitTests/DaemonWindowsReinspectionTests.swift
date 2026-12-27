@@ -24,6 +24,58 @@ struct DaemonWindowsReinspectionTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path).isEmpty)
     }
 
+    @Test("maintenance blocks direct writes but allows a scan to abort its unfinished generation")
+    func maintenanceReservesHostedWork() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let runtime = fixture.runtime
+        let client = runtime.inProcessClientIdentity
+        _ = try await fixture.policy.claimInitialOwner(operationID: UUID(), proof: Fixture.proof, client: client)
+
+        let source = LibrarySource(name: "Test", bookmarkData: Data("inert".utf8), folderDisplayHint: "Test")
+        _ = try await runtime.executeInProcess(DaemonXPCRequest(payload: .upsertLibrarySource(.init(source: source))))
+        let sources = try await runtime.hostedFolderSources(client: client)
+        let stored = try #require(sources.first { $0.id == source.id })
+        let authority = try FolderSourceAuthority(source: stored, volumeIdentifier: nil, rootDevice: 13, rootFileID: 42)
+        let generation = FolderScanGeneration(authority: authority, processedThrough: nil, startedAt: Date())
+        _ = try await runtime.hostedFolderBegin(generation, oneTime: false, client: client)
+
+        // A missing candidate fails locally, before any file transfer or worker call.
+        // Its admission must be released before the subsequent maintenance Stop.
+        let missing = UUID()
+        let digest = String(repeating: "0", count: 64)
+        await #expect(throws: WindowsServicingError.invalidSelection) {
+            try await runtime.discardWindowsServicingCandidate(id: missing, expectedSHA256: digest, client: client)
+        }
+        let stop = DaemonXPCRequest(payload: .stop(.init(
+            reason: "helperMaintenance", gracePeriod: 1, holdForMaintenance: true
+        )))
+        _ = try await runtime.executeInProcess(stop)
+
+        let busy = ServiceError.busy(retryAfterMilliseconds: 250)
+        await #expect(throws: busy) {
+            try await runtime.reinspectManagedWindowsImage(imageID: UUID(), expectedCatalogRevision: 1, client: client)
+        }
+        await #expect(throws: busy) {
+            try await runtime.hostedFolderAppend(.init(
+                generationID: generation.id, sequence: 0, images: [], progress: .init(), isLast: true
+            ), client: client)
+        }
+        let other = DaemonXPCClientIdentity(processIdentifier: client.processIdentifier,
+            effectiveUserIdentifier: client.effectiveUserIdentifier, connectionGeneration: UUID())
+        await #expect(throws: ServiceError.leaseRejected) {
+            try await runtime.hostedFolderAbort(generation.id, reason: .cancelled, client: other)
+        }
+        let pending = try await runtime.hostedFolderRunningGeneration(sourceID: stored.id, client: client)
+        #expect(pending?.id == generation.id)
+        #expect(pending?.nextPageSequence == 0)
+        try await runtime.hostedFolderAbort(generation.id, reason: .cancelled, client: client)
+        #expect(try await runtime.hostedFolderRunningGeneration(sourceID: stored.id, client: client) == nil)
+        await #expect(throws: busy) {
+            try await runtime.discardWindowsServicingCandidate(id: missing, expectedSHA256: digest, client: client)
+        }
+    }
+
     @Test("an owner transfer rejects a recheck already waiting for mutation admission")
     func revalidatesQueuedOwner() async throws {
         let fixture = try Fixture()

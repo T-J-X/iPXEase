@@ -6,6 +6,25 @@ import Testing
 
 @Suite("Verified resumable downloads")
 struct DownloadManagerTests {
+    @Test("concurrent first reads wait for recovery before displaying providers")
+    func concurrentFirstRead() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [])
+        let manager = try fixture.manager(transport: transport)
+        let expected = fixture.provider.manifest
+        try await withThrowingTaskGroup(of: DownloadListing.self) { group in
+            for _ in 0..<12 {
+                group.addTask { try await manager.listing() }
+            }
+            for try await listing in group {
+                #expect(listing.providers.contains { $0.providerID == expected.providerID && $0.version == expected.version })
+                #expect(listing.jobs.isEmpty)
+            }
+        }
+        #expect(await transport.requests().isEmpty)
+    }
+
     @Test("verified download-only bytes complete with provenance and durable history")
     func verifiedDownloadOnly() async throws {
         let fixture = try DownloadFixture()
@@ -44,9 +63,223 @@ struct DownloadManagerTests {
         #expect(try await reopened.listing().jobs.first(where: { $0.id == fixture.jobID }) == completed)
     }
 
-    @Test("strong ETag resume appends an exact byte range")
-    func strongValidatorResume() async throws {
+    @Test("a small first response pauses or cancels between durable reports and resumes on its original mirror",
+          arguments: [DownloadJobControlAction.pause, .cancel])
+    func initialCheckpoint(action: DownloadJobControlAction) async throws {
+        let fixture = try DownloadFixture(includeMirror: true)
+        defer { fixture.cleanup() }
+        let transport = PartialResponseTransport(bytes: fixture.bytes)
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        let queued = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id,
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while ContinuousClock.now < deadline {
+            let listing = try await manager.listing()
+            if listing.jobs.first?.receivedByteCount == 7, await transport.prefixWritten { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let active = try await manager.listing()
+        try #require(await transport.prefixWritten)
+        #expect(active.revision == queued.revision)
+        #expect(active.jobs.first?.receivedByteCount == 7)
+        #expect(active.jobs.first?.etag == "\"mirror-v1\"")
+        await #expect(throws: ServiceError.self) {
+            try await manager.controlJob(.init(
+                jobID: fixture.jobID,
+                action: action,
+                expectedRevision: initial.revision
+            ))
+        }
+        let stopped = try await manager.controlJob(.init(
+            jobID: fixture.jobID,
+            action: action,
+            keepReusablePartial: action == .cancel,
+            expectedRevision: queued.revision
+        ))
+        #expect(stopped.revision == queued.revision + 1)
+        #expect(stopped.jobs.first?.receivedByteCount == 19)
+        #expect(stopped.jobs.first?.etag == "\"mirror-v1\"")
+
+        _ = try await manager.controlJob(.init(
+            jobID: fixture.jobID,
+            action: action == .pause ? .resume : .retry,
+            expectedRevision: stopped.revision
+        ))
+        let done = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        #expect(done.verificationState == .verified)
+        #expect(done.actualSHA256 == fixture.artifact.sha256)
+        let requests = await transport.requests
+        #expect(requests.map(\.sourceURL.host) == ["primary.example", "mirror.example", "mirror.example"])
+        #expect(requests.map(\.resumeOffset) == [0, 0, 19])
+        #expect(requests.last?.strongETag == "\"mirror-v1\"")
+    }
+
+    @Test("Retry keeps the final source's exact prefix across a short response and connection loss",
+          arguments: [false, true])
+    func retryCheckpointAfterFailure(includeMirror: Bool) async throws {
+        let fixture = try DownloadFixture(includeMirror: includeMirror)
+        defer { fixture.cleanup() }
+        let transport = PartialResponseTransport(bytes: fixture.bytes, interruptTwice: true)
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id,
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+
+        let tag = includeMirror ? "\"mirror-v1\"" : "\"primary-v1\""
+        // With a mirror the first interruption causes automatic failover.
+        // With one source, both interruptions require an explicit Retry.
+        for retained in (includeMirror ? [Int64(19)] : [19, 38]) {
+            let failed = try await waitForDownload(manager, id: fixture.jobID, state: .failed)
+            #expect(failed.receivedByteCount == retained)
+            #expect(failed.etag == tag)
+            #expect(failed.verificationState == .pending)
+            #expect(try Data(contentsOf: fixture.partialURL) == fixture.bytes.prefix(Int(retained)))
+            let listing = try await manager.listing()
+            _ = try await manager.controlJob(.init(
+                jobID: fixture.jobID,
+                action: .retry,
+                expectedRevision: listing.revision
+            ))
+        }
+
+        let done = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        #expect(done.verificationState == .verified)
+        #expect(done.actualSHA256 == fixture.artifact.sha256)
+        let requests = await transport.requests
+        #expect(requests.map(\.sourceURL.host) == (includeMirror
+            ? ["primary.example", "mirror.example", "mirror.example"]
+            : ["primary.example", "primary.example", "primary.example"]))
+        #expect(requests.map(\.resumeOffset) == (includeMirror ? [0, 0, 19] : [0, 19, 38]))
+        #expect(requests.map(\.strongETag) == (includeMirror ? [nil, nil, tag] : [nil, tag, tag]))
+    }
+
+    @Test("only selected URL-loading interruptions preserve an exact retry checkpoint", arguments: [
+        (NSURLErrorDomain, NSURLErrorNetworkConnectionLost, true),
+        (NSURLErrorDomain, NSURLErrorTimedOut, true),
+        (NSURLErrorDomain, NSURLErrorNotConnectedToInternet, true),
+        ("org.pxestudio.fixture", NSURLErrorNetworkConnectionLost, false),
+        (NSURLErrorDomain, NSURLErrorCancelled, false),
+        (NSURLErrorDomain, NSURLErrorCannotParseResponse, false),
+    ])
+    func retryCheckpointErrorIdentity(domain: String, code: Int, reusable: Bool) async throws {
         let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = PartialResponseTransport(
+            bytes: fixture.bytes,
+            partialFailure: NSError(domain: domain, code: code)
+        )
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id,
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+
+        let failed = try await waitForDownload(manager, id: fixture.jobID, state: .failed)
+        let expectedOffset: Int64 = reusable ? 19 : 0
+        let expectedTag = reusable ? "\"primary-v1\"" : nil
+        #expect(failed.receivedByteCount == expectedOffset)
+        #expect(failed.etag == expectedTag)
+        let listing = try await manager.listing()
+        _ = try await manager.controlJob(.init(
+            jobID: fixture.jobID,
+            action: .retry,
+            expectedRevision: listing.revision
+        ))
+        let completed = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        #expect(completed.verificationState == .verified)
+        #expect(completed.actualSHA256 == fixture.artifact.sha256)
+        let requests = await transport.requests
+        #expect(requests.map(\.resumeOffset) == [0, expectedOffset])
+        #expect(requests.map(\.strongETag) == [nil, expectedTag])
+    }
+
+    @Test("transport cancellation without an operator control leaves a retryable job",
+          arguments: [false, true])
+    func unrequestedCancellation(taskError: Bool) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let interruption: ScriptedDownloadTransport.Step = taskError
+            ? .failure(CancellationError()) : .failure(DownloadTransportError.cancelled)
+        let transport = ScriptedDownloadTransport(
+            bytes: fixture.bytes,
+            steps: [interruption, .success(etag: "\"next\"")]
+        )
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id,
+            destinationMode: .downloadOnly,
+            automaticallyImport: false,
+            expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+
+        let failed = try await waitForDownload(manager, id: fixture.jobID, state: .failed)
+        #expect(failed.failureCode == "transferInterrupted")
+        #expect(failed.failureMessage?.contains("Retry") == true)
+        #expect(await transport.requests().count == 1)
+        let listing = try await manager.listing()
+        _ = try await manager.controlJob(.init(
+            jobID: fixture.jobID, action: .retry, expectedRevision: listing.revision
+        ))
+        let completed = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        #expect(completed.actualSHA256 == fixture.artifact.sha256)
+        #expect(completed.verificationState == .verified)
+    }
+
+    @Test("a retained validator with no matching persisted source starts over",
+          arguments: ["unknown", "otherURL", "redirect"])
+    func unboundCheckpoint(reason: String) async throws {
+        let fixture = try DownloadFixture(includeMirror: true)
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: "\"new\"")])
+        let manager = try fixture.manager(transport: transport)
+        let listing = try await manager.listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        var job = fixture.job(state: .queued, at: Date())
+        try await store.insertDownloadJob(job, expectedRevision: listing.revision)
+        try Data(fixture.bytes.prefix(7)).write(to: fixture.partialURL)
+        job.state = .paused
+        job.receivedByteCount = 7
+        job.etag = "\"old\""
+        if reason != "unknown" {
+            job.sourceID = fixture.artifact.sources[0].id
+            job.sourceURL = fixture.artifact.sources[reason == "otherURL" ? 1 : 0].url
+        }
+        if reason == "redirect" { job.resolvedURL = fixture.artifact.sources[1].url }
+        job.events.append(.init(sequence: 1, kind: .paused, message: "Paused."))
+        let paused = try await store.updateDownloadJob(job, advanceRevision: true)
+        _ = try await manager.controlJob(.init(jobID: job.id, action: .resume, expectedRevision: paused.revision))
+        let done = try await waitForDownload(manager, id: job.id, state: .completed)
+        let request = try #require(await transport.requests().first)
+        #expect(request.resumeOffset == 0)
+        #expect(request.strongETag == nil)
+        #expect(done.events.contains { $0.kind == .restarted })
+    }
+
+    @Test("strong ETag resume appends an exact byte range on the retained source", arguments: [0, 1])
+    func strongValidatorResume(sourceIndex: Int) async throws {
+        let fixture = try DownloadFixture(includeMirror: true)
         defer { fixture.cleanup() }
         let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: "\"fixture-v1\"")])
         let manager = try fixture.manager(transport: transport)
@@ -63,8 +296,9 @@ struct DownloadManagerTests {
         job.state = .paused
         job.receivedByteCount = Int64(prefixCount)
         job.etag = "\"fixture-v1\""
-        job.sourceID = fixture.artifact.sources[0].id
-        job.sourceURL = fixture.artifact.sources[0].url
+        let retained = fixture.artifact.sources[sourceIndex]
+        job.sourceID = retained.id
+        job.sourceURL = retained.url
         job.updatedAt = now.addingTimeInterval(1)
         job.events.append(.init(sequence: 1, timestamp: job.updatedAt, kind: .paused, message: "Paused."))
         let paused = try await store.updateDownloadJob(job, advanceRevision: true)
@@ -76,8 +310,72 @@ struct DownloadManagerTests {
         ))
         _ = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
         let request = try #require((await transport.requests()).first)
+        #expect(request.sourceURL == retained.url)
         #expect(request.resumeOffset == Int64(prefixCount))
         #expect(request.strongETag == "\"fixture-v1\"")
+    }
+
+    enum DelayedReply: CaseIterable, Sendable { case success, failure, restart }
+
+    @Test("a retired transfer cannot fail its retry or remove the retained prefix",
+          arguments: DelayedReply.allCases, [DownloadJobControlAction.pause, .cancel])
+    func requeuedTransferIgnoresLateReply(reply: DelayedReply, action: DownloadJobControlAction) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(
+            bytes: fixture.bytes, steps: [.delayedReply(reply), .success(etag: "\"fixture-v1\"")]
+        )
+        let manager = try fixture.manager(transport: transport)
+        let active = try await resumePrefix(fixture, manager: manager, count: 7)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while await transport.requests().isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(await transport.requests().count == 1)
+        let stopped = try await manager.controlJob(.init(
+            jobID: fixture.jobID, action: action, keepReusablePartial: action == .cancel,
+            expectedRevision: active.revision
+        ))
+        #expect(stopped.jobs.first?.receivedByteCount == 7)
+        _ = try await manager.controlJob(.init(
+            jobID: fixture.jobID, action: action == .pause ? .resume : .retry,
+            expectedRevision: stopped.revision
+        ))
+        await transport.releaseWaitingTransfer()
+        let done = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        #expect(done.verificationState == .verified)
+        #expect(await transport.requests().map(\.resumeOffset) == [7, 7])
+        #expect(await transport.maximumActiveTransfers() == 1)
+    }
+
+    @Test("a validator restart cannot remove a different file at the same path")
+    func restartRefusesReplacedPartial() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.replacePartialThenRestart])
+        let manager = try fixture.manager(transport: transport)
+        _ = try await resumePrefix(fixture, manager: manager, count: 7)
+        _ = try await waitForDownload(manager, id: fixture.jobID, state: .failed)
+        #expect(await transport.requests().count == 1)
+        #expect(try Data(contentsOf: fixture.partialURL) == Data(repeating: 0xA5, count: 7))
+    }
+
+    private func resumePrefix(
+        _ fixture: DownloadFixture, manager: DownloadManager, count: Int
+    ) async throws -> DownloadListing {
+        let initial = try await manager.listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        try Data(fixture.bytes.prefix(count)).write(to: fixture.partialURL)
+        var job = fixture.job(state: .queued, at: Date())
+        _ = try await store.insertDownloadJob(job, expectedRevision: initial.revision)
+        job.state = .paused
+        job.receivedByteCount = Int64(count)
+        job.etag = "\"fixture-v1\""
+        job.sourceID = fixture.artifact.sources[0].id
+        job.sourceURL = fixture.artifact.sources[0].url
+        job.events.append(.init(sequence: 1, kind: .paused, message: "Paused."))
+        let paused = try await store.updateDownloadJob(job, advanceRevision: true)
+        return try await manager.controlJob(.init(
+            jobID: job.id, action: .resume, expectedRevision: paused.revision
+        ))
     }
 
     @Test("changed validator restarts from zero instead of mixing representations")
@@ -102,6 +400,8 @@ struct DownloadManagerTests {
         job.state = .paused
         job.receivedByteCount = Int64(prefixCount)
         job.etag = "\"fixture-v1\""
+        job.sourceID = fixture.artifact.sources[0].id
+        job.sourceURL = fixture.artifact.sources[0].url
         job.updatedAt = now.addingTimeInterval(1)
         job.events.append(.init(sequence: 1, timestamp: job.updatedAt, kind: .paused, message: "Paused."))
         let paused = try await store.updateDownloadJob(job, advanceRevision: true)
@@ -189,8 +489,43 @@ struct DownloadManagerTests {
         #expect((await lowTransport.requests()).isEmpty)
     }
 
-    @Test("restart interrupts active work and preserves only strong-validator partials")
-    func restartRecovery() async throws {
+    @Test("resuming an interrupted import clears the obsolete digest before starting again")
+    func interruptedImportLosesVerification() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        let initial = try await store.downloadListing()
+        let installed = try await store.installDownloadProvider(
+            fixture.provider, activate: true, expectedRevision: initial.revision
+        )
+        let now = Date()
+        var job = fixture.job(state: .queued, at: now)
+        job.destinationMode = .managedLibrary
+        job.automaticallyImport = true
+        try await store.insertDownloadJob(job, expectedRevision: installed.revision)
+        job.state = .interrupted
+        job.receivedByteCount = job.expectedByteCount
+        job.actualSHA256 = job.expectedSHA256
+        job.verificationState = .verified
+        job.updatedAt = now.addingTimeInterval(1)
+        job.events.append(.init(sequence: 1, timestamp: job.updatedAt, kind: .interrupted, message: "Interrupted."))
+        let interrupted = try await store.updateDownloadJob(job, advanceRevision: true)
+
+        let result = try await store.commitDownloadJobControl(
+            .init(jobID: job.id, action: .resume, expectedRevision: interrupted.revision),
+            partial: .init(stagingRelativePath: job.stagingRelativePath, state: .missing),
+            proposedAt: now.addingTimeInterval(2)
+        )
+        let queued = try #require(result.listing.jobs.first { $0.id == job.id })
+        #expect(queued.state == .queued)
+        #expect(queued.receivedByteCount == 0)
+        #expect(queued.actualSHA256 == nil)
+        #expect(queued.verificationState == .pending)
+        #expect(try await store.downloadJob(id: job.id) == queued)
+    }
+
+    @Test("restart retains only an exact, strong-validator checkpoint", arguments: [0, 1])
+    func restartRecovery(extraBytes: Int) async throws {
         let fixture = try DownloadFixture()
         defer { fixture.cleanup() }
         let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
@@ -206,17 +541,26 @@ struct DownloadManagerTests {
         try FileManager.default.createDirectory(at: jobsDirectory, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: downloadsDirectory.path)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: jobsDirectory.path)
-        try Data(fixture.bytes.prefix(prefixCount)).write(to: fixture.partialURL)
+        try Data(fixture.bytes.prefix(prefixCount + extraBytes)).write(to: fixture.partialURL)
         let now = Date()
         var job = fixture.job(state: .queued, at: now)
         listing = try await store.insertDownloadJob(job, expectedRevision: listing.revision)
         job.state = .downloading
-        job.receivedByteCount = Int64(prefixCount)
-        job.etag = "\"fixture-v1\""
+        job.sourceID = fixture.artifact.sources[0].id
+        job.sourceURL = fixture.artifact.sources[0].url
         job.updatedAt = now.addingTimeInterval(1)
+        job.events.append(.init(sequence: 1, timestamp: job.updatedAt, kind: .sourceSelected, message: "Selected."))
         _ = try await store.updateDownloadJob(job, advanceRevision: false)
+        let attemptID = try #require(job.events.last?.id)
+        #expect(try await store.recordDownloadProgress(
+            jobID: job.id,
+            attemptEventID: attemptID,
+            receivedByteCount: Int64(prefixCount),
+            observedAt: job.updatedAt,
+            strongETag: "\"fixture-v1\""
+        ))
 
-        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [])
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: "\"fixture-v1\"")])
         let manager = try fixture.manager(transport: transport)
         let recovered = try #require(try await manager.listing().jobs.first)
 
@@ -225,6 +569,17 @@ struct DownloadManagerTests {
         #expect(recovered.etag == "\"fixture-v1\"")
         #expect(recovered.events.last?.kind == .interrupted)
         #expect(try await manager.listing().revision == listing.revision + 1)
+        _ = try await manager.controlJob(.init(
+            jobID: job.id,
+            action: .resume,
+            expectedRevision: listing.revision + 1
+        ))
+        let done = try await waitForDownload(manager, id: job.id, state: .completed)
+        let request = try #require(await transport.requests().first)
+        #expect(request.resumeOffset == (extraBytes == 0 ? Int64(prefixCount) : 0))
+        #expect(request.strongETag == (extraBytes == 0 ? "\"fixture-v1\"" : nil))
+        #expect(done.events.contains { $0.kind == .restarted } == (extraBytes > 0))
+        #expect(done.actualSHA256 == fixture.artifact.sha256)
     }
 
     @Test("a paused job resumes against its exact retained provider after provider activation changes")
@@ -367,8 +722,16 @@ struct DownloadManagerTests {
             jobID: job.id,
             attemptEventID: firstAttemptEventID,
             receivedByteCount: 128,
-            observedAt: startedAt.addingTimeInterval(2)
+            observedAt: startedAt.addingTimeInterval(2),
+            strongETag: "\"first\""
         ))
+        #expect(try await store.recordDownloadProgress(
+            jobID: job.id,
+            attemptEventID: firstAttemptEventID,
+            receivedByteCount: 160,
+            observedAt: startedAt.addingTimeInterval(2),
+            strongETag: "\"different\""
+        ) == false)
         let pauseCommit = try await store.commitDownloadJobControl(
             .init(jobID: job.id, action: .pause, expectedRevision: listing.revision),
             partial: .init(
@@ -380,6 +743,7 @@ struct DownloadManagerTests {
         var stored = try #require(try await store.downloadJob(id: job.id))
         #expect(stored.state == .paused)
         #expect(stored.receivedByteCount == 128)
+        #expect(stored.etag == "\"first\"")
         #expect(stored.events.map(\.kind) == [.queued, .sourceSelected, .paused])
         #expect(pauseCommit.listing.revision == listing.revision + 1)
         #expect(try await store.recordDownloadProgress(
@@ -412,6 +776,7 @@ struct DownloadManagerTests {
         stored = try #require(try await store.downloadJob(id: job.id))
         #expect(stored.state == .paused)
         #expect(stored.receivedByteCount == 128)
+        #expect(stored.etag == "\"first\"")
         #expect(stored.events.map(\.kind) == [.queued, .sourceSelected, .paused])
 
         job = stored
@@ -434,7 +799,8 @@ struct DownloadManagerTests {
             jobID: job.id,
             attemptEventID: firstAttemptEventID,
             receivedByteCount: 200,
-            observedAt: startedAt.addingTimeInterval(7)
+            observedAt: startedAt.addingTimeInterval(7),
+            strongETag: "\"first\""
         ) == false)
         #expect(try await store.recordDownloadProgress(
             jobID: job.id,
@@ -772,6 +1138,72 @@ struct DownloadManagerTests {
     }
 }
 
+// The first seven bytes trigger a durable progress report. Twelve more
+// arrive before the operator acts, below the next ordinary progress interval.
+private actor PartialResponseTransport: CheckpointingDownloadTransport {
+    private let bytes: Data
+    private(set) var requests: [DownloadTransferRequest] = []
+    private(set) var prefixWritten = false
+
+    private let interruptTwice: Bool
+    private let partialFailure: NSError?
+
+    init(bytes: Data, interruptTwice: Bool = false, partialFailure: NSError? = nil) {
+        self.bytes = bytes
+        self.interruptTwice = interruptTwice
+        self.partialFailure = partialFailure
+    }
+
+    func transfer(
+        _ request: DownloadTransferRequest,
+        progress: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DownloadTransferResult {
+        try await transfer(request, attempt: nil, progress: progress)
+    }
+
+    func transfer(
+        _ request: DownloadTransferRequest,
+        attempt: DownloadTransferAttempt?,
+        progress: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DownloadTransferResult {
+        try request.validate()
+        requests.append(request)
+        if !interruptTwice, partialFailure == nil, requests.count == 1 {
+            throw DownloadTransportError.invalidResponse("Primary unavailable.")
+        }
+        let file = try URLSessionDownloadTransport.openDestination(request)
+        let tag = request.sourceURL.host == "mirror.example" ? "\"mirror-v1\"" : "\"primary-v1\""
+        if requests.count <= (partialFailure == nil ? 2 : 1) {
+            let start = Int(request.resumeOffset)
+            let first = start + 7
+            let last = start + 19
+            if let attempt {
+                if try attempt.write(Int64(first), strongETag: tag, { try file.write(contentsOf: bytes[start..<first]) }) {
+                    progress(Int64(first))
+                }
+                _ = try attempt.write(Int64(last), strongETag: tag) { try file.write(contentsOf: bytes[first..<last]) }
+            } else {
+                try file.write(contentsOf: bytes[start..<last])
+            }
+            try file.close()
+            prefixWritten = true
+            if let partialFailure { throw partialFailure }
+            if interruptTwice {
+                if requests.count == 1 {
+                    throw DownloadTransportError.incomplete(expected: request.expectedByteCount, actual: Int64(last))
+                }
+                throw URLError(.networkConnectionLost)
+            }
+            try await Task.sleep(for: .seconds(15))
+            throw DownloadTransportError.cancelled
+        }
+        try file.write(contentsOf: bytes.dropFirst(Int(request.resumeOffset)))
+        try file.close()
+        progress(Int64(bytes.count))
+        return .init(finalURL: request.sourceURL, totalByteCount: Int64(bytes.count), strongETag: tag, lastModified: nil)
+    }
+}
+
 private actor ScriptedDownloadTransport: DownloadTransport {
     enum Step: @unchecked Sendable {
         case success(etag: String?)
@@ -781,6 +1213,8 @@ private actor ScriptedDownloadTransport: DownloadTransport {
         case waitForCancellationWithDelayedCleanup
         case waitForCancellationRetainingProgress
         case waitForReleaseThenSuccess(etag: String?)
+        case delayedReply(DownloadManagerTests.DelayedReply)
+        case replacePartialThenRestart
     }
 
     private var steps: [Step]
@@ -838,6 +1272,24 @@ private actor ScriptedDownloadTransport: DownloadTransport {
                 try Task.checkCancellation()
                 try await Task.sleep(for: .milliseconds(1))
             }
+        case .delayedReply(let reply):
+            // A transport may already have selected its outcome when the
+            // manager retires it. Deliver that result only after requeue.
+            let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+            while !waitingTransferReleased, ContinuousClock.now < deadline { await Task.yield() }
+            guard waitingTransferReleased, Task.isCancelled else {
+                throw DownloadTransportError.invalidResponse("Expected a retired attempt.")
+            }
+            switch reply {
+            case .failure: throw DownloadTransportError.invalidResponse("Delayed failure.")
+            case .restart: throw DownloadTransportError.restartRequired
+            case .success:
+                return .init(finalURL: request.sourceURL, totalByteCount: request.expectedByteCount,
+                             strongETag: request.strongETag, lastModified: nil)
+            }
+        case .replacePartialThenRestart:
+            try Data(repeating: 0xA5, count: Int(request.resumeOffset)).write(to: request.destinationURL, options: .atomic)
+            throw DownloadTransportError.restartRequired
         case .waitForReleaseThenSuccess(let etag):
             while !waitingTransferReleased {
                 try Task.checkCancellation()
@@ -939,7 +1391,7 @@ private struct DownloadFixture {
     }
 
     func manager(
-        transport: ScriptedDownloadTransport,
+        transport: any DownloadTransport,
         managedFileRemover: DownloadManager.ManagedFileRemover? = nil
     ) throws -> DownloadManager {
         return try DownloadManager(

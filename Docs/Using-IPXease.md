@@ -1,7 +1,7 @@
 # Using IPXease
 
-This guide follows the October 10 software changes. Use the
-[workboard](validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md) for the exact
+This guide covers the recovered October source and subsequent review changes.
+Use the [workboard](validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md) for the exact
 built and installed candidate; the guide itself is not a test result. The local
 test-client, Windows preparation/archive, derived-candidate test, worker-export
 and recipe-trust workflows below are integrated in the October 10 source.
@@ -26,6 +26,26 @@ For an older managed Windows image, open its details:
 Current deterministic Windows preparation accepts supported x64 Windows 10/11
 layouts with a single `install.wim`. Split WIMs, `install.esd`, other architectures
 and arbitrary custom layouts do not acquire support from recognition alone.
+
+### Download and retain an ISO
+
+In **Downloads**, choose **Download Only** to keep a verified ISO for later
+or **Download & Import** to add it to Image Library after verification.
+For **Add Custom Source…**, verify the publisher, exact byte count, SHA-256
+and permitted HTTPS hosts independently before trusting the source.
+
+**Resume** checks the saved file size. It can append bytes only when the
+source confirms a matching file version. A download may restart from
+the beginning after a pause or interruption. Reaching 100%
+means the bytes have arrived. Wait for **SHA-256 verified** and the final
+job status before using the ISO.
+
+**Remove History** also removes any job-owned partial file. For a retained
+Download Only file, **Delete ISO & Remove History** permanently deletes the
+ISO. Use **Show in Finder** and save a separate copy first if needed.
+A separately imported library image stays in place. If the job changed while
+you were reviewing it, refresh the catalog and check the current file before
+confirming again.
 
 ## Configure a profile
 
@@ -142,10 +162,17 @@ Select the Mac's wired interface and resolve preflight issues. The router keeps
 issuing IP addresses; IPXease supplies proxyDHCP boot information.
 
 For the explicit attended Windows trial route, use **Try on a PC**, review the
-network details and choose **Start Network Installation**. Then use IPv4 network
-boot on the wired PC and select the profile. Windows Setup keeps target-disk
-selection interactive. **Stop Server** closes the installation source and
-network services. Opening IPXease alone never starts the server.
+network details and choose **Start Network Installation**. Wait for a current
+**Online** status in **Overview**. Verify that the intended profile is in
+the **Published** menu before selecting IPv4 network boot on the wired PC.
+Windows Setup keeps target-disk selection interactive.
+
+If status is stale or disconnected, check **Overview** and **Diagnostics**.
+Use **Refresh Status** when offered. A previous Online observation cannot
+confirm the current server or menu. To change profiles, choose **Stop Server**
+and wait for shutdown confirmation. If cleanup is uncertain, keep the Mac
+and the current installation intact while you review the reported issue.
+Opening IPXease alone never starts the server.
 
 Normal menu eligibility and a trial are separate from a saved profile's Enabled
 state. Unsupported or incomplete images stay out of the menu. Successful local
@@ -158,7 +185,7 @@ Physical testing is deferred during the current software completion pass.
 while offline; network requirements are checked when starting the server.
 Settings also contains the six app icons and optional AI choices.
 
-**Operations → Refresh** updates saved activity and download status. Closing
+**Operations → Refresh** reloads catalog operations and download status. Closing
 Operations does not cancel work. Cancellation of AI may briefly show that it is
 finishing; another inference request waits for the previous worker to exit.
 
@@ -168,6 +195,45 @@ worker ownership, restart the Mac and reopen IPXease to complete cleanup.
 Restarting only the helper is insufficient. Automatic presentation of that
 startup detail in the app remains an open follow-on; do not assume every generic
 helper-unavailable message has this cause.
+
+### Check for an update
+
+Use **Settings → Updates** to review the installed version and build. If
+the build has a configured feed, stop the server and let active work finish
+before choosing **Check for Updates…**. IPXease confirms that the service
+is idle. If it cannot confirm current status, refresh the service connection
+and retry. If the Mac sleeps during a check, start a new check after waking.
+If Settings shows **Retry Safe Installation**, let active work finish and
+choose it to confirm that services have stopped. Keep the existing app,
+helper and catalog together during recovery.
+
+If an update pauses because session observations were interrupted, keep
+PXE stopped. Quit and reopen IPXease, then check for updates again. A warning
+that a retained client session has no recorded end needs separate review.
+Keep the server stopped and send a private support summary. Leave the catalog
+and session history intact.
+
+### Prepare a support request
+
+1. In **Settings → Advanced**, choose **Copy Support Summary**. Paste it into
+   a private draft. It contains the app version and build, server status,
+   preflight state and counts. It leaves out log text, addresses and paths.
+   Stale, unavailable, running or missing checks have no current result counts.
+2. Add the step you tried, the result you expected, what happened instead and
+   whether the problem repeats. Note the macOS version and whether you were
+   working offline or with a client. Include only what the recipient needs.
+3. If more detail is needed, **Copy Diagnostics and Activity** in Settings
+   uses the latest available snapshot, even when Activity is paused.
+   **Activity → Copy Report** includes the entire live or paused snapshot,
+   even when search or filters hide every row. On a visible row, **Copy Full
+   Report** uses the same snapshot. **Copy Event** copies only that row.
+   **Diagnostics → Copy Report** includes recovery steps. Review all copied
+   text for device names, addresses, file paths and identifiers before sharing
+   it through an approved private channel.
+   Never include passwords, tokens, private keys, installation media or catalogs.
+
+These actions use the system clipboard. IPXease does not send a support
+request. If a copy fails, retry and check what you pasted before sending it.
 
 Core local deployment does not require a cloud account. Live sign-in and licence/
 entitlement services remain external dependencies. The workboard records the

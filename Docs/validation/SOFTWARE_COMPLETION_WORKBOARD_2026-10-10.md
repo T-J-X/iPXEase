@@ -341,3 +341,61 @@ compile13.85s, wrapper24.92s. Original failed logs and exact patch/application
 receipts are retained. The corrected source proceeds to full combined native
 gate02; Build123 remains installed, catalog schema26 is unchanged, and physical
 PXE/installation testing remains **DEFERRED** by the owner's software-first order.
+
+## Current native queue
+
+Reviewed 27 December 2026. Keep this section current and retain the dated
+records above. Use the [native handoff](CLOUD_NATIVE_HANDOFF_2026-12-26.md)
+for exact prerequisites and the Mac acceptance checklist. The October gap
+report named above is absent from this recovery. Check the current code
+before treating an older task or assignment as open.
+
+| Owner and state | Next action and evidence required |
+| --- | --- |
+| Integration · OPEN | Recheck [draft PR #4](https://github.com/T-J-X/iPXEase/pull/4) on `review/october-native-recovery` at signed `24b60e17e8646216f034d93c13e07ba46b2d5049`. The default `master` at `39e5497` predates recovery. Compare any new Mac source, especially the unconfirmed S3 change. Preserve newer edits. |
+| Source and independent reviewer · ONGOING | Run [portable checks](../Development.md#portable-checks) on each candidate. Exercise ordering, loss, update cancellation and cleanup with inert inputs. Retain executed counts, skips, tool versions and tree ID. Source checks cannot authorize a boot. |
+| Signing owner · OPEN | Verify parent signature, patch digest and resulting tree in an isolated checkout. Sign locally with GPG on `codex/ipxease-source-qualification` targeting the recovery branch. Reconcile changed refs first. Advance only verified source and keep unsigned cloud commits local. |
+| Runtime and native build owner · BLOCKED | Review and rebuild the [excluded WinPE input](../Development.md#review-the-winpe-bootstrap), privately scan it and check all nine pins. Verify the local model and XCFramework. Run `make check-portable`, regenerate the project and complete `make check` on macOS. Keep any failing output. |
+| Mac app and installer owner · NOT_RUN | Check the paired upgrade and rollback against reader 28, then exercise the installed nine routes, sheets, keyboard, VoiceOver and interrupted updates. Record actual identities and results. Confirm no listeners start on launch. |
+| Qualification owner · DEFERRED | After software closure and explicit resumption, retain separate measurements and results for authorized wired clients, protected shares, Secure Boot, cleanup and immutable soak. Account, servicing and release gates stay open independently. |
+
+### Portable review evidence
+
+Each row describes one candidate's contents. Record the owner's signed
+commit separately. Counts include the portable Swift and Python checks
+plus ten offline Linux Rust tests per tree. The first run began on
+26 December 2026 UTC. The following runs began on 27 December.
+
+| Git tree | Scope | Swift | Python | Skipped |
+| --- | --- | ---: | ---: | ---: |
+| `95adbdd44df36e2eba151c0cb44b033095076ecf` | Runtime pins, update identity and telemetry | 421 | 103 | 2 |
+| `530d9b386b165c17342cace1b7a07e2df6c6b21d` | Replay, update cancellation and installer cleanup | 431 | 112 | 9 |
+| `b809a418f5f0ff11fe02311ac612743e0ed7d88c` | README and two historical July captures | 431 | 112 | 9 |
+| `91df65c109217fe5a4547ee94b11781c439eed21` | Activity, report context, Operations and download history | 440 | 112 | 9 |
+| `7af7589ef6b6f14c0a77b0d733966e20cb8f0086` | Custom source identity, control labels and wake observations | 444 | 112 | 9 |
+| `0d344be62537358f69e2ee5ce2e5c97dee812750` | README artwork and responsive layouts | 444 | 112 | 9 |
+| `fa636b6f3667978597289f778e0f99ea75e79bdb` | Schema 19 triggers, attachment integrity and rollback | 448 | 112 | 9 |
+| `dd186bfd9a7bead4d6bee0bef011b29328ea1574` | Transfer files, validators and verification labels | 461 | 112 | 9 |
+| `7723b06123c6cfcec3b717abe3ae802846be9a15` | Elapsed update deadline and suspended helper maintenance | 462 | 112 | 9 |
+| `db53e403029ea5ffcb33c3a25c819e4ac281b1de` | Terminal session evidence, Stop and maintenance holds | 473 | 112 | 9 |
+| `081f9cc1ebcbec602c9e3cf516763d0391b5ce5c` | Runner leases, delayed launches and truthful idle status | 481 | 112 | 9 |
+| `57d766fa99fa2bac0a4b93de38e36e4d831dc88e` | Download checkpoints, controls and recovery | 487 | 112 | 9 |
+| `0268742fe343df39b97fb5240c1ea2ad28be85a9` | Start eligibility, diagnostics and PC installation preflight | 487 | 112 | 9 |
+
+Two file operations require macOS. From the second run, the installer
+publication suite ran three portable cases and skipped seven Darwin cases.
+Its strict invocation failed on Linux as expected. The real-input gate
+still stopped at the excluded WinPE executable and the full gate stopped
+at the missing Xcode toolchain. Neither produced an installer.
+
+Local light and dark README layouts passed at 12 widths with the gallery
+open and closed. Check the signed revision on GitHub and keep the historical
+captures out of public materials. Verify VoiceOver on the installed pair.
+
+**Catalog upgrade · Mac verification open.** Three positive probes on
+SQLite 3.46.1 still stop at schema 24. The separate 3.53.1 Linux run
+reached schema 28 and exposed a provider byte-lifetime defect. After the
+repair, 51 repository tests and five synthetic store probes passed together.
+These overlap the regular gate and stay outside its totals. Follow the
+[engine comparison and native checks](CLOUD_NATIVE_HANDOFF_2026-12-26.md#verify-catalog-upgrades)
+before testing an installed upgrade. Preserve both approved fingerprints.

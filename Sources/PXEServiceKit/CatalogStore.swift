@@ -6246,6 +6246,61 @@ public actor CatalogStore {
         return Date(timeIntervalSince1970: sqlite3_column_double(statement, index))
     }
 
+    /// A Stop must account for sessions older than the bounded history page.
+    /// Read the live catalog, including its WAL, without creating or migrating it.
+    func hasUnendedClientSessions() throws -> Bool {
+        var info = stat()
+        guard lstat(catalogURL.path, &info) == 0 else {
+            if errno == ENOENT { return false }
+            throw ServiceError.catalogCorrupt("Could not inspect the session catalog.")
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            throw ServiceError.catalogCorrupt("The session catalog must be a regular file.")
+        }
+        // SQLite's NOFOLLOW also rejects aliases in the parent path, such
+        // as /var on macOS. Resolve the parent only. The database itself
+        // must still be the regular file we inspected.
+        guard let parent = realpath(catalogURL.deletingLastPathComponent().path, nil) else {
+            throw ServiceError.catalogCorrupt("Could not resolve the session catalog directory.")
+        }
+        defer { free(parent) }
+        let path = String(cString: parent) + "/" + catalogURL.lastPathComponent
+        var database: OpaquePointer?
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW
+        let status = sqlite3_open_v2(path, &database, flags, nil)
+        guard status == SQLITE_OK, let database else {
+            if let database { sqlite3_close_v2(database) }
+            throw ServiceError.catalogCorrupt("Could not open the session catalog for reading.")
+        }
+        defer { sqlite3_close_v2(database) }
+        sqlite3_busy_timeout(database, 5_000)
+        try execute("BEGIN DEFERRED", on: database, operation: .read)
+        defer { sqlite3_exec(database, "ROLLBACK", nil, nil, nil) }
+        guard try scalarInt32("PRAGMA user_version", on: database, operation: .read) == Self.databaseSchemaVersion else {
+            throw ServiceError.catalogCorrupt("Cannot confirm sessions for this catalog version.")
+        }
+        let result = try scalarInt32(
+            """
+            SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM client_session LIMIT 1 OFFSET \(metadataRecordLimit)) THEN -1
+                ELSE EXISTS (SELECT 1 FROM client_session WHERE ended_at IS NULL)
+            END
+            """,
+            on: database, operation: .read
+        )
+        guard result >= 0 else {
+            throw ServiceError.catalogCorrupt("The session catalog exceeds its record limit.")
+        }
+        var current = stat()
+        guard lstat(catalogURL.path, &current) == 0,
+              current.st_dev == info.st_dev, current.st_ino == info.st_ino,
+              lstat(path, &current) == 0,
+              current.st_dev == info.st_dev, current.st_ino == info.st_ino else {
+            throw ServiceError.catalogCorrupt("The session catalog changed during the Stop check.")
+        }
+        return result == 1
+    }
+
     // MARK: - Database lifecycle
 
     enum DatabaseOperation {
@@ -7635,6 +7690,19 @@ public actor CatalogStore {
             on: database,
             operation: operation
         )
+        try createSourceObservationDeleteTriggers(database, operation: operation)
+        if failMigrationToVersion == 11 {
+            throw ServiceError.importFailed("Injected catalog migration failure.")
+        }
+        try execute("PRAGMA user_version = 11", on: database, operation: operation)
+        try execute("COMMIT", on: database, operation: operation)
+        committed = true
+    }
+
+    private func createSourceObservationDeleteTriggers(
+        _ database: OpaquePointer,
+        operation: DatabaseOperation
+    ) throws {
         // Clear both sides of the paired attachment before SET NULL runs. This
         // preserves the strict row shape while deletion leaves the observation's
         // old verification evidence available for a later explicit recheck.
@@ -7664,12 +7732,6 @@ public actor CatalogStore {
             on: database,
             operation: operation
         )
-        if failMigrationToVersion == 11 {
-            throw ServiceError.importFailed("Injected catalog migration failure.")
-        }
-        try execute("PRAGMA user_version = 11", on: database, operation: operation)
-        try execute("COMMIT", on: database, operation: operation)
-        committed = true
     }
 
     private func migrateFromVersionEleven(
@@ -7936,10 +7998,17 @@ public actor CatalogStore {
         // is toggled around the migration's transaction.
         try execute("PRAGMA foreign_keys = OFF", on: database, operation: operation)
         var committed = false
+        defer {
+            if !committed { try? execute("PRAGMA foreign_keys = ON", on: database, operation: .write) }
+        }
         try execute("BEGIN IMMEDIATE", on: database, operation: operation)
         defer {
             if !committed { try? execute("ROLLBACK", on: database, operation: .write) }
         }
+        // SQLite reparses triggers on RENAME. Neither trigger can reference
+        // the identity table during the gap between its DROP and replacement.
+        try execute("DROP TRIGGER source_observation_identity_location_delete", on: database, operation: operation)
+        try execute("DROP TRIGGER source_observation_identity_canonical_delete", on: database, operation: operation)
         try execute("DROP INDEX IF EXISTS canonical_image_display_name", on: database, operation: operation)
         try execute("DROP INDEX IF EXISTS canonical_image_content_sha256", on: database, operation: operation)
         try execute(
@@ -8010,21 +8079,6 @@ public actor CatalogStore {
         try execute("DROP TABLE canonical_image", on: database, operation: operation)
         try execute(
             "ALTER TABLE canonical_image_v19 RENAME TO canonical_image",
-            on: database,
-            operation: operation
-        )
-        // Dropping the table dropped its BEFORE DELETE trigger; recreate it so
-        // identity records stale exactly as before when an image is removed.
-        try execute(
-            """
-            CREATE TRIGGER source_observation_identity_canonical_delete
-            BEFORE DELETE ON canonical_image
-            FOR EACH ROW BEGIN
-                UPDATE source_observation_identity
-                SET state = 'stale', matched_canonical_image_id = NULL, image_location_id = NULL
-                WHERE matched_canonical_image_id = OLD.id;
-            END
-            """,
             on: database,
             operation: operation
         )
@@ -8110,6 +8164,7 @@ public actor CatalogStore {
             on: database,
             operation: operation
         )
+        try createSourceObservationDeleteTriggers(database, operation: operation)
         try execute(
             "CREATE INDEX source_observation_identity_content_match ON source_observation_identity(content_sha256, verified_byte_count, state)",
             on: database,
@@ -8120,6 +8175,15 @@ public actor CatalogStore {
             on: database,
             operation: operation
         )
+        // The table swaps run with enforcement disabled. Check the resulting
+        // relationships while the original tables can still be recovered.
+        guard try scalarInt32(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            on: database,
+            operation: .read
+        ) == 0 else {
+            throw ServiceError.catalogCorrupt("SQLite schema 19 migration found an invalid relationship.")
+        }
         if failMigrationToVersion == 19 {
             throw ServiceError.importFailed("Injected catalog migration failure.")
         }

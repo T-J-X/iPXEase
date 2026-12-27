@@ -6,8 +6,7 @@ import Testing
 @Suite("Qualification capture operator lifecycle", .serialized)
 @MainActor
 struct QualificationCaptureLifecycleTests {
-    @Test("an explicit PC test keeps Stop available and termination drains the service", arguments: [false, true])
-    func captureRetainsOperatorStopAndTermination(automaticClientDiscovery: Bool) async throws {
+    private func captureFixture() -> (StudioServiceStub, StudioSnapshot, UUID, UUID) {
         let service = StudioServiceStub()
         service.requiresEnabledHelper = false
         let imageID = UUID()
@@ -52,6 +51,13 @@ struct QualificationCaptureLifecycleTests {
             status: .passed
         )]
         service.supportsProfileEditing = true
+        return (service, offline, imageID, profileID)
+    }
+
+    @Test("an explicit PC test keeps Stop available and termination drains the service", arguments: [false, true])
+    func captureRetainsOperatorStopAndTermination(automaticClientDiscovery: Bool) async throws {
+        let (service, initial, imageID, profileID) = captureFixture()
+        var offline = initial
         if automaticClientDiscovery {
             var emptyCatalog = offline
             emptyCatalog.profiles = []
@@ -155,6 +161,130 @@ struct QualificationCaptureLifecycleTests {
         #expect(service.prepareForTerminationCalls == 1)
         #expect(model.snapshot.phase == .offline)
         #expect(!model.isQualificationCaptureRunning)
+    }
+
+    @Test("a fresh heartbeat keeps the same candidate checks without extending their deadline")
+    func equivalentQualificationHeartbeat() {
+        let (_, initial, _, _) = captureFixture()
+        var accepted = initial
+        var refreshed = initial
+        refreshed.serviceInstanceID = UUID()
+        let now = initial.generatedAt.addingTimeInterval(0.25)
+        refreshed.generatedAt = now
+        #expect(StudioAppModel.retainsQualificationChecks(from: accepted, in: refreshed, at: now))
+        accepted.serviceInstanceID = refreshed.serviceInstanceID
+        #expect(StudioAppModel.retainsQualificationChecks(from: accepted, in: refreshed, at: now))
+        let late = initial.generatedAt.addingTimeInterval(initial.staleAfter + 1)
+        var changed = refreshed
+        changed.generatedAt = late
+        #expect(!StudioAppModel.retainsQualificationChecks(from: accepted, in: changed, at: late))
+        changed = refreshed
+        changed.serviceInstanceID = UUID()
+        #expect(!StudioAppModel.retainsQualificationChecks(from: accepted, in: changed, at: now))
+        changed = refreshed
+        changed.revision += 1
+        #expect(!StudioAppModel.retainsQualificationChecks(from: accepted, in: changed, at: now))
+        changed = accepted
+        changed.diagnostics[0].status = .failed
+        #expect(!StudioAppModel.retainsQualificationChecks(from: accepted, in: changed, at: now))
+    }
+
+    enum RejectedPreflight: CaseIterable, Sendable {
+        case online, degraded, superseded, otherInstance, disabledProfile, sleep, failedRequest
+    }
+
+    @Test("rejected PC preflight keeps the unused SMB token", arguments: RejectedPreflight.allCases)
+    func rejectedPreflightPreservesToken(reason: RejectedPreflight) async throws {
+        let (service, initial, _, profileID) = captureFixture()
+        var offline = initial
+        offline.revision = 2
+        offline.serviceInstanceID = UUID()
+        service.initialSnapshot = offline
+        let model = StudioAppModel(
+            service: service,
+            preferencesStore: VolatileStudioPreferencesStore(StudioPreferences()),
+            interfaceDiscovery: {
+                [StudioNetworkInterface(name: "en7", displayName: "Ethernet", address: "192.0.2.10")]
+            },
+            launchArguments: []
+        )
+        service.diagnosticHandler = { [weak model, weak service] in
+            var report = offline
+            report.revision = 3
+            switch reason {
+            case .online: report.phase = .online
+            case .degraded: report.phase = .degraded
+            case .superseded: report.revision = 1
+            case .otherInstance: report.serviceInstanceID = UUID()
+            case .disabledProfile: report.profiles[0].isEnabled = false
+            case .sleep: model?.handleSystemSleep()
+            case .failedRequest: throw StudioServiceStub.StubError.unimplemented
+            }
+            // A regression must fail on the unwanted request, without entering
+            // the readiness polling loop in the synthetic service.
+            var online = offline
+            online.revision = 4
+            online.phase = .online
+            service?.initialSnapshot = online
+            return report
+        }
+        #expect(model.windowsSMBTokenPresentation(for: profileID)?.state == .ready)
+        let accepted = model.startPhysicalPCBoot(profileID: profileID)
+        try #require(accepted)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while model.isDiagnosticsRunning || model.isServerCommandRunning {
+            guard clock.now < deadline else {
+                Issue.record("Rejected PC preflight did not finish within its bounded wait.")
+                return
+            }
+            await Task.yield()
+        }
+        #expect(service.diagnosticCalls == 1)
+        #expect(service.startQualificationCaptureCalls == 0)
+        #expect(service.startCalls == 0)
+        #expect(model.windowsSMBTokenPresentation(for: profileID)?.state == .ready)
+        #expect(!model.isQualificationCaptureRunning)
+        #expect(!model.snapshot.diagnostics.contains { $0.status == .running })
+    }
+
+    @Test("a failed PC preflight retires an earlier ordinary Start approval")
+    func rejectedPCPreflightDoesNotRestoreStart() async throws {
+        let (service, offline, _, profileID) = captureFixture()
+        service.initialSnapshot = offline
+        service.diagnosticResults = [
+            .success(offline), .failure(StudioServiceStub.StubError.unimplemented), .success(offline),
+        ]
+        let model = StudioAppModel(
+            service: service,
+            preferencesStore: VolatileStudioPreferencesStore(StudioPreferences()),
+            interfaceDiscovery: {
+                [StudioNetworkInterface(name: "en7", displayName: "Ethernet", address: "192.0.2.10")]
+            },
+            launchArguments: []
+        )
+        func waitForChecks() async throws {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(2))
+            while model.isDiagnosticsRunning || model.isServerCommandRunning {
+                guard clock.now < deadline else { throw CancellationError() }
+                await Task.yield()
+            }
+        }
+        model.runDiagnostics()
+        try await waitForChecks()
+        try #require(model.canToggleServer)
+        try #require(model.startPhysicalPCBoot(profileID: profileID))
+        try await waitForChecks()
+        #expect(!model.canToggleServer)
+        try #require(model.applySnapshot(offline))
+        #expect(!model.canToggleServer)
+        #expect(service.startQualificationCaptureCalls == 0)
+        #expect(model.windowsSMBTokenPresentation(for: profileID)?.state == .ready)
+        model.runDiagnostics()
+        try await waitForChecks()
+        #expect(service.diagnosticCalls == 3)
+        #expect(model.canToggleServer)
     }
 
     private func waitForProfileOperation(_ model: StudioAppModel, profileID: UUID) async throws {

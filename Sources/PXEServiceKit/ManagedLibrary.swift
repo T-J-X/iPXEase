@@ -3544,6 +3544,10 @@ public actor ManagedLibrary {
         return try await catalogStore.catalogOperation(id: id)
     }
 
+    func hasUnendedClientSessions() async throws -> Bool {
+        try await catalogStore.hasUnendedClientSessions()
+    }
+
     public func recentClientSessions(limit: Int = 256) async throws -> [PXECore.ClientSession] {
         try await catalogStore.recentClientSessions(limit: limit)
     }

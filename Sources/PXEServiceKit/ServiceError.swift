@@ -32,3 +32,27 @@ public enum ServiceError: Error, LocalizedError, Sendable, Equatable {
         }
     }
 }
+
+public enum DaemonXPCContractError: Error, LocalizedError, Sendable, Equatable {
+    case unsupportedVersion(Int)
+    case invalidDeadline
+    case deadlineExceeded
+    case correlationMismatch
+    case commandMismatch
+    case kindMismatch
+    case embeddedCommandMismatch
+    case sourceLeaseRequired
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedVersion(let version): "Unsupported XPC protocol version \(version)."
+        case .invalidDeadline: "The XPC request deadline is invalid or exceeds the bounded horizon."
+        case .deadlineExceeded: "The XPC request deadline has expired."
+        case .correlationMismatch: "The XPC response correlation ID does not match the request."
+        case .commandMismatch: "The XPC response command ID does not match the request."
+        case .kindMismatch: "The XPC response payload kind does not match the request."
+        case .embeddedCommandMismatch: "The typed XPC response command ID does not match its envelope."
+        case .sourceLeaseRequired: "The current descriptor mutation lane requires a source lease."
+        }
+    }
+}

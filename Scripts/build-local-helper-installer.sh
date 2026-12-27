@@ -151,7 +151,11 @@ publish_completed_package() {
   fi
   package_publish_root="$(/usr/bin/mktemp -d "${completed_destination:h}/.ipxease-package-publish.XXXXXX")" || return
   /bin/chmod 0700 "$package_publish_root" || return
-  package_publish_identity="$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$package_publish_root")" || return
+  # Do not commit partial output from a failed identity probe to the EXIT trap.
+  local publish_identity
+  publish_identity="$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$package_publish_root")" || return
+  [[ -n "$publish_identity" ]] || return 65
+  package_publish_identity="$publish_identity"
   local staged_copy="$package_publish_root/completed.pkg"
   /bin/cp -p "$completed_source" "$staged_copy" || return
   if [[ ! -f "$staged_copy" || -L "$staged_copy" ]] ||
@@ -177,25 +181,37 @@ PYTHON_PACKAGE_PUBLISH
 }
 
 cleanup() {
+  local original_status=$? cleanup_status=0
+  # zsh can discard a command substitution's failure status inside an EXIT
+  # trap. A failed stat must never yield a matching numeric identity.
   if [[ -n "$package_publish_root" ]]; then
-    if [[ -d "$package_publish_root" && ! -L "$package_publish_root" &&
-          "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$package_publish_root" 2>/dev/null || true)" == "$package_publish_identity" ]]; then
-      /bin/rm -rf -- "$package_publish_root"
+    if [[ -n "$package_publish_identity" && -d "$package_publish_root" && ! -L "$package_publish_root" &&
+          "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$package_publish_root" 2>/dev/null || print -r -- failed)" == "$package_publish_identity" ]]; then
+      /bin/rm -rf -- "$package_publish_root" || cleanup_status=$?
     else
-      echo "Refusing to remove replaced package publication staging: $package_publish_root" >&2
+      echo "Refusing to remove unverified package publication staging: $package_publish_root" >&2
+      cleanup_status=65
     fi
   fi
   case "$staging_root" in
     /private/tmp/pxease-local-helper.*)
-      if [[ -d "$staging_root" && ! -L "$staging_root" &&
-            "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$staging_root" 2>/dev/null || true)" == "$staging_identity" ]]; then
-        /bin/rm -rf -- "$staging_root"
+      if [[ -n "$staging_identity" && -d "$staging_root" && ! -L "$staging_root" &&
+            "$(/usr/bin/stat -f '%d:%i:%u:%Lp' "$staging_root" 2>/dev/null || print -r -- failed)" == "$staging_identity" ]]; then
+        /bin/rm -rf -- "$staging_root" || cleanup_status=$?
       else
-        echo "Refusing to remove replaced local-helper staging path: $staging_root" >&2
+        echo "Refusing to remove unverified local-helper staging path: $staging_root" >&2
+        cleanup_status=65
       fi
       ;;
-    *) echo "Refusing to remove unexpected staging path: $staging_root" >&2;;
+    *)
+      echo "Refusing to remove unexpected staging path: $staging_root" >&2
+      cleanup_status=65
+      ;;
   esac
+  # Attempt both independent cleanups. Never mask the original builder failure.
+  if (( original_status == 0 && cleanup_status != 0 )); then
+    exit "$cleanup_status"
+  fi
 }
 trap cleanup EXIT
 trap 'exit 129' HUP

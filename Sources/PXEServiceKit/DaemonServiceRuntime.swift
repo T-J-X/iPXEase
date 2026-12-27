@@ -607,12 +607,14 @@ public actor DaemonServiceRuntime {
     private var throughputSnapshotValue = PXECore.ThroughputSnapshot()
     private var throughputLastObservedAt: Date?
     private var throughputRateObservedAt: Date?
-    private var hasTimedThroughputObservation = false
     private var activeHTTPTransferCount = 0
     private var telemetryTFTPRoot: URL?
     private var coordinator: PXEServiceCoordinator?
     private var library: ManagedLibrary?
     private var windowsServicingWorkflow: WindowsServicingWorkflow?
+    // Servicing releases the shared mutation lane before its operation runs.
+    // Keep maintenance fenced until every hosted call has actually returned.
+    private var hostedMutationCount = 0
     /// Phase-C ownership: the start client's account owns the daemon-created
     /// data root. The daemon's library directories validate against this
     /// operator account instead of the daemon process's euid.
@@ -661,7 +663,7 @@ public actor DaemonServiceRuntime {
     /// the helper. It is established by the same authoritative Stop request
     /// that proves the data plane is idle, so no new mutation can enter in the
     /// gap before ServiceManagement removes the launch daemon.
-    private var maintenanceHeldUntil: Date?
+    private var maintenanceBarrier = HelperMaintenanceBarrier()
     /// Invalidates an in-flight start without making stop wait behind the
     /// ordinary mutation queue.
     private var stopGeneration: UInt64 = 0
@@ -840,13 +842,14 @@ public actor DaemonServiceRuntime {
                 try await start(payload, operationID: request.commandID, client: client)
                 response = .success(for: request, payload: .serverStarted(try await snapshot()))
             case .stop(let payload):
-                try await stop(
+                let completion = try await stop(
                     operationID: request.commandID,
                     gracePeriod: payload.gracePeriod,
                     holdForMaintenance: payload.holdForMaintenance,
                     client: client
                 )
-                response = .success(for: request, payload: .serverStopped(try await snapshot()))
+                let stopped = try await stoppedSnapshot(for: completion)
+                response = .success(for: request, payload: .serverStopped(stopped))
             case .heartbeat(let payload):
                 try await heartbeat(claimedPID: payload.processIdentifier, client: client)
                 response = .success(for: request, payload: .heartbeatAccepted(try await snapshot()))
@@ -1201,6 +1204,7 @@ public actor DaemonServiceRuntime {
             throw ServiceError.invalidConfiguration("The Windows media recheck expired. Try again.")
         }
         try authorizeLibraryMutation(client)
+        try requireMaintenanceAccess()
         let windowsContexts = await windowsInstallSessions?.activeContexts() ?? []
         let backend = await coordinator?.snapshot()
         let offlineState = ImageLocationPrimarySelectionState(
@@ -1268,6 +1272,7 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        try requireMaintenanceAccess()
         try await requireLocalRecipeOffline()
         let library = try ensureManagedLibrary()
         try await ensureManagementPolicy().revalidate(authorization, client: client)
@@ -1289,6 +1294,7 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        try requireMaintenanceAccess()
         try await requireLocalRecipeOffline()
         let library = try ensureManagedLibrary()
         try await ensureManagementPolicy().revalidate(authorization, client: client)
@@ -1310,6 +1316,7 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        try requireMaintenanceAccess()
         try await requireLocalRecipeOffline()
         let library = try ensureManagedLibrary()
         try await ensureManagementPolicy().revalidate(authorization, client: client)
@@ -5545,13 +5552,30 @@ public actor DaemonServiceRuntime {
         }
     }
 
+    private struct CompletedStop {
+        let generation: UInt64
+        let reservation: HelperMaintenanceBarrier.Reservation?
+    }
+
+    private var hasPendingMaintenanceWork: Bool {
+        mutationPhase != nil || !mutationWaiters.isEmpty || hostedMutationCount != 0
+            || dataRootMigrationInFlight
+    }
+
+    private func requireMaintenanceAccess() throws {
+        guard !maintenanceBarrier.isReserved() else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+    }
+
+    @discardableResult
     private func stop(
         operationID: UUID,
         gracePeriod: TimeInterval,
         holdForMaintenance: Bool,
         client: DaemonXPCClientIdentity,
         expectedCaptureExpiry: DaemonQualificationCaptureExpiryScope? = nil
-    ) async throws {
+    ) async throws -> CompletedStop? {
         try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .stopServer,
@@ -5560,30 +5584,33 @@ public actor DaemonServiceRuntime {
         )
         if let expectedCaptureExpiry {
             guard expectedCaptureExpiry.matches(owner: owner, captureOwner: qualificationCaptureOwner,
-                leaseID: lease?.id, stopGeneration: stopGeneration, isCancelled: Task.isCancelled) else { return }
-            // This is the executing timer's owned cleanup; cancelling that task
-            // here would cancel the cleanup commands themselves.
-        } else { qualificationCaptureTask?.cancel() }
-        qualificationCaptureTask = nil
-        qualificationCaptureOwner = nil
-        var clearMaintenanceOnFailure = false
+                leaseID: lease?.id, stopGeneration: stopGeneration, isCancelled: Task.isCancelled) else { return nil }
+        }
+        var reservation: HelperMaintenanceBarrier.Reservation?
+        var completed = false
         defer {
-            if clearMaintenanceOnFailure {
-                maintenanceHeldUntil = nil
-            }
+            if !completed, let reservation { maintenanceBarrier.rollback(reservation) }
         }
         if holdForMaintenance {
-            // Reserve first, then validate the actor's authoritative work state.
-            // Actor reentrancy cannot admit another mutation after this point.
-            maintenanceHeldUntil = Date().addingTimeInterval(30)
-            clearMaintenanceOnFailure = true
-            guard mutationPhase == nil,
-                  pendingCommands.count == 1,
-                  await authoritativeActiveWorkCount() == 0 else {
+            guard !hasPendingMaintenanceWork, pendingCommands.count == 1 else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
+            let admittedGeneration = stopGeneration
+            let claim = maintenanceBarrier.reserve()
+            reservation = claim
+            guard await authoritativeActiveWorkCount() == 0,
+                  stopGeneration == admittedGeneration, maintenanceBarrier.owns(claim),
+                  !hasPendingMaintenanceWork else {
                 throw ServiceError.busy(retryAfterMilliseconds: 250)
             }
         }
+        // A refused maintenance request must leave the capture timer
+        // armed. Expiry itself must not cancel its own cleanup commands.
+        if expectedCaptureExpiry == nil { qualificationCaptureTask?.cancel() }
+        qualificationCaptureTask = nil
+        qualificationCaptureOwner = nil
         stopGeneration &+= 1
+        let completion = CompletedStop(generation: stopGeneration, reservation: reservation)
         localTestClientScope = nil
         closeFailureInsightAdmission()
         var localTestClientCleanupFailure: Error?
@@ -5606,10 +5633,10 @@ public actor DaemonServiceRuntime {
             await recordStateTransition(.stopped)
             await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
             await recordRevisionChange()
-            clearMaintenanceOnFailure = false
             closeQualificationWindowsDerivative()
             if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
-            return
+            completed = true
+            return completion
         }
         await recordStateTransition(.stopping)
         do {
@@ -5651,9 +5678,51 @@ public actor DaemonServiceRuntime {
                 throw ServiceError.busy(retryAfterMilliseconds: 250)
             }
         }
-        clearMaintenanceOnFailure = false
         closeQualificationWindowsDerivative()
         if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
+        completed = true
+        return completion
+    }
+
+    private func stoppedSnapshot(for completion: CompletedStop?) async throws -> PXECore.ServiceSnapshot {
+        var confirmedStop = false
+        defer {
+            if !confirmedStop, let reservation = completion?.reservation {
+                maintenanceBarrier.rollback(reservation)
+            }
+        }
+        var stopped = try await snapshot()
+        // The in-memory registry is bounded. An older unfinished session
+        // can sit beyond the hydration limit, even when all recent rows ended.
+        let hasUnendedSessions = try await existingManagedLibrary()?.hasUnendedClientSessions() ?? false
+        // No suspension between rechecking ownership and returning evidence.
+        guard let completion, completion.generation == stopGeneration, !Task.isCancelled,
+              coordinator == nil, owner == nil, lease == nil, !cleanupBlocked,
+              windowsInstallSessions == nil, qualificationWindowsDerivative == nil,
+              activePublicationLeaseIDs.isEmpty, qualificationCaptureOwner == nil,
+              activeDeploymentRunIdentity == nil, localTestClientScope == nil,
+              !hasPendingMaintenanceWork,
+              !importJobs.values.contains(where: { $0.state == .queued || $0.state == .running }),
+              telemetryIngress == nil, telemetryDrainTask == nil,
+              !telemetrySessionPersistenceInFlight, activeHTTPTransferCount == 0 else {
+            if completion?.reservation != nil { throw ServiceError.busy(retryAfterMilliseconds: 250) }
+            return stopped
+        }
+        if let reservation = completion.reservation, !maintenanceBarrier.owns(reservation) {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        do {
+            stopped.sessions = try sessionInventory.confirmedAfterStop(
+                in: stopped, hasUnendedSessions: hasUnendedSessions
+            )
+        } catch {
+            // A normal Stop still returns its real status and the original
+            // unavailable or stale observations. Maintenance needs proof.
+            if completion.reservation != nil { throw error }
+            return stopped
+        }
+        confirmedStop = true
+        return stopped
     }
 
     private func heartbeat(claimedPID: Int32, client: DaemonXPCClientIdentity) async throws {
@@ -6482,6 +6551,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func hostedFolderMutation<T: Sendable>(target: String, client: DaemonXPCClientIdentity,
+        abortingGeneration: Bool = false,
         operation: @Sendable (ManagedLibrary) async throws -> T) async throws -> T {
         guard client == inProcessClientIdentity else { throw ServiceError.leaseRejected }
         let authorization = try await ensureManagementPolicy().authorize(operationID: UUID(),
@@ -6489,6 +6559,8 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.configuringLibrary, authorization: authorization, client: client)
         defer { releaseMutation() }
         try authorizeLibraryMutation(client)
+        // A cancelled scan must still retire its own unfinished generation.
+        if !abortingGeneration { try requireMaintenanceAccess() }
         guard let library = try existingManagedLibrary() else { throw ServiceError.invalidConfiguration("The managed library does not exist.") }
         return try await operation(library)
     }
@@ -6518,7 +6590,7 @@ public actor DaemonServiceRuntime {
 
     public func hostedFolderAbort(_ id: UUID, reason: PXECore.FolderScanTerminalReason,
                                   client: DaemonXPCClientIdentity) async throws {
-        try await hostedFolderMutation(target: "folder-abort:\(id.uuidString)", client: client) { library in
+        try await hostedFolderMutation(target: "folder-abort:\(id.uuidString)", client: client, abortingGeneration: true) { library in
             try await library.abortFolderGeneration(id, reason: reason)
         }
     }
@@ -6789,9 +6861,12 @@ public actor DaemonServiceRuntime {
         let workflow: WindowsServicingWorkflow
         do {
             try authorizeLibraryMutation(client)
+            try requireMaintenanceAccess()
             workflow = try ensureWindowsServicingWorkflow()
+            hostedMutationCount += 1
             releaseMutation()
         } catch { releaseMutation(); throw error }
+        defer { hostedMutationCount -= 1 }
         // Private remote servicing owns its own journal/admission. Holding the
         // shared PXE mutation queue for DISM would prevent timely listener Stop.
         // Current namespace and grant fences replace that unnecessary lock.
@@ -7946,7 +8021,6 @@ public actor DaemonServiceRuntime {
         throughputSnapshotValue = PXECore.ThroughputSnapshot()
         throughputLastObservedAt = nil
         throughputRateObservedAt = nil
-        hasTimedThroughputObservation = false
         activeHTTPTransferCount = 0
 
         let streamPair = AsyncStream.makeStream(
@@ -8007,6 +8081,12 @@ public actor DaemonServiceRuntime {
     }
 
     private func hydrateTelemetrySessionsIfNeeded(library: ManagedLibrary) async throws {
+        guard !telemetrySessionsHydrated else { return }
+        // An initial read can suspend while another refresh closes a
+        // session. Serialize hydration and legacy advice scrubbing with
+        // persistence so a late read cannot reopen an ended row.
+        await acquireTelemetrySessionPersistence()
+        defer { releaseTelemetrySessionPersistence() }
         guard !telemetrySessionsHydrated else { return }
         let persistedSessions = try await library.recentClientSessions(
             limit: Self.maximumRecentSessions
@@ -8230,12 +8310,11 @@ public actor DaemonServiceRuntime {
                 throughputSnapshotValue.totalBytesServed,
                 record.bytesTransferred
             )
-            throughputSnapshotValue.bytesPerSecond = Self.bytesPerSecond(
+            throughputSnapshotValue.bytesPerSecond = PXECore.ServiceTransferObservation.wholeBytesPerSecond(
                 byteCount: record.bytesTransferred,
                 elapsedNanoseconds: record.elapsedNanoseconds
             )
             throughputRateObservedAt = observedAt
-            hasTimedThroughputObservation = true
             revision &+= 1
             _ = await recordServiceEvent(
                 .transferObserved(.init(
@@ -8861,48 +8940,32 @@ public actor DaemonServiceRuntime {
         await recordRevisionChange()
     }
 
-    private func sessionTelemetry(observedAt: Date) -> PXECore.TelemetryValue<[PXECore.ClientSession]> {
-        let value = telemetrySessionOrder.prefix(32).compactMap { id -> PXECore.ClientSession? in
-            guard var session = telemetrySessions[id] else { return nil }
-            session.events = []
-            return session
-        }
-        let lastObservedAt = telemetryLastObservedAt
-            ?? telemetryMonitoringStartedAt
-            ?? value.first?.endedAt
-            ?? value.first?.startedAt
-            ?? observedAt
-        if let telemetryDiscontinuity {
-            return .unavailable(observedAt: lastObservedAt, reason: telemetryDiscontinuity)
-        }
-        if telemetryMonitoringStartedAt != nil {
-            return .available(value: value, observedAt: lastObservedAt)
-        }
-        if telemetryLastObservedAt != nil || !value.isEmpty {
-            return .stale(value: value, observedAt: lastObservedAt)
-        }
-        return .unavailable(
-            observedAt: observedAt,
-            reason: "No authoritative client-session observations have been recorded."
+    private var sessionInventory: ServiceSessionInventory {
+        ServiceSessionInventory(
+            sessions: telemetrySessions,
+            order: telemetrySessionOrder,
+            monitoringStartedAt: telemetryMonitoringStartedAt,
+            lastObservedAt: telemetryLastObservedAt,
+            discontinuity: telemetryDiscontinuity
         )
     }
 
-    private func throughputTelemetry(observedAt: Date) -> PXECore.TelemetryValue<PXECore.ThroughputSnapshot> {
-        let lastObservedAt = throughputRateObservedAt ?? throughputLastObservedAt ?? observedAt
+    private func throughputTelemetry(reportedAt: Date) -> PXECore.TelemetryValue<PXECore.ThroughputSnapshot> {
+        let lastObservedAt = throughputRateObservedAt ?? throughputLastObservedAt ?? reportedAt
         if let telemetryDiscontinuity {
             return .unavailable(observedAt: lastObservedAt, reason: telemetryDiscontinuity)
         }
-        guard hasTimedThroughputObservation, throughputRateObservedAt != nil else {
+        guard let throughputRateObservedAt else {
             return .unavailable(
                 observedAt: lastObservedAt,
                 reason: "No completed transfer with an authoritative elapsed time has been observed."
             )
         }
-        let isFresh = telemetryMonitoringStartedAt != nil
-            && observedAt.timeIntervalSince(lastObservedAt) <= 15
-        return isFresh
-            ? .available(value: throughputSnapshotValue, observedAt: lastObservedAt)
-            : .stale(value: throughputSnapshotValue, observedAt: lastObservedAt)
+        return throughputSnapshotValue.rateObservation(
+            observedAt: throughputRateObservedAt,
+            reportedAt: reportedAt,
+            monitoring: telemetryMonitoringStartedAt != nil
+        )
     }
 
     private nonisolated static func sessionStageRank(_ stage: PXECore.ClientSessionStage) -> Int {
@@ -8921,16 +8984,6 @@ public actor DaemonServiceRuntime {
     private nonisolated static func addingWithoutOverflow(_ lhs: Int64, _ rhs: Int64) -> Int64 {
         let result = lhs.addingReportingOverflow(rhs)
         return result.overflow ? Int64.max : result.partialValue
-    }
-
-    private nonisolated static func bytesPerSecond(
-        byteCount: Int64,
-        elapsedNanoseconds: UInt64
-    ) -> Int64 {
-        guard byteCount > 0, elapsedNanoseconds > 0 else { return 0 }
-        let rate = (Double(byteCount) * 1_000_000_000) / Double(elapsedNanoseconds)
-        guard rate.isFinite else { return Int64.max }
-        return Int64(min(rate.rounded(.down), Double(Int64.max)))
     }
 
     private nonisolated static func verifiedTFTPByteCount(
@@ -9049,10 +9102,10 @@ public actor DaemonServiceRuntime {
             images: images,
             profiles: profiles,
             services: backend?.services ?? stoppedServiceComponents(observedAt: observedAt),
-            sessions: sessionTelemetry(observedAt: observedAt),
+            sessions: sessionInventory.observation(at: observedAt),
             importJobs: importJobOrder.compactMap { importJobs[$0] },
             diagnostics: diagnosticReports,
-            throughput: throughputTelemetry(observedAt: observedAt),
+            throughput: throughputTelemetry(reportedAt: snapshotUpdatedAt),
             activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
             activeBootMenu: activeBootMenu,
             statusMessage: combinedStatusMessage(backendError: backend?.lastError),
@@ -9328,18 +9381,15 @@ public actor DaemonServiceRuntime {
     }
 
     private func admit(_ request: DaemonXPCRequest, client: DaemonXPCClientIdentity) async -> CommandAdmission {
-        if let maintenanceHeldUntil {
-            if maintenanceHeldUntil <= Date() {
-                self.maintenanceHeldUntil = nil
-            } else if request.kind != .snapshot && request.kind != .stop && request.kind != .stopTestClient {
-                return .respond(.failure(
-                    for: request,
-                    error: PXECore.ServiceErrorDTO(
-                        code: "maintenanceInProgress",
-                        message: "The privileged helper is reserved for maintenance."
-                    )
-                ))
-            }
+        if maintenanceBarrier.isReserved(),
+           request.kind != .snapshot, request.kind != .stop, request.kind != .stopTestClient {
+            return .respond(.failure(
+                for: request,
+                error: PXECore.ServiceErrorDTO(
+                    code: "maintenanceInProgress",
+                    message: "The privileged helper is reserved for maintenance."
+                )
+            ))
         }
         let key = CommandKey(
             processIdentifier: client.processIdentifier,

@@ -367,10 +367,17 @@ private struct EventJournalFilesystemIdentity: Equatable {
         permissions = UInt32(metadata.st_mode & mode_t(0o7777))
         linkCount = UInt64(metadata.st_nlink)
         byteCount = Int64(metadata.st_size)
-        modifiedSeconds = Int64(metadata.st_mtimespec.tv_sec)
-        modifiedNanoseconds = Int64(metadata.st_mtimespec.tv_nsec)
-        changedSeconds = Int64(metadata.st_ctimespec.tv_sec)
-        changedNanoseconds = Int64(metadata.st_ctimespec.tv_nsec)
+        #if os(Linux)
+        let modified = metadata.st_mtim
+        let changed = metadata.st_ctim
+        #else
+        let modified = metadata.st_mtimespec
+        let changed = metadata.st_ctimespec
+        #endif
+        modifiedSeconds = Int64(modified.tv_sec)
+        modifiedNanoseconds = Int64(modified.tv_nsec)
+        changedSeconds = Int64(changed.tv_sec)
+        changedNanoseconds = Int64(changed.tv_nsec)
     }
 }
 

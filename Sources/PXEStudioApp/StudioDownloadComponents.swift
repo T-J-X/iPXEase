@@ -31,7 +31,7 @@ struct StudioDownloadsSettingsView: View {
             }
 
             Section("Verification policy") {
-                Text("Downloads use credential-free HTTPS, bounded managed staging, strong ETag resume, exact byte counts, and SHA-256 verification. User-configured sources are clearly marked as local trust only and make no publisher-authenticity claim. Unverified bytes never enter the Image Library.")
+                Text("Downloads use HTTPS without credentials. Resume checks the saved file size and requires a matching strong ETag from the source. If either check fails, the download starts again. IPXease checks the final byte count and SHA-256 before import. For a custom source, verify the publisher independently.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -391,7 +391,7 @@ struct StudioDownloadArtifactRow: View {
 
             DisclosureGroup("Release & verification details") {
                 VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                    Text(StudioBrand.displayReleaseNotes(artifact.releaseNotes))
+                    Text(verbatim: StudioBrand.displayDownloadNotes(artifact.releaseNotes, from: provider.trustTier))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     provenance
@@ -407,7 +407,7 @@ struct StudioDownloadArtifactRow: View {
                 .padding(.top, StudioSpacing.small)
             }
             .font(StudioTypography.caption)
-            .accessibilityIdentifier(StudioControlID.Downloads.artifact("details", id: artifact.id))
+            .accessibilityIdentifier(StudioControlID.Downloads.artifact("details", id: artifact.id, provider: provider))
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: StudioSpacing.small) {
@@ -452,8 +452,9 @@ struct StudioDownloadArtifactRow: View {
             Label(provider.publisher, systemImage: "safari")
         }
         .help("Open publisher provenance")
+        .accessibilityLabel("Open verification source for \(artifact.displayName)")
         .accessibilityIdentifier(
-            StudioControlID.Downloads.artifact("provenance", id: artifact.id)
+            StudioControlID.Downloads.artifact("provenance", id: artifact.id, provider: provider)
         )
     }
 
@@ -476,21 +477,24 @@ struct StudioDownloadArtifactRow: View {
     private var actions: some View {
         if artifact.requiresUserInteraction {
             Link("Open Publisher Site", destination: provider.provenance)
+                .accessibilityLabel("Open Publisher Site for \(artifact.displayName)")
                 .accessibilityIdentifier(
-                    StudioControlID.Downloads.artifact("publisher", id: artifact.id)
+                    StudioControlID.Downloads.artifact("publisher", id: artifact.id, provider: provider)
                 )
         } else {
             Button("Download Only", action: onDownloadOnly)
+                .accessibilityLabel("Download Only, \(artifact.displayName)")
                 .buttonStyle(.glass)
                 .studioControlAvailability(
                     disabledReason.map(StudioControlAvailability.disabled)
                         ?? .enabled("Verify and retain the ISO in IPXease's managed downloads area.")
                 )
                 .accessibilityIdentifier(
-                    StudioControlID.Downloads.artifact("downloadOnly", id: artifact.id)
+                    StudioControlID.Downloads.artifact("downloadOnly", id: artifact.id, provider: provider)
                 )
 
             Button("Download & Import", action: onDownloadAndImport)
+                .accessibilityLabel("Download and Import, \(artifact.displayName)")
                 .buttonStyle(.glassProminent)
                 .tint(StudioPalette.primaryAction)
                 .studioControlAvailability(
@@ -498,7 +502,7 @@ struct StudioDownloadArtifactRow: View {
                         ?? .enabled("Verify the ISO, then import it into the managed Image Library.")
                 )
                 .accessibilityIdentifier(
-                    StudioControlID.Downloads.artifact("downloadAndImport", id: artifact.id)
+                    StudioControlID.Downloads.artifact("downloadAndImport", id: artifact.id, provider: provider)
                 )
         }
     }

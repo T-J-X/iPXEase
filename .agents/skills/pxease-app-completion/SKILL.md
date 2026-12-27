@@ -6,8 +6,10 @@ description: Coordinate IPXease product completion from its canonical plan and c
 # IPXease app completion
 
 Work from the native repository root and read its `AGENTS.md` and `SKILLS.md`.
-`PXEase-Website/` is a separate product. Current user instructions govern new
-improvements; frozen R0 runbooks retain the evidence for their exact candidates.
+Use the [current native queue](../../../Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
+and [handoff](../../../Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md).
+Work on the native application only. Retain frozen R0 evidence for its exact
+candidates.
 
 For whole-project work, read the full canonical architecture and goal plan at
 `Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md`,
@@ -36,8 +38,9 @@ Keep ordinary launch on `StudioServiceEnvironment.makeDefault()` and its
 `InProcessStudioService` control plane with authenticated privileged runner.
 Keep local ISO recognition separate from optional Apple on-device setup advice;
 model selection and saved permission are not verified readiness. Prepare ignored
-weights/runtime explicitly with `Scripts/fetch-local-model.sh`; no inference on
-launch or passive status. Preserve physical child-exit admission and provider
+weights and runtime on an authorized Mac after checking existing inputs with
+`Scripts/fetch-local-model.sh --check`. Avoid inference on launch and passive
+status. Preserve physical child-exit admission and provider
 identity across weights/runtime/framing/sampling/grounding changes. Generated
 advice is bounded, validated against
 current facts, and cannot save, enable, publish, start services, or qualify media.
@@ -60,6 +63,12 @@ Existing user authorization carries forward; historical gates do not create a
 fresh permission requirement for an already authorized action.
 
 ## Verify the actual candidate
+
+Start source review with `make check-portable-source` and the
+[locked offline Rust tests](../../../Docs/Development.md#portable-checks).
+Keep synthetic fixtures separate from the real boot payloads. Preserve the
+signed parent, exact tree, reviewed diff and executed test results for local
+owner signing. Continue independent checks without waiting for a signature.
 
 Use `swift test --filter <suite>` for focused regressions, then coordinate the
 applicable `make check` native gate. `project.yml` is the generated Xcode project's
@@ -96,5 +105,5 @@ Report the useful app milestone separately from full R0 completion. Keep
 account/entitlement integration, measured performance, current-tip qualification,
 driver/servicing and supported boot paths, physical/Secure Boot predicates,
 24-hour frozen soak, fresh clone, and final release as explicit lanes. Full R0
-closure uses the applicable scope and canonical Section 19.1; X0 expansion and
-website completion require their own declared scope and evidence.
+closure uses the applicable scope and canonical Section 19.1. X0 expansion
+requires its own declared scope and evidence.

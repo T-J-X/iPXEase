@@ -312,6 +312,56 @@ class PackagePublicationExitCleanupTests(unittest.TestCase):
     def test_actual_copy_failure_runs_exit_cleanup(self):
         self.run_case("copy_denied")
 
+
+class PortablePublicationLifecycleTests(unittest.TestCase):
+    def test_cleanup_requires_verified_identity_and_checks_both_stages(self):
+        # Use the exact EXIT function with inert probes and a removal recorder.
+        # The intentionally invalid second path makes the second check visible
+        # without touching /private/tmp or emulating Darwin's rename primitive.
+        setup = r"""
+package_publish_root="$1"
+package_publish_identity="$2"
+staging_root="no-internal-stage"
+observed="$3"
+probe_status="$4"
+removal_status="$5"
+function /usr/bin/stat() {
+  [[ "$3" == "$package_publish_root" ]] || return 90
+  print -rn -- "$observed"
+  return "$probe_status"
+}
+function /bin/rm() {
+  [[ "$1" == -rf && "$2" == -- && "$3" == "$package_publish_root" ]] || return 91
+  print -r -- removal-requested
+  return "$removal_status"
+}
+"""
+        root = Path(tempfile.mkdtemp(prefix="ipxease-cleanup-guard."))
+        binding = identity(root)
+        ownership = {"drained": True, "pid": None}
+        driver = "\n".join((OPTIONS, CLEANUP, setup, TRAP, "exit 73"))
+        pin = "5:77:1000:700"
+        try:
+            for captured, observed, probe, removal, expected in (
+                (pin, pin, 0, 0, True),
+                (pin, pin, 0, 1, True),
+                (pin, "5:78:1000:700", 0, 0, False),
+                ("", "", 0, 0, False),
+                ("", "", 71, 0, False),
+                (pin, pin, 71, 0, False),
+            ):
+                # An undrained child must abort the loop before ownership can be reset.
+                code, out, err, timed_out = run_owned_process(
+                    ["/bin/zsh", "-f", "-c", driver, "fixture", str(root), captured, observed,
+                     str(probe), str(removal)], ownership)
+                with self.subTest(captured=captured, observed=observed, probe=probe, removal=removal):
+                    self.assertFalse(timed_out)
+                    self.assertEqual(code, 73, err)
+                    self.assertEqual("removal-requested" in out, expected)
+                    self.assertIn("unexpected staging path", err)
+        finally:
+            cleanup_fixture_roots([(root, binding)], ownership)
+
     def test_interrupted_wait_terminates_and_reaps_actual_owned_worker(self):
         original_communicate = subprocess.Popen.communicate
         calls = []
@@ -358,38 +408,57 @@ class PackagePublicationExitCleanupTests(unittest.TestCase):
             self.assertEqual(receipt["rootPaths"], ["never-delete"])
 
 
+def publication_verdict(result, source_unchanged, require_complete):
+    if not source_unchanged or not result.wasSuccessful() or result.testsRun <= len(result.skipped):
+        return "FAIL", 1
+    if result.skipped:
+        return "PARTIAL", 1 if require_complete else 0
+    return "PASS", 0
+
+
 def main():
     global BUILDER, SOURCE, SOURCE_SHA256, PUBLICATION, CLEANUP, CALLER, TRAP, OPTIONS
-    arguments = argparse.ArgumentParser(description=__doc__)
+    arguments = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     arguments.add_argument("--builder", type=Path, default=BUILDER,
                            help="Source-only fixture input; never invokes the complete builder.")
     arguments.add_argument("--result-json", type=Path,
                            help="Optional exclusive diagnostic output, outside fixture cleanup.")
+    arguments.add_argument("--require-complete", action="store_true",
+                           help="Fail the native gate when any publication case is skipped.")
     options = arguments.parse_args()
     BUILDER = options.builder
-    SOURCE = BUILDER.read_text()
-    SOURCE_SHA256 = digest(BUILDER.read_bytes())
+    original = BUILDER.read_bytes()
+    SOURCE = original.decode("utf-8")
+    SOURCE_SHA256 = digest(original)
     PUBLICATION = extract_function(SOURCE, "publish_completed_package")
     CLEANUP = extract_function(SOURCE, "cleanup")
     OPTIONS = one_line(SOURCE, r"^set -euo pipefail$")
     TRAP = one_line(SOURCE, r"^trap cleanup EXIT$")
     CALLER = one_line(SOURCE, r'^publish_completed_package "\$staged_package_path" "\$package_path"(?: \|\| exit \$\?)?$')
-    result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(PackagePublicationExitCleanupTests))
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(case)
+                               for case in (PortablePublicationLifecycleTests, PackagePublicationExitCleanupTests))
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    executed = result.testsRun - len(result.skipped)
+    unchanged = BUILDER.read_bytes() == original
+    status, exit_code = publication_verdict(result, unchanged, options.require_complete)
+    print(f"Publication cleanup {status} ({executed} executed, {len(result.skipped)} skipped).",
+          file=sys.stderr)
+    if not unchanged:
+        print("Builder source changed during the fixture run.", file=sys.stderr)
     if options.result_json is not None:
         with options.result_json.open("x") as output:
-            json.dump({"status": "PASS" if result.wasSuccessful() else "FAIL",
+            json.dump({"status": status,
                        "sourceSHA256": SOURCE_SHA256,
                        "extractedPublicationSHA256": digest(PUBLICATION.encode()),
                        "extractedCleanupSHA256": digest(CLEANUP.encode()),
                        "extractedCaller": CALLER, "extractedTrap": TRAP, "extractedOptions": OPTIONS,
-                       "testsRun": result.testsRun, "skippedCount": len(result.skipped),
+                       "testsRun": result.testsRun, "executedCount": executed, "skippedCount": len(result.skipped),
                        "observations": OBSERVATIONS,
-                       "sourceUnchanged": digest(BUILDER.read_bytes()) == SOURCE_SHA256,
+                       "sourceUnchanged": unchanged,
                        "scope": "Synthetic small internal-storage files; no build/package/install/USB action."},
                       output, indent=2)
             output.write("\n")
-    return 0 if result.wasSuccessful() else 1
+    return exit_code
 
 
 if __name__ == "__main__":

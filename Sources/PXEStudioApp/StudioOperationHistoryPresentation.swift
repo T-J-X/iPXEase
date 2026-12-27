@@ -18,4 +18,11 @@ enum StudioOperationHistoryPresentation: Equatable, Sendable {
         }
         return isStale || failure != nil ? .refreshNeeded : .ready
     }
+
+    /// Catalog history is read before downloads. An empty catalog alone
+    /// cannot establish that there are no operations to display.
+    func includingDownloads(hasUsableSnapshot: Bool, failure: String?) -> Self {
+        guard self == .ready, !hasUsableSnapshot else { return self }
+        return failure == nil ? .initialLoading : .unavailable
+    }
 }

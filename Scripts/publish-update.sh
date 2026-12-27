@@ -191,7 +191,8 @@ done
 # Presence of an XML signature attribute does not authenticate the ZIP.
 # Check the exact bytes selected for publication with the pinned public key.
 /usr/bin/swift "$project_root/Scripts/verify-update-archive.swift" \
-  "$appcast" "${archives[1]}" "${DOWNLOAD_URL_PREFIX%/}/${archives[1]:t}" "$SPARKLE_PUBLIC_ED_KEY"
+  "$appcast" "${archives[1]}" "${DOWNLOAD_URL_PREFIX%/}/${archives[1]:t}" \
+  "$SPARKLE_PUBLIC_ED_KEY" "$app_version" "$app_build"
 ipxease_require_release_source "$project_root" "$commit"
 if [[ "$publish_github" == true ]]; then
   GH_HOST=github.com gh release create "v$app_version" --repo "$repository" --target "$commit" \

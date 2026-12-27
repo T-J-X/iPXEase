@@ -193,6 +193,39 @@ class NativeMigrationTests(unittest.TestCase):
                     self.assertEqual(self.catalog_witness(), before)
             path.unlink()
 
+    def test_older_catalog_in_either_layout_cannot_mask_newer_operator_writes(self):
+        for legacy_version, current_version in ((26, 28), (28, 26), (27, 26), (26, 27)):
+            legacy = self.catalog(legacy_version, legacy=True)
+            current = self.catalog(current_version)
+            before = self.catalog_witness()
+            for reader in (26, 27, 28):
+                with self.subTest(legacy=legacy_version, current=current_version, reader=reader):
+                    result = self.invoke("catalog-preflight", str(reader))
+                    self.assertEqual(result.returncode == 0,
+                                     reader >= max(legacy_version, current_version), result.stderr)
+                    self.assertEqual(self.catalog_witness(), before)
+            legacy.unlink()
+            current.unlink()
+
+    def test_newer_schema_and_operator_writes_in_wal_refuse_even_the_current_reader(self):
+        path = self.catalog(27)
+        with contextlib.closing(sqlite3.connect(path)) as database:
+            self.assertEqual(database.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+            database.execute("PRAGMA wal_autocheckpoint=0")
+            database.execute("PRAGMA user_version=28")
+            payload = b"operator write after upgrade\x00\xff"
+            database.execute("INSERT INTO operator_writes VALUES (2, ?)", (payload,))
+            database.commit()
+            self.assertEqual(int.from_bytes(path.read_bytes()[60:64], "big"), 27)
+            self.assertGreater(path.with_name(path.name + "-wal").stat().st_size, 0)
+            before = self.catalog_witness()
+            for reader in (27, 28):
+                with self.subTest(reader=reader):
+                    self.assertNotEqual(self.invoke("catalog-preflight", str(reader)).returncode, 0)
+                    self.assertEqual(self.catalog_witness(), before)
+            self.assertEqual(database.execute("PRAGMA user_version").fetchone()[0], 28)
+            self.assertEqual(database.execute("SELECT value FROM operator_writes WHERE id=2").fetchone()[0], payload)
+
     def test_unknown_reader_only_accepts_no_catalog(self):
         self.catalog_home()
         result = self.invoke("catalog-preflight", "unknown")

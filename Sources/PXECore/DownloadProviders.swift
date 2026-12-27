@@ -458,9 +458,13 @@ public enum DownloadProviderVerifier {
             )
         }
         try manifest.validateExplicitLocalUserTrustedSource(appVersion: appVersion)
-        let canonical = try DownloadProviderCanonicalizer.encode(manifest)
+        // The persisted manifest uses whole ISO 8601 seconds. Normalize only
+        // that field after validation, leaving the original approval time intact.
+        var approved = manifest
+        approved.createdAt = Date(timeIntervalSince1970: manifest.createdAt.timeIntervalSince1970.rounded(.down))
+        let canonical = try DownloadProviderCanonicalizer.encode(approved)
         return VerifiedDownloadProvider(
-            manifest: manifest,
+            manifest: approved,
             canonicalManifest: canonical,
             manifestSHA256: sha256(canonical),
             signatureAlgorithm: .none,

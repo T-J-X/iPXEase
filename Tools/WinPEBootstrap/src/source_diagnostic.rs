@@ -145,6 +145,35 @@ pub(super) fn run_mapped_and_unc_comparison(
     }
 }
 
+fn confirm_mapped_image_absent(
+    mapped_image: &Path,
+    observation: std::io::Result<Metadata>,
+    reporter: &mut Reporter,
+) -> Result<(), String> {
+    match observation {
+        Ok(_) => {
+            let message = format!(
+                "mapped drive remained file-visible after detach path=[{}]",
+                mapped_image.display()
+            );
+            reporter.line(&format!("operation-result=FAIL {message}"))?;
+            return Err(message);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            reporter.line(&format!(
+                "mapped-drive-visibility=absent path=[{}] win32-status={} error-kind={:?}",
+                mapped_image.display(),
+                error.raw_os_error().unwrap_or(-1),
+                error.kind()
+            ))?;
+        }
+        Err(error) => {
+            return Err(reporter.io_failure("query-detached-drive-visibility", mapped_image, &error));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn verify_deviceless_unc_after_detach(
     mapped_drive: &str,
     unc_root: &str,
@@ -154,27 +183,10 @@ pub(super) fn verify_deviceless_unc_after_detach(
         "drive-detach network-provider-state=not-connected force=false deviceless-unc=retained",
     )?;
     let mapped_image = PathBuf::from(format!("{mapped_drive}\\sources\\install.wim"));
-    match fs::metadata(&mapped_image) {
-        Ok(_) => {
-            let message = format!(
-                "mapped drive remained file-visible after detach path=[{}]",
-                mapped_image.display()
-            );
-            reporter.line(&format!("operation-result=FAIL {message}"))?;
-            return Err(message);
-        }
-        Err(error) => {
-            reporter.line(&format!(
-                "mapped-drive-visibility=absent path=[{}] win32-status={} error-kind={:?}",
-                mapped_image.display(),
-                error.raw_os_error().unwrap_or(-1),
-                error.kind()
-            ))?;
-        }
-    }
-
     let unc_root = PathBuf::from(unc_root);
-    let result = verify_post_detach_unc(&unc_root, &mut reporter);
+    let visibility = fs::metadata(&mapped_image);
+    let result = confirm_mapped_image_absent(&mapped_image, visibility, &mut reporter)
+        .and_then(|()| verify_post_detach_unc(&unc_root, &mut reporter));
     match result {
         Ok(()) => {
             reporter.line(
@@ -308,6 +320,31 @@ fn compare_file(
     Ok(())
 }
 
+// Enforce the shared tree budget during enumeration, before buffering or sorting.
+fn collect_directory_entries(
+    directory: &Path,
+    iterator: impl Iterator<Item = std::io::Result<fs::DirEntry>>,
+    remaining: usize,
+    reporter: &mut Reporter,
+) -> Result<Vec<fs::DirEntry>, String> {
+    let mut entries = Vec::new();
+    for entry in iterator {
+        let entry = entry
+            .map_err(|error| reporter.io_failure("read-directory-entry", directory, &error))?;
+        if entries.len() == remaining {
+            let message = format!(
+                "bounded directory walk exceeded {MAX_TREE_ENTRIES} entries at path=[{}]",
+                entry.path().display()
+            );
+            reporter.line(&format!("operation-result=FAIL {message}"))?;
+            return Err(message);
+        }
+        entries.push(entry);
+    }
+    entries.sort_by_key(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase());
+    Ok(entries)
+}
+
 fn observe_tree(
     identity: &str,
     root: &Path,
@@ -333,23 +370,13 @@ fn observe_tree(
     while let Some(directory) = stack.pop() {
         let iterator = fs::read_dir(&directory)
             .map_err(|error| reporter.io_failure("enumerate-directory", &directory, &error))?;
-        let mut entries = Vec::new();
-        for entry in iterator {
-            let entry = entry
-                .map_err(|error| reporter.io_failure("read-directory-entry", &directory, &error))?;
-            entries.push(entry);
-        }
-        entries.sort_by_key(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase());
-
+        let entries = collect_directory_entries(
+            &directory,
+            iterator,
+            MAX_TREE_ENTRIES - records.len(),
+            reporter,
+        )?;
         for entry in entries {
-            if records.len() >= MAX_TREE_ENTRIES {
-                let message = format!(
-                    "bounded directory walk exceeded {MAX_TREE_ENTRIES} entries at path=[{}]",
-                    entry.path().display()
-                );
-                reporter.line(&format!("operation-result=FAIL {message}"))?;
-                return Err(message);
-            }
             let path = entry.path();
             let file_type = entry
                 .file_type()
@@ -536,28 +563,84 @@ mod tests {
         );
     }
 
-    #[test]
-    fn top_level_observation_does_not_descend_into_optional_media_directories() {
+    fn diagnostic_fixture(label: &str) -> (PathBuf, Reporter) {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("test clock must follow the Unix epoch")
             .as_nanos();
         let fixture = env::temp_dir().join(format!(
-            "pxease-source-diagnostic-{}-{nonce}",
+            "pxease-source-diagnostic-{label}-{}-{nonce}",
             std::process::id()
         ));
+        fs::create_dir(&fixture).unwrap();
+        let file = File::create_new(fixture.join("report.txt")).unwrap();
+        (fixture, Reporter { file })
+    }
+
+    #[test]
+    fn only_not_found_confirms_the_mapped_image_is_absent() {
+        use std::io::{Error, ErrorKind};
+
+        let (fixture, mut reporter) = diagnostic_fixture("visibility");
+        let path = fixture.join("report.txt");
+        assert!(confirm_mapped_image_absent(&path, fs::metadata(&path), &mut reporter).is_err());
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::TimedOut,
+            ErrorKind::Interrupted,
+        ] {
+            let result = confirm_mapped_image_absent(&path, Err(Error::from(kind)), &mut reporter);
+            let error = result.unwrap_err();
+            assert!(error.contains("query-detached-drive-visibility"));
+        }
+        let absent = fixture.join("missing");
+        confirm_mapped_image_absent(&absent, fs::metadata(&absent), &mut reporter).unwrap();
+        drop(reporter);
+        let log = fs::read_to_string(path).unwrap();
+        fs::remove_dir_all(fixture).unwrap();
+        assert_eq!(log.matches("mapped-drive-visibility=absent").count(), 1);
+        assert_eq!(log.matches("operation-result=FAIL").count(), 4);
+    }
+
+    #[test]
+    fn enumeration_stops_at_the_first_excess_entry() {
+        let (fixture, mut reporter) = diagnostic_fixture("limit");
+        fs::write(fixture.join("another.txt"), b"fixture").unwrap();
+        let entries = || fs::read_dir(&fixture).unwrap();
+        let exact = collect_directory_entries(&fixture, entries(), 2, &mut reporter).unwrap();
+        assert_eq!(exact.len(), 2);
+        drop(exact);
+
+        // A later enumeration error must never be reached after exhausting the budget.
+        let late_failure = Err(std::io::Error::other("enumerated past the bound"));
+        let result = collect_directory_entries(
+            &fixture,
+            entries().chain([late_failure]),
+            1,
+            &mut reporter,
+        );
+        assert!(result.unwrap_err().contains("bounded directory walk exceeded"));
+        let empty = collect_directory_entries(&fixture, entries().take(0), 0, &mut reporter);
+        assert!(empty.unwrap().is_empty());
+        let full = collect_directory_entries(&fixture, entries(), 0, &mut reporter);
+        assert!(full.unwrap_err().contains("bounded directory walk exceeded"));
+
+        // An error inside the budget must still be reported.
+        let unreadable = [Err(std::io::Error::other("failed read"))];
+        let within = collect_directory_entries(&fixture, unreadable.into_iter(), 1, &mut reporter);
+        assert!(within.unwrap_err().contains("read-directory-entry"));
+        drop(reporter);
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    #[test]
+    fn top_level_observation_does_not_descend_into_optional_media_directories() {
+        let (fixture, mut reporter) = diagnostic_fixture("traversal");
         let layout = fixture.join("layout");
         let nested = layout.join("replacementmanifests");
         fs::create_dir_all(&nested).expect("create diagnostic traversal fixture");
         fs::write(layout.join("install.wim"), b"wim").expect("write top-level fixture");
         fs::write(nested.join("optional.man"), b"manifest").expect("write nested fixture");
-        let report = OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .open(fixture.join("report.txt"))
-            .expect("create diagnostic traversal report");
-        let mut reporter = Reporter { file: report };
 
         let top_level = observe_tree(
             "test-top-level",
@@ -585,6 +668,7 @@ mod tests {
         assert_eq!(recursive.file_count, 2);
         assert_eq!(recursive.byte_count, 11);
 
+        drop(reporter);
         fs::remove_dir_all(&fixture).expect("remove diagnostic traversal fixture");
     }
 }

@@ -1,37 +1,64 @@
+import Accessibility
 import AppKit
 import SwiftUI
+
+@MainActor
+enum StudioReportClipboard {
+    static let failureMessage = "Couldn’t copy the report. Try copying it again."
+
+    /// Announce only the action. Report contents can include local identifiers.
+    enum Confirmation: String {
+        case event = "Activity event copied."
+        case activity = "Activity report copied."
+        case diagnostic = "Diagnostic result copied."
+        case diagnostics = "Diagnostics report copied."
+        case summary = "Support summary copied."
+        case detailed = "Diagnostics and activity copied."
+    }
+
+    static func write(_ text: String, to pasteboard: NSPasteboard = .general) -> Bool {
+        guard !text.isEmpty else { return false }
+        pasteboard.clearContents()
+        return pasteboard.setString(text, forType: .string)
+    }
+
+    static func copy(
+        _ text: String,
+        confirming action: Confirmation,
+        to pasteboard: NSPasteboard = .general,
+        announce: @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+    ) -> Bool {
+        let copied = write(text, to: pasteboard)
+        announce(copied ? action.rawValue : failureMessage)
+        return copied
+    }
+}
 
 struct StudioActivityView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var filter: StudioActivityFilter = .all
     @State private var searchQuery = ""
-    @State private var isPaused = false
-    @State private var followsNewest = true
-    @State private var pausedEvents: [StudioActivityEvent] = []
+    @State private var updates = StudioActivityUpdates<StudioActivityEvent>()
 
     private var sourceEvents: [StudioActivityEvent] {
-        isPaused ? pausedEvents : model.snapshot.activity
+        updates.source(live: model.snapshot.activity)
     }
 
-    private var events: [StudioActivityEvent] {
-        StudioActivityQuery.events(
-            from: sourceEvents,
-            filter: filter,
-            searchQuery: searchQuery
-        )
-    }
+    private let reportHint = "Includes events hidden by search or filters. Review device and network details before sharing."
 
     var body: some View {
+        let source = sourceEvents
+        let events = StudioActivityQuery.events(from: source, filter: filter, searchQuery: searchQuery)
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: StudioSpacing.large) {
                 StudioPageHeader(
                     title: "Activity",
-                    subtitle: "Search recent server, library, client, and assistance events.",
+                    subtitle: "Search recent activity, including on-device assistance.",
                     symbol: StudioDestination.activity.symbol,
                     accessibilityIdentifier: "screen.activity"
                 )
 
-                if !sourceEvents.isEmpty {
+                if !source.isEmpty {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: StudioSpacing.small) {
                             activityFilter
@@ -42,8 +69,8 @@ struct StudioActivityView: View {
                             copyReportButton
                         }
                         VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                            activityFilter
                             HStack(spacing: StudioSpacing.small) {
-                                activityFilter
                                 pauseToggle
                                 followToggle
                             }
@@ -54,43 +81,46 @@ struct StudioActivityView: View {
                         }
                     }
 
-                    Text("\(events.count) matching · \(sourceEvents.count) recorded events")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
+                        Text("\(events.count) matching · \(source.count) recorded events")
+                            .font(.caption.monospacedDigit())
+                        Text("Copy Report includes events hidden by search or filters. Review device and network details before sharing.")
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(.secondary)
                 }
             }
             .padding(StudioSpacing.xLarge)
 
             if events.isEmpty {
-                StudioEmptyState(
-                    symbol: "waveform.path.ecg.rectangle",
-                    title: sourceEvents.isEmpty ? "No activity yet" : "No matching activity",
-                    detail: sourceEvents.isEmpty
-                        ? "Image imports, service lifecycle, sessions, on-device assistance, and diagnostics will appear here."
-                        : "Clear the search or choose another severity filter."
-                )
-                .padding(.horizontal, StudioSpacing.xLarge)
-                .padding(.bottom, StudioSpacing.medium)
-                HStack(spacing: StudioSpacing.small) {
-                    if sourceEvents.isEmpty {
-                        Button("Open Network Setup", systemImage: "network") { model.navigate(to: .network) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: StudioSpacing.medium) {
+                        StudioEmptyState(
+                            symbol: "waveform.path.ecg.rectangle",
+                            title: source.isEmpty ? "No recent activity to show" : "No matching activity",
+                            detail: source.isEmpty
+                                ? "On-device assistance events appear here. Open Operations for imports and downloads."
+                                : "Clear the search or choose another severity filter."
+                        )
+                        if source.isEmpty {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: StudioSpacing.small) { emptyActions }
+                                VStack(alignment: .leading, spacing: StudioSpacing.small) { emptyActions }
+                            }
+                        } else {
+                            Button("Reset Filters", systemImage: "line.3.horizontal.decrease") {
+                                filter = .all
+                                searchQuery = ""
+                            }
                             .buttonStyle(.glass)
-                            .accessibilityIdentifier("activity.openNetwork")
-                        Button("Refresh", systemImage: "arrow.clockwise", action: model.reconcileServiceState)
-                            .buttonStyle(.glass)
-                            .accessibilityIdentifier("activity.refresh")
-                    } else {
-                        Button("Reset Filters", systemImage: "line.3.horizontal.decrease") {
-                            filter = .all
-                            searchQuery = ""
+                            .accessibilityIdentifier("activity.resetFilters")
                         }
-                        .buttonStyle(.glass)
-                        .accessibilityIdentifier("activity.resetFilters")
                     }
-                    Spacer()
+                    .padding(.horizontal, StudioSpacing.xLarge)
+                    .padding(.bottom, StudioSpacing.xLarge)
                 }
-                .padding(.horizontal, StudioSpacing.xLarge)
-                .padding(.bottom, StudioSpacing.xLarge)
+                .scrollBounceBehavior(.basedOnSize)
             } else {
                 ScrollViewReader { proxy in
                     List {
@@ -103,9 +133,9 @@ struct StudioActivityView: View {
                     .listStyle(.inset)
                     .padding(.horizontal, StudioSpacing.small)
                     .padding(.bottom, StudioSpacing.small)
-                    .onChange(of: model.snapshot.revision) { _, _ in
-                        guard followsNewest, !isPaused, let first = events.first else { return }
-                        proxy.scrollTo(first.id, anchor: .top)
+                    .onChange(of: updates.followTarget(in: events)) { _, target in
+                        guard let target else { return }
+                        proxy.scrollTo(target, anchor: .top)
                     }
                 }
             }
@@ -117,6 +147,18 @@ struct StudioActivityView: View {
         .accessibilityIdentifier(StudioControlID.Activity.search)
     }
 
+    @ViewBuilder private var emptyActions: some View {
+        Button("Open Operations", systemImage: "clock.arrow.circlepath") { model.presentOperations() }
+            .buttonStyle(.glass)
+            .accessibilityIdentifier(StudioControlID.Activity.openOperations)
+        Button("Open Network Setup", systemImage: "network") { model.navigate(to: .network) }
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("activity.openNetwork")
+        Button("Refresh", systemImage: "arrow.clockwise", action: model.reconcileServiceState)
+            .buttonStyle(.glass)
+            .accessibilityIdentifier("activity.refresh")
+    }
+
     private var activityFilter: some View {
         Picker("Activity filter", selection: $filter) {
             ForEach(StudioActivityFilter.allCases) { option in Text(option.rawValue).tag(option) }
@@ -126,34 +168,41 @@ struct StudioActivityView: View {
     }
 
     private var pauseToggle: some View {
-        Toggle("Pause updates", isOn: $isPaused)
-            .toggleStyle(.button)
-            .help("Freeze the currently displayed activity snapshot without stopping durable collection.")
-            .accessibilityIdentifier(StudioControlID.Activity.pause)
-            .onChange(of: isPaused) { _, paused in
-                if paused { pausedEvents = model.snapshot.activity }
-            }
+        Toggle("Pause updates", isOn: Binding(
+            get: { updates.isPaused },
+            set: { updates.setPaused($0, live: model.snapshot.activity) }
+        ))
+        .toggleStyle(.button)
+        .help("Pause the activity list while the service continues recording events.")
+        .accessibilityIdentifier(StudioControlID.Activity.pause)
     }
 
     private var followToggle: some View {
-        Toggle("Follow newest", isOn: $followsNewest)
+        Toggle("Follow newest", isOn: $updates.followsNewest)
             .toggleStyle(.button)
             .help("Keep the newest matching event visible as live snapshots arrive.")
             .accessibilityIdentifier(StudioControlID.Activity.followNewest)
     }
 
     private var replayStatus: some View {
-        StudioStatusPill(
-            text: isPaused ? "Paused" : "Updating",
-            symbol: isPaused ? "pause.circle.fill" : "list.bullet.rectangle",
-            color: isPaused ? StudioPalette.amber : StudioPalette.cyan
+        let status = updates.status(isCurrent: model.serviceEvidencePresentation.connectionAvailability == .available)
+        let symbol: String = switch status {
+        case .paused: "pause.circle.fill"
+        case .updating: "list.bullet.rectangle"
+        case .lastKnown: "clock.badge.exclamationmark"
+        }
+        return StudioStatusPill(
+            text: status.rawValue,
+            symbol: symbol,
+            color: status == .updating ? StudioPalette.cyan : StudioPalette.amber
         )
     }
 
     private var copyReportButton: some View {
         Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
             .buttonStyle(.glass)
-            .help("Copy every event in the current live or paused snapshot.")
+            .help("Copy every event in the live or paused snapshot, including events hidden by search or filters.")
+            .accessibilityHint(reportHint)
             .accessibilityIdentifier(StudioControlID.Activity.copyReport)
     }
 
@@ -190,26 +239,31 @@ struct StudioActivityView: View {
         .accessibilityIdentifier(event.accessibilityIdentifier)
         .contextMenu {
             Button("Copy Event", systemImage: "doc.on.doc") { copy(event) }
+                .help("Copy this event only. Review device and network details before sharing.")
+                .accessibilityHint("Copies only this event. Review device and network details before sharing.")
                 .accessibilityIdentifier(StudioControlID.Activity.event("copy", id: event.id))
             Button("Copy Full Report", systemImage: "doc.on.doc.fill") { copyReport() }
+                .help(reportHint)
+                .accessibilityHint(reportHint)
                 .accessibilityIdentifier(StudioControlID.Activity.event("copyFullReport", id: event.id))
         }
     }
 
     private func copy(_ event: StudioActivityEvent) {
-        writeToPasteboard("[\(event.date.formatted(date: .numeric, time: .standard))] [\(event.level.rawValue)] \(event.title) — \(event.detail)")
+        if !StudioReportClipboard.copy(reportLine(event), confirming: .event) {
+            model.presentedError = StudioReportClipboard.failureMessage
+        }
+    }
+
+    private func reportLine(_ event: StudioActivityEvent) -> String {
+        "[\(event.date.formatted(date: .numeric, time: .standard))] [\(event.level.rawValue)] \(event.title) — \(event.detail)"
     }
 
     private func copyReport() {
-        let report = sourceEvents.map { event in
-            "[\(event.date.formatted(date: .numeric, time: .standard))] [\(event.level.rawValue)] \(event.title) — \(event.detail)"
-        }.joined(separator: "\n")
-        writeToPasteboard(report)
-    }
-
-    private func writeToPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let report = sourceEvents.map { reportLine($0) }.joined(separator: "\n")
+        if !StudioReportClipboard.copy(report, confirming: .activity) {
+            model.presentedError = StudioReportClipboard.failureMessage
+        }
     }
 }
 
@@ -283,10 +337,18 @@ struct StudioDiagnosticCountPresentation {
 
 extension StudioDiagnosticCheck {
     var copyActionLabel: String { "Copy diagnostic result for \(title)" }
+
+    func report(in currentChecks: [Self], preflight: StudioPreflightState) -> String {
+        // A menu can retain a row after a refresh replaced its result under the same ID.
+        let state = currentChecks.contains(self) ? preflight : .stale
+        let text = "[\(status.rawValue)] \(title): \(detail)" + (remediation.map { "\nRemediation: \($0)" } ?? "")
+        return StudioDetailedReport.text(preflight: state, diagnostics: [text])
+    }
 }
 
 struct StudioDiagnosticsView: View {
     @Environment(StudioAppModel.self) private var model
+    private let copyHint = "Includes recovery steps. Review addresses, device names and paths before sharing."
 
     private enum DiagnosticGroup: String, CaseIterable, Identifiable {
         case blocking = "Blocking"
@@ -325,19 +387,16 @@ struct StudioDiagnosticsView: View {
                     )
                 } else {
                     summary
+                    Text("Copied results can include addresses, device names, paths and recovery steps. Review them before sharing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     ForEach(DiagnosticGroup.allCases) { group in
                         let checks = model.snapshot.diagnostics.filter { $0.status == group.status }
                         if !checks.isEmpty {
                             diagnosticSection(group, checks: checks)
                         }
                     }
-                }
-
-                if !model.snapshot.diagnostics.isEmpty {
-                    Text("Copy Report includes these checks and their recovery steps. Review local addresses and interface details before sharing.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 DisclosureGroup("Technical details") {
@@ -383,6 +442,7 @@ struct StudioDiagnosticsView: View {
                 Button("Copy Report", systemImage: "doc.on.doc") { copyReport() }
                     .buttonStyle(.glass)
                     .help("Copy every reported diagnostic and remediation in priority order.")
+                    .accessibilityHint(copyHint)
                     .accessibilityIdentifier(StudioControlID.Diagnostics.copyReport)
             }
             StudioRunChecksButton(
@@ -487,14 +547,18 @@ struct StudioDiagnosticsView: View {
             Spacer(minLength: StudioSpacing.medium)
             Button("Copy", systemImage: "doc.on.doc") { copy(check) }
                 .labelStyle(.iconOnly)
-                .help("Copy this diagnostic result")
+                .help("Copy this result and any recovery steps. Review local details before sharing.")
                 .accessibilityLabel(check.copyActionLabel)
+                .accessibilityHint(copyHint)
                 .accessibilityIdentifier(StudioControlID.Diagnostics.copy(check.id))
         }
         .padding(StudioSpacing.medium)
         .accessibilityElement(children: .contain)
         .contextMenu {
             Button("Copy Diagnostic", systemImage: "doc.on.doc") { copy(check) }
+                .help(copyHint)
+                .accessibilityLabel(check.copyActionLabel)
+                .accessibilityHint(copyHint)
                 .accessibilityIdentifier(StudioControlID.Diagnostics.contextCopy(check.id))
         }
     }
@@ -519,9 +583,12 @@ struct StudioDiagnosticsView: View {
             return "Current checks cannot be confirmed. Refresh service status and review Network & Services before relying on retained results."
         }
         if model.preflightState == .stale {
-            return "The helper or network configuration changed after these checks. Run them again."
+            return "The last results are out of date. Run checks again for the selected configuration."
         }
         if model.preflightState == .notRun { return "Run checks for the selected network configuration." }
+        if diagnosticsAreReady, model.snapshot.diagnostics.contains(where: { $0.status == .warning }) {
+            return "No blocking issues were found. Review the advisory results below."
+        }
         if diagnosticsAreReady { return "Every reported preflight check passed for the selected configuration." }
         return "Blocking and advisory results are ordered first with available evidence and remediation."
     }
@@ -557,18 +624,19 @@ struct StudioDiagnosticsView: View {
     }
 
     private func copy(_ check: StudioDiagnosticCheck) {
-        let text = "[\(check.status.rawValue)] \(check.title): \(check.detail)" + (check.remediation.map { "\nRemediation: \($0)" } ?? "")
-        writeToPasteboard(text)
+        let report = check.report(in: model.snapshot.diagnostics, preflight: model.preflightState)
+        if !StudioReportClipboard.copy(report, confirming: .diagnostic) {
+            model.presentedError = StudioReportClipboard.failureMessage
+        }
     }
 
     private func copyReport() {
-        writeToPasteboard(model.snapshot.diagnostics.sorted { $0.status.priority < $1.status.priority }.map { check in
+        let checks = model.snapshot.diagnostics.sorted { $0.status.priority < $1.status.priority }.map { check in
             "[\(check.status.rawValue)] \(check.title): \(check.detail)" + (check.remediation.map { " | Remediation: \($0)" } ?? "")
-        }.joined(separator: "\n"))
-    }
-
-    private func writeToPasteboard(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        }
+        let report = StudioDetailedReport.text(preflight: model.preflightState, diagnostics: checks)
+        if !StudioReportClipboard.copy(report, confirming: .diagnostics) {
+            model.presentedError = StudioReportClipboard.failureMessage
+        }
     }
 }

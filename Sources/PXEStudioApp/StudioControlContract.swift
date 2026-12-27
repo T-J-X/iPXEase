@@ -149,7 +149,9 @@ enum StudioControlID {
         static let helperRemovalCancel = "settings.helperRemoval.cancel"
         static let updateCheck = "settings.updates.check"
         static let updateRetry = "settings.updates.retry"
+        static let copySupportSummary = "settings.support.copySummary"
         static let copyDiagnostics = "settings.diagnostics.copy"
+        static let reportCopyStatus = "settings.support.copyStatus"
         static let onboarding = "settings.onboarding.show"
         static let advancedMode = "settings.advancedMode"
         static let openDownloads = "settings.openDownloads"
@@ -215,6 +217,7 @@ enum StudioControlID {
 
     enum Activity {
         static let search = "activity.search"
+        static let openOperations = "activity.openOperations"
         static let severityFilter = "activity.filter.severity"
         static let pause = "activity.pause"
         static let followNewest = "activity.followNewest"
@@ -274,8 +277,11 @@ enum StudioControlID {
             "downloads.source.\(id).\(operation)"
         }
 
-        static func artifact(_ operation: String, id: String) -> String {
-            "downloads.artifact.\(id).\(operation)"
+        static func artifact(_ operation: String, id: String, provider: DownloadProviderManifest) -> String {
+            // Every local source uses the same artifact ID ("iso"). Keep the built-in
+            // controls stable and use the immutable provider ID for custom sources.
+            let key = provider.trustTier == .userTrusted ? "\(provider.providerID)/\(id)" : id
+            return "downloads.artifact.\(key).\(operation)"
         }
 
         static func job(_ operation: String, id: UUID) -> String {

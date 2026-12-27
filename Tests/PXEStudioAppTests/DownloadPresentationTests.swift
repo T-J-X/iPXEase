@@ -111,20 +111,7 @@ struct DownloadPresentationTests {
     func userSourceLifecycle() async throws {
         let builtIn = DownloadProviderManifest.builtInUbuntu
         let builtInDigest = try DownloadProviderManifest.verifiedBuiltInUbuntu().manifestSHA256
-        let sourceID = UUID(uuidString: "7a000000-0000-0000-0000-000000000001")!
-        let request = UserTrustedDownloadSourceInstallRequest(
-            sourceID: sourceID,
-            displayName: "Trusted recovery image",
-            sourceURL: URL(string: "https://downloads.example/recovery.iso")!,
-            provenanceURL: URL(string: "https://downloads.example/releases/recovery")!,
-            exactByteCount: 4_294_967_296,
-            sha256: String(repeating: "d", count: 64),
-            allowedRedirectHosts: ["downloads.example"],
-            architecture: .x86_64,
-            family: .custom,
-            confirmsLocalUserTrust: true,
-            expectedRevision: 0
-        )
+        let request = trustedSource()
         let userProvider = try request.verifiedProvider()
         let initial = DownloadListing(
             revision: 11,
@@ -163,6 +150,46 @@ struct DownloadPresentationTests {
         #expect(service.downloadSourceRemovalCalls.count == 1)
         #expect(service.downloadSourceRemovalCalls[0].expectedRevision == 12)
         #expect(model.downloadListing.revision == 13)
+    }
+
+    @Test("two custom ISO rows have independent controls without changing built-in identifiers")
+    func customSourceControls() throws {
+        var request = trustedSource()
+        let first = try request.verifiedProvider().manifest
+        request.sourceID = UUID(uuidString: "7a000000-0000-0000-0000-000000000002")!
+        let second = try request.verifiedProvider().manifest
+        let builtIn = DownloadProviderManifest.builtInUbuntu
+        let originalID = try #require(builtIn.artifacts.first?.id)
+        let firstID = try #require(first.artifacts.first?.id)
+        let secondID = try #require(second.artifacts.first?.id)
+        #expect(firstID == secondID)
+
+        for operation in ["details", "provenance", "downloadOnly", "downloadAndImport"] {
+            let a = StudioControlID.Downloads.artifact(operation, id: firstID, provider: first)
+            let b = StudioControlID.Downloads.artifact(operation, id: secondID, provider: second)
+            #expect(a != b)
+            #expect(a == "downloads.artifact.\(first.providerID)/\(firstID).\(operation)")
+            #expect(b == "downloads.artifact.\(second.providerID)/\(secondID).\(operation)")
+            let existing = StudioControlID.Downloads.artifact(operation, id: originalID, provider: builtIn)
+            #expect(existing == "downloads.artifact.\(originalID).\(operation)")
+        }
+    }
+
+    private func trustedSource() -> UserTrustedDownloadSourceInstallRequest {
+        let sourceID = UUID(uuidString: "7a000000-0000-0000-0000-000000000001")!
+        return UserTrustedDownloadSourceInstallRequest(
+            sourceID: sourceID,
+            displayName: "Trusted recovery image",
+            sourceURL: URL(string: "https://downloads.example/recovery.iso")!,
+            provenanceURL: URL(string: "https://downloads.example/releases/recovery")!,
+            exactByteCount: 4_294_967_296,
+            sha256: String(repeating: "d", count: 64),
+            allowedRedirectHosts: ["downloads.example"],
+            architecture: .x86_64,
+            family: .custom,
+            confirmsLocalUserTrust: true,
+            expectedRevision: 0
+        )
     }
 
     @Test("destructive history copy distinguishes retained ISO deletion")

@@ -271,33 +271,16 @@ enum StudioInspectorContent: Equatable, Sendable {
     case session(UUID)
 }
 
-enum StudioPreflightState: Equatable {
-    case notRun
-    case running
-    case passed
-    case needsAttention
-    case stale
-    case unavailable
-
-    var title: String {
-        switch self {
-        case .notRun: "Not run"
-        case .running: "Checking"
-        case .passed: "Passed"
-        case .needsAttention: "Needs attention"
-        case .stale: "Stale — run again"
-        case .unavailable: "Unavailable"
-        }
-    }
-}
-
 private enum StudioHelperMaintenanceError: LocalizedError {
     case activeWork
+    case unconfirmedStatus
 
     var errorDescription: String? {
         switch self {
         case .activeWork:
             "The privileged helper still owns active PXE services or work. Stop them before changing its registration."
+        case .unconfirmedStatus:
+            "Could not confirm current service status. Refresh status and try again."
         }
     }
 }
@@ -393,19 +376,23 @@ final class StudioAppModel {
     @ObservationIgnored private let clientOnlyTestBootLauncherAvailable: Bool
     @ObservationIgnored private let uiTestAllowsOnboardingInLocalAdHocLane: Bool
     @ObservationIgnored private var diagnosticsConfigurationFingerprint: String?
+    @ObservationIgnored private var diagnosticsContextID = UUID()
     @ObservationIgnored private var heartbeatFailureCount = 0
     @ObservationIgnored private var heartbeatConnectionEstablishedOnce = false
     @ObservationIgnored private var heartbeatLoopStartedAt: Date?
+    private enum ServiceObservationState: Equatable {
+        case active(UUID), sleeping, terminating
+    }
+    private var serviceObservationState = ServiceObservationState.active(UUID())
     @ObservationIgnored private var isReconcilingSnapshot = false
     @ObservationIgnored private var needsFollowUpSnapshotReconciliation = false
-    @ObservationIgnored private var updateAdmissionExpiresAt: Date?
+    @ObservationIgnored private var updateAdmission: StudioUpdateAdmission?
     @ObservationIgnored private var legacyOperationID: UUID?
     @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
     @ObservationIgnored private var didProcessQualificationCaptureArguments = false
     @ObservationIgnored private var didProcessImportArguments = false
     @ObservationIgnored private var qualificationCaptureActive = false
     @ObservationIgnored private var qualificationCaptureServerStarted = false
-    private static let updateAdmissionLifetime: TimeInterval = 30
     private static let maximumRetiredServiceInstances = 16
     private static let heartbeatWarmupGrace: TimeInterval = 15
     private static let helperDiagnosticID = "helper"
@@ -634,6 +621,7 @@ final class StudioAppModel {
         set { downloadState.value = newValue }
     }
     var isRefreshingDownloads: Bool { downloadState.phase.isLoading }
+    var downloadsHaveUsableSnapshot: Bool { downloadState.freshness != .unavailable }
     var downloadFailure: String?
     private(set) var revealingDownloadIDs: Set<UUID> = []
     var isClaimingManagementOwner: Bool { operations.isActive(.managementOwner) }
@@ -970,21 +958,33 @@ final class StudioAppModel {
         }
         return "Run preflight checks and start PXE services"
     }
+    private var diagnosticsLifecycleBlockReason: String? {
+        switch serviceObservationState {
+        case .sleeping: return "Run diagnostics after this Mac wakes"
+        case .terminating: return "IPXease is closing"
+        case .active: break
+        }
+        return isServerCommandRunning ? "Wait for the current server command to finish" : nil
+    }
     var diagnosticsActionHelp: String {
+        if let reason = diagnosticsLifecycleBlockReason { return reason }
         if isDiagnosticsRunning { return "IPXease is running read-only preflight checks" }
-        if isServerCommandRunning { return "Wait for the current server command to finish" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
         if !hasPrivilegedServiceAuthority { return "Reconnect and approve the privileged helper before running checks" }
         return "Run read-only preflight checks for the selected network configuration"
     }
     var canToggleServer: Bool {
-        guard !isServerCommandRunning,
-              !isImporting,
-              !isPreparingReferencedImage,
-              !isDiagnosticsRunning else { return false }
-        if shouldOfferServerStop { return true }
-        guard canBeginPrivilegedOperation else { return false }
+        guard !isServerCommandRunning else { return false }
+        if shouldOfferServerStop {
+            return !isImporting && !isPreparingReferencedImage && !isDiagnosticsRunning
+        }
+        return canStartServer
+    }
+
+    private var canStartServer: Bool {
+        guard case .active = serviceObservationState, snapshot.phase == .offline,
+              !isImporting, !isDiagnosticsRunning, canBeginPrivilegedOperation else { return false }
         return hasPrivilegedServiceAuthority
             && hasPrivilegedRunnerAuthority
             && !interfaceName.isEmpty
@@ -1449,15 +1449,32 @@ final class StudioAppModel {
 
     @discardableResult
     func applySnapshot(_ candidate: StudioSnapshot) -> Bool {
+        applySnapshot(candidate, completingPreflight: false)
+    }
+
+    private func applySnapshot(_ candidate: StudioSnapshot, completingPreflight: Bool) -> Bool {
         guard snapshotIsNewer(candidate) else {
             return false
         }
 
+        // A new service can return valid current rows, but it cannot
+        // inherit preflight approval from a different known instance.
+        if let previous = snapshot.serviceInstanceID, previous != candidate.serviceInstanceID {
+            invalidateConfigurationDiagnostics()
+        }
         rememberRetiredServiceInstanceIfNeeded(replacedBy: candidate)
         let hadImageSelection = !selectedImageIDs.isEmpty
         let hadSessionSelection = selectedSessionID != nil
         let hadProfileSelection = selectedProfileID != nil
+        // Ordinary refreshes can replay a previously passed router report.
+        // Only an accepted preflight or a configuration change retires our failure.
+        let failure = snapshot.diagnostics.first { $0.id == Self.diagnosticRunFailureID }
         snapshot = candidate
+        if !completingPreflight, var failure {
+            failure.status = .failed
+            snapshot.diagnostics.removeAll { $0.id == Self.diagnosticRunFailureID }
+            snapshot.diagnostics.append(failure)
+        }
         if candidate.connectionState == .available {
             serviceObservationNotice = nil
         }
@@ -1535,16 +1552,19 @@ final class StudioAppModel {
         switch (snapshot.serviceInstanceID, candidate.serviceInstanceID) {
         case (let current?, let incoming?) where current != incoming:
             guard !retiredServiceInstanceIDs.contains(incoming) else { return false }
-            return candidate.generatedAt >= snapshot.generatedAt
         case (_?, nil):
             return false
         case (nil, let incoming?) where retiredServiceInstanceIDs.contains(incoming):
             return false
         default:
-            return candidate.revision > snapshot.revision
-                || (candidate.revision == snapshot.revision
-                    && candidate.generatedAt >= snapshot.generatedAt)
+            if candidate.revision != snapshot.revision {
+                return candidate.revision > snapshot.revision
+            }
         }
+        return StudioEvidenceTime.canReplace(
+            snapshot.generatedAt, with: candidate.generatedAt,
+            at: currentDate(), lifetime: candidate.staleAfter
+        )
     }
 
     private func rememberRetiredServiceInstanceIfNeeded(replacedBy candidate: StudioSnapshot) {
@@ -1643,7 +1663,7 @@ final class StudioAppModel {
     }
     private var hasCurrentConnectionEvidence: Bool {
         guard snapshot.connectionState == .available else { return false }
-        return currentDate().timeIntervalSince(snapshot.generatedAt) <= max(snapshot.staleAfter, 0)
+        return StudioEvidenceTime.isCurrent(snapshot.generatedAt, at: currentDate(), lifetime: snapshot.staleAfter)
     }
     /// Silent warmup window for the launch race: while the connection has
     /// never been evidenced — no successful heartbeat/refresh yet and no
@@ -1655,7 +1675,7 @@ final class StudioAppModel {
     private var isWithinHeartbeatWarmupGrace: Bool {
         guard !heartbeatConnectionEstablishedOnce else { return false }
         guard let startedAt = heartbeatLoopStartedAt else { return false }
-        return currentDate().timeIntervalSince(startedAt) <= Self.heartbeatWarmupGrace
+        return StudioEvidenceTime.isCurrent(startedAt, at: currentDate(), lifetime: Self.heartbeatWarmupGrace)
     }
     private var hasPrivilegedServiceAuthority: Bool {
         !usesPrivilegedService || (
@@ -1669,8 +1689,21 @@ final class StudioAppModel {
         guard helperStatus == .enabled, hasCurrentConnectionEvidence else { return false }
         let requiredKinds: Set<StudioServiceKind> = [.proxyDHCP, .tftp]
         let runnerServices = snapshot.services.filter { requiredKinds.contains($0.kind) }
-        return runnerServices.count == requiredKinds.count
-            && runnerServices.allSatisfy { $0.observationAvailability == .available }
+        guard runnerServices.count == requiredKinds.count,
+              Set(runnerServices.map(\.kind)) == requiredKinds else { return false }
+        // The local snapshot can outlive either component observation.
+        let now = currentDate()
+        return runnerServices.allSatisfy { component in
+            guard component.observationAvailability == .available,
+                  let observedAt = component.observedAt,
+                  StudioEvidenceTime.isCurrent(observedAt, at: now, lifetime: snapshot.staleAfter) else {
+                return false
+            }
+            return snapshot.phase != .offline || (
+                component.lifecycle == .stopped && component.processIdentifier == nil
+                    && component.bindEndpoints.isEmpty
+            )
+        }
     }
     var canImportImage: Bool {
         canBeginPrivilegedOperation
@@ -1691,7 +1724,8 @@ final class StudioAppModel {
         return "Review and mutate the selected image catalog record through the privileged helper."
     }
     var canRunDiagnostics: Bool {
-        canBeginPrivilegedOperation
+        diagnosticsLifecycleBlockReason == nil
+            && canBeginPrivilegedOperation
             && !isDiagnosticsRunning
             && hasPrivilegedServiceAuthority
     }
@@ -1832,6 +1866,14 @@ final class StudioAppModel {
         return snapshot.diagnostics.isEmpty ? .notRun : .passed
     }
 
+    func supportSummary(build: StudioBuildInfo) -> String {
+        StudioSupportSummary.text(
+            build: build, server: shellStatus, preflight: preflightState,
+            diagnostics: snapshot.diagnostics.map(\.status),
+            activity: snapshot.activity.map(\.level)
+        )
+    }
+
     var helperStatusTitle: String {
         switch helperStatus {
         case .enabled: "Enabled"
@@ -1912,15 +1954,17 @@ final class StudioAppModel {
     var canRetryUpdateInstallation: Bool { updater.canRetryDeferredInstallation }
     var updateCheckHelp: String {
         if let issue = updateConfiguration.issue { return issue }
+        if isAuthorizingUpdateCheck { return "IPXease is confirming that the privileged service is idle." }
+        if updateState == .checking { return "IPXease is checking the configured appcast." }
         if !canPrepareForUpdate {
             return "Stop PXE services and wait for all active work before checking for updates."
         }
-        if isAuthorizingUpdateCheck { return "IPXease is confirming that the privileged service is idle." }
-        if updateState == .checking { return "IPXease is checking the configured appcast." }
         return "Check the configured HTTPS appcast for a newer release with an Ed25519-signed archive."
     }
 
     func checkForUpdates() {
+        let observation = serviceObservationState
+        guard case .active = observation else { return }
         guard canCheckForUpdates else {
             presentedError = updateCheckHelp
             return
@@ -1930,13 +1974,13 @@ final class StudioAppModel {
             label: "Authorizing software update check…"
         ) else { return }
         Task {
-            var outcome: StudioOperationOutcome = .succeeded
-            defer {
-                finishOperation(.updateAuthorization, id: operationID, outcome: outcome)
-            }
             do {
+                guard observation == serviceObservationState else { throw CancellationError() }
                 let authoritative = try await service.refreshSnapshot()
-                applySnapshot(authoritative)
+                guard observation == serviceObservationState,
+                      applySnapshot(authoritative), hasCurrentConnectionEvidence else {
+                    throw StudioHelperMaintenanceError.unconfirmedStatus
+                }
                 guard authoritative.phase == .offline,
                       authoritative.authoritativeActiveWorkCount == 0,
                       !isImporting,
@@ -1944,13 +1988,21 @@ final class StudioAppModel {
                       !isMaintainingHelper else {
                     throw StudioHelperMaintenanceError.activeWork
                 }
-                updateAdmissionExpiresAt = Date().addingTimeInterval(Self.updateAdmissionLifetime)
-                updater.checkForUpdates()
             } catch {
-                outcome = .failed(error.localizedDescription)
+                guard observation == serviceObservationState else {
+                    finishOperation(.updateAuthorization, id: operationID, outcome: .cancelled)
+                    return
+                }
+                finishOperation(.updateAuthorization, id: operationID, outcome: .failed(error.localizedDescription))
                 invalidateUpdateAdmission()
                 presentedError = "IPXease could not safely begin an update check: \(error.localizedDescription)"
+                return
             }
+            // The updater may ask for admission synchronously. Complete our
+            // own operation first so the idle check still rejects any other work.
+            finishOperation(.updateAuthorization, id: operationID, outcome: .succeeded)
+            updateAdmission = StudioUpdateAdmission(issuedAt: .now)
+            updater.checkForUpdates()
         }
     }
 
@@ -1976,6 +2028,9 @@ final class StudioAppModel {
         }
         let operationLabel = shouldStop ? "Stopping services…" : "Starting services…"
         guard let operationID = beginOperation(.server, label: operationLabel) else { return }
+        let configuration = currentConfiguration
+        let contextID = diagnosticsContextID
+        let instanceID = snapshot.serviceInstanceID
 
         Task {
             var outcome: StudioOperationOutcome = .succeeded
@@ -1988,11 +2043,20 @@ final class StudioAppModel {
                     snapshot.phase = .stopping
                     applySnapshot(try await service.stop())
                 } else {
+                    // The main actor can accept an edit, sleep, or a new
+                    // observation between the user's click and this task.
+                    guard !Task.isCancelled, operations.active[.server]?.id == operationID,
+                          contextID == diagnosticsContextID,
+                          instanceID == nil || instanceID == snapshot.serviceInstanceID,
+                          configuration == currentConfiguration, canStartServer else {
+                        outcome = .cancelled
+                        return
+                    }
                     heartbeatFailureCount = 0
                     snapshot.phase = .starting
                     applySnapshot(
                         try await service.start(
-                            configuration: currentConfiguration,
+                            configuration: configuration,
                             hostsProxyDHCPForUserAccount: nil
                         )
                     )
@@ -2025,6 +2089,10 @@ final class StudioAppModel {
         guard activeOperations.isEmpty, canBeginPrivilegedOperation else {
             return .disabled("Wait for the current operation to finish before starting a PC installation.")
         }
+        return currentPCProfileAvailability(profileID: profileID)
+    }
+
+    private func currentPCProfileAvailability(profileID: UUID) -> StudioControlAvailability {
         guard hasPrivilegedServiceAuthority, hasPrivilegedRunnerAuthority else {
             return .disabled("Reconnect the privileged helper and refresh its status before starting PXE.")
         }
@@ -2079,7 +2147,19 @@ final class StudioAppModel {
             return .init(title: "Select wired Ethernet", detail: "Choose the active wired interface in Network & Services. Connect the PC to the same network.", action: .selectNetwork)
         }
         if snapshot.phase != .offline {
-            return .init(title: "Server is running", detail: "Use the PC's IPv4 network boot menu. Stop the current server before starting a different profile.", action: .stopServer)
+            let status = shellStatus
+            guard status == .online else {
+                return .init(
+                    title: status.title,
+                    detail: "Check server status in Overview. Wait for Online before booting the PC.",
+                    action: .stopServer
+                )
+            }
+            return .init(
+                title: "Server is running",
+                detail: "Check the Published menu for this profile before using the PC's IPv4 network boot option. Stop the current server before starting a different profile.",
+                action: .stopServer
+            )
         }
         if !windowsSMBProfileTokens.isReady(for: profileID) {
             return .init(title: "Refresh installation access", detail: "Generate this profile's next one-time source access token before starting another PC.", action: .regenerateToken)
@@ -2213,10 +2293,24 @@ final class StudioAppModel {
         return (binding, Int(min(Int64(QualificationCaptureLaunchRequest.maximumDurationSeconds), remaining)))
     }
 
+    // A fresh heartbeat can replace idle observations during candidate review.
+    // The original report, instance, revision and deadline still bind the check.
+    static func retainsQualificationChecks(
+        from accepted: StudioSnapshot, in current: StudioSnapshot, at now: Date
+    ) -> Bool {
+        (accepted.serviceInstanceID == nil || accepted.serviceInstanceID == current.serviceInstanceID)
+            && accepted.revision == current.revision
+            && accepted.generatedAt <= current.generatedAt
+            && accepted.diagnostics == current.diagnostics
+            && StudioEvidenceTime.isCurrent(accepted.generatedAt, at: now, lifetime: accepted.staleAfter)
+    }
+
     private func beginQualificationCapture(
         _ request: QualificationCaptureLaunchRequest,
         operatorInitiated: Bool
     ) -> Bool {
+        guard case .active = serviceObservationState else { return false }
+        let contextID = diagnosticsContextID
         qualificationCaptureActive = true
         qualificationCaptureServerStarted = false
         qualificationCaptureLog(
@@ -2229,6 +2323,7 @@ final class StudioAppModel {
         if let reference = request.windowsServicingDerivative {
             qualificationCaptureLog("windows-servicing-candidate=\(reference.id.uuidString) output-sha256=\(reference.expectedOutputSHA256) receipt-sha256=\(reference.expectedReceiptSHA256)")
         }
+        let priorApproval = preflightState == .passed ? diagnosticsConfigurationFingerprint : nil
         guard let diagnosticsOperationID = beginOperation(
             .diagnostics,
             label: operatorInitiated ? "Checking PC installation…" : "Loading qualification profile…"
@@ -2295,6 +2390,10 @@ final class StudioAppModel {
                 presentedError = "Qualification capture requires the existing IPXease server to be stopped first."
                 return
             }
+            guard contextID == diagnosticsContextID, !Task.isCancelled else {
+                diagnosticsOutcome = .cancelled
+                return
+            }
             let smbTokenProfileID: UUID?
             do {
                 smbTokenProfileID = try authenticatedSMBTokenProfileID(for: request)
@@ -2304,20 +2403,24 @@ final class StudioAppModel {
                 presentedError = error.localizedDescription
                 return
             }
+            var durationSeconds = request.durationSeconds
+            // A failed qualification or a check of another configuration cannot
+            // leave an older ordinary Start authorized by replayed router rows.
+            diagnosticsConfigurationFingerprint = nil
             do {
                 qualificationCaptureLog("preflight-begin phase=offline")
-                snapshot.diagnostics = snapshot.diagnostics.map { check in
-                    var running = check
-                    running.status = .running
-                    return running
-                }
                 let diagnosticSnapshot = try await service.runDiagnostics(
                     configuration: request.configuration
                 )
-                _ = applySnapshot(diagnosticSnapshot)
-                guard diagnosticSnapshot.connectionState == .available else {
+                guard contextID == diagnosticsContextID, !Task.isCancelled else {
+                    diagnosticsOutcome = .cancelled
+                    return
+                }
+                guard applySnapshot(diagnosticSnapshot), contextID == diagnosticsContextID,
+                      hasCurrentConnectionEvidence else {
                     throw QualificationCapturePreflightError.unavailable
                 }
+                let acceptedSnapshot = snapshot
                 let failedChecks = diagnosticSnapshot.diagnostics
                     .filter { $0.status == .failed }
                     .map { "\($0.id): \($0.detail)" }
@@ -2330,10 +2433,60 @@ final class StudioAppModel {
                 }) else {
                     throw QualificationCapturePreflightError.routerDHCPMissing
                 }
+                guard snapshot.phase == .offline else {
+                    throw ServiceError.invalidConfiguration(
+                        "Qualification capture requires the existing IPXease server to be stopped first."
+                    )
+                }
+                if let reference = request.windowsServicingDerivative {
+                    guard let profileID = request.profileID else { throw WindowsServicingError.invalidSelection }
+                    // Preflight may consume part of the review lifetime. Refresh
+                    // the retained record and cap this start against its fresh
+                    // remaining time instead of silently extending the expiry.
+                    let status = try await service.windowsServicingStatus()
+                    guard !status.isBusy,
+                          let candidate = status.candidates.first(where: { $0.id == reference.id }) else {
+                        throw WindowsServicingError.invalidSelection
+                    }
+                    let facts = try windowsServicingCandidateCaptureFacts(candidate, reference: reference)
+                    guard facts.binding.imageID == request.imageID,
+                          facts.binding.profileID == profileID else { throw WindowsServicingError.invalidSelection }
+                    durationSeconds = min(request.durationSeconds, facts.remainingSeconds)
+                }
+                // Recheck the request and live runner after the candidate read.
+                guard contextID == diagnosticsContextID, !Task.isCancelled else {
+                    diagnosticsOutcome = .cancelled
+                    return
+                }
+                guard Self.retainsQualificationChecks(from: acceptedSnapshot, in: snapshot, at: currentDate()),
+                      snapshot.phase == .offline, hasCurrentConnectionEvidence,
+                      hasPrivilegedServiceAuthority, canBeginPrivilegedOperation,
+                      operations.active[.diagnostics]?.id == diagnosticsOperationID,
+                      snapshot.images.contains(where: { $0.id == request.imageID }),
+                      request.profileID.map({ id in
+                          snapshot.profiles.contains { $0.id == id && $0.imageID == request.imageID }
+                      }) ?? true,
+                      try authenticatedSMBTokenProfileID(for: request) == smbTokenProfileID else {
+                    throw QualificationCapturePreflightError.unavailable
+                }
+                if operatorInitiated {
+                    guard operations.active.count == 1, request.configuration == currentConfiguration,
+                          let profileID = request.profileID else {
+                        throw QualificationCapturePreflightError.unavailable
+                    }
+                    let availability = currentPCProfileAvailability(profileID: profileID)
+                    guard availability.isEnabled else {
+                        throw ServiceError.invalidConfiguration(availability.help)
+                    }
+                }
                 qualificationCaptureLog(
                     "preflight-complete state=passed checks=\(diagnosticSnapshot.diagnostics.count)"
                 )
             } catch {
+                guard contextID == diagnosticsContextID, !Task.isCancelled else {
+                    diagnosticsOutcome = .cancelled
+                    return
+                }
                 diagnosticsOutcome = .failed(error.localizedDescription)
                 qualificationCaptureLog("preflight-failed=\(error.localizedDescription)")
                 presentedError = error.localizedDescription
@@ -2348,24 +2501,11 @@ final class StudioAppModel {
                 return
             }
 
-            if let smbTokenProfileID {
-                do {
-                    let consumedToken = try windowsSMBProfileTokens.consume(
-                        profileID: smbTokenProfileID,
-                        at: currentDate()
-                    )
-                    qualificationCaptureLog(
-                        "smb-profile-token-consumed profile=\(smbTokenProfileID.uuidString) " +
-                        "fingerprint=\(consumedToken.fingerprint)"
-                    )
-                    destination = .profiles
-                    selectedProfileID = smbTokenProfileID
-                    pendingWindowsSMBTokenRegenerationProfileID = smbTokenProfileID
-                } catch {
-                    qualificationCaptureLog("smb-profile-token-consume-failed=\(error.localizedDescription)")
-                    presentedError = error.localizedDescription
-                    return
-                }
+            if request.configuration == currentConfiguration {
+                // A successful retry retires the local failure for these settings.
+                // Qualification alone does not grant ordinary Start approval.
+                snapshot.diagnostics.removeAll { $0.id == Self.diagnosticRunFailureID }
+                diagnosticsConfigurationFingerprint = priorApproval
             }
 
             guard let serverOperationID = beginOperation(
@@ -2380,28 +2520,39 @@ final class StudioAppModel {
             defer {
                 finishOperation(.server, id: serverOperationID, outcome: serverOutcome)
             }
+            if let smbTokenProfileID {
+                do {
+                    let consumedToken = try windowsSMBProfileTokens.consume(
+                        profileID: smbTokenProfileID,
+                        at: currentDate()
+                    )
+                    qualificationCaptureLog(
+                        "smb-profile-token-consumed profile=\(smbTokenProfileID.uuidString) " +
+                        "fingerprint=\(consumedToken.fingerprint)"
+                    )
+                    destination = .profiles
+                    selectedProfileID = smbTokenProfileID
+                    pendingWindowsSMBTokenRegenerationProfileID = smbTokenProfileID
+                } catch {
+                    diagnosticsOutcome = .failed(error.localizedDescription)
+                    serverOutcome = .failed(error.localizedDescription)
+                    qualificationCaptureLog("smb-profile-token-consume-failed=\(error.localizedDescription)")
+                    presentedError = error.localizedDescription
+                    return
+                }
+            }
+
             do {
                 qualificationCaptureLog("preflight-approved server-start-begin")
                 snapshot.phase = .starting
                 if let reference = request.windowsServicingDerivative {
                     guard let profileID = request.profileID else { throw WindowsServicingError.invalidSelection }
-                    // Preflight may consume part of the review lifetime. Refresh
-                    // the retained record and cap this start against its fresh
-                    // remaining time instead of silently extending the expiry.
-                    let status = try await service.windowsServicingStatus()
-                    guard !status.isBusy,
-                          let candidate = status.candidates.first(where: { $0.id == reference.id }) else {
-                        throw WindowsServicingError.invalidSelection
-                    }
-                    let facts = try windowsServicingCandidateCaptureFacts(candidate, reference: reference)
-                    guard facts.binding.imageID == request.imageID,
-                          facts.binding.profileID == profileID else { throw WindowsServicingError.invalidSelection }
                     applySnapshot(try await service.startWindowsServicingQualificationCapture(
                         configuration: request.configuration,
                         imageID: request.imageID,
                         profileID: profileID,
                         reference: reference,
-                        durationSeconds: min(request.durationSeconds, facts.remainingSeconds)
+                        durationSeconds: durationSeconds
                     ))
                 } else {
                     applySnapshot(try await service.startQualificationCapture(
@@ -3659,9 +3810,8 @@ final class StudioAppModel {
         do {
             let listing = try await service.listDownloads()
             try Task.checkCancellation()
-            if downloadState.succeed(with: listing, revision: listing.revision) {
-                downloadFailure = nil
-            }
+            downloadState.finishDownloadRefresh(listing)
+            downloadFailure = downloadState.failure?.message
         } catch {
             if Task.isCancelled || error is CancellationError {
                 downloadState.cancelLoading()
@@ -3797,18 +3947,19 @@ final class StudioAppModel {
         let operationKey = StudioOperationKey.download(job.id.uuidString)
         guard admitPrivilegedOperation("change a download"),
               admitPrivilegedServiceAuthority("change a download"),
-              !isRefreshingDownloads,
-              let operationID = beginOperation(operationKey, label: "Updating download…") else { return }
+              !isRefreshingDownloads else { return }
+        guard let request = downloadListing.controlRequest(
+            for: job, action: action, keepReusablePartial: keepReusablePartial
+        ) else {
+            presentedError = "This download changed. Review its current status and retained files before removing its history."
+            return
+        }
+        guard let operationID = beginOperation(operationKey, label: "Updating download…") else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                let result = try await service.controlDownloadJob(.init(
-                    jobID: job.id,
-                    action: action,
-                    keepReusablePartial: keepReusablePartial,
-                    expectedRevision: downloadListing.revision
-                ))
+                let result = try await service.controlDownloadJob(request)
                 if downloadState.succeed(with: result.listing, revision: result.listing.revision) {
                     downloadFailure = nil
                 }
@@ -4688,36 +4839,58 @@ final class StudioAppModel {
     }
 
     func runDiagnostics() {
-        guard admitPrivilegedOperation("run privileged diagnostics"),
+        guard diagnosticsLifecycleBlockReason == nil,
+              admitPrivilegedOperation("run privileged diagnostics"),
               admitPrivilegedServiceAuthority("run privileged diagnostics") else { return }
         if !isOnline { refreshNetworkInterfaces() }
         guard
               let operationID = beginOperation(.diagnostics, label: "Running diagnostics…") else { return }
         let configuration = currentConfiguration
+        let contextID = diagnosticsContextID
         let previousDiagnostics = snapshot.diagnostics
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(.diagnostics, id: operationID, outcome: outcome) }
+            guard contextID == diagnosticsContextID else {
+                outcome = .cancelled
+                return
+            }
             do {
                 snapshot.diagnostics = snapshot.diagnostics.map { check in
+                    if Self.isHelperDiagnostic(check.id, check.title) { return check }
                     var running = check
                     running.status = .running
                     return running
                 }
                 let result = try await service.runDiagnostics(configuration: configuration)
-                guard configuration == currentConfiguration else {
-                    invalidateConfigurationDiagnostics()
+                guard contextID == diagnosticsContextID else {
+                    outcome = .cancelled
                     return
                 }
-                if applySnapshot(result) {
-                    diagnosticsConfigurationFingerprint = configuration.fingerprint
+                guard configuration == currentConfiguration else {
+                    invalidateConfigurationDiagnostics()
+                    outcome = .cancelled
+                    return
                 }
+                guard applySnapshot(result, completingPreflight: true), contextID == diagnosticsContextID,
+                      hasCurrentConnectionEvidence else {
+                    throw ServiceError.invalidConfiguration(
+                        "Service status changed during preflight. Run checks again before starting."
+                    )
+                }
+                diagnosticsConfigurationFingerprint = configuration.fingerprint
             } catch {
+                guard contextID == diagnosticsContextID else {
+                    outcome = .cancelled
+                    return
+                }
                 outcome = .failed(error.localizedDescription)
                 let message = mapServiceError(error, action: "run preflight diagnostics")
                 if configuration == currentConfiguration {
-                    snapshot.diagnostics = previousDiagnostics.filter {
-                        $0.id != Self.diagnosticRunFailureID
+                    let checks = snapshot.diagnostics.contains { $0.status == .running }
+                        ? previousDiagnostics : snapshot.diagnostics
+                    snapshot.diagnostics = checks.filter {
+                        $0.id != Self.diagnosticRunFailureID && $0.status != .running
                     } + [
                         StudioDiagnosticCheck(
                             id: Self.diagnosticRunFailureID,
@@ -5443,8 +5616,20 @@ final class StudioAppModel {
         snapshot.statusMessage = reason
     }
 
+    private func suspendServiceObservation(_ state: ServiceObservationState) {
+        serviceObservationState = state
+        invalidateUpdateAdmission()
+        invalidateConfigurationDiagnostics()
+        needsFollowUpSnapshotReconciliation = false
+        hasManagementOwner = false
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+    }
+
     func reconcileServiceState() {
-        guard !usesPrivilegedService || helperStatus == .enabled else { return }
+        let observation = serviceObservationState
+        guard case .active = observation,
+              !usesPrivilegedService || helperStatus == .enabled else { return }
         if isReconcilingSnapshot {
             needsFollowUpSnapshotReconciliation = true
             return
@@ -5458,9 +5643,14 @@ final class StudioAppModel {
                     reconcileServiceState()
                 }
             }
+            // A pre-sleep request can resume after a fresh wake observation.
+            // Keep the queued wake refresh, but discard either kind of old reply.
+            guard observation == serviceObservationState else { return }
             do {
                 let refreshed = try await service.refreshSnapshot()
-                _ = applySnapshot(refreshed)
+                guard observation == serviceObservationState,
+                      !usesPrivilegedService || helperStatus == .enabled,
+                      applySnapshot(refreshed), hasCurrentConnectionEvidence else { return }
                 if snapshot.phase == .online {
                     if snapshot.selectedInterface != "—" { interfaceName = snapshot.selectedInterface }
                     if snapshot.serverAddress != "Not configured" { serverAddress = snapshot.serverAddress }
@@ -5468,6 +5658,7 @@ final class StudioAppModel {
                 hasManagementOwner = true
                 heartbeatFailureCount = 0
             } catch {
+                guard observation == serviceObservationState else { return }
                 let failureKind = classifyPrivilegedServiceFailure(error)
                 if failureKind == .authorization {
                     hasManagementOwner = false
@@ -5538,10 +5729,11 @@ final class StudioAppModel {
                 : "This helper is managed by the local installer. Use the installer lifecycle command to remove it."
             return
         }
+        let observation = serviceObservationState
         helperOperationState = .removing
         Task {
             do {
-                try await verifyHelperMaintenanceAdmission()
+                try await verifyHelperMaintenanceAdmission(observing: observation)
                 try await helperRegistration.unregister()
                 refreshHelperStatus()
                 helperOperationState = .idle
@@ -5561,10 +5753,11 @@ final class StudioAppModel {
                 : "This helper is managed by the local installer. Reinstall the local package to repair it."
             return
         }
+        let observation = serviceObservationState
         helperOperationState = .repairing
         Task {
             do {
-                try await verifyHelperMaintenanceAdmission()
+                try await verifyHelperMaintenanceAdmission(observing: observation)
                 try await helperRegistration.unregister()
                 refreshHelperStatus()
                 try registerHelperAndResolveApproval()
@@ -5577,9 +5770,16 @@ final class StudioAppModel {
         }
     }
 
-    private func verifyHelperMaintenanceAdmission() async throws {
+    private func verifyHelperMaintenanceAdmission(observing observation: ServiceObservationState) async throws {
+        guard case .active = observation, observation == serviceObservationState, !Task.isCancelled else {
+            throw StudioHelperMaintenanceError.unconfirmedStatus
+        }
+        let window = HelperMaintenanceWindow()
         let authoritative = try await service.prepareForHelperMaintenance()
-        applySnapshot(authoritative)
+        guard observation == serviceObservationState, !Task.isCancelled, window.isCurrent(),
+              applySnapshot(authoritative), hasCurrentConnectionEvidence else {
+            throw StudioHelperMaintenanceError.unconfirmedStatus
+        }
         guard authoritative.phase == .offline,
               authoritative.authoritativeActiveWorkCount == 0,
               authoritative.activeSessionCount == 0 else {
@@ -5599,8 +5799,9 @@ final class StudioAppModel {
     }
 
     private var hasValidUpdateAdmission: Bool {
-        guard let updateAdmissionExpiresAt,
-              updateAdmissionExpiresAt >= Date(),
+        guard case .active = serviceObservationState,
+              updateAdmission?.isCurrent(at: .now) == true,
+              hasCurrentConnectionEvidence,
               snapshot.phase == .offline,
               activeWorkCount == 0,
               !isImporting,
@@ -5653,7 +5854,7 @@ final class StudioAppModel {
     }
 
     private func invalidateUpdateAdmission() {
-        updateAdmissionExpiresAt = nil
+        updateAdmission = nil
     }
 
     private func beginOperation(_ key: StudioOperationKey, label: String) -> UUID? {
@@ -5683,13 +5884,13 @@ final class StudioAppModel {
         let confirmed: StudioSnapshot
         do {
             confirmed = try await service.stop()
-            applySnapshot(confirmed)
         } catch {
             failures.append("Stop: \(error.localizedDescription)")
             throw StudioStopConfirmationError(failures: failures)
         }
 
-        guard confirmed.phase == .offline,
+        guard applySnapshot(confirmed), hasCurrentConnectionEvidence,
+              confirmed.phase == .offline,
               confirmed.authoritativeActiveWorkCount == 0,
               confirmed.activeSessionCount == 0 else {
             failures.append("Stop returned without exact Offline, zero-work evidence")
@@ -5699,18 +5900,11 @@ final class StudioAppModel {
 
     private func preparePrivilegedServiceForMaintenance() async throws {
         guard usesPrivilegedService || usesPrivilegedRunner else { return }
-
-        let authoritative = try await service.prepareForHelperMaintenance()
-        applySnapshot(authoritative)
-        guard authoritative.phase == .offline,
-              authoritative.authoritativeActiveWorkCount == 0,
-              authoritative.activeSessionCount == 0 else {
-            throw StudioHelperMaintenanceError.activeWork
-        }
+        try await verifyHelperMaintenanceAdmission(observing: serviceObservationState)
     }
 
     func startHeartbeatLoop() {
-        guard heartbeatTask == nil else { return }
+        guard case .active = serviceObservationState, heartbeatTask == nil else { return }
         restoreSavedGemmaAssistancePolicy()
         heartbeatLoopStartedAt = currentDate()
         // A snapshot that already carries availability evidence means the
@@ -5748,13 +5942,16 @@ final class StudioAppModel {
                     || !self.hasCurrentConnectionEvidence {
                     if self.isOnline || phase == .starting || phase == .degraded {
                         do {
-                            self.applySnapshot(try await self.service.heartbeat())
+                            let observed = try await self.service.heartbeat()
+                            guard !Task.isCancelled else { return }
+                            self.applySnapshot(observed)
                             self.heartbeatConnectionEstablishedOnce = true
                             self.heartbeatFailureCount = 0
                             self.serviceObservationNotice = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
                         } catch {
+                            guard !Task.isCancelled else { return }
                             lastAttemptFailed = true
                             if self.isWithinHeartbeatWarmupGrace {
                                 // Startup race: the daemon connection/lease
@@ -5762,7 +5959,9 @@ final class StudioAppModel {
                                 // sleep below paces the retry.
                             } else {
                                 self.heartbeatFailureCount += 1
-                                if let latest = try? await self.service.refreshSnapshot() {
+                                let latest = try? await self.service.refreshSnapshot()
+                                guard !Task.isCancelled else { return }
+                                if let latest {
                                     self.applySnapshot(latest)
                                     if latest.phase == .offline {
                                         self.heartbeatFailureCount = 0
@@ -5794,13 +5993,16 @@ final class StudioAppModel {
                         // fresh (Offline), and only real observation failures
                         // degrade to stale/unavailable.
                         do {
-                            self.applySnapshot(try await self.service.refreshSnapshot())
+                            let observed = try await self.service.refreshSnapshot()
+                            guard !Task.isCancelled else { return }
+                            self.applySnapshot(observed)
                             self.heartbeatConnectionEstablishedOnce = true
                             self.heartbeatFailureCount = 0
                             self.serviceObservationNotice = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
                         } catch {
+                            guard !Task.isCancelled else { return }
                             lastAttemptFailed = true
                             if self.isWithinHeartbeatWarmupGrace {
                                 // Startup race: the daemon connection/lease
@@ -5832,9 +6034,13 @@ final class StudioAppModel {
                         // Link and address still match the running service.
                     } else {
                         do {
-                            self.applySnapshot(try await self.service.stop())
+                            guard !Task.isCancelled else { return }
+                            let stopped = try await self.service.stop()
+                            guard !Task.isCancelled else { return }
+                            self.applySnapshot(stopped)
                             self.presentedError = "The selected Ethernet link or IPv4 address changed. PXE services were stopped so they cannot advertise a stale boot server address."
                         } catch {
+                            guard !Task.isCancelled else { return }
                             self.snapshot.phase = .degraded
                             self.presentedError = "The Ethernet link or IPv4 address changed, but the helper did not confirm shutdown: \(error.localizedDescription). Its lease is no longer being renewed and it must fail closed."
                         }
@@ -5851,11 +6057,11 @@ final class StudioAppModel {
     }
 
     func handleSystemSleep() {
+        guard serviceObservationState != .terminating else { return }
+        suspendServiceObservation(.sleeping)
         folderObservationDesiredSuspended = true
         _ = queueFolderLifecycle(.suspend)
         cancelGemmaAssistanceSynchronization()
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
         if snapshot.phase != .offline {
             snapshot.markConnectionUnavailable(
                 at: Date(),
@@ -5976,6 +6182,8 @@ final class StudioAppModel {
     }
 
     func handleSystemWake() {
+        guard serviceObservationState != .terminating else { return }
+        if serviceObservationState == .sleeping { serviceObservationState = .active(UUID()) }
         folderObservationDesiredSuspended = false
         _ = queueFolderLifecycle(.reload)
         refreshNetworkInterfaces()
@@ -5995,8 +6203,7 @@ final class StudioAppModel {
         localTestProviderWorkflow?.cancel()
         bootStorage.stop()
         cancelGemmaAssistanceSynchronization()
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
+        suspendServiceObservation(.terminating)
         service.prepareForApplicationTermination()
         if snapshot.phase != .offline {
             snapshot.markConnectionUnavailable(at: Date(), reason: "The application disconnected from the helper.")
@@ -6013,8 +6220,9 @@ final class StudioAppModel {
     }
 
     private func invalidateConfigurationDiagnostics() {
+        diagnosticsContextID = UUID()
         diagnosticsConfigurationFingerprint = nil
-        snapshot.diagnostics.removeAll { !Self.isHelperDiagnostic($0.id, $0.title) }
+        snapshot.diagnostics.removeAll { $0.status == .running || !Self.isHelperDiagnostic($0.id, $0.title) }
     }
 
     private static func isHelperDiagnostic(_ id: String, _ title: String) -> Bool {
@@ -6290,6 +6498,10 @@ final class StudioAppModel {
 
     @discardableResult
     func stopForApplicationTermination() async -> Bool {
+        // A user-initiated quit supersedes a paused or in-flight preparation.
+        // Sparkle's own relaunch has already taken its installation handler.
+        updater.cancelPendingInstallation()
+        suspendServiceObservation(.terminating)
         folderObservationIsTerminating = true
         bootStorage.stop()
         folderObservationPollTask?.cancel()
@@ -6316,8 +6528,6 @@ final class StudioAppModel {
             snapshot.phase = .degraded
             snapshot.statusMessage = reason
         }
-        heartbeatTask?.cancel()
-        heartbeatTask = nil
         cancelGemmaAssistanceSynchronization()
         service.prepareForApplicationTermination()
         return true

@@ -151,6 +151,24 @@ struct DownloadProviderTests {
         #expect(source.allowedRedirectHosts == request.allowedRedirectHosts)
     }
 
+    @Test("custom source trust preserves exact catalog identity with a fractional approval time")
+    func fractionalUserTrustTime() throws {
+        var request = userTrustedSourceRequest()
+        let wholeSecond = try request.verifiedProvider()
+        request.trustedAt = request.trustedAt.addingTimeInterval(0.25)
+        let verified = try request.verifiedProvider()
+        let decoded = try DownloadProviderCanonicalizer.decode(verified.canonicalManifest)
+
+        var approved = wholeSecond.manifest
+        approved.createdAt = request.trustedAt
+        let direct = try DownloadProviderVerifier.acceptExplicitLocalUserTrust(approved, confirmed: true)
+        #expect(direct == verified)
+        #expect(decoded == verified.manifest)
+        #expect(verified == wholeSecond)
+        #expect(try DownloadProviderCanonicalizer.encode(verified.manifest) == verified.canonicalManifest)
+        #expect(DownloadProviderVerifier.sha256(verified.canonicalManifest) == verified.manifestSHA256)
+    }
+
     @Test("user sources reject raw URLs, missing trust, weak metadata, and redirect-host expansion")
     func explicitLocalUserTrustBounds() {
         var missingTrust = userTrustedSourceRequest()

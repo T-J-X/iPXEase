@@ -158,6 +158,7 @@ public actor PrivilegedRunnerLifecycle {
     private let miniTFTP: PrivilegedRunnerMiniTFTPDriver
     private let localTestClientBridge: PrivilegedLocalTestClientBridge?
     private var leaseState: ServiceLeaseStateMachine
+    private let leaseNow: @Sendable () -> ContinuousClock.Instant
 
     private var phase: Phase = .stopped
     private var owner: DaemonXPCClientIdentity?
@@ -167,9 +168,12 @@ public actor PrivilegedRunnerLifecycle {
     private var lastTransitionAt: Date
     private var lastError: String?
     private var miniTFTPPayloadInstalled = false
+    private var payloadGeneration: UInt64 = 0
+    private var drainPayloadMutation: (@Sendable () async -> Void)?
     private var lifecycleGeneration: UInt64 = 0
     private var revision: UInt64 = 0
     private var teardownOperation: TeardownOperation?
+    private var pendingProxyStart: Task<Void, any Error>?
 
     init(
         proxyDHCP: PrivilegedRunnerProxyDHCPDriver,
@@ -178,9 +182,11 @@ public actor PrivilegedRunnerLifecycle {
         interfaceResolver: IPv4InterfaceResolver = IPv4InterfaceResolver(),
         leaseTimeToLive: TimeInterval = 30,
         instanceID: UUID = UUID(),
-        initializedAt: Date = Date()
+        initializedAt: Date = Date(),
+        leaseNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.proxyDHCP = proxyDHCP
+        self.leaseNow = leaseNow
         self.miniTFTP = miniTFTP
         self.localTestClientBridge = localTestClientBridge
         self.interfaceResolver = interfaceResolver
@@ -368,11 +374,13 @@ public actor PrivilegedRunnerLifecycle {
         try network.validate()
         guard phase == .running, owner == client, let context, context == ownerContext,
               context.userIdentifier == client.effectiveUserIdentifier,
-              let lease = leaseState.current, lease.ownerPID == client.processIdentifier, lease.expiresAt > Date(),
-              miniTFTPPayloadInstalled, let configuration = proxyConfiguration,
+              let lease = leaseState.currentForBridge(at: Date(), elapsedNow: leaseNow()),
+              lease.ownerPID == client.processIdentifier,
+              drainPayloadMutation == nil, miniTFTPPayloadInstalled, let configuration = proxyConfiguration,
               configuration.interfaceName == network.interfaceName,
               configuration.serverAddress == network.address else { throw ServiceError.leaseRejected }
         let generation = lifecycleGeneration
+        let observedPayloadGeneration = payloadGeneration
         let verified = try interfaceResolver.resolve(interfaceName: network.interfaceName, address: network.address)
         guard verified == network.interfaceBinding else { throw ServiceError.leaseRejected }
         let proxy = await proxyDHCP.observation(Date())
@@ -380,8 +388,10 @@ public actor PrivilegedRunnerLifecycle {
         guard proxy.isRunning, tftp.lifecycle == .running, tftp.boundPort != nil,
               phase == .running, owner == client, ownerContext == context, lifecycleGeneration == generation,
               proxyConfiguration == configuration, miniTFTPPayloadInstalled,
-              let currentLease = leaseState.current, currentLease.id == lease.id,
-              currentLease.ownerPID == client.processIdentifier, currentLease.expiresAt > Date(),
+              drainPayloadMutation == nil, payloadGeneration == observedPayloadGeneration,
+              let currentLease = leaseState.currentForBridge(at: Date(), elapsedNow: leaseNow()),
+              currentLease.id == lease.id,
+              currentLease.ownerPID == client.processIdentifier,
               try interfaceResolver.resolve(interfaceName: network.interfaceName, address: network.address) == verified else {
             throw ServiceError.leaseRejected
         }
@@ -397,8 +407,11 @@ public actor PrivilegedRunnerLifecycle {
         resolvedClientContext context: RunnerClientContext?,
         at now: Date = Date()
     ) async throws -> PXECore.ServiceSnapshot {
-        _ = try await reapExpiredLease(at: now)
+        let elapsedNow = leaseNow()
+        _ = try await reapExpiredLease(at: now, elapsedNow: elapsedNow)
+        try Task.checkCancellation()
         guard phase == .stopped,
+              pendingProxyStart == nil,
               owner == nil,
               disconnectedCleanupAuthority == nil else {
             if let owner, owner != client {
@@ -432,15 +445,30 @@ public actor PrivilegedRunnerLifecycle {
         lastTransitionAt = now
         revision &+= 1
 
+        // Stop may arrive during driver preflight, before there is a child to
+        // stop. Keep this launch reserved until the driver has actually returned.
+        let driver = proxyDHCP
+        let launch = Task {
+            try Task.checkCancellation()
+            try await driver.start(configuration)
+        }
+        pendingProxyStart = launch
         do {
-            try await proxyDHCP.start(configuration)
+            try await withTaskCancellationHandler {
+                try await launch.value
+            } onCancel: {
+                launch.cancel()
+            }
             guard lifecycleGeneration == admittedGeneration,
                   phase == .starting(startID),
-                  owner == client else {
-                try? await proxyDHCP.stop()
-                throw CancellationError()
-            }
+                  owner == client else { throw CancellationError() }
+            pendingProxyStart = nil
+            try Task.checkCancellation()
             let observation = await proxyDHCP.observation(now)
+            try Task.checkCancellation()
+            guard lifecycleGeneration == admittedGeneration,
+                  phase == .starting(startID),
+                  owner == client else { throw CancellationError() }
             guard observation.isRunning else {
                 throw ServiceError.commandFailed(
                     executable: "dnsmasq",
@@ -450,13 +478,36 @@ public actor PrivilegedRunnerLifecycle {
             }
             _ = leaseState.acquire(
                 ownerPID: client.processIdentifier,
-                now: now
+                now: now,
+                elapsedNow: elapsedNow
             )
+            guard !leaseState.isExpired(at: now, elapsedNow: leaseNow()) else {
+                throw ServiceError.leaseRejected
+            }
             phase = .running
             lastTransitionAt = now
             revision &+= 1
-            return await projectedSnapshot(at: now)
+            let result = try await projectedSnapshot(at: now)
+            try Task.checkCancellation()
+            guard lifecycleGeneration == admittedGeneration, owner == client,
+                  phase == .running else { throw CancellationError() }
+            guard !leaseState.isExpired(at: now, elapsedNow: leaseNow()) else {
+                throw ServiceError.leaseRejected
+            }
+            return result
         } catch {
+            if pendingProxyStart == launch {
+                // A concurrent cleanup may have stopped an empty driver before
+                // this launch finished. Drain it and make one final cleanup pass.
+                if let operation = teardownOperation {
+                    try? await awaitTeardown(operation, at: now)
+                }
+                pendingProxyStart = nil
+            } else if lifecycleGeneration != admittedGeneration || owner != client {
+                // Once the launch returned, cleanup belongs to the generation
+                // which invalidated us. Never stop a replacement owner's child.
+                throw CancellationError()
+            }
             let startError = error
             do {
                 try await tearDown(
@@ -484,16 +535,20 @@ public actor PrivilegedRunnerLifecycle {
                 "Runner Stop cannot reserve control-plane helper maintenance."
             )
         }
-        _ = try await reapExpiredLease(at: now)
+        if try await reapExpiredLease(at: now, elapsedNow: leaseNow()), phase != .stopped {
+            throw CancellationError()
+        }
         try authorizeObservationOrCleanup(client)
         guard phase != .stopped
                 || owner != nil
                 || disconnectedCleanupAuthority != nil
                 || miniTFTPPayloadInstalled else {
-            return await projectedSnapshot(at: now)
+            return try await projectedSnapshot(at: now)
         }
         try await tearDown(reason: payload.reason, at: now)
-        return await projectedSnapshot(at: now)
+        // Another waiter may already have completed cleanup and admitted a new Start.
+        guard phase == .stopped else { throw CancellationError() }
+        return try await projectedSnapshot(at: now)
     }
 
     func heartbeat(
@@ -501,7 +556,8 @@ public actor PrivilegedRunnerLifecycle {
         client: DaemonXPCClientIdentity,
         at now: Date = Date()
     ) async throws -> PXECore.ServiceSnapshot {
-        if try await reapExpiredLease(at: now) {
+        let elapsedNow = leaseNow()
+        if try await reapExpiredLease(at: now, elapsedNow: elapsedNow) {
             throw ServiceError.leaseRejected
         }
         guard payload.processIdentifier == client.processIdentifier,
@@ -513,19 +569,20 @@ public actor PrivilegedRunnerLifecycle {
         _ = try leaseState.heartbeat(
             leaseID: lease.id,
             ownerPID: client.processIdentifier,
-            now: now
+            now: now,
+            elapsedNow: elapsedNow
         )
         revision &+= 1
-        return await projectedSnapshot(at: now)
+        return try await projectedSnapshot(at: now, recheckLease: true)
     }
 
     func snapshot(
         client: DaemonXPCClientIdentity,
         at now: Date = Date()
     ) async throws -> PXECore.ServiceSnapshot {
-        _ = try await reapExpiredLease(at: now)
+        _ = try await reapExpiredLease(at: now, elapsedNow: leaseNow())
         try authorizeObservationOrCleanup(client)
-        return await projectedSnapshot(at: now)
+        return try await projectedSnapshot(at: now, recheckLease: true)
     }
 
     func installMiniTFTPPayload(
@@ -534,7 +591,7 @@ public actor PrivilegedRunnerLifecycle {
         resolvedClientContext context: RunnerClientContext?,
         at now: Date = Date()
     ) async throws -> PXECore.MiniTFTPPayloadInstallResult {
-        if try await reapExpiredLease(at: now) {
+        if try await reapExpiredLease(at: now, elapsedNow: leaseNow()) {
             throw ServiceError.leaseRejected
         }
         guard owner == client,
@@ -549,28 +606,16 @@ public actor PrivilegedRunnerLifecycle {
             throw ServiceError.leaseRejected
         }
         try payload.validateForPersistence()
-        let admittedGeneration = lifecycleGeneration
-        let result = try await miniTFTP.install(
-            payload,
-            context.userIdentifier,
-            now
-        )
-        guard admittedGeneration == lifecycleGeneration,
-              owner == client,
-              phase == .running else {
-            try? await miniTFTP.clear(now)
-            throw CancellationError()
+        return try await mutateMiniTFTP(installing: true, client: client, at: now) { driver in
+            try await driver.install(payload, context.userIdentifier, now)
         }
-        miniTFTPPayloadInstalled = true
-        revision &+= 1
-        return result
     }
 
     func clearMiniTFTPPayload(
         client: DaemonXPCClientIdentity,
         at now: Date = Date()
     ) async throws {
-        if try await reapExpiredLease(at: now) {
+        if try await reapExpiredLease(at: now, elapsedNow: leaseNow()) {
             throw ServiceError.leaseRejected
         }
         guard owner == client,
@@ -578,10 +623,64 @@ public actor PrivilegedRunnerLifecycle {
               leaseState.current != nil else {
             throw ServiceError.leaseRejected
         }
-        guard miniTFTPPayloadInstalled else { return }
-        try await miniTFTP.clear(now)
-        miniTFTPPayloadInstalled = false
-        revision &+= 1
+        guard miniTFTPPayloadInstalled || drainPayloadMutation != nil else { return }
+        try await mutateMiniTFTP(installing: false, client: client, at: now) { driver in
+            try await driver.clear(now)
+        }
+    }
+
+    // The listener driver can suspend before publishing its candidate or
+    // while clearing a previous one. Serialize both mutations. A concurrent
+    // teardown must drain the physical operation before its last clear.
+    private func mutateMiniTFTP<Value: Sendable>(
+        installing: Bool,
+        client: DaemonXPCClientIdentity,
+        at now: Date,
+        _ operation: @escaping @Sendable (PrivilegedRunnerMiniTFTPDriver) async throws -> Value
+    ) async throws -> Value {
+        guard drainPayloadMutation == nil else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        try Task.checkCancellation()
+        let admittedGeneration = lifecycleGeneration
+        payloadGeneration &+= 1
+        let driver = miniTFTP
+        let mutation = Task {
+            try Task.checkCancellation()
+            return try await operation(driver)
+        }
+        drainPayloadMutation = {
+            mutation.cancel()
+            _ = await mutation.result
+        }
+        let result = await withTaskCancellationHandler {
+            await mutation.result
+        } onCancel: {
+            mutation.cancel()
+        }
+        drainPayloadMutation = nil
+        guard lifecycleGeneration == admittedGeneration, owner == client, phase == .running else {
+            try await tearDown(reason: "The mini-TFTP owner was invalidated.", at: now)
+            throw CancellationError()
+        }
+        guard !leaseState.isExpired(at: now, elapsedNow: leaseNow()) else {
+            try await tearDown(reason: "The runner lease expired.", at: now)
+            throw ServiceError.leaseRejected
+        }
+        do {
+            if installing { try Task.checkCancellation() }
+            let value = try result.get()
+            miniTFTPPayloadInstalled = installing
+            revision &+= 1
+            return value
+        } catch {
+            // A failed install may still own a partially started listener.
+            // An ordinary failed clear retains the current owner's retry.
+            if installing {
+                try await tearDown(reason: "Mini-TFTP installation failed.", at: now)
+            }
+            throw error
+        }
     }
 
     public func stopIfOwnerDisconnected(
@@ -620,8 +719,13 @@ public actor PrivilegedRunnerLifecycle {
     }
 
     private func projectedSnapshot(
-        at now: Date
-    ) async -> PXECore.ServiceSnapshot {
+        at now: Date,
+        recheckLease: Bool = false
+    ) async throws -> PXECore.ServiceSnapshot {
+        let observedGeneration = lifecycleGeneration
+        let observedPhase = phase
+        let observedOwner = owner
+        let observedRevision = revision
         let proxyDriver = proxyDHCP
         let miniTFTPDriver = miniTFTP
         async let proxyObservation = proxyDriver.observation(now)
@@ -631,6 +735,17 @@ public actor PrivilegedRunnerLifecycle {
             tftpObservation
         )
 
+        // A preflight sample can be empty even though Start has since succeeded.
+        // Never use a retired sample to stop a child or describe a replacement.
+        guard lifecycleGeneration == observedGeneration,
+              phase == observedPhase,
+              owner == observedOwner else { throw CancellationError() }
+        // Start owns its own expiry rollback. Reads and renewals must consult
+        // the current deadline again after both driver observations complete.
+        if recheckLease, phase == .running,
+           try await reapExpiredLease(at: now, elapsedNow: leaseNow()) {
+            throw ServiceError.leaseRejected
+        }
         if phase == .running, !observedProxy.isRunning {
             lastError = "The supervised proxy-DHCP child is no longer running."
             phase = .degraded
@@ -640,7 +755,11 @@ public actor PrivilegedRunnerLifecycle {
                 reason: "The proxy-DHCP child exited unexpectedly.",
                 at: now
             )
-            return await projectedSnapshot(at: now)
+            guard lifecycleGeneration == observedGeneration &+ 1,
+                  phase == .stopped || ((phase == .degraded || phase.isStopping) && owner == observedOwner) else {
+                throw CancellationError()
+            }
+            return try await projectedSnapshot(at: now)
         }
 
         let proxyComponent = makeProxyDHCPComponent(
@@ -671,7 +790,8 @@ public actor PrivilegedRunnerLifecycle {
         )
         return PXECore.ServiceSnapshot(
             instanceID: instanceID,
-            revision: revision,
+            // An overlapping renewal must not relabel earlier observations.
+            revision: observedRevision,
             state: state,
             configuration: nil,
             images: [],
@@ -804,14 +924,17 @@ public actor PrivilegedRunnerLifecycle {
         }
     }
 
-    private func reapExpiredLease(at now: Date) async throws -> Bool {
-        guard leaseState.isExpired(at: now) else { return false }
+    private func reapExpiredLease(at now: Date, elapsedNow: ContinuousClock.Instant) async throws -> Bool {
+        guard leaseState.isExpired(at: now, elapsedNow: elapsedNow) else { return false }
         try await tearDown(reason: "The runner lease expired.", at: now)
         return true
     }
 
     private func tearDown(reason: String, at now: Date) async throws {
         if let operation = teardownOperation {
+            guard drainPayloadMutation == nil else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
             return try await awaitTeardown(operation, at: now)
         }
         guard phase != .stopped
@@ -824,6 +947,7 @@ public actor PrivilegedRunnerLifecycle {
         let operationID = UUID()
         lifecycleGeneration &+= 1
         phase = .stopping(operationID)
+        pendingProxyStart?.cancel()
         lastTransitionAt = now
         leaseState.clear()
         revision &+= 1
@@ -833,19 +957,29 @@ public actor PrivilegedRunnerLifecycle {
         let clientBridge = localTestClientBridge
         let runnerInstance = instanceID
         let invalidatingGeneration = lifecycleGeneration
+        let drain = drainPayloadMutation
         let task = Task {
             try await Self.performTeardown(
                 proxyDHCP: proxyDriver,
                 miniTFTP: miniTFTPDriver,
+                drainPayloadMutation: drain,
                 localTestClientBridge: clientBridge,
                 runnerInstanceID: runnerInstance,
                 invalidatingGeneration: invalidatingGeneration,
                 reason: reason,
                 at: now
             )
+            // A late driver launch could still create a child. Retain cleanup
+            // authority and report a retryable Stop until the launch drains.
+            guard pendingProxyStart == nil else {
+                throw ServiceError.busy(retryAfterMilliseconds: 250)
+            }
         }
         let operation = TeardownOperation(id: operationID, task: task)
         teardownOperation = operation
+        // Let the pending mutation join this operation and commit its result.
+        // Stop never reports success or waits on an unfinished installation.
+        guard drain == nil else { throw ServiceError.busy(retryAfterMilliseconds: 250) }
         try await awaitTeardown(operation, at: now)
     }
 
@@ -900,6 +1034,7 @@ public actor PrivilegedRunnerLifecycle {
     private nonisolated static func performTeardown(
         proxyDHCP: PrivilegedRunnerProxyDHCPDriver,
         miniTFTP: PrivilegedRunnerMiniTFTPDriver,
+        drainPayloadMutation: (@Sendable () async -> Void)?,
         localTestClientBridge: PrivilegedLocalTestClientBridge?,
         runnerInstanceID: UUID,
         invalidatingGeneration: UInt64,
@@ -917,6 +1052,7 @@ public actor PrivilegedRunnerLifecycle {
         } catch {
             failures.append("proxy-DHCP: \(error.localizedDescription)")
         }
+        await drainPayloadMutation?()
         do {
             try await miniTFTP.clear(now)
         } catch {

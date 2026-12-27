@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import PXECore
 import PXEServiceKit
+import Synchronization
 import Testing
 @testable import PXEStudioApp
 
@@ -179,6 +181,91 @@ struct HealthTelemetryPresentationTests {
         #expect(check.copyActionLabel == "Copy diagnostic result for Privileged helper")
         check.title = "Firewall"
         #expect(check.copyActionLabel == "Copy diagnostic result for Firewall")
+    }
+
+    @Test("Copying a replaced diagnostic preserves the selected result and labels it as stale")
+    func retainedDiagnosticSelection() {
+        let selected = StudioDiagnosticCheck(
+            id: "helper", title: "Privileged helper", detail: "Available", remediation: nil,
+            symbol: "lock.shield", status: .passed
+        )
+        var replacement = selected
+        replacement.status = .failed
+        replacement.detail = "Approval required"
+        replacement.remediation = "Review System Settings"
+        let original = "[Passed] Privileged helper: Available"
+        #expect(selected.report(in: [selected], preflight: .passed) == original)
+        for checks in [[replacement], []] {
+            let report = selected.report(in: checks, preflight: .needsAttention)
+            #expect(report.hasPrefix("[Preflight] These results are stale."))
+            #expect(report.hasSuffix("\n" + original))
+            #expect(!report.contains(replacement.detail))
+        }
+        let report = replacement.report(in: [replacement], preflight: .needsAttention)
+        #expect(report == "[Failed] Privileged helper: Approval required\nRemediation: Review System Settings")
+    }
+
+    @Test("Settings support summaries exclude operator, device and event text")
+    func supportReportBoundary() {
+        let model = StudioAppModel(service: StudioServiceStub())
+        let detail = "Private-PC 192.0.2.10 /Volumes/Personal"
+        model.snapshot.connectionState = .stale
+        model.snapshot.phase = .online
+        model.snapshot.serverAddress = detail
+        model.snapshot.interfaceLabel = detail
+        model.snapshot.diagnostics = [
+            .init(id: detail, title: detail, detail: detail, remediation: detail, symbol: detail, status: .passed)
+        ]
+        model.snapshot.activity = [
+            .init(id: UUID(), date: .now, level: .error, title: detail, detail: detail, symbol: detail)
+        ]
+        let report = model.supportSummary(build: StudioBuildInfo(infoDictionary: [
+            "CFBundleVersion": "125", "CFBundleShortVersionString": "0.1.0"
+        ]))
+        #expect(report == """
+            [IPXease] Version 0.1.0, build 125
+            Server: Status stale
+            Preflight: Stale — run again
+            Recorded activity: 1 event, 0 warnings, 1 error
+            """)
+    }
+
+    @Test("reports use the selected pasteboard and empty reports never clear it")
+    func reportClipboard() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        #expect(StudioReportClipboard.write("[IPXease] Test", to: board))
+        let count = board.changeCount
+        #expect(!StudioReportClipboard.write("", to: board))
+        #expect(board.changeCount == count)
+        #expect(board.string(forType: .string) == "[IPXease] Test")
+    }
+
+    @Test("Report copy announces the action once and never speaks a private result")
+    func reportCopyAnnouncesActionOnly() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let content = "[Review] Synthetic device at 192.0.2.8"
+        let actions: [StudioReportClipboard.Confirmation] = [
+            .event, .activity, .diagnostic, .diagnostics, .summary, .detailed
+        ]
+        for action in actions {
+            var messages: [String] = []
+            let copied = StudioReportClipboard.copy(content, confirming: action, to: board) {
+                messages.append($0)
+            }
+            #expect(copied)
+            #expect(messages == [action.rawValue])
+            #expect(!messages.contains(where: { $0.contains("192.0.2.8") }))
+            #expect(board.string(forType: .string) == content)
+            let count = board.changeCount
+            let empty = StudioReportClipboard.copy("", confirming: action, to: board) {
+                messages.append($0)
+            }
+            #expect(!empty)
+            #expect(messages == [action.rawValue, StudioReportClipboard.failureMessage])
+            #expect(board.changeCount == count)
+        }
     }
 
     @Test("helper readiness never impersonates a completed preflight")
@@ -392,6 +479,288 @@ struct HealthTelemetryPresentationTests {
         #expect(!model.canToggleServer)
     }
 
+    private func preflightFixture(
+        timeShift: @escaping @Sendable () -> TimeInterval = { 0 }
+    ) -> (StudioServiceStub, StudioAppModel, StudioSnapshot) {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        var passed = StudioSnapshot.empty
+        passed.generatedAt = now
+        passed.connectionState = .available
+        passed.phase = .offline
+        passed.revision = 2
+        passed.diagnostics = [
+            StudioDiagnosticCheck(
+                id: "helper", title: "Privileged helper", detail: "Ready.",
+                remediation: nil, symbol: "network", status: .passed
+            ),
+            StudioDiagnosticCheck(
+                id: "router-dhcp", title: "Router DHCP", detail: "Previously passed.",
+                remediation: nil, symbol: "network", status: .passed
+            ),
+        ]
+        service.initialSnapshot = passed
+        let model = StudioAppModel(service: service, interfaceDiscovery: {
+            [StudioNetworkInterface(name: "en0", displayName: "Ethernet", address: "192.0.2.10")]
+        }, currentDate: { now.addingTimeInterval(timeShift()) })
+        return (service, model, passed)
+    }
+
+    enum PendingStartChange: CaseIterable, Sendable {
+        case deadline, expired, edited, asleep, otherInstance, replacementProcess
+    }
+
+    @Test("Start rechecks the clicked configuration and runner before dispatch",
+          arguments: PendingStartChange.allCases)
+    func pendingStartRechecksAuthority(change: PendingStartChange) async throws {
+        let elapsed = Mutex<TimeInterval>(0)
+        let (service, model, initial) = preflightFixture(timeShift: { elapsed.withLock { $0 } })
+        service.requiresEnabledRunner = true
+        model.helperStatus = .enabled
+        var current = initial
+        current.serviceInstanceID = UUID()
+        current.services = [StudioServiceKind.proxyDHCP, .tftp].map { kind in
+            StudioServiceState(
+                kind: kind, lifecycle: .stopped, processIdentifier: nil, bindEndpoints: [],
+                observedAt: initial.generatedAt.addingTimeInterval(1 - initial.staleAfter),
+                lastTransitionAt: nil, lastError: nil, activeGeneration: nil,
+                healthEvidence: [], observationAvailability: .available
+            )
+        }
+        service.initialSnapshot = current
+        service.diagnosticResults = [.success(current)]
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        try #require(model.canToggleServer)
+        model.toggleServer()
+        // No suspension here. Reproduce a change after admission but before
+        // the scheduled main-actor Start task gets to call the service.
+        switch change {
+        case .deadline: elapsed.withLock { $0 = 1 }
+        case .expired: elapsed.withLock { $0 = 1.01 }
+        case .edited: model.httpPort = model.httpPort == 9090 ? 8080 : 9090
+        case .asleep: model.handleSystemSleep()
+        case .otherInstance:
+            current.serviceInstanceID = UUID()
+            try #require(model.applySnapshot(current))
+        case .replacementProcess:
+            current.revision += 1
+            current.phase = .degraded
+            current.services[0].processIdentifier = 77
+            try #require(model.applySnapshot(current))
+        }
+        await waitUntil { !model.isServerCommandRunning }
+        #expect(service.startCalls == (change == .deadline ? 1 : 0))
+        #expect(service.stopCalls == 0)
+        if change == .replacementProcess {
+            #expect(model.shouldOfferServerStop)
+            #expect(model.canToggleServer)
+        }
+    }
+
+    @Test("a service replacement cannot inherit preflight approval", arguments: [false, true])
+    func replacementRequiresNewPreflight(duringChecks: Bool) async throws {
+        let (service, model, initial) = preflightFixture()
+        var established = initial
+        established.serviceInstanceID = UUID()
+        service.initialSnapshot = established
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        try #require(model.canToggleServer)
+
+        var replacement = established
+        replacement.serviceInstanceID = UUID()
+        replacement.revision = 1
+        service.initialSnapshot = replacement
+        if duringChecks {
+            model.runDiagnostics()
+            await waitUntil { service.diagnosticCalls == 2 && !model.isDiagnosticsRunning }
+        } else {
+            try #require(model.applySnapshot(replacement))
+        }
+        #expect(model.snapshot.serviceInstanceID == replacement.serviceInstanceID)
+        #expect(model.preflightState == .notRun)
+        #expect(!model.canToggleServer)
+        #expect(!model.applySnapshot(established))
+
+        model.runDiagnostics()
+        await waitUntil { !model.isDiagnosticsRunning }
+        #expect(model.preflightState == .passed)
+        #expect(model.canToggleServer)
+    }
+
+    @Test("the first known service ID can arrive while an approved Start is queued")
+    func firstInstanceDuringStart() async throws {
+        let (service, model, initial) = preflightFixture()
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        try #require(model.canToggleServer)
+        model.toggleServer()
+        var identified = initial
+        identified.serviceInstanceID = UUID()
+        service.initialSnapshot = identified
+        try #require(model.applySnapshot(identified))
+        await waitUntil { !model.isServerCommandRunning }
+        #expect(service.startCalls == 1)
+    }
+
+    @Test("a status refresh cannot turn a failed or superseded preflight into a pass",
+          arguments: [false, true])
+    func failedPreflightSurvivesRefresh(superseded: Bool) async {
+        let (service, model, passed) = preflightFixture()
+        var older = passed
+        older.revision = 1
+        var recovered = passed
+        recovered.revision = 5
+        service.diagnosticResults = [
+            .success(passed),
+            superseded ? .success(older) : .failure(StudioServiceStub.StubError.unimplemented),
+            .success(recovered),
+        ]
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        #expect(model.canToggleServer)
+
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 2 && !model.isDiagnosticsRunning }
+        #expect(model.preflightState == .needsAttention)
+        #expect(!model.canToggleServer)
+
+        for revision in 3...4 {
+            var refreshed = passed
+            refreshed.revision = revision
+            #expect(model.applySnapshot(refreshed))
+            #expect(model.snapshot.revision == revision)
+            #expect(model.snapshot.diagnostics.filter { $0.id == "preflight-run" && $0.status == .failed }.count == 1)
+            #expect(model.preflightState == .needsAttention)
+            #expect(!model.canToggleServer)
+        }
+
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 3 && !model.isDiagnosticsRunning }
+        #expect(!model.snapshot.diagnostics.contains { $0.id == "preflight-run" })
+        #expect(model.preflightState == .passed)
+        #expect(model.canToggleServer)
+    }
+
+    @Test("diagnostics cannot displace a queued Start or run during suspension", arguments: [false, true])
+    func diagnosticsRespectServerLifecycle(terminating: Bool) async throws {
+        let (service, model, passed) = preflightFixture()
+        service.diagnosticResults = [.success(passed), .success(passed)]
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        try #require(model.canToggleServer)
+        model.toggleServer()
+        try #require(model.isServerCommandRunning)
+        #expect(!model.canRunDiagnostics)
+        #expect(!model.diagnosticsControlAvailability.isEnabled)
+        model.runDiagnostics()
+        await waitUntil { !model.isServerCommandRunning && !model.isDiagnosticsRunning }
+        #expect(service.startCalls == 1)
+        #expect(service.diagnosticCalls == 1)
+        #expect(model.diagnosticsControlAvailability.isEnabled)
+        model.runDiagnostics()
+        await waitUntil { !model.isDiagnosticsRunning }
+        #expect(service.diagnosticCalls == 2)
+        #expect(model.preflightState == .passed)
+
+        if terminating {
+            model.prepareForApplicationTermination()
+        } else {
+            model.handleSystemSleep()
+        }
+        #expect(!model.canRunDiagnostics)
+        #expect(!model.diagnosticsControlAvailability.isEnabled)
+        #expect(!model.canToggleServer)
+        model.runDiagnostics()
+        #expect(!model.isDiagnosticsRunning)
+        #expect(service.diagnosticCalls == 2)
+    }
+
+    enum RejectedRetry: CaseIterable, Sendable {
+        case stale, unavailable, expired, future
+    }
+
+    @Test("an unverified diagnostic reply cannot retire a failed preflight", arguments: RejectedRetry.allCases)
+    func rejectedRetryDoesNotRestoreStart(reason: RejectedRetry) async throws {
+        let (service, model, passed) = preflightFixture()
+        var retry = passed
+        retry.revision = 3
+        switch reason {
+        case .stale: retry.connectionState = .stale
+        case .unavailable: retry.connectionState = .unavailable
+        case .expired: retry.generatedAt = passed.generatedAt.addingTimeInterval(-passed.staleAfter - 1)
+        case .future: retry.generatedAt = passed.generatedAt.addingTimeInterval(1)
+        }
+        var refreshed = passed
+        refreshed.revision = 4
+        service.diagnosticResults = [
+            .failure(StudioServiceStub.StubError.unimplemented), .success(retry), .success(refreshed),
+        ]
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        try #require(model.preflightState == .needsAttention)
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 2 && !model.isDiagnosticsRunning }
+        try #require(model.applySnapshot(refreshed))
+        #expect(model.snapshot.diagnostics.filter { $0.id == "preflight-run" && $0.status == .failed }.count == 1)
+        #expect(model.preflightState == .needsAttention)
+        #expect(!model.canToggleServer)
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 3 && !model.isDiagnosticsRunning }
+        #expect(!model.snapshot.diagnostics.contains { $0.id == "preflight-run" })
+        #expect(model.canToggleServer)
+    }
+
+    @Test("changed network or sleep retires a pending preflight reply",
+          arguments: [false, true], [false, true])
+    func retiredPreflight(sleep: Bool, lateFailure: Bool) async {
+        let (service, model, initial) = preflightFixture()
+        service.diagnosticResults = [.success(initial)]
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        #expect(model.canToggleServer)
+
+        let gate = HealthDiagnosticGate()
+        var late = initial
+        late.revision = 3
+        service.diagnosticHandler = {
+            await gate.wait()
+            if lateFailure { throw StudioServiceStub.StubError.unimplemented }
+            return late
+        }
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 2 }
+        if sleep {
+            model.handleSystemSleep()
+        } else {
+            let address = model.serverAddress
+            model.serverAddress = "192.0.2.11"
+            model.serverAddress = address
+        }
+        await gate.open()
+        await waitUntil { !model.isDiagnosticsRunning }
+        #expect(model.snapshot.revision == initial.revision)
+        #expect(!model.snapshot.diagnostics.contains { $0.status == .running })
+        #expect(model.snapshot.diagnostics.first { $0.id == "helper" }?.status == .passed)
+        #expect(model.presentedError == nil)
+        #expect(model.preflightState == .notRun)
+        #expect(!model.canToggleServer)
+        #expect(model.applySnapshot(initial))
+        #expect(model.preflightState == .notRun)
+        #expect(!model.canToggleServer)
+
+        if !sleep {
+            service.diagnosticHandler = nil
+            service.diagnosticResults = [.success(late)]
+            model.runDiagnostics()
+            await waitUntil { service.diagnosticCalls == 3 && !model.isDiagnosticsRunning }
+            #expect(model.preflightState == .passed)
+            #expect(model.canToggleServer)
+        }
+    }
+
     @Test("start remains blocked while a fresh diagnostic run is in flight")
     func startCannotRaceDiagnostics() async {
         let gate = HealthDiagnosticGate()
@@ -403,7 +772,6 @@ struct HealthTelemetryPresentationTests {
         service.initialSnapshot = initial
         var passed = initial
         passed.revision = 1
-        passed.generatedAt = initial.generatedAt.addingTimeInterval(1)
         passed.diagnostics = [
             StudioDiagnosticCheck(
                 id: "router-dhcp",
@@ -489,8 +857,13 @@ struct HealthTelemetryPresentationTests {
             updatedAt: observedAt
         )
         let service = ProductionStudioService()
-        var presented = service.adapt(backend, now: observedAt)
+        let future = service.adapt(backend, now: observedAt.addingTimeInterval(-1))
+        #expect(future.connectionState == .stale)
+        #expect(future.phase == .degraded)
+        #expect(future.services.allSatisfy { $0.observationAvailability == .stale })
 
+        var presented = service.adapt(backend, now: observedAt)
+        #expect(presented.connectionState == .available)
         presented.markConnectionStale(at: observedAt.addingTimeInterval(10))
         #expect(presented.connectionState == .stale)
         #expect(presented.phase == .degraded)
@@ -506,6 +879,25 @@ struct HealthTelemetryPresentationTests {
         #expect(presented.services.allSatisfy { $0.processIdentifier == nil })
         #expect(presented.activeSessionCountText == "Unavailable")
         #expect(presented.currentThroughputText == "Unavailable")
+    }
+
+    @Test("Session rates format the bounded whole-byte value and reject invalid samples")
+    func boundedSessionRateDisplay() {
+        let now = Date(timeIntervalSince1970: 40_000)
+        var session = StudioClientSession(
+            id: UUID(), deviceName: "Test", manufacturer: "Test",
+            macAddress: "02:00:00:00:00:54", ipAddress: "192.0.2.54",
+            firmware: "UEFI", architecture: "x86_64", imageName: "Test",
+            stage: .transferring, startedAt: now, lastSeen: now
+        )
+        for invalid in [nil, Double.nan, Double.infinity, -1] as [Double?] {
+            session.bytesPerSecond = invalid
+            #expect(session.formattedRate == "Unavailable")
+        }
+        session.bytesPerSecond = 123.75
+        #expect(session.formattedRate == ByteCountFormatter.string(fromByteCount: 123, countStyle: .file) + "/s")
+        session.bytesPerSecond = Double(Int64.max)
+        #expect(session.formattedRate == ByteCountFormatter.string(fromByteCount: Int64.max, countStyle: .file) + "/s")
     }
 
     @Test("durable replay drives activity, session detail, rates, and diagnostics from one cursor")

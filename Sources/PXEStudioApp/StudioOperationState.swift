@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 
 enum StudioOperationDomain: String, CaseIterable, Sendable {
     case server
@@ -146,5 +147,25 @@ struct StudioOperationTracker: Sendable {
 
     func hasActiveOperation(in domain: StudioOperationDomain) -> Bool {
         active.keys.contains { $0.domain == domain }
+    }
+}
+
+extension DownloadListing {
+    func controlRequest(
+        for job: DownloadJob,
+        action: DownloadJobControlAction,
+        keepReusablePartial: Bool
+    ) -> DownloadJobControlRequest? {
+        // A retry can complete under the same job ID while confirmation is open.
+        // Only remove the exact terminal job reviewed, using this listing's revision.
+        if action == .removeHistory {
+            guard job.state.isTerminal, jobs.contains(job) else { return nil }
+        }
+        return DownloadJobControlRequest(
+            jobID: job.id,
+            action: action,
+            keepReusablePartial: keepReusablePartial,
+            expectedRevision: revision
+        )
     }
 }
