@@ -121,6 +121,30 @@ class LocalModelVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "too large"):
             verifier.load_manifest(path)
 
+    def test_manifest_size_matches_native_admission_limit(self):
+        path = self.write_manifest()
+        data = path.read_bytes()
+        # Whitespace is valid JSON; reject at the native byte limit even if
+        # all required metadata remains well-formed.
+        path.write_bytes(data + b" " * (16 * 1024 - len(data)))
+        self.assertEqual(verifier.load_manifest(path), self.manifest)
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "model manifest is too large"):
+            verifier.load_manifest(path)
+
+    def test_ambiguous_manifest_fields_are_refused(self):
+        path = self.write_manifest()
+        for field, conflicting in (("schemaVersion", 999), ("path", "../outside.gguf"),
+                                   ("archiveURL", "https://example.com/foreign.zip")):
+            with self.subTest(field=field):
+                original = json.dumps(self.manifest)
+                token = json.dumps(field) + ": "
+                self.assertIn(token, original)
+                path.write_text(original.replace(token, token + json.dumps(conflicting) + ", " + token, 1),
+                                encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "duplicate model manifest field: " + field):
+                    verifier.load_manifest(path)
+
     def test_missing_model_and_mismatched_bytes_refused(self):
         with self.assertRaisesRegex(ValueError, "missing or unsafe file"):
             verifier.verify_model(self.root, self.manifest)

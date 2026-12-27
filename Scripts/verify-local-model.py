@@ -93,10 +93,23 @@ def tree_digest(root):
     return result.hexdigest()
 
 
+def unique_manifest_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, f"duplicate model manifest field: {key}")
+        result[key] = value
+    return result
+
+
 def load_manifest(path):
     regular_file(path, path.parent)
-    require(path.stat().st_size <= 64 * 1024, "model manifest is too large")
-    manifest = json.loads(path.read_text())
+    # Match LocalGGUFModelLocator.maximumManifestBytes; a manifest that
+    # cannot be admitted by the bundled service must not qualify a release.
+    limit = 16 * 1024
+    with path.open("rb") as stream:
+        data = stream.read(limit + 1)
+    require(len(data) <= limit, "model manifest is too large")
+    manifest = json.loads(data.decode("utf-8"), object_pairs_hook=unique_manifest_fields)
     require(isinstance(manifest, dict) and isinstance(manifest.get("model"), dict) and
             isinstance(manifest.get("runtime"), dict), "invalid model manifest structure")
     versions = {"schemaVersion": 1, "protocolVersion": 1, "promptVersion": 2,
