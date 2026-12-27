@@ -1,4 +1,21 @@
 import Foundation
+import PXECore
+
+enum StudioBrand {
+    static let displayName = "IPXease"
+    static let githubUsername = "T-J-X"
+    static let githubProfileURL = URL(string: "https://github.com/T-J-X")!
+    static let creationYear = 2026
+
+    /// The built-in catalog and generated local-source notice use app prose.
+    /// Keep publisher notes, including names and paths, as supplied.
+    static func displayDownloadNotes(_ notes: String, from tier: DownloadProviderTrustTier) -> String {
+        guard tier == .officialBuiltIn
+                || (tier == .userTrusted && notes == UserTrustedDownloadSourceInstallRequest.artifactReleaseNotes)
+        else { return notes }
+        return notes.replacing(#/\bPXEase\b/#, with: displayName)
+    }
+}
 
 struct StudioBuildInfo: Equatable, Sendable {
     static let buildNumberKey = "CFBundleVersion"
@@ -7,7 +24,8 @@ struct StudioBuildInfo: Equatable, Sendable {
 
     let version: String
     let build: String
-    let releaseChannel: String
+    let declaredReleaseChannel: String?
+    var releaseChannel: String { declaredReleaseChannel ?? "Unspecified" }
 
     init(bundle: Bundle = .main) {
         self.init(infoDictionary: bundle.infoDictionary ?? [:])
@@ -20,11 +38,11 @@ struct StudioBuildInfo: Equatable, Sendable {
         build = Self.nonemptyString(
             infoDictionary[Self.buildNumberKey]
         ) ?? "Unknown"
-        releaseChannel = Self.nonemptyString(
+        declaredReleaseChannel = Self.nonemptyString(
             infoDictionary[Self.releaseChannelKey]
         ) ?? Self.nonemptyString(
             infoDictionary[Self.legacyReleaseChannelKey]
-        ) ?? "Unspecified"
+        )
     }
 
     var versionAndBuild: String {

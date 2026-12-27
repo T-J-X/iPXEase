@@ -202,7 +202,7 @@ require_file "$project_root/Scripts/test-product-migration-native.py"
 require_file "$project_root/Scripts/test-product-migration-trap-scope.py"
 /usr/bin/python3 "$project_root/Scripts/test-product-migration-trap-scope.py"
 require_file "$project_root/Scripts/test-package-publication-exit-cleanup.py"
-/usr/bin/python3 "$project_root/Scripts/test-package-publication-exit-cleanup.py"
+/usr/bin/python3 "$project_root/Scripts/test-package-publication-exit-cleanup.py" --require-complete
 /usr/bin/python3 "$project_root/Scripts/verify-local-model.py" --source-root "$project_root"
 require_file "$project_root/Scripts/verify-qualification-third-party-licenses.sh"
 

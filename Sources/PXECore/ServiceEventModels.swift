@@ -31,6 +31,14 @@ public struct ServiceTransferObservation: Codable, Hashable, Sendable {
         self.activeTransferCount = activeTransferCount
     }
 
+    /// Scale before dividing to keep the whole-byte rate exact. The product
+    /// fits in 93 bits, even when the byte counter reaches Int64.max.
+    public static func wholeBytesPerSecond(byteCount: Int64, elapsedNanoseconds: UInt64) -> Int64 {
+        guard byteCount > 0, elapsedNanoseconds > 0 else { return 0 }
+        let numerator = UInt128(byteCount) * 1_000_000_000
+        return Int64(clamping: numerator / UInt128(elapsedNanoseconds))
+    }
+
     public func validate() throws {
         guard transport == .http || transport == .tftp,
               bytesTransferred >= 0,
@@ -124,15 +132,28 @@ public struct ServiceEventPage: Codable, Hashable, Sendable {
             }
             previousSequence = event.sequence
         }
-        let expectedCursor = events.last?.sequence ?? {
-            guard discontinuity == .none,
-                  request.cursor?.journalID == journalID else { return latestSequence ?? 0 }
-            return request.cursor?.afterSequence ?? 0
-        }()
-        guard cursor.afterSequence == expectedCursor,
-              (!hasMore || events.count == request.limit),
-              (!hasMore || latestSequence.map({ cursor.afterSequence < $0 }) == true),
-              (discontinuity != .none || request.cursor?.journalID == journalID || request.cursor == nil) else {
+        let expectedDiscontinuity: ServiceEventReplayDiscontinuity
+        if let previous = request.cursor, previous.journalID != journalID {
+            expectedDiscontinuity = .journalReset
+        } else if let previous = request.cursor, let oldestAvailableSequence,
+                  previous.afterSequence < oldestAvailableSequence - 1 {
+            expectedDiscontinuity = .retentionGap
+        } else {
+            expectedDiscontinuity = .none
+        }
+
+        let prior = expectedDiscontinuity == .none ? (request.cursor?.afterSequence ?? 0) : 0
+        let latest = latestSequence ?? 0
+        // The in-process projection tolerates a duplicate of the final event
+        // at the current cursor. Earlier rows and partial overlaps are stale.
+        let repeatsTail = events.count == 1 && prior == latest && events.first?.sequence == prior
+        guard discontinuity == expectedDiscontinuity,
+              prior <= latest,
+              cursor.afterSequence == (events.last?.sequence ?? prior),
+              events.first.map({ $0.sequence > prior || repeatsTail }) ?? true,
+              oldestAvailableSequence.map({ prior >= $0 || events.first?.sequence == $0 }) ?? true,
+              hasMore == (cursor.afterSequence < latest),
+              !hasMore || events.count == request.limit else {
             throw ServiceEventContractError.invalid("The service-event replay cursor is invalid.")
         }
     }

@@ -302,7 +302,7 @@ struct ActionCapabilityTests {
 
         let model = StudioAppModel(
             service: service,
-            currentDate: { observedAt.addingTimeInterval(20) }
+            currentDate: { observedAt.addingTimeInterval(21) }
         )
         model.helperStatus = .enabled
         model.hasManagementOwner = true

@@ -5,7 +5,11 @@ description: Pro-Utility macOS UI craft, anti-clipping layout architecture, 3-co
 
 # IPXease Pro-Utility UI Polish & Anti-Clipping Skill
 
-This skill defines the visual and layout architecture for transforming `Sources/PXEStudioApp` from a generic multi-card dashboard into a bespoke macOS Pro Developer Utility (comparable to OrbStack, Proxyman 6, and Linear). Pair this skill with `swiftui-design-principles`, `frontend-design`, `swiftui-liquid-glass`, and `swiftui-view-refactor`.
+Review `Sources/PXEStudioApp` as a professional native Mac utility. Preserve
+the app's artwork, control identifiers and keyboard behavior. Check the
+[available skills](../../../SKILLS.md) before relying on optional design or
+SwiftUI references. Follow the [Mac acceptance checklist](../../../Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#mac-acceptance-checklist)
+for installed evidence and authentic captures.
 
 ## 1. The 3-Column Maximum Rule (Eliminating 4-Column Squeeze)
 

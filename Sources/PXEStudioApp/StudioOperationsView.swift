@@ -11,6 +11,9 @@ struct StudioOperationsView: View {
             hasUsableSnapshot: model.catalogOperationsHaveUsableSnapshot,
             isStale: model.catalogOperationsAreStale,
             failure: model.catalogOperationsFailure
+        ).includingDownloads(
+            hasUsableSnapshot: model.downloadsHaveUsableSnapshot,
+            failure: model.downloadFailure
         )
     }
 
@@ -414,6 +417,9 @@ struct StudioOperationsView: View {
                 total: Double(max(job.expectedByteCount, 1))
             )
             .accessibilityLabel("Download progress")
+            .accessibilityValue(job.progressAccessibilityValue)
+            StudioDownloadEvidenceLabel(job: job)
+                .font(.caption)
             Text("\(ByteCountFormatter.string(fromByteCount: job.receivedByteCount, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: job.expectedByteCount, countStyle: .file))")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -445,25 +451,25 @@ struct StudioOperationsView: View {
             switch job.state {
             case .queued, .preflighting, .downloading:
                 Button("Pause") { model.controlDownload(job, action: .pause) }
-                    .studioControlAvailability(downloadActionAvailability(job, help: "Pause this transfer without discarding its reusable partial file."))
+                    .studioControlAvailability(downloadActionAvailability(job, help: StudioDownloadActionHelp.pause))
                     .accessibilityIdentifier(StudioControlID.Operations.download("pause", id: job.id))
                 Button("Cancel", role: .destructive) {
                     model.controlDownload(job, action: .cancel, keepReusablePartial: true)
                 }
-                .studioControlAvailability(downloadActionAvailability(job, help: "Cancel this transfer and retain a reusable partial file when safe."))
+                .studioControlAvailability(downloadActionAvailability(job, help: StudioDownloadActionHelp.cancel))
                 .accessibilityIdentifier(StudioControlID.Operations.download("cancel", id: job.id))
             case .paused, .interrupted:
                 Button("Resume") { model.controlDownload(job, action: .resume) }
-                    .studioControlAvailability(downloadActionAvailability(job, help: "Resume this transfer from its verified reusable partial file."))
+                    .studioControlAvailability(downloadActionAvailability(job, help: StudioDownloadActionHelp.resume))
                     .accessibilityIdentifier(StudioControlID.Operations.download("resume", id: job.id))
                 Button("Cancel", role: .destructive) {
                     model.controlDownload(job, action: .cancel, keepReusablePartial: true)
                 }
-                .studioControlAvailability(downloadActionAvailability(job, help: "Cancel this transfer and retain a reusable partial file when safe."))
+                .studioControlAvailability(downloadActionAvailability(job, help: StudioDownloadActionHelp.cancel))
                 .accessibilityIdentifier(StudioControlID.Operations.download("cancel", id: job.id))
             case .failed, .cancelled:
                 Button("Retry") { model.controlDownload(job, action: .retry) }
-                    .studioControlAvailability(downloadActionAvailability(job, help: "Retry this job using its retained provenance and safe partial file."))
+                    .studioControlAvailability(downloadActionAvailability(job, help: StudioDownloadActionHelp.retry))
                     .accessibilityIdentifier(StudioControlID.Operations.download("retry", id: job.id))
             case .verifying, .importing, .completed:
                 EmptyView()

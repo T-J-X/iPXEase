@@ -122,7 +122,8 @@ struct ServiceTelemetryTests {
         let line = HTTPTransferTelemetryRecord.linePrefix
             + String(decoding: try encoder.encode(record), as: UTF8.self)
         let executable = root.appendingPathComponent("telemetry-child")
-        let script = "#!/bin/sh\nprintf '%s\\n' '\(line)'\nexec /bin/sleep 30\n"
+        let malformed = HTTPTransferTelemetryRecord.linePrefix + "\u{0301}invalid-private-record"
+        let script = "#!/bin/sh\nprintf '%s\\n' '\(malformed)' '\(line)'\nexec /bin/sleep 30\n"
         try Data(script.utf8).write(to: executable)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         let collector = HTTPRecordCollector()
@@ -130,11 +131,16 @@ struct ServiceTelemetryTests {
 
         do {
             try await supervisor.start(.init(executableURL: executable, arguments: []))
-            for _ in 0..<40 where collector.records.isEmpty {
+            for _ in 0..<40 where collector.records.count < 2 {
                 try await Task.sleep(for: .milliseconds(25))
             }
-            #expect(collector.records == [record])
+            let records = collector.records
+            #expect(records.count == 2)
+            #expect(records.first?.phase == .gap)
+            #expect(records.first?.droppedRecordCount == 1)
+            #expect(records.last == record)
             let captured = await supervisor.capturedOutput()
+            #expect(!captured.contains("invalid-private-record"))
             #expect(!captured.contains(HTTPTransferTelemetryRecord.linePrefix))
             #expect(!captured.contains("192.168.50.37"))
             try await supervisor.stop()
@@ -1844,7 +1850,21 @@ struct ServiceTelemetryTests {
         #expect(try await store.catalogMetadataSnapshot().sessions.first?.failureInsight != nil)
 
         let runtime = DaemonServiceRuntime(baseRoot: root)
-        let hydrated = try await runtime.telemetrySnapshotForTesting()
+        // Two initial reads must wait for the same persistence gate as
+        // Stop. A delayed scrub cannot overwrite a later terminal record.
+        await runtime.beginHeldTelemetrySessionPersistenceForTesting()
+        async let firstRead = runtime.telemetrySnapshotForTesting()
+        async let secondRead = runtime.telemetrySnapshotForTesting()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await runtime.telemetrySessionPersistenceWaiterCountForTesting() < 2,
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let waiting = await runtime.telemetrySessionPersistenceWaiterCountForTesting()
+        await runtime.endHeldTelemetrySessionPersistenceForTesting()
+        #expect(waiting == 2)
+        let (hydrated, concurrent) = try await (firstRead, secondRead)
+        #expect(concurrent.sessions == hydrated.sessions)
         let projected = try #require(hydrated.sessions.value?.first)
         #expect(projected.failureInsight == nil)
         #expect(projected.events.isEmpty)

@@ -1,4 +1,4 @@
-.PHONY: resolve build test check check-portable project app notarize installer notarize-installer appcast uninstall boot-assets dnsmasq licenses source-offer clean
+.PHONY: resolve build test check check-portable check-portable-source project app notarize installer notarize-installer appcast uninstall boot-assets dnsmasq licenses source-offer clean
 
 resolve:
 	swift package resolve
@@ -14,6 +14,9 @@ check:
 
 check-portable:
 	python3 -B Scripts/check-portable.py
+
+check-portable-source:
+	python3 -B Scripts/check-portable.py --source-only
 
 app:
 	./Scripts/build-app.sh

@@ -3327,6 +3327,10 @@ final class ProductionLaunchUITests: XCTestCase {
         }
         try pass11ReplaceText("pass11-no-matching-event-\(UUID().uuidString)", field: search, app: app, pid: pid)
         XCTAssertTrue(window.staticTexts["No matching activity"].waitForExistence(timeout: 5))
+        // Search narrows the list only. A full report must still be available
+        // even when no current rows match. Keep the existing clipboard guard.
+        let fullReport = try requiredUniqueElement("activity.copyReport", in: window)
+        XCTAssertTrue(fullReport.isEnabled)
         attachUIState("pass11-activity-no-matching-search", app: app, window: window)
         try pass11ReplaceText(initialSearch, field: search, app: app, pid: pid)
         try pass11ExerciseCopy("activity.copyReport", in: window, app: app, pid: pid)

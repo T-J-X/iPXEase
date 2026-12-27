@@ -30,6 +30,17 @@ struct StudioBuildNumber: Comparable, Equatable, Sendable {
     }
 }
 
+/// A fresh service snapshot can restore evidence, but it cannot extend a
+/// previous manual update check's callback window.
+struct StudioUpdateAdmission: Sendable {
+    let issuedAt: ContinuousClock.Instant
+
+    func isCurrent(at now: ContinuousClock.Instant) -> Bool {
+        let elapsed = issuedAt.duration(to: now)
+        return elapsed >= .zero && elapsed <= .seconds(30)
+    }
+}
+
 struct StudioUpdateConfiguration: Equatable, Sendable {
     private enum Validation: Equatable, Sendable {
         case configured(feedURL: URL, publicKey: Data, currentBuild: StudioBuildNumber, channel: String?)
@@ -49,7 +60,9 @@ struct StudioUpdateConfiguration: Equatable, Sendable {
         let rawFeed = Self.nonemptyString(infoDictionary[Self.feedURLKey])
         let rawKey = Self.nonemptyString(infoDictionary[Self.publicKeyKey])
         let rawBuild = Self.nonemptyString(infoDictionary[StudioBuildInfo.buildNumberKey])
-        let rawChannel = Self.nonemptyString(infoDictionary[StudioBuildInfo.releaseChannelKey])
+        // Read the same current or legacy channel as About. A missing key
+        // still selects the default channel, never the UI's fallback label.
+        let rawChannel = StudioBuildInfo(infoDictionary: infoDictionary).declaredReleaseChannel
 
         guard rawFeed != nil || rawKey != nil else {
             validation = .invalid("No signed update channel is configured for this build.")

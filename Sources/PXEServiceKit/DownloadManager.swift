@@ -6,11 +6,14 @@ import PXECore
 private enum DownloadManagerError: Error, LocalizedError {
     case insufficientCapacity(required: Int64, available: Int64)
     case checksumMismatch(actual: String)
+    case transferInterrupted
 
     var errorDescription: String? {
         switch self {
         case .insufficientCapacity(let required, let available):
             "The download requires \(required) available bytes including staging, import copy, and reserve; \(available) bytes are available."
+        case .transferInterrupted:
+            "The transfer was interrupted. Choose Retry to recheck the source and continue."
         case .checksumMismatch:
             "The downloaded SHA-256 does not match the provider metadata accepted for this source."
         }
@@ -38,8 +41,10 @@ public actor DownloadManager {
     private let managedFileRemover: ManagedFileRemover
     private let minimumFreeSpaceReserve: Int64
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
-    private var progressAttemptIDs: [UUID: UUID] = [:]
+    private var progressAttempts: [UUID: DownloadTransferAttempt] = [:]
     private var controlInFlightJobIDs: Set<UUID> = []
+    private var completedControls: UInt64 = 0
+    private var recoveryTask: Task<Void, Error>?
     private var recovered = false
 
     public init(
@@ -196,50 +201,65 @@ public actor DownloadManager {
         guard controlInFlightJobIDs.insert(request.jobID).inserted else {
             throw ServiceError.invalidConfiguration("A control request is already in progress for this download.")
         }
-        defer { controlInFlightJobIDs.remove(request.jobID) }
+        let outcome: Result<DownloadListing, Error>
+        do {
+            outcome = .success(try await applyControl(request))
+        } catch {
+            outcome = .failure(error)
+        }
+        // Release exactly once, before scheduling. A deferred second release
+        // could clear a newer control that arrived while the scheduler waited.
+        controlInFlightJobIDs.remove(request.jobID)
+        completedControls &+= 1
+        if recovered { await scheduleAvailableJob() }
+        return try outcome.get()
+    }
+
+    private func applyControl(_ request: DownloadJobControlRequest) async throws -> DownloadListing {
         try await recoverIfNeeded()
         await reconcileCancelledCleanup()
         guard let observedJob = try await catalogStore.downloadJob(id: request.jobID) else {
             throw ServiceError.invalidConfiguration("The download job no longer exists.")
         }
-        let observation = downloadPartialFileObservation(for: observedJob)
-        if observation.state == .unsafe, request.action != .pause {
-            throw ServiceError.unsafePath("The download staging path is not a private regular file.")
-        }
-        let commit = try await catalogStore.commitDownloadJobControl(
-            request,
-            partial: observation,
-            proposedAt: Date()
-        )
-        progressAttemptIDs.removeValue(forKey: request.jobID)
-        if request.action == .pause || request.action == .cancel {
-            activeTasks[request.jobID]?.cancel()
-        }
-        var result = commit.listing
+        let stopping = request.action == .pause || request.action == .cancel
+        let attempt = stopping ? progressAttempts[request.jobID] : nil
+        let commit: DownloadJobControlCommit
+        attempt?.beginControl()
         do {
-            if commit.shouldRemoveStagingFile {
-                try removeJobOwnedFileIfPresent(at: stagingURL(for: commit.previousJob))
+            let observation = downloadPartialFileObservation(for: observedJob)
+            if observation.state == .unsafe, request.action != .pause {
+                throw ServiceError.unsafePath("The download staging path is not a private regular file.")
             }
-            if commit.requiresHistoryRemovalFinalization {
-                if let completedURL = completedURL(for: commit.previousJob) {
-                    try removeJobOwnedFileIfPresent(at: completedURL)
-                    try removeEmptyParentIfOwned(
-                        completedURL.deletingLastPathComponent(),
-                        beneath: completedDirectory
-                    )
-                }
-                result = try await catalogStore.removeDownloadJob(
-                    id: request.jobID,
-                    expectedRevision: request.expectedRevision
-                )
-            }
+            commit = try await catalogStore.commitDownloadJobControl(
+                request,
+                partial: observation,
+                proposedAt: Date(),
+                checkpoint: attempt?.checkpoint
+            )
         } catch {
-            controlInFlightJobIDs.remove(request.jobID)
-            await scheduleAvailableJob()
+            attempt?.endControl(committed: false)
             throw error
         }
-        controlInFlightJobIDs.remove(request.jobID)
-        await scheduleAvailableJob()
+        attempt?.endControl(committed: true)
+        progressAttempts.removeValue(forKey: request.jobID)
+        if stopping { activeTasks[request.jobID]?.cancel() }
+        var result = commit.listing
+        if commit.shouldRemoveStagingFile {
+            try removeJobOwnedFileIfPresent(at: stagingURL(for: commit.previousJob))
+        }
+        if commit.requiresHistoryRemovalFinalization {
+            if let completedURL = completedURL(for: commit.previousJob) {
+                try removeJobOwnedFileIfPresent(at: completedURL)
+                try removeEmptyParentIfOwned(
+                    completedURL.deletingLastPathComponent(),
+                    beneath: completedDirectory
+                )
+            }
+            result = try await catalogStore.removeDownloadJob(
+                id: request.jobID,
+                expectedRevision: request.expectedRevision
+            )
+        }
         return result
     }
 
@@ -247,8 +267,13 @@ public actor DownloadManager {
     /// Retrying this bounded reconciliation on reads makes transient unlink
     /// failures and process termination replayable without ever reusing bytes.
     private func reconcileCancelledCleanup() async {
-        guard let listing = try? await catalogStore.downloadListing() else { return }
-        for job in listing.jobs where job.state == .cancelled && job.receivedByteCount == 0 {
+        let observedControls = completedControls
+        guard let listing = try? await catalogStore.downloadListing(),
+              observedControls == completedControls else { return }
+        // A retry may already be writing to the same path. Only the manager
+        // that still sees the cancelled generation may honor cleanup intent.
+        for job in listing.jobs where job.state == .cancelled && job.receivedByteCount == 0
+            && activeTasks[job.id] == nil {
             let observation = downloadPartialFileObservation(for: job)
             guard observation.state != .unsafe else { continue }
             try? removeJobOwnedFileIfPresent(at: stagingURL(for: job))
@@ -257,8 +282,11 @@ public actor DownloadManager {
 
     private func recoverIfNeeded() async throws {
         guard !recovered else { return }
-        recovered = true
-        do {
+        // All first callers must see the same completed recovery. In particular,
+        // a second read cannot publish an empty catalog while seeds are loading.
+        if let recoveryTask { return try await recoveryTask.value }
+        let task = Task {
+            defer { recoveryTask = nil }
             var listing = try await catalogStore.downloadListing()
             for seedProvider in seedProviders where !listing.providers.contains(where: {
                 $0.providerID == seedProvider.manifest.providerID && $0.version == seedProvider.manifest.version
@@ -292,21 +320,18 @@ public actor DownloadManager {
                 }
             }
             await scheduleAvailableJob()
-        } catch {
-            recovered = false
-            throw error
+            recovered = true
         }
+        recoveryTask = task
+        try await task.value
     }
 
     private func scheduleAvailableJob() async {
-        guard activeTasks.isEmpty else { return }
-        guard let listing = try? await catalogStore.downloadListing(),
+        guard activeTasks.isEmpty,
+              let listing = try? await catalogStore.downloadListing(),
+              activeTasks.isEmpty, // Another caller may have claimed the one transfer slot.
               let job = listing.jobs
-                .filter({
-                    $0.state == .queued &&
-                    activeTasks[$0.id] == nil &&
-                    !controlInFlightJobIDs.contains($0.id)
-                })
+                .filter({ $0.state == .queued && !controlInFlightJobIDs.contains($0.id) })
                 .sorted(by: { $0.createdAt < $1.createdAt })
                 .first else { return }
         let task = Task { [weak self] in
@@ -343,10 +368,11 @@ public actor DownloadManager {
             try Task.checkCancellation()
             try preflight(job: job)
             try await transfer(job: &job, artifact: artifact)
-        } catch is CancellationError {
-            return
-        } catch DownloadTransportError.cancelled {
-            return
+        } catch is CancellationError, DownloadTransportError.cancelled {
+            // A transport can end on its own. Only a control that retired
+            // this task has already committed a replacement state.
+            guard !Task.isCancelled else { return }
+            await fail(jobID: jobID, error: DownloadManagerError.transferInterrupted)
         } catch {
             await fail(jobID: jobID, error: error)
         }
@@ -355,13 +381,19 @@ public actor DownloadManager {
     private func transfer(job: inout DownloadJob, artifact: DownloadProviderArtifact) async throws {
         let destination = stagingURL(for: job)
         var lastError: Error?
-        for source in artifact.orderedSources {
+        var sources = artifact.orderedSources
+        if job.receivedByteCount > 0, let index = sources.firstIndex(where: { sameSource($0, as: job) }) {
+            let retained = sources.remove(at: index)
+            sources.insert(retained, at: 0)
+        }
+        for source in sources {
             try Task.checkCancellation()
             guard var current = try await catalogStore.downloadJob(id: job.id), current.state != .paused,
                   current.state != .cancelled else { return }
+            try Task.checkCancellation()
             job = current
             let expectedSourceSelectionJob = job
-            try reconcilePartialFile(for: &job, artifact: artifact)
+            try reconcilePartialFile(for: &job, artifact: artifact, source: source)
             job.sourceID = source.id
             job.sourceURL = source.url
             job.resolvedURL = nil
@@ -386,32 +418,15 @@ public actor DownloadManager {
                 resumeOffset: job.receivedByteCount,
                 strongETag: job.receivedByteCount > 0 ? job.etag : nil
             )
-            let jobID = job.id
             do {
-                let result: DownloadTransferResult
-                do {
-                    result = try await performTransfer(request, jobID: jobID)
-                } catch DownloadTransportError.restartRequired where job.receivedByteCount > 0 {
-                    let expectedRestartJob = job
-                    try resetPartial(for: &job, message: "The source validator changed; restarted from byte zero.")
-                    try await catalogStore.updateDownloadJobWithoutListing(
-                        job,
-                        replacing: expectedRestartJob,
-                        advanceRevision: false,
-                        allowReceivedByteCountRegression: true
-                    )
-                    result = try await performTransfer(DownloadTransferRequest(
-                        sourceURL: source.url,
-                        allowedRedirectHosts: allowedHosts,
-                        destinationURL: destination,
-                        expectedByteCount: artifact.byteCount
-                    ), jobID: jobID)
-                }
+                let result = try await transferWithRestart(
+                    request, job: &job, allowResume: artifact.supportsRangeRequests
+                )
                 let expectedVerificationJob = job
                 job.receivedByteCount = result.totalByteCount
-                job.resolvedURL = result.finalURL
+                job.resolvedURL = result.resolvedURLForCatalog
                 job.etag = result.strongETag
-                job.lastModified = result.lastModified
+                job.lastModified = result.lastModifiedForCatalog
                 job.state = .verifying
                 job.updatedAt = Date()
                 try await catalogStore.updateDownloadJobWithoutListing(
@@ -481,26 +496,100 @@ public actor DownloadManager {
         throw lastError ?? ServiceError.importFailed("Every configured download source failed.")
     }
 
-    private func performTransfer(
+    private func transferWithRestart(
         _ request: DownloadTransferRequest,
-        jobID: UUID
+        job: inout DownloadJob,
+        allowResume: Bool
     ) async throws -> DownloadTransferResult {
-        let attemptID = UUID()
-        progressAttemptIDs[jobID] = attemptID
-        defer {
-            if progressAttemptIDs[jobID] == attemptID {
-                progressAttemptIDs.removeValue(forKey: jobID)
+        try Task.checkCancellation()
+        var next = request
+        if request.resumeOffset > 0 {
+            // Pin the original inode across the response and catalog decision.
+            // The handle is released before a full replacement starts.
+            let partial = try URLSessionDownloadTransport.openDestination(request)
+            defer { try? partial.close() }
+            do {
+                return try await performTransfer(request, job: &job, allowResume: allowResume)
+            } catch DownloadTransportError.restartRequired {
+                let expected = job
+                resetPartialMetadata(for: &job, message: "The source validator changed; restarted from byte zero.")
+                try await catalogStore.updateDownloadJobWithoutListing(
+                    job,
+                    replacing: expected,
+                    advanceRevision: false,
+                    allowReceivedByteCountRegression: true
+                )
+                // A concurrent Pause or Cancel can win the guarded transition.
+                // Never unlink before that decision, or after this task retires.
+                try Task.checkCancellation()
+                try removeJobOwnedFileIfPresent(at: request.destinationURL, matching: partial)
+                next.resumeOffset = 0
+                next.strongETag = nil
             }
         }
-        let result = try await transport.transfer(request) { [weak self] received in
+        return try await performTransfer(next, job: &job, allowResume: allowResume)
+    }
+
+    private func performTransfer(
+        _ request: DownloadTransferRequest,
+        job: inout DownloadJob,
+        allowResume: Bool
+    ) async throws -> DownloadTransferResult {
+        guard let eventID = job.events.last?.id else {
+            throw ServiceError.invalidConfiguration("Download attempt has no durable event.")
+        }
+        let attempt = DownloadTransferAttempt(eventID: eventID, request: request)
+        let jobID = job.id
+        progressAttempts[jobID] = attempt
+        defer {
+            if progressAttempts[jobID] === attempt {
+                progressAttempts.removeValue(forKey: jobID)
+            }
+        }
+        let progress: @Sendable (Int64) -> Void = { [weak self] received in
             guard let self else { return }
+            let checkpoint = attempt.checkpoint
             Task {
                 await self.recordProgress(
                     jobID: jobID,
-                    attemptID: attemptID,
-                    receivedByteCount: received
+                    attempt: attempt,
+                    receivedByteCount: received,
+                    strongETag: checkpoint?.byteCount == received ? checkpoint?.strongETag : nil
                 )
             }
+        }
+        let result: DownloadTransferResult
+        do {
+            if allowResume, let transport = transport as? any CheckpointingDownloadTransport {
+                result = try await transport.transfer(request, attempt: attempt, progress: progress)
+            } else {
+                result = try await transport.transfer(request, progress: progress)
+            }
+        } catch {
+            // A delayed transport error is just as obsolete as a delayed result.
+            try Task.checkCancellation()
+            // A short response can end between progress reports. Carry its
+            // exact prefix into the guarded mirror-failure transition. A
+            // different source must still pass reconcilePartialFile.
+            guard let checkpoint = attempt.checkpoint,
+                  checkpoint.eventID == job.events.last?.id,
+                  request.sourceURL.query == nil,
+                  safeRegularFileSize(at: request.destinationURL) == checkpoint.byteCount else {
+                throw error
+            }
+            switch error {
+            case let DownloadTransportError.incomplete(expected, actual):
+                guard expected == request.expectedByteCount, actual == checkpoint.byteCount else { throw error }
+            default:
+                // A delegate can report a raw NSError or a bridged URLError.
+                let failure = error as NSError
+                guard failure.domain == NSURLErrorDomain,
+                      [NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut, NSURLErrorNotConnectedToInternet]
+                        .contains(failure.code) else { throw error }
+            }
+            job.receivedByteCount = checkpoint.byteCount
+            job.etag = checkpoint.strongETag
+            throw error
         }
         try Task.checkCancellation()
         return result
@@ -578,27 +667,23 @@ public actor DownloadManager {
 
     private func recordProgress(
         jobID: UUID,
-        attemptID: UUID,
-        receivedByteCount: Int64
+        attempt: DownloadTransferAttempt,
+        receivedByteCount: Int64,
+        strongETag: String?
     ) async {
-        guard progressAttemptIDs[jobID] == attemptID,
-              let job = try? await catalogStore.downloadJob(id: jobID),
-              progressAttemptIDs[jobID] == attemptID,
-              job.state == .downloading,
-              receivedByteCount >= job.receivedByteCount,
-              receivedByteCount <= job.expectedByteCount,
-              let attemptEventID = job.events.last?.id else { return }
+        guard progressAttempts[jobID] === attempt else { return }
         _ = try? await catalogStore.recordDownloadProgress(
             jobID: jobID,
-            attemptEventID: attemptEventID,
+            attemptEventID: attempt.eventID,
             receivedByteCount: receivedByteCount,
-            observedAt: Date()
+            observedAt: Date(),
+            strongETag: strongETag
         )
     }
 
     private func fail(jobID: UUID, error: Error) async {
         guard var job = try? await catalogStore.downloadJob(id: jobID),
-              job.state != .paused, job.state != .cancelled else { return }
+              !Task.isCancelled, job.state != .paused, job.state != .cancelled else { return }
         let expectedJob = job
         let now = Date()
         job.state = .failed
@@ -647,9 +732,16 @@ public actor DownloadManager {
         }
     }
 
+    private func sameSource(_ source: DownloadProviderSource, as job: DownloadJob) -> Bool {
+        guard source.id == job.sourceID, let original = job.sourceURL, source.url.query == nil,
+              source.url.absoluteString.utf8.elementsEqual(original.absoluteString.utf8) else { return false }
+        return job.resolvedURL.map { $0.absoluteString.utf8.elementsEqual(original.absoluteString.utf8) } ?? true
+    }
+
     private func reconcilePartialFile(
         for job: inout DownloadJob,
-        artifact: DownloadProviderArtifact
+        artifact: DownloadProviderArtifact,
+        source: DownloadProviderSource
     ) throws {
         let actualSize = safeRegularFileSize(at: stagingURL(for: job))
         if actualSize == nil {
@@ -662,14 +754,22 @@ public actor DownloadManager {
             try resetPartial(for: &job, message: "Partial-file metadata changed; restarted from byte zero.")
             return
         }
-        if job.receivedByteCount > 0,
-           (!artifact.supportsRangeRequests || job.etag.map(DownloadTransferRequest.isStrongETag) != true) {
+        if job.receivedByteCount == 0 {
+            job.etag = nil
+            job.lastModified = nil
+        } else if !sameSource(source, as: job) {
+            try resetPartial(for: &job, message: "The download source changed; restarted from byte zero.")
+        } else if !artifact.supportsRangeRequests || job.etag.map(DownloadTransferRequest.isStrongETag) != true {
             try resetPartial(for: &job, message: "No strong resume validator was available; restarted from byte zero.")
         }
     }
 
     private func resetPartial(for job: inout DownloadJob, message: String) throws {
         try removeJobOwnedFileIfPresent(at: stagingURL(for: job))
+        resetPartialMetadata(for: &job, message: message)
+    }
+
+    private func resetPartialMetadata(for job: inout DownloadJob, message: String) {
         job.receivedByteCount = 0
         job.etag = nil
         job.lastModified = nil
@@ -713,6 +813,7 @@ public actor DownloadManager {
         case DownloadTransportError.incomplete: "truncatedResponse"
         case DownloadManagerError.insufficientCapacity: "insufficientCapacity"
         case DownloadManagerError.checksumMismatch: "checksumMismatch"
+        case DownloadManagerError.transferInterrupted: "transferInterrupted"
         default: "downloadFailed"
         }
     }
@@ -777,7 +878,7 @@ public actor DownloadManager {
         return Int64(metadata.st_size)
     }
 
-    private func removeJobOwnedFileIfPresent(at url: URL) throws {
+    private func removeJobOwnedFileIfPresent(at url: URL, matching partial: FileHandle? = nil) throws {
         guard url.path.hasPrefix(downloadsDirectory.path + "/") else {
             throw ServiceError.unsafePath("The download cleanup target escaped its managed root.")
         }
@@ -790,6 +891,13 @@ public actor DownloadManager {
               metadata.st_uid == geteuid(),
               metadata.st_nlink == 1 else {
             throw ServiceError.unsafePath("Download cleanup stopped at an unsafe file.")
+        }
+        if let partial {
+            var original = stat()
+            guard fstat(partial.fileDescriptor, &original) == 0,
+                  original.st_dev == metadata.st_dev, original.st_ino == metadata.st_ino else {
+                throw DownloadTransportError.unsafeDestination
+            }
         }
         try managedFileRemover(url)
     }

@@ -166,6 +166,62 @@ struct DownloadTransportTests {
             try await immediate.value
         }
     }
+
+    @Test("cancellation waits for the serial writer callback to return",
+          arguments: [false, true], [false, true])
+    func cancellationDrainsWriter(attemptEnabled: Bool, tagged: Bool) async throws {
+        let fixture = try TransportFixture()
+        defer { fixture.cleanup() }
+        var headers = ["Content-Length": "4"]
+        if tagged { headers["ETag"] = "\"fixture-v1\"" }
+        ScriptedURLProtocol.install(.response(status: 200, headers: headers, chunks: [Data("test".utf8)]))
+        let request = fixture.request(expectedByteCount: 4)
+        let attempt = attemptEnabled ? DownloadTransferAttempt(eventID: UUID(), request: request) : nil
+        let order = CancellationOrder()
+        let transfer = Task {
+            defer { order.complete() }
+            return try await fixture.transport.transfer(request, attempt: attempt) { received in
+                if received == 4 { order.holdCallback() }
+            }
+        }
+        defer { transfer.cancel(); order.releaseCallback() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while order.events.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        try #require(order.events == ["entered"])
+        transfer.cancel()
+        order.releaseCallback()
+        await #expect(throws: DownloadTransportError.cancelled) { try await transfer.value }
+        #expect(order.events == ["entered", "returned", "completed"])
+    }
+
+    private final class CancellationOrder: @unchecked Sendable {
+        private let lock = NSLock()
+        private let release = DispatchSemaphore(value: 0)
+        private let completed = DispatchSemaphore(value: 0)
+        private var recorded = [String]()
+        var events: [String] { lock.withLock { recorded } }
+
+        func holdCallback() {
+            lock.withLock { recorded.append("entered") }
+            // The callback runs on the delegate queue. Give a completion
+            // delivered outside that queue time to expose the race.
+            if release.wait(timeout: .now() + 5) == .success {
+                _ = completed.wait(timeout: .now() + 0.1)
+            } else {
+                lock.withLock { recorded.append("timed out") }
+            }
+            lock.withLock { recorded.append("returned") }
+        }
+
+        func releaseCallback() { release.signal() }
+
+        func complete() {
+            lock.withLock { recorded.append("completed") }
+            completed.signal()
+        }
+    }
 }
 
 private struct TransportFixture {

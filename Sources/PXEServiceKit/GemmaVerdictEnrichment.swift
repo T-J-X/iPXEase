@@ -271,3 +271,77 @@ public enum GemmaVerdictEnrichment {
         }
     }
 }
+
+// MARK: - Validation
+
+/// The deterministic rules the model can never bypass (design 13c): kernel
+/// arguments must be safe renderable tokens, and boot modes must be supported
+/// by the parser's observed firmware facts (El Torito / EFI files). Invalid
+/// suggestions are dropped or clamped, never upgraded.
+public enum GemmaEvidenceVerdictValidator {
+    public static let maximumTextLength = 256
+
+    public static func validate(
+        _ verdict: GemmaEvidenceVerdict,
+        against bundle: ISOEvidenceBundle
+    ) -> GemmaEvidenceVerdict {
+        var result = verdict
+        let rawConfidence = result.confidence.isFinite ? result.confidence : 0.0
+        result.confidence = min(max(rawConfidence, 0.0), 1.0)
+        result.kernelArguments = verdict.kernelArguments.filter {
+            IPXEScriptRenderer.isSafeKernelArgument($0)
+        }
+        var bootModes = result.bootModes
+        if bootModes.contains(.legacyBIOS), !bundle.elTorito.bios {
+            bootModes.remove(.legacyBIOS)
+        }
+        if bootModes.contains(.uefiX64), !(bundle.elTorito.uefi || !bundle.efiFiles.isEmpty) {
+            bootModes.remove(.uefiX64)
+        }
+        result.bootModes = bootModes
+
+        // Candidate indices must be strictly within bounds of deterministic candidate lists
+        if var artifacts = result.bootArtifacts {
+            if let kIndex = artifacts.kernelCandidateIndex, !bundle.kernelCandidates.indices.contains(kIndex) {
+                artifacts.kernelCandidateIndex = nil
+            }
+            artifacts.initrdCandidateIndices = Array(Set(artifacts.initrdCandidateIndices)).filter {
+                bundle.initrdCandidates.indices.contains($0)
+            }.sorted()
+            artifacts.evidenceIDs = artifacts.evidenceIDs.filter {
+                bundle.validEvidenceIDs.contains($0)
+            }
+            let rawArtifactConf = artifacts.confidence.isFinite ? artifacts.confidence : 0.0
+            artifacts.confidence = min(max(rawArtifactConf, 0.0), 1.0)
+            result.bootArtifacts = artifacts
+        }
+
+        result.evidenceIDs = result.evidenceIDs.filter { bundle.validEvidenceIDs.contains($0) }
+        result.edition = capped(verdict.edition)
+        result.evidence = capped(verdict.evidence)
+        result.lineage = capped(verdict.lineage)
+        result.vendor = capped(verdict.vendor)
+        result.subtitle = capped(verdict.subtitle)
+        result.recommendedProfile = capped(verdict.recommendedProfile)
+        result.explanation = capped(verdict.explanation, limit: 1_024)
+        result.secureBootExplanation = capped(verdict.secureBootExplanation, limit: 512)
+        result.clientCompatibilityExplanation = capped(verdict.clientCompatibilityExplanation, limit: 512)
+        result.wimMetadataSummary = capped(verdict.wimMetadataSummary, limit: 256)
+        result.relatedImageGroupID = capped(verdict.relatedImageGroupID, limit: 64)
+        result.editionHints = Array(verdict.editionHints.prefix(8)).map {
+            String($0.prefix(maximumTextLength))
+        }
+        result.profileDifferences = Array(verdict.profileDifferences.prefix(16)).map {
+            String($0.prefix(maximumTextLength))
+        }
+        result.profileSuggestion = capped(verdict.profileSuggestion)?
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        return result
+    }
+
+    private static func capped(_ text: String?, limit: Int = maximumTextLength) -> String? {
+        guard let text else { return nil }
+        return String(text.prefix(limit))
+    }
+}

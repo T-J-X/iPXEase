@@ -49,6 +49,50 @@ struct SnapshotArbitrationTests {
         #expect(model.snapshot.serverAddress == "192.0.2.21")
     }
 
+    @Test("a clock rollback allows current evidence to recover without undoing revision or retirement checks")
+    func clockRollbackRecovery() {
+        let now = Date(timeIntervalSince1970: 20_000)
+        let service = StudioServiceStub()
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.phase = .online
+        initial.serviceInstanceID = UUID()
+        initial.revision = 40
+        initial.generatedAt = now.addingTimeInterval(3_600)
+        initial.staleAfter = 15
+        service.initialSnapshot = initial
+        let model = StudioAppModel(service: service, currentDate: { now })
+
+        #expect(model.shellStatus == .stale)
+        #expect(!model.isConfirmedOnline)
+        #expect(model.shouldOfferServerStop && model.canToggleServer)
+        var reply = initial
+        reply.generatedAt = now
+        reply.revision -= 1
+        #expect(!model.applySnapshot(reply))
+        reply.revision = initial.revision
+        reply.generatedAt = now.addingTimeInterval(-16)
+        #expect(!model.applySnapshot(reply))
+        reply.generatedAt = now
+        #expect(model.applySnapshot(reply))
+        #expect(model.isConfirmedOnline)
+        #expect(!model.applySnapshot(initial))
+
+        var advanced = initial
+        advanced.revision += 1
+        #expect(model.applySnapshot(advanced))
+        #expect(model.shellStatus == .stale)
+        #expect(model.shouldOfferServerStop && model.canToggleServer)
+        var restarted = reply
+        restarted.serviceInstanceID = UUID()
+        restarted.revision = 1
+        #expect(model.applySnapshot(restarted))
+        #expect(model.isConfirmedOnline)
+        reply.revision += 2
+        #expect(!model.applySnapshot(reply))
+        #expect(model.snapshot.serviceInstanceID == restarted.serviceInstanceID)
+    }
+
     @Test("a new daemon instance may reset revision while retired instances stay rejected")
     func admitsOneDaemonRevisionReset() {
         let oldInstance = UUID()

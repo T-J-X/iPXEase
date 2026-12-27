@@ -42,6 +42,32 @@ struct StudioOperationHistoryPresentationTests {
         ) == .ready)
     }
 
+    @Test("empty history requires a first download response and remains stable during later polls")
+    func waitsForDownloadHistory() {
+        let catalog = StudioOperationHistoryPresentation.resolve(
+            hasUsableSnapshot: true, isStale: false, failure: nil
+        )
+        var downloads = StudioLoadableState(value: [Int]())
+        func presentation() -> StudioOperationHistoryPresentation {
+            catalog.includingDownloads(
+                hasUsableSnapshot: downloads.freshness != .unavailable,
+                failure: downloads.failure?.message
+            )
+        }
+        #expect(presentation() == .initialLoading)
+        downloads.beginLoading()
+        #expect(presentation() == .initialLoading)
+        downloads.fail("Not available")
+        #expect(presentation() == .unavailable)
+        downloads.succeed(with: [])
+        #expect(presentation() == .ready)
+        downloads.beginLoading()
+        #expect(presentation() == .ready)
+        #expect(StudioOperationHistoryPresentation.refreshNeeded.includingDownloads(
+            hasUsableSnapshot: false, failure: nil
+        ) == .refreshNeeded)
+    }
+
     @Test("stale or failed reads keep previous records visible with refresh guidance")
     func preservesStaleHistory() {
         #expect(StudioOperationHistoryPresentation.resolve(

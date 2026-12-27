@@ -3,72 +3,7 @@ import Darwin
 import Foundation
 import PXECore
 
-public struct WindowsMediaQualification: Sendable, Equatable {
-    public struct RequiredFile: Codable, Sendable, Equatable {
-        public var relativePath: String
-        public var byteCount: Int64
-        public var sha256: String?
-
-        public init(relativePath: String, byteCount: Int64, sha256: String? = nil) {
-            self.relativePath = relativePath
-            self.byteCount = byteCount
-            self.sha256 = sha256
-        }
-    }
-
-    public var isoSHA256: String
-    public var isoByteCount: Int64
-    public var displayName: String
-    public var metadata: WindowsMediaMetadata
-    public var requiredFiles: [RequiredFile]
-
-    public init(
-        isoSHA256: String,
-        isoByteCount: Int64,
-        displayName: String,
-        metadata: WindowsMediaMetadata,
-        requiredFiles: [RequiredFile]
-    ) {
-        self.isoSHA256 = isoSHA256
-        self.isoByteCount = isoByteCount
-        self.displayName = displayName
-        self.metadata = metadata
-        self.requiredFiles = requiredFiles
-    }
-
-    public var bootAssetPaths: [String] {
-        ["boot/bcd", "boot/boot.sdi", "sources/boot.wim"]
-    }
-
-    /// Presence distinguishes inspected-source records from historical records.
-    /// Call the resolver before using a catalog record as preparation authority.
-    public var isInspectedSource: Bool { metadata.inspectedSource != nil }
-
-    public func classification(
-        recipePackID: String? = nil,
-        recipePackVersion: String? = nil,
-        recipePackManifestSHA256: String? = nil,
-        recipeID: String? = nil,
-        family: OperatingSystemFamily? = nil,
-        supportedFirmware: Set<FirmwareKind>? = nil
-    ) -> ISOClassification {
-        ISOClassification(
-            family: family ?? .windows11,
-            displayName: displayName,
-            version: "\(metadata.build).\(metadata.servicingBuild)",
-            architecture: .x86_64,
-            supportedFirmware: supportedFirmware ?? [.bios, .uefiX64],
-            requiredRelativePaths: bootAssetPaths,
-            recommendation: nil,
-            recipeID: recipeID ?? "org.pxestudio.windows11.ltsc2024",
-            kernelArguments: [],
-            recipePackID: recipePackID,
-            recipePackVersion: recipePackVersion,
-            recipePackManifestSHA256: recipePackManifestSHA256,
-            windowsMedia: metadata
-        )
-    }
-
+extension WindowsMediaQualification {
     public func validateMountedLayout(at root: URL) throws {
         if let evidence = metadata.inspectedSource {
             guard evidence.isoSHA256 == isoSHA256, evidence.isoByteCount == isoByteCount else {

@@ -446,7 +446,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
     private var isConnected = false
     private var snapshot = StudioSnapshot.empty
     private var imageRemovalCommandIDs: [UUID: UUID] = [:]
-    private var serviceEventCursor: PXECore.ServiceEventCursor?
+    private let serviceEventReplay = StudioEventReplay()
     private var serviceEventSequences: Set<UInt64> = []
     private var projectedServiceEvents: [PXECore.ServiceEvent] = []
     private var projectedActivityEvents: [StudioActivityEvent] = []
@@ -1650,33 +1650,17 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
     func synchronizeServiceEvents(
         fetchPage: @MainActor (PXECore.ServiceEventListingRequest) async throws -> PXECore.ServiceEventPage
     ) async throws {
-        var pageCount = 0
-        while true {
-            guard pageCount < 128 else {
-                throw PXECore.ServiceEventContractError.invalid(
-                    "The bounded service-event replay did not terminate."
-                )
-            }
-            pageCount += 1
-            let request = PXECore.ServiceEventListingRequest(cursor: serviceEventCursor)
-            let page = try await fetchPage(request)
-            try page.validate(for: request)
-
+        try await serviceEventReplay.synchronize(fetchPage: fetchPage) { page, _ in
             if page.discontinuity != .none {
                 resetServiceEventProjection()
             }
             for event in page.events where serviceEventSequences.insert(event.sequence).inserted {
                 ingestServiceEvent(event)
             }
-            let previousSequence = serviceEventCursor?.afterSequence
-            serviceEventCursor = page.cursor
-            if !page.hasMore || page.events.isEmpty { return }
-            guard page.cursor.afterSequence > (previousSequence ?? 0) else { return }
         }
     }
 
     private func resetServiceEventProjection() {
-        serviceEventCursor = nil
         serviceEventSequences.removeAll(keepingCapacity: true)
         projectedServiceEvents.removeAll(keepingCapacity: true)
         projectedActivityEvents.removeAll(keepingCapacity: true)
@@ -1885,9 +1869,10 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
                 countStyle: .file
             )
             if let elapsedNanoseconds = transfer.elapsedNanoseconds {
-                let rate = (Double(transfer.bytesTransferred) * 1_000_000_000)
-                    / Double(elapsedNanoseconds)
-                let boundedRate = Int64(min(rate.rounded(.down), Double(Int64.max)))
+                let boundedRate = PXECore.ServiceTransferObservation.wholeBytesPerSecond(
+                    byteCount: transfer.bytesTransferred,
+                    elapsedNanoseconds: elapsedNanoseconds
+                )
                 detail = "\(byteCount) measured at \(ByteCountFormatter.string(fromByteCount: boundedRate, countStyle: .file))/s."
             } else {
                 detail = "\(byteCount) completed; this transport did not expose an elapsed duration."
@@ -2190,7 +2175,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             staleAfter: backend.staleAfter,
             connectionChangedAt: now
         )
-        if now.timeIntervalSince(backend.updatedAt) > backend.staleAfter {
+        if !StudioEvidenceTime.isCurrent(backend.updatedAt, at: now, lifetime: backend.staleAfter) {
             adapted.markConnectionStale(at: now)
         }
         return adapted

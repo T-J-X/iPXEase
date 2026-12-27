@@ -1,14 +1,24 @@
 # IPXease skill routing
 
 Use skills for the actual task and read their `SKILL.md` before applying them.
-This file is tracked project guidance; `.agents/skills/` is a local, ignored skill
-installation. A fresh clone may lack those folders. When a skill is absent,
-continue with the repository guidance and available tools unless its capability
-is essential to the requested operation.
+Three project skills are tracked in this recovery. Read the relevant one
+directly if the host does not list it.
+
+- [Coordinate completion and verification](.agents/skills/pxease-app-completion/SKILL.md)
+- [Review native layout and accessibility](.agents/skills/ipxease-ui-polish/SKILL.md)
+- [Verify distribution and updates](.agents/skills/ipxease-distribution-updates/SKILL.md)
+
+Use `git ls-files '.agents/skills/*/SKILL.md'` to confirm the inventory.
+The ignore rule covers local additions. The 42 external entries in
+[`skills-lock.json`](skills-lock.json) record provenance. Check each optional
+skill and its required tools on the active host before relying on them.
+Use the [current native queue](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
+for ownership and [cloud handoff](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#tools-and-access)
+for observed capabilities. Continue independent work when a tool is missing.
 
 ## Native app work
 
-| Task | Local skill | Use |
+| Task | Skill to look for | Use |
 | --- | --- | --- |
 | Pro-Utility UI overhaul & anti-clipping | `ipxease-ui-polish` | 3-column maximum rule, removing nested `GroupBox` clutter, fluid `ViewThatFits` layouts, zero-clipping verification across 9 routes & sheets |
 | Visual restraint, spacing grid & typography | `swiftui-design-principles` | Base-4/base-8 grid (`4, 8, 12, 16, 20, 24, 32`), typographic weight hierarchy, tabular monospaced metrics |
@@ -119,18 +129,18 @@ Use current source and same-candidate evidence to resolve a specialist's
 historical status examples. A skill does not establish that an old failure is
 still present or that a previous PASS qualifies changed bytes.
 
-The repository also has `security-guidance`, `secrets-scan`, `api-security-review`,
-`sca-audit`, and `audit-xcode-security-settings`. Select their relevant boundary
-and inspect required tools first. Generic web/API coverage does not replace
+The optional `security-guidance`, `secrets-scan`, `api-security-review`,
+`sca-audit` and `audit-xcode-security-settings` skills require separate discovery.
+Select their relevant boundary and inspect required tools first. Generic web/API coverage does not replace
 the app's descriptor/media, XPC, publication, or network threat tests. The
 Xcode-settings skill does not cover code signing; edit `project.yml` as the
 generated project's source of truth. `macos-spm-app-packaging` is a generic
 scaffolding/release reference, not a replacement for this app's paired installer.
 
-Verified gaps and limits: the CodingAssistant skill directory at
-`~/Library/Developer/Xcode/CodingAssistant/codex/skills/` remains absent, but the
-selected Xcode's `xcrun agent skills export <new-staging-directory>` works and
-exported 10 bundled skills on 2026-09-30. Export into a new staging directory
+The 2026-09-30 Mac review found no CodingAssistant skill directory at
+`~/Library/Developer/Xcode/CodingAssistant/codex/skills/`. The selected Xcode's
+`xcrun agent skills export <new-staging-directory>` exported 10 bundled skills
+on that host. Export into a new staging directory
 and fingerprint it; do not overwrite imported skills to refresh provenance.
 An exported skill does not establish that Xcode MCP or desktop automation is
 connected. No selected skill supplies a physical
@@ -157,8 +167,8 @@ protocol, same-descriptor payload verification, physical cancellation and exact
 provider identity. Model-quality experiments and packaged-runtime acceptance are
 separate checks; a generic AI integration skill does not establish either.
 
-The optional local skill `pxease-app-completion` packages this workflow.
-Use the following steps when the ignored local skill is unavailable.
+The tracked `pxease-app-completion` skill packages this workflow.
+Use the following steps for a quick review.
 
 1. Read `AGENTS.md`, the full canonical plan and its dated updates, and the
    current completion runbook for broad completion work. Identify source,
@@ -186,8 +196,8 @@ Use the following steps when the ignored local skill is unavailable.
 
 ## Maintaining guidance
 
-Use `project-skill-audit` for a history-grounded skill coverage review and
-`skill-creator` for creating or updating a skill. Make project additions narrow
+When available, use `project-skill-audit` for a history-grounded skill coverage
+review and `skill-creator` for creating or updating a skill. Make project additions narrow
 and self-contained. Leave imported skills and their provenance intact unless a
 specific update is requested. Current user authorization takes precedence over
 historical runbook task scope; do not invent permission gates or require tools

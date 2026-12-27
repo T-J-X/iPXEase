@@ -339,6 +339,36 @@ struct InProcessStudioServiceTests {
         #expect(snapshot.statusMessage?.contains("runner observation is unavailable") == true)
     }
 
+    @Test("a retired heartbeat confirms idle once and never assumes the runner stopped",
+          arguments: ["leaseRejected", "cancelled", "busy"])
+    func retiredHeartbeatRequiresIdleEvidence(code: String) async throws {
+        let runner = PrivilegedRunnerStub()
+        runner.heartbeatError = PXECore.ServiceErrorDTO(code: code, message: "Injected heartbeat failure.")
+        let (service, _) = try makeService(runner: runner)
+        let observed = try await service.heartbeat()
+        if code == "busy" {
+            #expect(observed.phase == .degraded)
+            #expect(runner.calls == ["heartbeat"])
+            return
+        }
+        #expect(observed.phase == .offline)
+        #expect(runner.calls == ["heartbeat", "refresh"])
+
+        runner.refreshError = RunnerTestError.refreshFailed
+        let unconfirmed = try await service.heartbeat()
+        #expect(unconfirmed.phase == .degraded)
+        #expect(runner.calls == ["heartbeat", "refresh", "heartbeat", "refresh"])
+        #expect(unconfirmed.services.first { $0.kind == .proxyDHCP }?.observationAvailability == .unavailable)
+        #expect(unconfirmed.services.first { $0.kind == .tftp }?.observationAvailability == .unavailable)
+
+        runner.refreshError = nil
+        let proxy = try #require(runner.snapshot.services.firstIndex { $0.kind == .proxyDHCP })
+        runner.snapshot.services[proxy].processIdentifier = 999
+        let residual = try await service.heartbeat()
+        #expect(residual.phase == .degraded)
+        #expect(runner.calls == ["heartbeat", "refresh", "heartbeat", "refresh", "heartbeat", "refresh"])
+    }
+
     @Test("runner refresh failure never projects its services as stopped or healthy")
     func refreshMarksRunnerUnavailable() async throws {
         let runner = PrivilegedRunnerStub()
@@ -356,12 +386,20 @@ struct InProcessStudioServiceTests {
     @Test("normal Stop uses only ordinary runner Stop and confirms both lanes")
     func stopConfirmsBothLanesWithoutClear() async throws {
         let runner = PrivilegedRunnerStub()
-        let (service, _) = try makeService(runner: runner)
+        let (service, root) = try makeService(runner: runner)
+        defer { try? FileManager.default.removeItem(at: root) }
 
         let stopped = try await service.stop()
 
         #expect(stopped.phase == .offline)
         #expect(runner.calls == ["stop"])
+        #expect(stopped.activeSessionCount == 0)
+        #expect(stopped.authoritativeActiveWorkCount == 0)
+        #expect(stopped.activeTransferTelemetryAvailability == .available)
+
+        let ordinary = try await service.refreshSnapshot()
+        #expect(ordinary.sessionTelemetryAvailability == .unavailable)
+        #expect(ordinary.activeSessionCount == nil)
     }
 
     @Test("runner Stop uses exact component residue instead of unavailable aggregate telemetry")
@@ -398,12 +436,20 @@ struct InProcessStudioServiceTests {
     @Test("maintenance uses local maintenance Stop followed by ordinary runner Stop")
     func maintenanceUsesOrdinaryRunnerStop() async throws {
         let runner = PrivilegedRunnerStub()
-        let (service, _) = try makeService(runner: runner)
+        let (service, root) = try makeService(runner: runner)
+        defer { try? FileManager.default.removeItem(at: root) }
 
         let stopped = try await service.prepareForHelperMaintenance()
 
         #expect(stopped.phase == .offline)
         #expect(runner.calls == ["stop"])
+        #expect(stopped.activeSessionCount == 0)
+        #expect(stopped.authoritativeActiveWorkCount == 0)
+        #expect(stopped.activeTransferTelemetryAvailability == .available)
+
+        let ordinary = try await service.refreshSnapshot()
+        #expect(ordinary.sessionTelemetryAvailability == .unavailable)
+        #expect(ordinary.activeSessionCount == nil)
     }
 
     @Test("runner Stop failure is surfaced and the composite never claims Offline")
@@ -977,6 +1023,76 @@ struct InProcessStudioServiceTests {
         #expect(runner.calls == ["refresh", "stop"])
     }
 
+    @Test("local diagnostics keep runner evidence separate and preserve the report")
+    func diagnosticsRequireRunnerEvidence() async throws {
+        let runner = PrivilegedRunnerStub()
+        let (service, root) = try makeService(runner: runner)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let local = PXECore.ServiceSnapshot(
+            state: .stopped,
+            services: PXECore.ServiceComponentKind.allCases.map {
+                .init(kind: $0, lifecycle: .stopped, observedAt: now, lastTransitionAt: now)
+            },
+            diagnostics: [.init(kind: .fullPreflight, status: .passed, summary: "Local report")],
+            updatedAt: now
+        )
+        runner.refreshError = RunnerTestError.refreshFailed
+        let unavailable = await service.presentCompletedDiagnostics(local)
+        #expect(unavailable.phase == .degraded)
+        #expect(unavailable.connectionState == .available)
+        #expect(unavailable.diagnostics.first?.detail == "Local report")
+        #expect(unavailable.services.first { $0.kind == .http }?.observationAvailability == .available)
+        for kind in [StudioServiceKind.proxyDHCP, .tftp] {
+            #expect(unavailable.services.first { $0.kind == kind }?.observationAvailability == .unavailable)
+        }
+
+        runner.refreshError = nil
+        let proxy = try #require(runner.snapshot.services.firstIndex { $0.kind == .proxyDHCP })
+        runner.snapshot.services[proxy].processIdentifier = 999
+        let residual = await service.presentCompletedDiagnostics(local)
+        #expect(residual.phase == .degraded)
+        #expect(residual.services.first { $0.kind == .proxyDHCP }?.processIdentifier == 999)
+        runner.snapshot.services[proxy].processIdentifier = nil
+        let idle = await service.presentCompletedDiagnostics(local)
+        #expect(idle.phase == .offline)
+        #expect(runner.calls == ["refresh", "refresh", "refresh"])
+    }
+
+    enum InvalidRunnerReport: CaseIterable, Sendable {
+        case expired, future, staleComponent, missingDate, duplicate, disconnected, inconsistentPhase
+    }
+
+    @Test("a fresh local observation never renews an invalid runner report",
+          arguments: InvalidRunnerReport.allCases)
+    func invalidRunnerEvidence(_ fault: InvalidRunnerReport) async throws {
+        let runner = PrivilegedRunnerStub()
+        let (service, root) = try makeService(runner: runner)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let proxy = try #require(runner.snapshot.services.firstIndex { $0.kind == .proxyDHCP })
+        switch fault {
+        case .expired: runner.snapshot.generatedAt = .distantPast
+        case .future: runner.snapshot.generatedAt = .distantFuture
+        case .staleComponent: runner.snapshot.services[proxy].observedAt = .distantPast
+        case .missingDate: runner.snapshot.services[proxy].observedAt = nil
+        case .duplicate:
+            let duplicate = runner.snapshot.services[proxy]
+            runner.snapshot.services.append(duplicate)
+        case .disconnected: runner.snapshot.connectionState = .unavailable
+        case .inconsistentPhase: runner.snapshot.phase = .degraded
+        }
+
+        let refreshed = try await service.refreshSnapshot()
+        #expect(refreshed.phase == .degraded)
+        #expect(refreshed.connectionState == .available)
+        #expect(refreshed.services.first { $0.kind == .http }?.observationAvailability == .available)
+        #expect(refreshed.services.first { $0.kind == .proxyDHCP }?.observationAvailability == .unavailable)
+        runner.heartbeatError = PXECore.ServiceErrorDTO(code: "leaseRejected", message: "Retired heartbeat.")
+        let retried = try await service.heartbeat()
+        #expect(retried.phase == .degraded)
+        #expect(runner.calls == ["refresh", "heartbeat", "refresh"])
+    }
+
     @Test("combined readiness requires current HTTP, ProxyDHCP, and TFTP evidence")
     func combinedReadinessRequiresAllDataPlaneRoles() {
         func service(
@@ -987,7 +1103,7 @@ struct InProcessStudioServiceTests {
             StudioServiceState(
                 kind: kind,
                 lifecycle: lifecycle,
-                processIdentifier: 100,
+                processIdentifier: lifecycle == .stopped ? nil : 100,
                 bindEndpoints: [],
                 observedAt: Date(),
                 lastTransitionAt: Date(),
@@ -1016,6 +1132,19 @@ struct InProcessStudioServiceTests {
             service(.smb, lifecycle: .stopped),
         ]
         #expect(InProcessStudioService.combinedPhase(backendState: .stopped, services: stopped) == .offline)
+
+        var retained = stopped
+        retained[0].processIdentifier = 999
+        #expect(InProcessStudioService.combinedPhase(backendState: .stopped, services: retained) == .degraded)
+        retained = stopped
+        retained[1].bindEndpoints = [.init(address: "192.0.2.1", port: 69, transport: .udp)]
+        #expect(InProcessStudioService.combinedPhase(backendState: .stopped, services: retained) == .degraded)
+        #expect(InProcessStudioService.combinedPhase(
+            backendState: .stopped, services: [stopped[0], stopped[0]]
+        ) == .degraded)
+        #expect(InProcessStudioService.combinedPhase(
+            backendState: .running, services: [healthy[0], healthy[0], healthy[2]]
+        ) == .degraded)
     }
 
     private func gemmaEvidenceBundle() -> ISOEvidenceBundle {

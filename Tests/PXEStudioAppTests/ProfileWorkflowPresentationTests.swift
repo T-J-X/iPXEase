@@ -141,6 +141,46 @@ struct ProfileWorkflowPresentationTests {
         ) == nil)
     }
 
+    @Test("PC guidance reserves boot instructions for current Online evidence while retaining Stop")
+    func pcBootGuidanceUsesCurrentServerStatus() {
+        let now = Date(timeIntervalSince1970: 20_000)
+        let image = makeImage()
+        var profile = makeProfile(image: image)
+        profile.isEnabled = true
+        let service = StudioServiceStub()
+        service.initialSnapshot.images = [image]
+        service.initialSnapshot.profiles = [profile]
+        let model = StudioAppModel(
+            service: service,
+            preferencesStore: VolatileStudioPreferencesStore(StudioPreferences()),
+            interfaceDiscovery: { [.init(name: "en7", displayName: "Ethernet", address: "192.0.2.10")] },
+            currentDate: { now },
+            launchArguments: []
+        )
+        model.snapshot.staleAfter = 15
+        let cases: [(StudioServerPhase, StudioObservationAvailability, TimeInterval, StudioShellStatus)] = [
+            (.starting, .available, 0, .starting),
+            (.stopping, .available, 0, .stopping),
+            (.degraded, .available, 0, .attention),
+            (.online, .stale, 0, .stale),
+            (.online, .unavailable, 0, .disconnected),
+            (.online, .available, 16, .stale),
+            (.online, .available, 15, .online),
+        ]
+        for (phase, connection, age, expected) in cases {
+            model.snapshot.phase = phase
+            model.snapshot.connectionState = connection
+            model.snapshot.generatedAt = now.addingTimeInterval(-age)
+            let guidance = model.physicalPCBootPresentation(profileID: profile.id)
+            #expect(guidance.action == .stopServer)
+            #expect(guidance.title == (expected == .online ? "Server is running" : expected.title))
+            #expect(guidance.detail.contains("IPv4 network boot") == (expected == .online))
+        }
+        #expect(service.startCalls == 0)
+        #expect(service.startQualificationCaptureCalls == 0)
+        #expect(service.stopCalls == 0)
+    }
+
     private func makeImage() -> StudioBootImage {
         StudioBootImage(id: UUID(), name: "Windows 11 IoT", release: "26H2", family: .windows,
                         architecture: "x86_64", sizeBytes: 1_024, readiness: .ready, secureBoot: false,

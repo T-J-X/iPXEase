@@ -2,129 +2,6 @@ import Foundation
 import PXECore
 import SwiftUI
 
-enum StudioServerPhase: String, Sendable {
-    case offline
-    case starting
-    case online
-    case stopping
-    case degraded
-
-    var title: String {
-        switch self {
-        case .offline: "Offline"
-        case .starting: "Starting"
-        case .online: "Online"
-        case .stopping: "Stopping"
-        case .degraded: "Needs attention"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .offline: "circle"
-        case .starting: "ellipsis.circle.fill"
-        case .online: "dot.radiowaves.left.and.right"
-        case .stopping: "stop.circle.fill"
-        case .degraded: "exclamationmark.octagon.fill"
-        }
-    }
-}
-
-enum StudioObservationAvailability: String, Sendable {
-    case available
-    case stale
-    case unavailable
-}
-
-enum StudioShellStatus: Equatable, Sendable {
-    case disconnected
-    case stale
-    case offline
-    case starting
-    case online
-    case stopping
-    case attention
-
-    static func resolve(
-        connectionState: StudioObservationAvailability,
-        phase: StudioServerPhase,
-        hasCurrentEvidence: Bool
-    ) -> Self {
-        if connectionState == .unavailable { return .disconnected }
-        if connectionState == .stale || !hasCurrentEvidence { return .stale }
-
-        return switch phase {
-        case .offline: .offline
-        case .starting: .starting
-        case .online: .online
-        case .stopping: .stopping
-        case .degraded: .attention
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .disconnected: "Disconnected"
-        case .stale: "Status stale"
-        case .offline: "Offline"
-        case .starting: "Starting"
-        case .online: "Online"
-        case .stopping: "Stopping"
-        case .attention: "Needs attention"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .disconnected: "cable.connector.slash"
-        case .stale: "clock.badge.exclamationmark"
-        case .offline: "circle"
-        case .starting: "arrow.trianglehead.2.clockwise"
-        case .online: "checkmark.circle"
-        case .stopping: "stop.circle"
-        case .attention: "exclamationmark.triangle"
-        }
-    }
-}
-
-struct StudioServiceEvidencePresentation: Equatable, Sendable {
-    let shellStatus: StudioShellStatus
-
-    var connectionAvailability: StudioObservationAvailability {
-        switch shellStatus {
-        case .disconnected: .unavailable
-        case .stale: .stale
-        case .offline, .starting, .online, .stopping, .attention: .available
-        }
-    }
-
-    func availability(
-        for observationAvailability: StudioObservationAvailability
-    ) -> StudioObservationAvailability {
-        switch connectionAvailability {
-        case .unavailable:
-            .unavailable
-        case .stale:
-            observationAvailability == .unavailable ? .unavailable : .stale
-        case .available:
-            observationAvailability
-        }
-    }
-
-    func value(
-        for observationAvailability: StudioObservationAvailability,
-        current: @autoclosure () -> String,
-        stale: String = "Stale",
-        unavailable: String = "Unavailable"
-    ) -> String {
-        switch availability(for: observationAvailability) {
-        case .available: current()
-        case .stale: stale
-        case .unavailable: unavailable
-        }
-    }
-}
-
 enum StudioImageFamily: String, Codable, CaseIterable, Sendable {
     case ubuntu = "Ubuntu"
     case debian = "Debian"
@@ -500,8 +377,12 @@ struct StudioClientSession: Identifiable, Hashable, Sendable {
     }
 
     var formattedRate: String {
-        guard let bytesPerSecond else { return "Unavailable" }
-        return ByteCountFormatter.string(fromByteCount: Int64(bytesPerSecond), countStyle: .file) + "/s"
+        guard let bytesPerSecond, bytesPerSecond.isFinite, bytesPerSecond >= 0 else {
+            return "Unavailable"
+        }
+        // Double(Int64.max) rounds up to 2^63 and cannot be converted back directly.
+        let wholeBytes = Int64(exactly: bytesPerSecond.rounded(.down)) ?? Int64.max
+        return ByteCountFormatter.string(fromByteCount: wholeBytes, countStyle: .file) + "/s"
     }
 
     /// Only a complete current-schema identity may participate in a run or
@@ -662,13 +543,6 @@ struct StudioThroughputPoint: Identifiable, Hashable, Sendable {
     let megabytesPerSecond: Double
 }
 
-enum StudioActivityLevel: String, Sendable {
-    case info = "Info"
-    case success = "Success"
-    case warning = "Warning"
-    case error = "Error"
-}
-
 enum StudioActivityCategory: String, Sendable {
     case general
     case onDeviceAssistance
@@ -720,31 +594,6 @@ struct StudioActivityEvent: Identifiable, Hashable, Sendable {
 
     var accessibilityIdentifier: String {
         "activity.event.\(id.uuidString.lowercased())"
-    }
-}
-
-enum StudioDiagnosticStatus: String, Sendable {
-    case passed = "Passed"
-    case warning = "Review"
-    case failed = "Failed"
-    case running = "Checking"
-
-    var symbol: String {
-        switch self {
-        case .passed: "checkmark.circle.fill"
-        case .warning: "exclamationmark.triangle.fill"
-        case .failed: "xmark.octagon.fill"
-        case .running: "clock.fill"
-        }
-    }
-
-    var priority: Int {
-        switch self {
-        case .failed: 0
-        case .warning: 1
-        case .running: 2
-        case .passed: 3
-        }
     }
 }
 

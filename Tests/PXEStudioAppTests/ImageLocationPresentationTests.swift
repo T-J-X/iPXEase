@@ -376,7 +376,6 @@ struct ImageLocationPresentationTests {
         let model = makeAuthorizedModel(service: service, imageIDs: [imageID])
         var removalSnapshot = model.snapshot
         removalSnapshot.revision += 1
-        removalSnapshot.generatedAt = Date(timeIntervalSince1970: 50_100)
         service.imageRemovalExecutionResults = [.success(removalSnapshot)]
         model.imageLocationManagerImageID = imageID
 
@@ -489,7 +488,6 @@ struct ImageLocationPresentationTests {
         )
         var removalSnapshot = model.snapshot
         removalSnapshot.revision += 1
-        removalSnapshot.generatedAt = currentDate.addingTimeInterval(0.001)
         service.imageRemovalExecutionResults = [.success(removalSnapshot)]
         var refreshed = listing
         refreshed.revision += 1

@@ -154,6 +154,51 @@ struct DownloadCompletionPresentationTests {
         #expect(model.presentedError?.contains("no longer in the library") == true)
     }
 
+    @Test("removal confirmed before a retry cannot delete the newly retained ISO")
+    func changedConfirmation() async throws {
+        let retained = makeJob()
+        var original = retained
+        original.state = .cancelled
+        original.receivedByteCount = 0
+        original.actualSHA256 = nil
+        original.verificationState = .pending
+        original.completedRelativePath = nil
+        let first = DownloadListing(revision: 7, jobs: [original])
+        let latest = DownloadListing(revision: 9, jobs: [retained])
+        try first.validate()
+        try latest.validate()
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.downloadListingResults = [.success(first), .success(latest)]
+        let model = StudioAppModel(service: service)
+        await model.refreshDownloads()
+        let selected = try #require(model.downloadListing.jobs.first)
+        await model.refreshDownloads()
+        model.controlDownload(selected, action: .removeHistory)
+
+        #expect(model.presentedError?.contains("download changed") == true)
+        #expect(!model.isDownloadDomainBusy)
+        #expect(service.downloadControlCalls.isEmpty)
+        #expect(model.downloadListing == latest)
+    }
+
+    @Test("a catalog rollback is reported in place and clears on a current refresh")
+    func downloadReadRecovery() async {
+        let latest = DownloadListing(revision: 9, jobs: [makeJob()])
+        let service = StudioServiceStub()
+        service.downloadListingResults = [.success(latest), .success(.init()), .success(latest)]
+        let model = StudioAppModel(service: service)
+        await model.refreshDownloads()
+        await model.refreshDownloads()
+        #expect(model.downloadListing == latest)
+        #expect(model.downloadFailure?.contains("older") == true)
+        #expect(!model.isRefreshingDownloads)
+        #expect(model.presentedError == nil)
+        await model.refreshDownloads()
+        #expect(model.downloadListing == latest)
+        #expect(model.downloadFailure == nil)
+    }
+
     @Test("download controls explain the real maintenance blocker", arguments: TemporaryBlocker.allCases)
     func preciseTemporaryBlocker(_ blocker: TemporaryBlocker) throws {
         let service = StudioServiceStub()
@@ -172,6 +217,7 @@ struct DownloadCompletionPresentationTests {
 
     private func makeJob(imageID: UUID? = nil) -> DownloadJob {
         let id = UUID()
+        let now = Date(timeIntervalSince1970: 100)
         return DownloadJob(
             id: id,
             providerID: "org.example.provider",
@@ -191,7 +237,7 @@ struct DownloadCompletionPresentationTests {
             stagingRelativePath: "jobs/\(id.uuidString).part",
             completedRelativePath: imageID == nil ? "completed/\(id.uuidString)/recovery.iso" : nil,
             imageID: imageID,
-            completedAt: Date()
+            createdAt: now, updatedAt: now, completedAt: now
         )
     }
 

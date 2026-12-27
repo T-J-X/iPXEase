@@ -98,8 +98,10 @@ working tree before and after building and again before publication. Review
 any changes from XcodeGen or package resolution in a separate commit.
 
 The publisher stages the notarized archive, corresponding source, installer,
-disk image and Cask. It checks release digests, the enclosure URL and length,
-and the Ed25519 signature over the exact ZIP with the pinned public key.
+disk image and Cask. It checks release digests and requires one channel, item
+and enclosure. The Sparkle build and marketing version must match the chosen
+release, including any legacy enclosure attributes. It verifies the enclosure
+URL, byte length and Ed25519 signature over the ZIP with the pinned public key.
 This last check belongs to `publish-update.sh`. Running `generate-appcast.sh`
 alone checks XML structure and signature attribute presence. Verify a genuine
 signed upgrade on macOS and inspect the Cask with Homebrew before release.
@@ -111,8 +113,11 @@ that option. No sibling project participates in packaging or publication.
 
 ## 4. Verification and acceptance
 
-1. Run `make check-portable` and retain the results. Prepare the pinned model
-   and framework on macOS, then run `swift build`, `swift test` and `make check`.
+1. Run `make check-portable-source` on the reviewed revision. Keep the real
+   payload gate open until the [WinPE review](Development.md#review-the-winpe-bootstrap)
+   is complete. Run `make check-portable` with all nine real inputs. Prepare
+   the pinned model and framework on macOS, then run `swift build`, `swift test`
+   and `make check`. Retain the results for each gate.
 2. Regenerate with `xcodegen generate --spec project.yml`. Inspect the diff
    including the UI runner entitlements and service test dependencies.
 3. Check all nine routes and sheets at 900×620 and 1440×900 or larger in

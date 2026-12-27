@@ -17,6 +17,10 @@ PIN = "fU0Of2FTpptiQrUiq77mhf2kQg+INLEIw72uNp71Sfo="
 SIGNATURE = "2Ac3NY7eVIrLFz734Dmfgzkv6BJbLOh33nl12Lcm71sedmMigO44r60SEl6kS5Yb+S8ReMn6gZ0CCGmXW8vhCQ=="
 NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 URL = "https://updates.example.test/release.zip"
+VERSION = "1.0.0-rc.1"
+BUILD = "125"
+BUILD_TAG = f"<s:version>{BUILD}</s:version>"
+VERSION_TAG = f"<s:shortVersionString>{VERSION}</s:shortVersionString>"
 
 
 class UpdateArchiveTests(unittest.TestCase):
@@ -39,17 +43,21 @@ class UpdateArchiveTests(unittest.TestCase):
         self.feed = Path(temp.name) / "appcast.xml"
         self.appcast()
 
-    def appcast(self, *, url=URL, signature=SIGNATURE, length="1", namespace=NAMESPACE, items=1):
+    def appcast(self, *, url=URL, signature=SIGNATURE, length="1", namespace=NAMESPACE, items=1,
+                fields=BUILD_TAG + VERSION_TAG, attributes="", extra=""):
         # A different prefix must work as long as it identifies the Sparkle namespace.
-        item = f'<item><enclosure url="{url}" length="{length}" s:edSignature="{signature}"/></item>'
+        item = (f'<item>{fields}<enclosure url="{url}" length="{length}" '
+                f'key:edSignature="{signature}" {attributes}/></item>')
         self.feed.write_text(
-            f'<rss version="2.0" xmlns:s="{namespace}"><channel>{item * items}</channel></rss>',
+            f'<rss version="2.0" xmlns:s="{NAMESPACE}" xmlns:key="{namespace}">'
+            f'<channel>{item * items}{extra}</channel></rss>',
             encoding="utf-8",
         )
 
     def verify(self, *, pin=PIN, ok=False):
         result = subprocess.run(
-            [self.checker, self.feed, self.archive, URL, pin], capture_output=True, text=True, timeout=15
+            [self.checker, self.feed, self.archive, URL, pin, VERSION, BUILD],
+            capture_output=True, text=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0 if ok else 65, result.stderr or result.stdout)
         self.assertNotIn(pin, result.stderr)
@@ -81,6 +89,43 @@ class UpdateArchiveTests(unittest.TestCase):
                        dict(namespace="https://example.invalid/"), dict(items=0), dict(items=2)):
             with self.subTest(fields=fields):
                 self.appcast(**fields)
+                self.verify()
+
+    def test_release_metadata_must_match_the_publisher(self):
+        for fields in (
+            "", BUILD_TAG, VERSION_TAG,
+            BUILD_TAG + "<s:shortVersionString>1.0.0</s:shortVersionString>",
+            "<s:version>124</s:version>" + VERSION_TAG,
+            BUILD_TAG * 2 + VERSION_TAG, BUILD_TAG + VERSION_TAG * 2,
+            "<version>125</version>" + VERSION_TAG,
+            "<s:version><b>125</b></s:version>" + VERSION_TAG,
+        ):
+            with self.subTest(fields=fields):
+                self.appcast(fields=fields)
+                self.verify()
+
+    def test_missing_publisher_arguments_fail_closed(self):
+        result = subprocess.run(
+            [self.checker, self.feed, self.archive, URL, PIN], capture_output=True, text=True, timeout=15
+        )
+        self.assertEqual(result.returncode, 64, result.stderr or result.stdout)
+        self.assertNotIn(PIN, result.stderr)
+
+    def test_legacy_enclosure_versions_must_agree(self):
+        legacy = f's:version="{BUILD}" s:shortVersionString="{VERSION}"'
+        self.appcast(fields="", attributes=legacy)
+        self.verify(ok=True)
+        self.appcast(attributes=legacy)
+        self.verify(ok=True)
+        for attributes in ('s:version="126"', 's:shortVersionString="0.1"'):
+            with self.subTest(attributes=attributes):
+                self.appcast(attributes=attributes)
+                self.verify()
+
+    def test_one_archive_cannot_qualify_another_item_or_channel(self):
+        for extra in ("<item><title>Other update</title></item>", "</channel><channel>"):
+            with self.subTest(extra=extra):
+                self.appcast(extra=extra)
                 self.verify()
 
     def test_unapproved_xml_structure(self):

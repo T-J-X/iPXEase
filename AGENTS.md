@@ -2,19 +2,18 @@
 
 ## Product and scope
 
-The repository root (`/Users/terry/Documents/IPXease/IPXease-App`) is the native
-macOS **IPXease** application. Its SwiftUI UI is in `Sources/PXEStudioApp`;
-domain code is in `Sources/PXECore`; production services are in
-`Sources/PXEServiceKit`; the privileged daemon is in `Sources/PXEStudioDaemon`.
+Locate the native macOS **IPXease** checkout with `git rev-parse --show-toplevel`.
+SwiftUI lives in `Sources/PXEStudioApp`, domain code in `Sources/PXECore`,
+production services in `Sources/PXEServiceKit` and the privileged daemon in
+`Sources/PXEStudioDaemon`.
 The retired website is outside this project's scope. Build the native app,
 fixtures and release artifacts entirely from this checkout. Historical
 campaigns retain their own archives and evidence.
 
-Read `README.md`, `Docs/Development.md`, `Docs/MASTER_ARCHITECT_PLAN.md`, and
-the relevant current source before changing an area. Use [SKILLS.md](SKILLS.md)
-to select narrowly relevant skills (especially `ipxease-ui-polish`,
-`swiftui-design-principles`, `frontend-design`, and
-`ipxease-distribution-updates`).
+Start with the [current native queue](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue).
+Read `README.md`, `Docs/Development.md`, `Docs/MASTER_ARCHITECT_PLAN.md` and
+the relevant source. [SKILLS.md](SKILLS.md) distinguishes the three tracked
+project skills from optional host tools.
 The current product, scheme and application executable are IPXease; its bundle
 is IPXease.app. Preserve internal PXEStudio targets, dev.pxestudio signing/service
 identities, data roots and preference keys; Scripts/PXEStudio maps the old developer command
@@ -43,7 +42,7 @@ For a completion campaign, read the full
 [canonical architecture and goal plan](Docs/PXEASE_CANONICAL_COMPLETION_ARCHITECTURE_AND_GOAL_PLAN_2026-08-11.md),
 including its dated updates, then the
 [current project runbook](Docs/validation/PROJECT_COMPLETION_RUNBOOK_2026-09-30.md)
-and [status/handoff updates](Docs/PXEASE_COMPLETE_PROJECT_STATUS_AND_NEXT_CHAT_HANDOFF_2026-08-11.md).
+and [archived status and handoff updates](https://github.com/T-J-X/iPXEase/blob/39e5497a5aa30637e6a37435652bf94d28700b6c/Docs/PXEASE_COMPLETE_PROJECT_STATUS_AND_NEXT_CHAT_HANDOFF_2026-08-11.md).
 Use the [v5 scope record](Docs/validation/R0_EXECUTION_SCOPE_2026-08-29-v5.md)
 with subsequent explicit owner decisions. The
 [September app audit](Docs/validation/APP_COMPLETION_AUDIT_2026-09-30.md) records
@@ -51,7 +50,7 @@ entry-state gaps; the [modernization record](Docs/validation/UI_MODERNIZATION_20
 records later implementation and candidate evidence. Recheck their dates and
 identities instead of treating every recorded gap as still present.
 
-The [V14 authority index](CODEX_LUNA_R0_RUNBOOK_V14/V14_AUTHORITY_INDEX.md) and
+The [archived V14 authority index](https://github.com/T-J-X/iPXEase/blob/39e5497a5aa30637e6a37435652bf94d28700b6c/CODEX_LUNA_R0_RUNBOOK_V14/V14_AUTHORITY_INDEX.md) and
 packet retain the operational pass contracts and immutable historical
 attestation. Use the current runbook to select the next applicable checkpoint;
 do not restart at its old Build 98 entry or freeze current design to Pass 09.
@@ -73,13 +72,16 @@ required input is unavailable; record the affected gate truthfully.
 
 ## Current completion order
 
-The owner's October 10 direction is to finish software implementation before
-physical testing. Use `Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md`
-for the active implementation ownership and completion queue. Keep relevant
+Use the workboard above for active tasks. The owner's October 10 direction
+is to finish software implementation before physical testing. Keep relevant
 build/regression checks, but defer new physical PXE and installation campaigns
 until the software work is complete and the owner resumes that stage. Deferred
 hardware results remain unproved; do not make them a prerequisite for fixing
 independent UI, configuration, assistant, driver or lifecycle defects.
+
+Treat this as a professional Mac product. Preserve its artwork, native controls,
+operator privacy and honest recovery guidance. Keep commercial terms, account
+rollout and distribution decisions with the owner.
 
 ## Parallel work
 
@@ -101,6 +103,12 @@ interaction. Coordinate before touching `.build`, `PXEStudio.xcodeproj`, `dist`,
 the installed app/helper, or the same desktop session. Independent source edits
 and read-only review can continue during a build. After integrating source
 changes, the build owner verifies the resulting candidate.
+
+For cloud handoff, recheck the signed recovery and review heads. Supply the
+exact parent, candidate tree, source-only diff, SHA-256 and executed checks.
+The owner signs locally with GPG after verifying the tree. Never push a cloud
+checkpoint as the owner. Reconcile concurrent changes before advancing a
+review branch. Keep independent work moving while a signature is pending.
 
 ## Implementation invariants
 
@@ -175,9 +183,11 @@ changes, the build owner verifies the resulting candidate.
 
 ## Build and verification
 
-Check the selected toolchain with `xcode-select -p` and `swift --version`; source
-requirements are in `Package.swift` and `project.yml`. Do not infer the current
-toolchain or installed candidate from a historical document.
+Start with the [portable tool checks](Docs/Development.md#portable-checks).
+Use synthetic fixtures and pinned caches in a source-only environment. Check
+`xcode-select -p`, `xcodebuild -version` and `xcrun swift --version` on a Mac.
+Read `Package.swift` and `project.yml` for current requirements. Verify the
+installed pair independently.
 
 Check storage headroom before a long build campaign or live media preparation.
 The production boot-payload budget retains a 10 GiB free-space reserve.
@@ -191,7 +201,8 @@ Do not lower production reserves to make tests pass.
 
 | Purpose | Command from repository root |
 | --- | --- |
-| Portable domain, journal and release fixtures | `make check-portable` |
+| Source review with inert boot fixtures | `make check-portable-source` |
+| Portable checks including real boot payloads | `make check-portable` |
 | Focused native regression | `swift test --filter <relevant suite>` |
 | SwiftPM compile/tests | `swift build`; `swift test` |
 | Full native repository gate | `make check` / `./Scripts/check.sh` |

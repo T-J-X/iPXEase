@@ -52,7 +52,13 @@ public struct DNSMasqRuntimeObservationParser: Sendable {
     public func parseBounded(_ output: String, maximumLineCount: Int = 128) -> [DNSMasqRuntimeObservation] {
         let lines = output.split(whereSeparator: { $0.isNewline })
         let limit = max(1, maximumLineCount)
-        var observations = lines.prefix(limit).compactMap { parse(String($0)) }
+        var observations = lines.prefix(limit).compactMap { line -> DNSMasqRuntimeObservation? in
+            // A line we cannot inspect is a loss, unlike an ordinary diagnostic.
+            guard line.utf8.count <= Self.maximumLineBytes else {
+                return .gap(droppedOutputCount: 1)
+            }
+            return parse(String(line))
+        }
         if lines.count > limit {
             observations.append(.gap(droppedOutputCount: lines.count - limit))
         }
@@ -223,13 +229,168 @@ public struct HTTPTransferTelemetryRecord: Codable, Sendable, Equatable {
     }
 
     public static func decodeTelemetryLine(_ line: String) throws -> Self? {
-        guard line.hasPrefix(linePrefix) else { return nil }
-        let encoded = line.dropFirst(linePrefix.count)
-        guard !encoded.isEmpty, encoded.utf8.count <= maximumEncodedBytes else {
+        // This is a wire prefix. A combining scalar in the body can extend
+        // its trailing space into a different Swift Character.
+        guard line.utf8.starts(with: linePrefix.utf8) else { return nil }
+        let encoded = line.utf8.dropFirst(linePrefix.utf8.count)
+        guard !encoded.isEmpty, encoded.count <= maximumEncodedBytes else {
             throw HTTPTransferTelemetryContractError.invalid
         }
-        let record = try JSONDecoder().decode(Self.self, from: Data(encoded.utf8))
+        let record = try JSONDecoder().decode(Self.self, from: Data(encoded))
         try record.validate()
         return record
+    }
+}
+
+extension PXECore.ThroughputSnapshot {
+    /// Compare at the response boundary. A snapshot can suspend long enough for
+    /// a rate to expire or for a new transfer to finish while it is being built.
+    func rateObservation(
+        observedAt: Date, reportedAt: Date, monitoring: Bool
+    ) -> PXECore.TelemetryValue<Self> {
+        let age = reportedAt.timeIntervalSince(observedAt)
+        guard monitoring, (0...15).contains(age) else {
+            return .stale(value: self, observedAt: observedAt)
+        }
+        return .available(value: self, observedAt: observedAt)
+    }
+}
+
+/// One reader numbers bounded chunks in stream order. A discarded prefix
+/// consumes a position too. A slow consumer can then locate each loss even
+/// if it already dequeued an older, intact chunk when the buffer overflowed.
+struct ProcessOutputChunk: Sendable {
+    static let maximumChunkByteCount = 16 * 1_024
+    static let maximumBufferedChunks = 32
+    let data: Data
+    private let position: UInt64
+
+    static func makeStream() -> (stream: AsyncStream<Self>, continuation: AsyncStream<Self>.Continuation) {
+        // The newest chunk is retained, so any loss is observed before
+        // processing its successor, including the final chunk at EOF.
+        AsyncStream.makeStream(of: Self.self, bufferingPolicy: .bufferingNewest(maximumBufferedChunks))
+    }
+
+    struct Reader {
+        private var position: UInt64 = 0
+
+        mutating func chunk(_ data: Data) -> ProcessOutputChunk {
+            let bounded: Data
+            if data.count > maximumChunkByteCount {
+                position &+= 1
+                bounded = Data(data.suffix(maximumChunkByteCount))
+            } else {
+                bounded = data
+            }
+            defer { position &+= 1 }
+            return ProcessOutputChunk(data: bounded, position: position)
+        }
+    }
+
+    struct Cursor {
+        private var expectedPosition: UInt64 = 0
+
+        mutating func dropped(before chunk: ProcessOutputChunk) -> Int {
+            defer { expectedPosition = chunk.position &+ 1 }
+            return Int(clamping: chunk.position &- expectedPosition)
+        }
+    }
+}
+
+struct DNSMasqOutputFramer: Sendable {
+    static let maximumPendingByteCount = 64 * 1_024
+    private var pending = Data()
+    private var discardingUntilNewline = false
+
+    mutating func ingest(
+        _ data: Data,
+        streamLoss: Bool = false,
+        onOversizedLine: () -> Void = {}
+    ) -> [String] {
+        var outputs = [String]()
+        var data = data
+        if streamLoss {
+            pending.removeAll(keepingCapacity: true)
+            discardingUntilNewline = true
+            outputs.append("[dnsmasq output dropped before redaction]\n")
+        }
+        if discardingUntilNewline {
+            guard let newline = data.firstIndex(of: 0x0A) else { return outputs }
+            data = Data(data[data.index(after: newline)...])
+            discardingUntilNewline = false
+        }
+        pending.append(data)
+        if let newline = pending.lastIndex(of: 0x0A) {
+            let end = pending.index(after: newline)
+            outputs.append(String(decoding: pending[..<end], as: UTF8.self))
+            pending.removeSubrange(..<end)
+        }
+        if pending.count > Self.maximumPendingByteCount {
+            onOversizedLine()
+            pending.removeAll(keepingCapacity: true)
+            discardingUntilNewline = true
+            outputs.append("[oversized dnsmasq output line dropped before redaction]\n")
+        }
+        return outputs
+    }
+
+    mutating func finish() -> [String] {
+        var outputs = [String]()
+        if !discardingUntilNewline, !pending.isEmpty {
+            outputs.append(String(decoding: pending, as: UTF8.self))
+        }
+        pending.removeAll(keepingCapacity: false)
+        discardingUntilNewline = false
+        return outputs
+    }
+}
+
+struct ChildProcessOutputFramer: Sendable {
+    static let maximumPendingByteCount = 64 * 1_024
+    private var pending = Data()
+    private var discardingUntilNewline = false
+
+    mutating func ingest(
+        _ incoming: Data,
+        streamLoss: Bool = false,
+        onOversizedTelemetry: () -> Void = {}
+    ) -> [String] {
+        var data = incoming
+        var lines: [String] = []
+        if streamLoss {
+            pending.removeAll(keepingCapacity: true)
+            discardingUntilNewline = true
+            lines.append("[child output dropped before telemetry parsing]\n")
+        }
+        if discardingUntilNewline {
+            guard let newline = data.firstIndex(of: 0x0A) else { return lines }
+            data = Data(data[data.index(after: newline)...])
+            discardingUntilNewline = false
+        }
+        pending.append(data)
+        while let newline = pending.firstIndex(of: 0x0A) {
+            let end = pending.index(after: newline)
+            lines.append(String(decoding: pending[..<end], as: UTF8.self))
+            pending.removeSubrange(..<end)
+        }
+        if pending.count > Self.maximumPendingByteCount {
+            if pending.starts(with: HTTPTransferTelemetryRecord.linePrefix.utf8) {
+                onOversizedTelemetry()
+            }
+            pending.removeAll(keepingCapacity: true)
+            discardingUntilNewline = true
+            lines.append("[oversized child output line dropped before telemetry parsing]\n")
+        }
+        return lines
+    }
+
+    mutating func finish() -> [String] {
+        var lines = [String]()
+        if !discardingUntilNewline, !pending.isEmpty {
+            lines.append(String(decoding: pending, as: UTF8.self))
+        }
+        pending.removeAll(keepingCapacity: false)
+        discardingUntilNewline = false
+        return lines
     }
 }

@@ -74,6 +74,7 @@ protocol StudioUpdating: AnyObject {
 
     func checkForUpdates()
     func retryDeferredInstallation()
+    func cancelPendingInstallation()
 }
 
 @MainActor
@@ -84,7 +85,10 @@ final class StudioUpdateController: NSObject, StudioUpdating, SPUUpdaterDelegate
     var installationPreparation: (() async throws -> Void)?
 
     private(set) var state: StudioUpdateState {
-        didSet { stateDidChange?(state) }
+        didSet {
+            if !state.holdsLifecycleMaintenance { cancelPendingInstallation() }
+            stateDidChange?(state)
+        }
     }
     private var controller: SPUStandardUpdaterController?
     private var pendingInstallation: (version: String, handler: () -> Void)?
@@ -183,6 +187,12 @@ final class StudioUpdateController: NSObject, StudioUpdating, SPUUpdaterDelegate
         beginPendingInstallationPreparation()
     }
 
+    func cancelPendingInstallation() {
+        installationPreparationTask?.cancel()
+        installationPreparationTask = nil
+        pendingInstallation = nil
+    }
+
     func postponeInstallationUntilPrepared(
         version: String,
         installHandler: @escaping () -> Void
@@ -236,28 +246,30 @@ final class StudioUpdateController: NSObject, StudioUpdating, SPUUpdaterDelegate
 
     private func beginPendingInstallationPreparation() {
         guard installationPreparationTask == nil,
-              let pendingInstallation else { return }
+              let version = pendingInstallation?.version else { return }
         guard let installationPreparation else {
             state = .installationDeferred(
-                version: pendingInstallation.version,
+                version: version,
                 reason: "IPXease could not confirm that privileged work stopped. Keep the app open and retry."
             )
             return
         }
 
-        state = .installing(pendingInstallation.version)
+        state = .installing(version)
         installationPreparationTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             do {
                 try await installationPreparation()
-                guard let admittedInstallation = self.pendingInstallation else { return }
+                // A Stop can finish after an abort or quit, even when cancelled.
+                guard !Task.isCancelled, let admittedInstallation = self.pendingInstallation else { return }
                 self.pendingInstallation = nil
                 self.installationPreparationTask = nil
                 admittedInstallation.handler()
             } catch {
+                guard !Task.isCancelled else { return }
                 self.installationPreparationTask = nil
                 self.state = .installationDeferred(
-                    version: pendingInstallation.version,
+                    version: version,
                     reason: "Installation is paused because IPXease could not confirm a safe Stop: \(error.localizedDescription)"
                 )
             }

@@ -1,42 +1,51 @@
 ---
 name: ipxease-distribution-updates
-description: Dual-mode .pkg, .dmg, Homebrew Cask (Casks/ipxease.rb), and Sparkle 2 Ed25519 update stream (appcast.xml) packaging and release publishing for IPXease. Use when building installers, disk images, Homebrew casks, or configuring/publishing Sparkle updates.
+description: Review IPXease paired installers, disk images, Homebrew Casks and Sparkle 2 updates. Use for local packaging, signed release preparation, update verification and publication boundaries.
 ---
 
-# IPXease Distribution (`.pkg`, `.dmg`, Homebrew Cask) & Sparkle 2 Update Stream
+# IPXease distribution and updates
 
-This skill governs packaging and update publishing for **IPXease** (`IPXease.app`, bundle ID `dev.pxestudio.app`) and its paired privileged LaunchDaemon (`PXEStudioDaemon`, label `dev.pxestudio.daemon`).
+Read the [distribution plan](../../../Docs/MASTER_ARCHITECT_PLAN.md#32-native-packaging-and-updates)
+and `Scripts/publish-update.sh`. Preserve the `IPXease.app` bundle identifier
+`dev.pxestudio.app` and paired LaunchDaemon `dev.pxestudio.daemon`. Keep signing
+credentials, installer output and archived evidence outside source patches.
 
-## 1. Dual-Mode Signing Architecture (`--mode local` vs `--mode release`)
+## Check the intended action
 
-Because `IPXease` uses a privileged LaunchDaemon (`PXEStudioDaemon`) for UDP 67/69/4011 and protected SMB operations:
-- **Local / Self-Signed Mode (`--mode local`)**:
-  - Uses `Scripts/build-local-helper-installer.sh` to build a universal (`arm64 + x86_64`) Release archive signed with exact ad-hoc/local identities and paired CDHashes in `/Library/Application Support/PXEase/peer-pair.plist`, bootstrapping `/Library/LaunchDaemons/dev.pxestudio.daemon.plist` via the administrator-approved `.pkg` postinstall script.
-- **Developer ID + Notarized Mode (`--mode release`)**:
-  - Uses `Scripts/build-app.sh`, `Scripts/build-installer.sh`, and `Scripts/notarize-installer.sh` with `TEAM_ID`, `SIGN_IDENTITY` (`Developer ID Application`), `INSTALLER_SIGN_IDENTITY` (`Developer ID Installer`), and `NOTARY_PROFILE`.
-- **Safety Rule**: Release mode must fail closed if Developer ID credentials are missing; never silently downgrade `--mode release` to ad-hoc signing.
+- Use `make check-portable-source` for inert fixtures. Review the local plan
+  with `./Scripts/publish-update.sh --mode local --dry-run`. These checks
+  establish no signature, installation or network result.
+- For a private Mac package, check the paired CDHashes and architecture slices
+  from `Scripts/build-local-helper-installer.sh`. Local mode stages a private
+  installer and unsigned disk image. Keep them private.
+- For an authorized release, require a clean reviewed commit, explicit version
+  and increasing build, Developer ID Application and Installer identities,
+  matching team, notary profile and the existing Sparkle key. Stop on missing
+  inputs. Never fall back to local signing.
+- Keep publication separate. Only an explicitly authorized GitHub release
+  may use `--publish-github`. Do not mirror artifacts into another project.
 
-## 2. Deliverables Required for Every Release Candidate
+## Verify one release
 
-1. **Paired `.pkg` Installer (`IPXease-<version>-<build>.pkg`)**:
-   - Installs `/Applications/IPXease.app`, verifies catalog reader compatibility (`IPXeaseCatalogSchemaVersion`), and registers/verifies `dev.pxestudio.daemon`.
-2. **Disk Image (`Scripts/build-dmg.sh` → `IPXease-<version>-<build>.dmg`)**:
-   - Packages the verified `.pkg` installer (plus `README / Install Guide` and `Uninstall IPXease.command` companion) into a compressed `UDZO` `.dmg` image via `hdiutil`, emitting a `.sha256` digest file.
-3. **Homebrew Cask (`Packaging/Homebrew/Casks/ipxease.rb` via `Scripts/generate-homebrew-cask.sh`)**:
-   - Uses `pkg "IPXease-#{version.csv.first}-#{version.csv.second}.pkg"` inside the `.dmg` (or direct `.pkg` URL) so `brew install --cask ipxease` runs the `.pkg` installer and properly registers the privileged `dev.pxestudio.daemon` helper in both local and notarized modes.
-   - Includes `livecheck` pointing to `appcast.xml` (`strategy :sparkle`), `depends_on macos: ">= :tahoe"`, and complete `uninstall` and `zap` stanzas.
-4. **Sparkle 2 Ed25519 Update Stream (`Scripts/setup-sparkle-keys.sh`, `Scripts/generate-appcast.sh`, `Scripts/publish-update.sh`)**:
-   - `StudioUpdateConfiguration` (`Sources/PXEStudioApp/StudioUpdateController.swift`) requires:
-     - `SUFeedURL` (`PXE_STUDIO_SPARKLE_FEED_URL` in `project.yml`): HTTPS URL without query parameters, credentials, or fragments (default: `https://github.com/T-J-X/IPXease/releases/latest/download/appcast.xml`).
-     - `SUPublicEDKey` (`PXE_STUDIO_SPARKLE_PUBLIC_ED_KEY` in `project.yml`): Base64-encoded 32-byte Ed25519 public key.
-     - Monotonic numeric `CFBundleVersion` (`CURRENT_PROJECT_VERSION`).
-   - Private key storage: stored outside git at `~/.config/ipxease/sparkle_ed25519_private.key` with `0600` permissions (enforced by `Scripts/generate-appcast.sh` lines 34–38).
-   - `Scripts/publish-update.sh` orchestrates the end-to-end release: builds `.pkg` + `.dmg` + Sparkle archive, runs `Scripts/generate-appcast.sh`, updates `Packaging/Homebrew/Casks/ipxease.rb`, mirrors `appcast.xml` to `../IPXease-Website/public/updates/appcast.xml` when present, and optionally publishes to GitHub Releases via `gh release`.
-
-## 3. Verification Checklist
-
-- [ ] `plutil -extract SUFeedURL raw -o - IPXease.app/Contents/Info.plist` returns a valid `https://` URL.
-- [ ] `plutil -extract SUPublicEDKey raw -o - IPXease.app/Contents/Info.plist` decodes to exactly 32 bytes.
-- [ ] `ruby -c Packaging/Homebrew/Casks/ipxease.rb` exits `0`.
-- [ ] `hdiutil verify dist/.../IPXease-*.dmg` exits `0`.
-- [ ] `Scripts/generate-appcast.sh` verifies `<sparkle:edSignature>` across all enclosures in `appcast.xml`.
+1. Inspect `project.yml` and `Sources/PXEStudioApp/StudioUpdateConfiguration.swift`.
+   Sparkle 2.9.5 has a pinned public key and an empty default feed. Keep the
+   feed unset pending approval. Check the selected HTTPS feed, download prefix,
+   Cask homepage and built Info.plist. Reject embedded credentials, query
+   strings and fragments. Verify the existing owner-only key against the
+   public pin using `Scripts/setup-sparkle-keys.sh --check` on the signing Mac.
+   Never initialize, rotate or export a key as a diagnostic.
+2. Inspect only the selected run under `dist/releases/`. Require the universal
+   app, corresponding source, notarized update ZIP, signed and notarized
+   installer and verified DMG. Check identities, receipts, payload digests,
+   catalog reader compatibility and interrupted upgrade recovery.
+3. Trace the Cask from `Packaging/Homebrew/Casks/ipxease.rb.in` through
+   `Scripts/generate-homebrew-cask.sh --verify` to the run's `assets/ipxease.rb`.
+   Check the generated Ruby syntax, DMG digest, embedded package path and
+   removal safeguards. Preserve the template.
+4. Treat the appcast signature attribute as a structural check only.
+   Confirm the publisher runs `Scripts/verify-update-archive.swift` against
+   the exact ZIP, pinned public key, expected URL, version and build. Require
+   a single release, matching length and a valid signature over those bytes.
+   Recheck source identity and all staged digest files before handoff.
+5. Record observed results separately for source checks, actual signing,
+   installation, authenticated update and any authorized publication.

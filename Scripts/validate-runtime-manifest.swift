@@ -77,21 +77,35 @@ func integer(_ value: Any?, equals expected: Int) -> Bool {
 
 // JSONSerialization keeps only one value per key. Compare the number of
 // member separators before and after parsing to reject ambiguous manifests.
-// Ignore colons inside strings, including escaped quotes and backslashes.
-func fieldCount(_ json: Data) -> Int {
+// Ignore punctuation inside strings, including escaped quotes and backslashes.
+// Foundation also accepts trailing commas that the packaging verifier rejects.
+func fieldCount(_ json: Data) throws -> Int {
     var count = 0
     var quoted = false
     var escaped = false
+    var afterComma = false
     for byte in json {
-        if escaped {
-            escaped = false
-        } else if quoted && byte == UInt8(ascii: "\\") {
-            escaped = true
-        } else if byte == UInt8(ascii: "\"") {
-            quoted.toggle()
-        } else if !quoted && byte == UInt8(ascii: ":") {
-            count += 1
+        if quoted {
+            if escaped {
+                escaped = false
+            } else if byte == UInt8(ascii: "\\") {
+                escaped = true
+            } else if byte == UInt8(ascii: "\"") {
+                quoted = false
+            }
+            continue
         }
+        switch byte {
+        case 0x09, 0x0A, 0x0D, 0x20: continue
+        case UInt8(ascii: "\""): quoted = true
+        case UInt8(ascii: ":"): count += 1
+        case UInt8(ascii: "]"), UInt8(ascii: "}"):
+            guard !afterComma else {
+                throw ManifestValidationError(description: "trailing comma in runtime manifest")
+            }
+        default: break
+        }
+        afterComma = byte == UInt8(ascii: ",")
     }
     return count
 }
@@ -176,11 +190,14 @@ func run() throws {
     }
     defer { close(root) }
     let input = try readFile("manifest.json", under: root)
+    guard !input.contains(0), !input.starts(with: [0xEF, 0xBB, 0xBF]) else {
+        throw ManifestValidationError(description: "expected UTF-8 manifest without a byte order mark")
+    }
     guard var manifest = try JSONSerialization.jsonObject(with: input) as? [String: Any],
           integer(manifest["schemaVersion"], equals: 2) else {
         throw ManifestValidationError(description: "manifest schemaVersion must be 2")
     }
-    guard !input.contains(0), try fieldCount(input) == fieldCount(JSONSerialization.data(withJSONObject: manifest)) else {
+    guard try fieldCount(input) == fieldCount(JSONSerialization.data(withJSONObject: manifest)) else {
         throw ManifestValidationError(description: "duplicate fields or invalid manifest encoding")
     }
     let checked = try validatePayloads(&manifest, root: root, updateWinPE: options.updateWinPE)

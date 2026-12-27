@@ -6,6 +6,35 @@ import Testing
 
 @Suite("User-trusted download sources")
 struct UserTrustedDownloadSourceTests {
+    @Test("an inactive source preserves the reviewed bytes through reopen and activation")
+    func inactiveProviderRoundTrip() async throws {
+        let fixture = try UserSourceFixture()
+        defer { fixture.cleanup() }
+        let file = fixture.root.appendingPathComponent("provider.sqlite3")
+        let request = fixture.installRequest
+        let provider = try request.verifiedProvider()
+        let installed = try await CatalogStore(catalogURL: file).installDownloadProvider(
+            provider, activate: false, expectedRevision: 0, installedAt: request.trustedAt
+        )
+        #expect(installed.providers.isEmpty)
+
+        let reopened = CatalogStore(catalogURL: file)
+        let stored = try await reopened.installedDownloadProvider(
+            providerID: provider.manifest.providerID,
+            version: provider.manifest.version,
+            manifestSHA256: provider.manifestSHA256
+        )
+        let manifest = try #require(stored)
+        #expect(manifest == provider.manifest)
+        #expect(try DownloadProviderCanonicalizer.encode(manifest) == provider.canonicalManifest)
+
+        let active = try await reopened.installDownloadProvider(
+            provider, activate: true, expectedRevision: installed.revision, installedAt: request.trustedAt
+        )
+        #expect(active.providers == [provider.manifest])
+        #expect(try await CatalogStore(catalogURL: file).downloadListing() == active)
+    }
+
     @Test("verified user source downloads exact bytes, survives restart, and removes after history")
     func lifecycleAndRestart() async throws {
         let fixture = try UserSourceFixture()
@@ -15,10 +44,15 @@ struct UserTrustedDownloadSourceTests {
         #expect(initial.providers.count == 3)
 
         var request = fixture.installRequest
+        // The in-process editor supplies Date() directly, without a wire round trip.
+        request.trustedAt = request.trustedAt.addingTimeInterval(0.25)
         request.expectedRevision = initial.revision
         let installed = try await manager.installUserTrustedSource(request)
         let provider = try #require(installed.providers.first(where: { $0.providerID == request.providerID }))
         let artifact = try #require(provider.artifacts.first)
+        #expect(provider.createdAt == fixture.installRequest.trustedAt)
+        let expected = try request.verifiedProvider()
+        #expect(provider == expected.manifest)
         #expect(provider.trustTier == .userTrusted)
         #expect(artifact.publisherVerification.kind == .explicitLocalUserTrustDigest)
         #expect(artifact.publisherVerification.checksumSignatureURL == nil)

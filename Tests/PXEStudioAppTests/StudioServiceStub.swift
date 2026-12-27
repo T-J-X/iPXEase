@@ -139,6 +139,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var testClientStopHandler: (() async throws -> PXECore.TestClientStatus)?
     var helperMaintenanceResults: [Result<StudioSnapshot, any Error>] = []
     var helperMaintenanceCalls = 0
+    var helperMaintenanceHandler: (() async throws -> StudioSnapshot)?
     var diagnosticResults: [Result<StudioSnapshot, any Error>] = []
     var diagnosticHandler: (() async throws -> StudioSnapshot)?
     var diagnosticCalls = 0
@@ -212,6 +213,7 @@ final class StudioServiceStub: StudioServiceFacade {
     }
     func prepareForHelperMaintenance() async throws -> StudioSnapshot {
         helperMaintenanceCalls += 1
+        if let helperMaintenanceHandler { return try await helperMaintenanceHandler() }
         guard !helperMaintenanceResults.isEmpty else { return initialSnapshot }
         return try helperMaintenanceResults.removeFirst().get()
     }

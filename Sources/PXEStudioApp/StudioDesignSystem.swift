@@ -1,17 +1,5 @@
 import SwiftUI
 
-enum StudioBrand {
-    static let displayName = "IPXease"
-    static let githubUsername = "T-J-X"
-    static let githubProfileURL = URL(string: "https://github.com/T-J-X")!
-    static let creationYear = 2026
-
-    /// Present current product prose without changing signed catalog or pack bytes.
-    static func displayReleaseNotes(_ notes: String) -> String {
-        notes.replacingOccurrences(of: "PXEase ", with: "\(displayName) ")
-    }
-}
-
 enum StudioPalette {
     enum SurfaceRole: CaseIterable {
         case canvas

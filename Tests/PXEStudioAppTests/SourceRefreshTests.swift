@@ -721,7 +721,6 @@ struct SourceRefreshTests {
         let model = authorizedModel(service: service)
         var refreshedSnapshot = model.snapshot
         refreshedSnapshot.revision += 1
-        refreshedSnapshot.generatedAt = model.snapshot.generatedAt.addingTimeInterval(1)
         refreshedSnapshot.images = [makeReferencedImage(
             id: canonicalImageID,
             checksum: priorIdentity.contentSHA256 ?? "",
@@ -794,7 +793,6 @@ struct SourceRefreshTests {
         let model = authorizedModel(service: service)
         var refreshedSnapshot = model.snapshot
         refreshedSnapshot.revision += 1
-        refreshedSnapshot.generatedAt = model.snapshot.generatedAt.addingTimeInterval(1)
         refreshedSnapshot.images = [makeReferencedImage(
             id: canonicalImageID,
             checksum: "",

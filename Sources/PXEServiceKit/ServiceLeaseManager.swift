@@ -4,6 +4,9 @@ import Foundation
 public struct ServiceLeaseStateMachine: Sendable, Equatable {
     public private(set) var current: ServiceLease?
     public let timeToLive: TimeInterval
+    // The runner keeps an in-memory deadline across sleep. The wall date is a
+    // stable projection for the Test Boot bridge, changed only on renewal.
+    private var elapsedDeadline: ContinuousClock.Instant?
 
     public init(timeToLive: TimeInterval = 30, current: ServiceLease? = nil) {
         self.timeToLive = max(5, timeToLive)
@@ -12,20 +15,34 @@ public struct ServiceLeaseStateMachine: Sendable, Equatable {
 
     @discardableResult
     public mutating func acquire(ownerPID: Int32, now: Date = Date()) -> ServiceLease {
+        acquire(ownerPID: ownerPID, now: now, elapsedNow: nil)
+    }
+
+    @discardableResult
+    mutating func acquire(ownerPID: Int32, now: Date, elapsedNow: ContinuousClock.Instant?) -> ServiceLease {
         let lease = ServiceLease(ownerPID: ownerPID, expiresAt: now.addingTimeInterval(timeToLive))
+        elapsedDeadline = deadline(after: elapsedNow)
         current = lease
         return lease
     }
 
     @discardableResult
     public mutating func heartbeat(leaseID: UUID, ownerPID: Int32, now: Date = Date()) throws -> ServiceLease {
+        try heartbeat(leaseID: leaseID, ownerPID: ownerPID, now: now, elapsedNow: nil)
+    }
+
+    @discardableResult
+    mutating func heartbeat(
+        leaseID: UUID, ownerPID: Int32, now: Date, elapsedNow: ContinuousClock.Instant?
+    ) throws -> ServiceLease {
         guard var lease = current,
               lease.id == leaseID,
               lease.ownerPID == ownerPID,
-              lease.expiresAt > now else {
+              !isExpired(at: now, elapsedNow: elapsedNow) else {
             throw ServiceError.leaseRejected
         }
         lease.expiresAt = now.addingTimeInterval(timeToLive)
+        elapsedDeadline = deadline(after: elapsedNow)
         current = lease
         return lease
     }
@@ -37,7 +54,7 @@ public struct ServiceLeaseStateMachine: Sendable, Equatable {
     public mutating func reclaim(leaseID: UUID, ownerPID: Int32, now: Date = Date()) throws -> ServiceLease {
         guard let lease = current,
               lease.id == leaseID,
-              lease.expiresAt > now else {
+              !isExpired(at: now) else {
             throw ServiceError.leaseRejected
         }
         let reclaimed = ServiceLease(
@@ -50,18 +67,43 @@ public struct ServiceLeaseStateMachine: Sendable, Equatable {
     }
 
     public func isExpired(at date: Date = Date()) -> Bool {
+        isExpired(at: date, elapsedNow: nil)
+    }
+
+    func isExpired(at date: Date, elapsedNow: ContinuousClock.Instant?) -> Bool {
         guard let current else { return false }
-        return current.expiresAt <= date
+        switch (elapsedDeadline, elapsedNow) {
+        case (let deadline?, let now?): return now >= deadline
+        case (nil, nil): return !(current.expiresAt > date)
+        default: return true // A live lease cannot switch clock domains.
+        }
+    }
+
+    /// The bridge also enforces the original wall expiry before and after its awaits.
+    func currentForBridge(at date: Date, elapsedNow: ContinuousClock.Instant) -> ServiceLease? {
+        guard let current, current.expiresAt > date,
+              !isExpired(at: date, elapsedNow: elapsedNow) else { return nil }
+        return current
+    }
+
+    private func deadline(after instant: ContinuousClock.Instant?) -> ContinuousClock.Instant? {
+        guard let instant else { return nil }
+        // An unrepresentable duration must expire immediately, never trap or renew indefinitely.
+        guard timeToLive < Double(Int64.max) else { return instant }
+        return instant.advanced(by: .seconds(timeToLive))
     }
 
     @discardableResult
     public mutating func release(leaseID: UUID) -> Bool {
         guard current?.id == leaseID else { return false }
-        current = nil
+        clear()
         return true
     }
 
-    public mutating func clear() { current = nil }
+    public mutating func clear() {
+        current = nil
+        elapsedDeadline = nil
+    }
 }
 
 public actor ServiceLeaseManager {

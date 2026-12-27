@@ -50,15 +50,17 @@ struct StudioUpdateControllerTests {
     func activeWorkGate() async {
         let updating = UpdateServiceStub(configuration: configuration())
         let service = StudioServiceStub()
-        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 1)
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        service.refreshSnapshotResults = [.success(maintenanceSnapshot(activeWorkCount: 1))]
         let model = StudioAppModel(service: service, updater: updating)
-        model.snapshot = maintenanceSnapshot(activeWorkCount: 0)
 
         model.checkForUpdates()
         await waitForUpdateAuthorization(model)
 
         #expect(service.refreshSnapshotCalls == 1)
         #expect(updating.checkCalls == 0)
+        #expect(updating.admissionProvider?() == false)
+        #expect(!model.isAuthorizingUpdateCheck)
         #expect(model.presentedError?.contains("could not safely begin") == true)
     }
 
@@ -68,16 +70,179 @@ struct StudioUpdateControllerTests {
         let service = StudioServiceStub()
         service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
         let model = StudioAppModel(service: service, updater: updating)
-        model.snapshot = maintenanceSnapshot(activeWorkCount: 0)
 
         #expect(model.canCheckForUpdates)
         model.checkForUpdates()
+        #expect(model.isAuthorizingUpdateCheck)
+        #expect(!model.canCheckForUpdates)
+        #expect(model.updateCheckHelp.contains("confirming"))
         await waitForUpdateAuthorization(model)
 
         #expect(service.refreshSnapshotCalls == 1)
         #expect(updating.checkCalls == 1)
+        #expect(updating.admissionDuringCheck == true)
         #expect(model.updateState == .checking)
+        #expect(!model.canCheckForUpdates)
+        #expect(model.updateCheckHelp.contains("checking the configured appcast"))
         #expect(updating.admissionProvider?() == true)
+    }
+
+    enum InvalidRefresh: CaseIterable, Sendable {
+        case stale, unavailable, expired, future, olderRevision, earlierObservation
+    }
+
+    @Test("offline and zero work cannot authorize an update without a current accepted refresh",
+          arguments: InvalidRefresh.allCases)
+    func rejectsUnconfirmedRefresh(_ reason: InvalidRefresh) async {
+        let now = Date(timeIntervalSince1970: 20_000)
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        var cached = maintenanceSnapshot(activeWorkCount: 0)
+        cached.revision = 7
+        cached.generatedAt = now.addingTimeInterval(-1)
+        cached.staleAfter = 15
+        let reply = invalidReply(reason, cached: cached, now: now)
+        service.initialSnapshot = cached
+        service.refreshSnapshotResults = [.success(reply)]
+        let model = StudioAppModel(service: service, updater: updating, currentDate: { now })
+
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(updating.checkCalls == 0)
+        #expect(updating.admissionProvider?() == false)
+        #expect(model.presentedError?.contains("current service status") == true)
+    }
+
+    @Test("a same-revision refresh can restore idle evidence and callbacks recheck freshness")
+    func rechecksUpdateEvidence() async {
+        let now = Date(timeIntervalSince1970: 20_000)
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        var refreshed = maintenanceSnapshot(activeWorkCount: 0)
+        refreshed.generatedAt = now
+        refreshed.staleAfter = 15
+        service.initialSnapshot = refreshed
+        service.initialSnapshot.generatedAt = now.addingTimeInterval(-16)
+        service.refreshSnapshotResults = [.success(refreshed)]
+        let model = StudioAppModel(service: service, updater: updating, currentDate: { now })
+
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+
+        #expect(updating.admissionDuringCheck == true)
+        #expect(model.snapshot.generatedAt == now)
+        model.snapshot.markConnectionStale(at: now)
+        #expect(updating.admissionProvider?() == false)
+        model.snapshot = refreshed
+        model.snapshot.connectionState = .unavailable
+        #expect(updating.admissionProvider?() == false)
+        model.snapshot = refreshed
+        model.snapshot.generatedAt = now.addingTimeInterval(-16)
+        #expect(updating.admissionProvider?() == false)
+    }
+
+    @Test("sleep and quit revoke an idle check even when its snapshot remains current", arguments: [false, true])
+    func revokeUpdateAdmission(quit: Bool) async {
+        let service = StudioServiceStub()
+        let updating = UpdateServiceStub(configuration: configuration())
+        let idle = maintenanceSnapshot(activeWorkCount: 0)
+        service.initialSnapshot = idle
+        let model = StudioAppModel(
+            service: service, helperRegistration: UpdateHelperServiceStub(), updater: updating,
+            interfaceDiscovery: { [] }, currentDate: { idle.generatedAt }
+        )
+        defer { if !quit { model.prepareForApplicationTermination() } }
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+        #expect(updating.admissionProvider?() == true)
+
+        if quit {
+            model.prepareForApplicationTermination()
+        } else {
+            model.handleSystemSleep()
+            model.handleSystemWake()
+        }
+        #expect(model.snapshot.connectionState == .available)
+        #expect(updating.admissionProvider?() == false)
+    }
+
+    @Test("late authorization cannot check for updates or replace wake evidence after sleep or quit",
+          arguments: [false, true], [false, true])
+    func interruptedUpdateCheck(quit: Bool, fail: Bool) async throws {
+        let service = StudioServiceStub()
+        let updating = UpdateServiceStub(configuration: configuration())
+        let idle = maintenanceSnapshot(activeWorkCount: 0)
+        service.initialSnapshot = idle
+        var pending: CheckedContinuation<StudioSnapshot, any Error>?
+        service.refreshSnapshotHandler = { try await withCheckedThrowingContinuation { pending = $0 } }
+        defer { pending?.resume(throwing: CancellationError()) }
+        let model = StudioAppModel(
+            service: service, helperRegistration: UpdateHelperServiceStub(), updater: updating,
+            interfaceDiscovery: { [] }, currentDate: { idle.generatedAt }
+        )
+        defer { if !quit { model.prepareForApplicationTermination() } }
+        model.checkForUpdates()
+        await waitUntil { pending != nil }
+        let reply = try #require(pending)
+        pending = nil
+        service.refreshSnapshotHandler = nil
+        if quit {
+            model.prepareForApplicationTermination()
+        } else {
+            model.handleSystemSleep()
+            model.handleSystemWake()
+        }
+        var late = idle
+        late.revision += 1
+        if fail { reply.resume(throwing: CancellationError()) } else { reply.resume(returning: late) }
+        await waitForUpdateAuthorization(model)
+
+        #expect(updating.checkCalls == 0)
+        #expect(updating.admissionProvider?() == false)
+        #expect(model.snapshot.revision == idle.revision)
+        let outcome = model.operations.history.first { $0.key == .updateAuthorization }?.outcome
+        #expect(outcome == .cancelled)
+        #expect(model.presentedError?.contains("begin an update check") != true)
+    }
+
+    @Test("a pre-sleep maintenance Stop cannot install until a fresh retry succeeds after wake")
+    func interruptedUpdateStop() async throws {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        let idle = maintenanceSnapshot(activeWorkCount: 0)
+        service.initialSnapshot = idle
+        var pending: CheckedContinuation<StudioSnapshot, any Error>?
+        service.helperMaintenanceHandler = { try await withCheckedThrowingContinuation { pending = $0 } }
+        defer { pending?.resume(throwing: CancellationError()) }
+        let controller = StudioUpdateController(configuration: configuration())
+        let model = StudioAppModel(
+            service: service, helperRegistration: UpdateHelperServiceStub(), updater: controller,
+            interfaceDiscovery: { [] }, currentDate: { idle.generatedAt }
+        )
+        defer { model.prepareForApplicationTermination() }
+        var installs = 0
+        controller.postponeInstallationUntilPrepared(version: "13") { installs += 1 }
+        await waitUntil { pending != nil }
+        let reply = try #require(pending)
+        pending = nil
+        service.helperMaintenanceHandler = nil
+        model.handleSystemSleep()
+        model.handleSystemWake()
+        var late = idle
+        late.revision += 1
+        reply.resume(returning: late)
+        await waitUntil { model.canRetryUpdateInstallation || installs != 0 }
+        #expect(installs == 0)
+        #expect(model.snapshot.revision == idle.revision)
+        #expect(model.canRetryUpdateInstallation)
+
+        model.retryUpdateInstallation()
+        await waitUntil { installs != 0 || model.canRetryUpdateInstallation }
+        #expect(installs == 1)
+        #expect(service.helperMaintenanceCalls == 2)
     }
 
     @Test("local service activity invalidates an admitted update")
@@ -205,6 +370,119 @@ struct StudioUpdateControllerTests {
         #expect(controller.state == .installing("13"))
     }
 
+    @Test("retry requires a current accepted Stop and accepts a fresh same-revision recovery",
+          arguments: InvalidRefresh.allCases)
+    func retryRechecksStop(_ reason: InvalidRefresh) async {
+        let now = Date(timeIntervalSince1970: 20_000)
+        let controller = StudioUpdateController(configuration: configuration())
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        var idle = maintenanceSnapshot(activeWorkCount: 0)
+        idle.revision = 7
+        idle.generatedAt = now.addingTimeInterval(-1)
+        idle.staleAfter = 15
+        service.initialSnapshot = idle
+        let invalid = invalidReply(reason, cached: idle, now: now)
+        var recovered = idle
+        recovered.revision = max(idle.revision, invalid.revision)
+        recovered.generatedAt = now
+        service.helperMaintenanceResults = [
+            .failure(UpdateTestError.stopUnconfirmed), .success(invalid), .success(recovered),
+        ]
+        let model = StudioAppModel(
+            service: service,
+            helperRegistration: UpdateHelperServiceStub(),
+            updater: controller,
+            currentDate: { now }
+        )
+        var installs = 0
+        controller.postponeInstallationUntilPrepared(version: "13") { installs += 1 }
+        await waitUntil { model.canRetryUpdateInstallation }
+
+        var busy = idle
+        busy.phase = .online
+        busy.authoritativeActiveWorkCount = 2
+        model.applySnapshot(busy)
+        model.retryUpdateInstallation()
+        await waitUntil { model.canRetryUpdateInstallation || installs != 0 }
+        #expect(installs == 0)
+        #expect(model.canRetryUpdateInstallation)
+
+        model.retryUpdateInstallation()
+        await waitUntil { installs != 0 || model.canRetryUpdateInstallation }
+        #expect(installs == 1)
+        #expect(service.helperMaintenanceCalls == 3)
+        #expect(!model.canRetryUpdateInstallation)
+    }
+
+    @Test("an aborted deferred installation cannot be retried")
+    func abortDiscardsRetry() async {
+        let controller = StudioUpdateController(configuration: configuration())
+        controller.installationPreparation = { throw UpdateTestError.stopUnconfirmed }
+        controller.postponeInstallationUntilPrepared(version: "13") { Issue.record("Aborted installation resumed") }
+        await waitUntil { controller.canRetryDeferredInstallation }
+
+        controller.recordUpdateAbort(CancellationError())
+        #expect(!controller.canRetryDeferredInstallation)
+        controller.retryDeferredInstallation()
+        #expect(!controller.state.holdsLifecycleMaintenance)
+    }
+
+    @Test("abort and confirmed quit discard late preparation successes and failures",
+          arguments: [false, true], [false, true])
+    func discardInterruptedPreparation(quit: Bool, fail: Bool) async {
+        let controller = StudioUpdateController(configuration: configuration())
+        let service = StudioServiceStub()
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        let model = StudioAppModel(service: service, helperRegistration: UpdateHelperServiceStub(), updater: controller)
+        var release: CheckedContinuation<Void, Never>?
+        var returned = false
+        var installs = 0
+        controller.installationPreparation = {
+            await withCheckedContinuation { release = $0 }
+            returned = true
+            if fail { throw UpdateTestError.stopUnconfirmed }
+        }
+        controller.postponeInstallationUntilPrepared(version: "13") { installs += 1 }
+        await waitUntil { release != nil }
+        if quit {
+            let proceeds = await model.stopForApplicationTermination()
+            #expect(proceeds)
+        } else {
+            controller.recordUpdateAbort(CancellationError())
+        }
+        let interruptedState = controller.state
+        release?.resume()
+        await waitUntil { returned }
+        #expect(installs == 0)
+        #expect(!model.canRetryUpdateInstallation)
+        #expect(controller.state == interruptedState)
+    }
+
+    @Test("an admitted installation can request termination exactly once")
+    func admittedInstallationCanQuit() async {
+        let controller = StudioUpdateController(configuration: configuration())
+        let service = StudioServiceStub()
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        let model = StudioAppModel(service: service, helperRegistration: UpdateHelperServiceStub(), updater: controller)
+        var termination: Task<Bool, Never>?
+        var installs = 0
+        controller.postponeInstallationUntilPrepared(version: "13") {
+            installs += 1
+            termination = Task { await model.stopForApplicationTermination() }
+        }
+        controller.recordUserDismiss(version: "13", installationAlreadyStarted: true)
+        await waitUntil { termination != nil }
+        let proceeds = await termination?.value
+
+        #expect(proceeds == true)
+        #expect(service.prepareForTerminationCalls == 1)
+        #expect(installs == 1)
+        #expect(!model.canRetryUpdateInstallation)
+        #expect(model.updateState == .installing("13"))
+    }
+
     @Test("dismissing an already installing update keeps lifecycle maintenance held")
     func installingDismissalRemainsPending() {
         let controller = StudioUpdateController(configuration: configuration())
@@ -234,6 +512,24 @@ struct StudioUpdateControllerTests {
             StudioUpdateConfiguration.feedURLKey: feed,
             StudioUpdateConfiguration.publicKeyKey: Data(repeating: 0xA5, count: 32).base64EncodedString(),
         ])
+    }
+
+    private func invalidReply(_ reason: InvalidRefresh, cached: StudioSnapshot, now: Date) -> StudioSnapshot {
+        var reply = cached
+        reply.generatedAt = now
+        switch reason {
+        case .stale: reply.markConnectionStale(at: now)
+        case .unavailable: reply.connectionState = .unavailable
+        case .expired:
+            reply.revision += 1
+            reply.generatedAt = now.addingTimeInterval(-16)
+        case .future:
+            reply.revision += 1
+            reply.generatedAt = now.addingTimeInterval(3_600)
+        case .olderRevision: reply.revision -= 1
+        case .earlierObservation: reply.generatedAt = now.addingTimeInterval(-2)
+        }
+        return reply
     }
 
     private func maintenanceSnapshot(activeWorkCount: Int) -> StudioSnapshot {
@@ -305,6 +601,7 @@ private final class UpdateServiceStub: StudioUpdating {
     var admissionProvider: (() -> Bool)?
     var installationPreparation: (() async throws -> Void)?
     var checkCalls = 0
+    private(set) var admissionDuringCheck: Bool?
     var retryCalls = 0
 
     init(configuration: StudioUpdateConfiguration) {
@@ -315,9 +612,14 @@ private final class UpdateServiceStub: StudioUpdating {
         checkCalls += 1
         state = .checking
         stateDidChange?(state)
+        admissionDuringCheck = admissionProvider?()
     }
 
     func retryDeferredInstallation() {
         retryCalls += 1
+    }
+
+    func cancelPendingInstallation() {
+        canRetryDeferredInstallation = false
     }
 }

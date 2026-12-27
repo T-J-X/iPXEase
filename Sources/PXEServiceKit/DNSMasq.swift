@@ -170,84 +170,6 @@ public struct DNSMasqPreflightResult: Sendable, Equatable {
     }
 }
 
-private final class BoundedDNSMasqOutputIngress: @unchecked Sendable {
-    private static let maximumChunkByteCount = 16 * 1_024
-    private let continuation: AsyncStream<Data>.Continuation
-    private let lock = NSLock()
-    private var droppedChunkCount = 0
-
-    init(continuation: AsyncStream<Data>.Continuation) {
-        self.continuation = continuation
-    }
-
-    func yield(_ data: Data) {
-        let bounded: Data
-        if data.count > Self.maximumChunkByteCount {
-            bounded = Data(data.suffix(Self.maximumChunkByteCount))
-            lock.withLock { droppedChunkCount += 1 }
-        } else {
-            bounded = data
-        }
-        if case .dropped = continuation.yield(bounded) {
-            lock.withLock { droppedChunkCount += 1 }
-        }
-    }
-
-    func takeDroppedChunkCount() -> Int {
-        lock.withLock {
-            defer { droppedChunkCount = 0 }
-            return droppedChunkCount
-        }
-    }
-
-    func finish() {
-        continuation.finish()
-    }
-}
-
-struct DNSMasqOutputFramer: Sendable {
-    static let maximumPendingByteCount = 64 * 1_024
-    private var pending = Data()
-    private var discardingUntilNewline = false
-
-    mutating func ingest(_ data: Data, streamLoss: Bool = false) -> [String] {
-        var outputs = [String]()
-        var data = data
-        if streamLoss {
-            pending.removeAll(keepingCapacity: true)
-            discardingUntilNewline = true
-            outputs.append("[dnsmasq output dropped before redaction]\n")
-        }
-        if discardingUntilNewline {
-            guard let newline = data.firstIndex(of: 0x0A) else { return outputs }
-            data = Data(data[data.index(after: newline)...])
-            discardingUntilNewline = false
-        }
-        pending.append(data)
-        if let newline = pending.lastIndex(of: 0x0A) {
-            let end = pending.index(after: newline)
-            outputs.append(String(decoding: pending[..<end], as: UTF8.self))
-            pending.removeSubrange(..<end)
-        }
-        if pending.count > Self.maximumPendingByteCount {
-            pending.removeAll(keepingCapacity: true)
-            discardingUntilNewline = true
-            outputs.append("[oversized dnsmasq output line dropped before redaction]\n")
-        }
-        return outputs
-    }
-
-    mutating func finish(streamLoss: Bool = false) -> [String] {
-        var outputs = streamLoss ? ["[dnsmasq output dropped before redaction]\n"] : []
-        if !discardingUntilNewline, !pending.isEmpty {
-            outputs.append(String(decoding: pending, as: UTF8.self))
-        }
-        pending.removeAll(keepingCapacity: false)
-        discardingUntilNewline = false
-        return outputs
-    }
-}
-
 public actor DNSMasqSupervisor {
     public let executableURL: URL
     public let configurationURL: URL
@@ -261,7 +183,7 @@ public actor DNSMasqSupervisor {
     private let observationParser = DNSMasqRuntimeObservationParser()
     private var process: Process?
     private var outputPipe: Pipe?
-    private var outputIngress: BoundedDNSMasqOutputIngress?
+    private var outputIngress: AsyncStream<ProcessOutputChunk>.Continuation?
     private var outputReaderTask: Task<Void, Never>?
     private var outputDrainTask: Task<Void, Never>?
     private var outputFramer = DNSMasqOutputFramer()
@@ -426,24 +348,24 @@ public actor DNSMasqSupervisor {
         droppedOutputChunkCount = 0
         logSinkFailureCount = 0
         outputFramer = DNSMasqOutputFramer()
-        let (outputStream, continuation) = AsyncStream<Data>.makeStream(
-            bufferingPolicy: .bufferingNewest(32)
-        )
-        let ingress = BoundedDNSMasqOutputIngress(continuation: continuation)
-        outputIngress = ingress
+        let (outputStream, continuation) = ProcessOutputChunk.makeStream()
+        outputIngress = continuation
         outputDrainTask = Task { [weak self] in
-            for await data in outputStream {
-                await self?.consumeOutput(data, ingress: ingress)
+            var cursor = ProcessOutputChunk.Cursor()
+            for await chunk in outputStream {
+                let dropped = cursor.dropped(before: chunk)
+                await self?.consumeOutput(chunk.data, dropped: dropped)
             }
-            await self?.flushOutput(ingress: ingress)
+            await self?.flushOutput()
         }
         let readingHandle = pipe.fileHandleForReading
         outputReaderTask = Task.detached {
-            defer { ingress.finish() }
+            var reader = ProcessOutputChunk.Reader()
+            defer { continuation.finish() }
             while true {
                 let data = readingHandle.availableData
                 guard !data.isEmpty else { return }
-                ingress.yield(data)
+                continuation.yield(reader.chunk(data))
             }
         }
         do {
@@ -541,24 +463,19 @@ public actor DNSMasqSupervisor {
 
     public func capturedOutput() -> String { recentOutput }
 
-    private func consumeOutput(_ data: Data, ingress: BoundedDNSMasqOutputIngress) async {
-        let dropped = ingress.takeDroppedChunkCount()
+    private func consumeOutput(_ data: Data, dropped: Int) async {
         if dropped > 0 {
             droppedOutputChunkCount += dropped
             observationHandler?(.gap(droppedOutputCount: dropped))
         }
-        for output in outputFramer.ingest(data, streamLoss: dropped > 0) {
-            await appendOutput(output)
+        let outputs = outputFramer.ingest(data, streamLoss: dropped > 0) { [observationHandler] in
+            observationHandler?(.gap(droppedOutputCount: 1))
         }
+        for output in outputs { await appendOutput(output) }
     }
 
-    private func flushOutput(ingress: BoundedDNSMasqOutputIngress) async {
-        let dropped = ingress.takeDroppedChunkCount()
-        if dropped > 0 {
-            droppedOutputChunkCount += dropped
-            observationHandler?(.gap(droppedOutputCount: dropped))
-        }
-        for output in outputFramer.finish(streamLoss: dropped > 0) {
+    private func flushOutput() async {
+        for output in outputFramer.finish() {
             await appendOutput(output)
         }
     }

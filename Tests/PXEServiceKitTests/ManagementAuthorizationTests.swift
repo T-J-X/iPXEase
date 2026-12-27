@@ -663,6 +663,14 @@ struct ManagementAuthorizationTests {
         )))
         let maintenanceResponse = await runtime.handle(maintenance, client: owner)
         #expect(maintenanceResponse.failure == nil)
+        guard case let .serverStopped(stopped) = try maintenanceResponse.successPayload(for: maintenance) else {
+            Issue.record("Expected explicit Stop evidence")
+            return
+        }
+        #expect(stopped.state == .stopped)
+        #expect(stopped.sessions == .available(value: [], observedAt: stopped.updatedAt))
+        #expect(stopped.activeTransferCount.availability == .available)
+        #expect(stopped.activeTransferCount.value == 0)
 
         let mutation = DaemonXPCRequest(payload: .mutateCatalogMetadata(.init(
             mutation: .upsertTag(ImageTag(name: "must-not-enter"))
@@ -673,6 +681,12 @@ struct ManagementAuthorizationTests {
         let snapshotRequest = DaemonXPCRequest(payload: .snapshot(.init()))
         let snapshotResponse = await runtime.handle(snapshotRequest, client: owner)
         #expect(snapshotResponse.failure == nil)
+        guard case let .snapshot(current) = try snapshotResponse.successPayload(for: snapshotRequest) else {
+            Issue.record("Expected an ordinary snapshot")
+            return
+        }
+        #expect(current.sessions.availability == .unavailable)
+        #expect(current.sessions.value == nil)
     }
 
     @Test("start uses local-user authority without a stored owner and rejects a non-matching owner")

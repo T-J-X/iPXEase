@@ -20,87 +20,11 @@ public struct ChildProcessConfiguration: Sendable, Equatable {
     }
 }
 
-private final class BoundedChildProcessOutputIngress: @unchecked Sendable {
-    private static let maximumChunkByteCount = 16 * 1_024
-    private let continuation: AsyncStream<Data>.Continuation
-    private let lock = NSLock()
-    private var droppedChunkCount = 0
-
-    init(continuation: AsyncStream<Data>.Continuation) {
-        self.continuation = continuation
-    }
-
-    func yield(_ data: Data) {
-        let bounded: Data
-        if data.count > Self.maximumChunkByteCount {
-            bounded = Data(data.suffix(Self.maximumChunkByteCount))
-            lock.withLock { droppedChunkCount += 1 }
-        } else {
-            bounded = data
-        }
-        if case .dropped = continuation.yield(bounded) {
-            lock.withLock { droppedChunkCount += 1 }
-        }
-    }
-
-    func takeDroppedChunkCount() -> Int {
-        lock.withLock {
-            defer { droppedChunkCount = 0 }
-            return droppedChunkCount
-        }
-    }
-
-    func finish() { continuation.finish() }
-}
-
-struct ChildProcessOutputFramer: Sendable {
-    static let maximumPendingByteCount = 64 * 1_024
-    private var pending = Data()
-    private var discardingUntilNewline = false
-
-    mutating func ingest(_ incoming: Data, streamLoss: Bool = false) -> [String] {
-        var data = incoming
-        var lines: [String] = []
-        if streamLoss {
-            pending.removeAll(keepingCapacity: true)
-            discardingUntilNewline = true
-            lines.append("[child output dropped before telemetry parsing]\n")
-        }
-        if discardingUntilNewline {
-            guard let newline = data.firstIndex(of: 0x0A) else { return lines }
-            data = Data(data[data.index(after: newline)...])
-            discardingUntilNewline = false
-        }
-        pending.append(data)
-        while let newline = pending.firstIndex(of: 0x0A) {
-            let end = pending.index(after: newline)
-            lines.append(String(decoding: pending[..<end], as: UTF8.self))
-            pending.removeSubrange(..<end)
-        }
-        if pending.count > Self.maximumPendingByteCount {
-            pending.removeAll(keepingCapacity: true)
-            discardingUntilNewline = true
-            lines.append("[oversized child output line dropped before telemetry parsing]\n")
-        }
-        return lines
-    }
-
-    mutating func finish(streamLoss: Bool = false) -> [String] {
-        var lines = streamLoss ? ["[child output dropped before telemetry parsing]\n"] : []
-        if !discardingUntilNewline, !pending.isEmpty {
-            lines.append(String(decoding: pending, as: UTF8.self))
-        }
-        pending.removeAll(keepingCapacity: false)
-        discardingUntilNewline = false
-        return lines
-    }
-}
-
 public actor ChildProcessSupervisor {
     private var process: Process?
     private var pipe: Pipe?
     private var ownershipLedgerURL: URL?
-    private var outputIngress: BoundedChildProcessOutputIngress?
+    private var outputIngress: AsyncStream<ProcessOutputChunk>.Continuation?
     private var outputReaderTask: Task<Void, Never>?
     private var outputDrainTask: Task<Void, Never>?
     private var outputFramer = ChildProcessOutputFramer()
@@ -163,24 +87,24 @@ public actor ChildProcessSupervisor {
         child.standardError = output
         recentOutput = ""
         outputFramer = ChildProcessOutputFramer()
-        let (outputStream, continuation) = AsyncStream<Data>.makeStream(
-            bufferingPolicy: .bufferingNewest(32)
-        )
-        let ingress = BoundedChildProcessOutputIngress(continuation: continuation)
-        outputIngress = ingress
+        let (outputStream, continuation) = ProcessOutputChunk.makeStream()
+        outputIngress = continuation
         outputDrainTask = Task { [weak self] in
-            for await data in outputStream {
-                await self?.consumeOutput(data, ingress: ingress)
+            var cursor = ProcessOutputChunk.Cursor()
+            for await chunk in outputStream {
+                let dropped = cursor.dropped(before: chunk)
+                await self?.consumeOutput(chunk.data, dropped: dropped)
             }
-            await self?.flushOutput(ingress: ingress)
+            await self?.flushOutput()
         }
         let readingHandle = output.fileHandleForReading
         outputReaderTask = Task.detached {
-            defer { ingress.finish() }
+            var reader = ProcessOutputChunk.Reader()
+            defer { continuation.finish() }
             while true {
                 let data = readingHandle.availableData
                 guard !data.isEmpty else { return }
-                ingress.yield(data)
+                continuation.yield(reader.chunk(data))
             }
         }
         do {
@@ -281,20 +205,18 @@ public actor ChildProcessSupervisor {
 
     public func capturedOutput() -> String { recentOutput }
 
-    private func consumeOutput(_ data: Data, ingress: BoundedChildProcessOutputIngress) {
-        let dropped = ingress.takeDroppedChunkCount()
+    private func consumeOutput(_ data: Data, dropped: Int) {
         if dropped > 0 {
             telemetryHandler?(HTTPTransferTelemetryRecord(phase: .gap, droppedRecordCount: dropped))
         }
-        for line in outputFramer.ingest(data, streamLoss: dropped > 0) { appendLine(line) }
+        let lines = outputFramer.ingest(data, streamLoss: dropped > 0) { [telemetryHandler] in
+            telemetryHandler?(HTTPTransferTelemetryRecord(phase: .gap, droppedRecordCount: 1))
+        }
+        for line in lines { appendLine(line) }
     }
 
-    private func flushOutput(ingress: BoundedChildProcessOutputIngress) {
-        let dropped = ingress.takeDroppedChunkCount()
-        if dropped > 0 {
-            telemetryHandler?(HTTPTransferTelemetryRecord(phase: .gap, droppedRecordCount: dropped))
-        }
-        for line in outputFramer.finish(streamLoss: dropped > 0) { appendLine(line) }
+    private func flushOutput() {
+        for line in outputFramer.finish() { appendLine(line) }
     }
 
     private func finishOutputCapture() async {
@@ -311,13 +233,14 @@ public actor ChildProcessSupervisor {
     }
 
     private func appendLine(_ line: String) {
-        if line.hasPrefix(HTTPTransferTelemetryRecord.linePrefix) {
+        if line.utf8.starts(with: HTTPTransferTelemetryRecord.linePrefix.utf8) {
             do {
                 guard let record = try HTTPTransferTelemetryRecord.decodeTelemetryLine(
                     line.trimmingCharacters(in: .newlines)
                 ) else { return }
                 telemetryHandler?(record)
             } catch {
+                telemetryHandler?(HTTPTransferTelemetryRecord(phase: .gap, droppedRecordCount: 1))
                 appendOrdinaryOutput("[invalid HTTP telemetry record dropped]\n")
             }
             return

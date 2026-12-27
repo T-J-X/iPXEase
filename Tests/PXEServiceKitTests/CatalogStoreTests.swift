@@ -2738,6 +2738,38 @@ func normalizedMetadataPaginationContract() async throws {
     }
 }
 
+@Test("Stop sees an open session beyond the 256 most recent catalog records")
+func unendedClientSessionOutsideHistory() async throws {
+    let root = try makeCatalogTestDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let databaseURL = root.appendingPathComponent("catalog.sqlite3")
+    let store = CatalogStore(catalogURL: databaseURL)
+    #expect(try await store.hasUnendedClientSessions() == false)
+    #expect(!FileManager.default.fileExists(atPath: databaseURL.path))
+
+    try await store.save(ImageCatalog(revision: 1))
+    try SQLiteCatalogProbe.execute(at: databaseURL, sql: """
+        WITH RECURSIVE rows(n) AS (VALUES(0) UNION ALL SELECT n + 1 FROM rows WHERE n < 256)
+        INSERT INTO client_session(id, mac_address, architecture, started_at, ended_at, stage, bytes_transferred)
+        SELECT printf('00000000-0000-4000-8000-%012d', n),
+               printf('02:00:00:00:%02X:%02X', n / 256, n % 256),
+               'x86_64', 1000 + n, CASE WHEN n > 0 THEN 1001 + n END, 'discovered', 0
+        FROM rows
+        """)
+    let page = try await store.recentClientSessions(limit: 256)
+    #expect(page.count == 256)
+    #expect(page.allSatisfy { $0.endedAt != nil })
+    #expect(try await store.hasUnendedClientSessions())
+    #expect(try SQLiteCatalogProbe.int(at: databaseURL,
+        sql: "SELECT count(*) FROM client_session WHERE ended_at IS NULL") == 1)
+
+    try SQLiteCatalogProbe.execute(at: databaseURL, sql: "UPDATE client_session SET ended_at = 1001 WHERE ended_at IS NULL")
+    #expect(try await store.hasUnendedClientSessions() == false)
+    #expect(try await store.recentClientSessions(limit: 256) == page)
+    let tooSmall = CatalogStore(catalogURL: databaseURL, metadataRecordLimit: 256)
+    await #expect(throws: ServiceError.self) { try await tooSmall.hasUnendedClientSessions() }
+}
+
 @Test("session events use a separate scoped metadata page")
 func normalizedSessionEventPaginationContract() async throws {
     let root = try makeCatalogTestDirectory()

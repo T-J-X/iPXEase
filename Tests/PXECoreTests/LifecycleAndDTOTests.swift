@@ -15,6 +15,19 @@ func unavailableTelemetryDefaults() {
     #expect(snapshot.activeTransferCount.value == nil)
 }
 
+@Test("Whole-byte transfer rates preserve precision and saturate only the quotient")
+func wholeTransferRates() {
+    let rate = ServiceTransferObservation.wholeBytesPerSecond(byteCount:elapsedNanoseconds:)
+    #expect(rate(2_048, 2_000_000) == 1_024_000)
+    #expect(rate(4_611_686_021, 1_000_000_000) == 4_611_686_021)
+    #expect(rate(Int64.max, UInt64.max) == 499_999_999)
+    #expect(rate(Int64.max - 1, 1_000_000_000) == Int64.max - 1)
+    #expect(rate(Int64.max, 1_000_000_000) == Int64.max)
+    #expect(rate(Int64.max, 1) == Int64.max)
+    #expect(rate(1, 0) == 0)
+    #expect(rate(-1, 1) == 0)
+}
+
 @Test("legacy zero-valued telemetry decodes as unavailable")
 func legacyTelemetryIsNotTrustedAsZero() throws {
     let legacy = Data(#"""
@@ -321,5 +334,80 @@ struct ServiceDTOTests {
         #expect(decoded.automatedInstall == nil)
         #expect(decoded.allowedFirmware == [.uefiX64])
         #expect(decoded.kernelArguments == ["ip=dhcp"])
+    }
+}
+
+@Suite("Service event replay bounds")
+struct ServiceEventPageBoundsTests {
+    private let journal = UUID()
+
+    private func page(
+        _ sequences: [UInt64],
+        oldest: UInt64? = 1, latest: UInt64? = 5,
+        after: UInt64? = nil, more: Bool = false,
+        discontinuity: ServiceEventReplayDiscontinuity = .none
+    ) -> ServiceEventPage {
+        ServiceEventPage(
+            journalID: journal,
+            events: sequences.map {
+                ServiceEvent(sequence: $0, timestamp: Date(timeIntervalSince1970: 10), payload: .stateChanged(.running))
+            },
+            cursor: .init(journalID: journal, afterSequence: after ?? sequences.last ?? 0),
+            oldestAvailableSequence: oldest, latestSequence: latest,
+            hasMore: more, discontinuity: discontinuity
+        )
+    }
+
+    @Test("A reply cannot rewind the cursor, hide remaining pages or skip a whole journal")
+    func cursorBoundaries() throws {
+        let request = ServiceEventListingRequest(cursor: .init(journalID: journal, afterSequence: 3), limit: 2)
+        try page([4, 5]).validate(for: request)
+        try page([4, 5], latest: 6, more: true).validate(for: request)
+        for invalid in [
+            page([1, 2], more: true), page([2, 5]), page([3, 4], more: true),
+            page([4]), page([4, 5], latest: 6), page([], after: 3),
+            page([], latest: 2, after: 3)
+        ] {
+            #expect(throws: ServiceEventContractError.self) { try invalid.validate(for: request) }
+        }
+        for invalid in [page([], after: 5), page([4, 5])] {
+            #expect(throws: ServiceEventContractError.self) { try invalid.validate(for: .init()) }
+        }
+    }
+
+    @Test("Journal resets and retention gaps match the requested cursor and first retained row")
+    func discontinuity() throws {
+        let previous = ServiceEventListingRequest(cursor: .init(journalID: UUID(), afterSequence: 9))
+        let retained = ServiceEventListingRequest(cursor: .init(journalID: journal, afterSequence: 1))
+        let adjacent = ServiceEventListingRequest(cursor: .init(journalID: journal, afterSequence: 3))
+        let reset = page([4, 5], oldest: 4, discontinuity: .journalReset)
+        let gap = page([4, 5], oldest: 4, discontinuity: .retentionGap)
+        let ordinary = page([4, 5], oldest: 4)
+        try reset.validate(for: previous)
+        try gap.validate(for: retained)
+        try ordinary.validate(for: adjacent)
+        try ordinary.validate(for: .init())
+        for (reply, request) in [
+            (reset, adjacent), (gap, previous), (ordinary, retained), (gap, adjacent),
+            (gap, .init()), (reset, .init()),
+            (page([5], oldest: 4, discontinuity: .journalReset), previous),
+            (page([], oldest: 4, after: 5, discontinuity: .retentionGap), retained)
+        ] {
+            #expect(throws: ServiceEventContractError.self) { try reply.validate(for: request) }
+        }
+    }
+
+    @Test("Empty journals, a repeated tail event and the largest cursor stay safe")
+    func idempotentTail() throws {
+        let empty = page([], oldest: nil, latest: nil)
+        try empty.validate(for: .init())
+        let old = ServiceEventCursor(journalID: UUID(), afterSequence: .max)
+        try page([], oldest: nil, latest: nil, discontinuity: .journalReset).validate(for: .init(cursor: old))
+        let tip = ServiceEventListingRequest(cursor: .init(journalID: journal, afterSequence: 5))
+        try page([], after: 5).validate(for: tip)
+        try page([5]).validate(for: tip)
+        let last = ServiceEventListingRequest(cursor: .init(journalID: journal, afterSequence: .max))
+        try page([], latest: .max, after: .max).validate(for: last)
+        #expect(throws: ServiceEventContractError.self) { try empty.validate(for: last) }
     }
 }

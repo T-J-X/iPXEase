@@ -91,93 +91,6 @@ func DNSMasqRendering() throws {
     #expect(!rendered.contains("dhcp-authoritative"))
 }
 
-@Test("lease heartbeat extends only a matching live lease")
-func leaseHeartbeat() throws {
-    let start = Date(timeIntervalSince1970: 1_000)
-    var machine = ServiceLeaseStateMachine(timeToLive: 30)
-    let lease = machine.acquire(ownerPID: 42, now: start)
-    let extended = try machine.heartbeat(leaseID: lease.id, ownerPID: 42, now: start.addingTimeInterval(10))
-    #expect(extended.expiresAt == start.addingTimeInterval(40))
-    #expect(machine.isExpired(at: start.addingTimeInterval(41)))
-    #expect(throws: ServiceError.self) {
-        try machine.heartbeat(leaseID: UUID(), ownerPID: 42, now: start)
-    }
-}
-
-@Test("expired leases are rejected for heartbeat and reclaim")
-func expiredLeaseTransitions() throws {
-    let start = Date(timeIntervalSince1970: 1_000)
-    var machine = ServiceLeaseStateMachine(timeToLive: 30)
-    let lease = machine.acquire(ownerPID: 42, now: start)
-
-    #expect(machine.isExpired(at: start.addingTimeInterval(29)) == false)
-    #expect(throws: ServiceError.self) {
-        try machine.heartbeat(leaseID: lease.id, ownerPID: 42, now: start.addingTimeInterval(30))
-    }
-
-    #expect(throws: ServiceError.self) {
-        try machine.reclaim(leaseID: lease.id, ownerPID: 99, now: start.addingTimeInterval(30))
-    }
-}
-
-@Test("lease enforcement uses monotonic elapsed time across wall-clock changes")
-func monotonicLeaseEnforcement() async throws {
-    let clock = TestMonotonicClock()
-    let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: { clock.read() })
-    let wallStart = Date(timeIntervalSince1970: 10_000)
-    let lease = await manager.acquire(ownerPID: 42, now: wallStart)
-
-    clock.advance(seconds: 10)
-    _ = try await manager.heartbeat(
-        leaseID: lease.id,
-        ownerPID: 42,
-        now: wallStart.addingTimeInterval(-3_600)
-    )
-    clock.advance(seconds: 29)
-    #expect(!(await manager.isExpired()))
-    clock.advance(seconds: 1)
-    #expect(await manager.isExpired())
-}
-
-@Test("live lease can be reclaimed by a replacement process")
-func leaseReclaim() async throws {
-    let clock = TestMonotonicClock()
-    let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: { clock.read() })
-    let start = Date(timeIntervalSince1970: 10_000)
-    let lease = await manager.acquire(ownerPID: 42, now: start)
-
-    clock.advance(seconds: 10)
-    let reclaimed = try await manager.reclaim(
-        leaseID: lease.id,
-        ownerPID: 84,
-        now: start.addingTimeInterval(10)
-    )
-    #expect(reclaimed.id == lease.id)
-    #expect(reclaimed.ownerPID == 84)
-    await #expect(throws: ServiceError.self) {
-        _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 42)
-    }
-    _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 84)
-}
-
-@Test("actor lease state clears on release")
-func actorLeaseReleaseAndClear() async throws {
-    let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: TestMonotonicClock().read)
-    let lease = await manager.acquire(ownerPID: 99, now: Date(timeIntervalSince1970: 10_000))
-    #expect(await manager.current() != nil)
-
-    let released = await manager.release(leaseID: lease.id)
-    #expect(released)
-    #expect(await manager.current() == nil)
-
-    await #expect(throws: ServiceError.self) {
-        _ = try await manager.heartbeat(leaseID: lease.id, ownerPID: 99)
-    }
-
-    await manager.clear()
-    #expect(await manager.current() == nil)
-}
-
 @Test("daemon interface resolution requires active wired Ethernet")
 func daemonWiredInterfaceValidation() throws {
     let wifi = IPv4InterfaceCandidate(
@@ -867,22 +780,6 @@ func secureBootProvenanceFailsClosed() async throws {
     await #expect(throws: ServiceError.self) {
         _ = try await locator.locateAndValidate()
     }
-}
-
-private final class BundledComponentTestBundleAnchor: NSObject {}
-
-private func bundledThirdPartyTestFixture() -> URL {
-#if SWIFT_PACKAGE
-    URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .deletingLastPathComponent()
-        .appendingPathComponent("Resources/App/ThirdParty", isDirectory: true)
-#else
-    Bundle(for: BundledComponentTestBundleAnchor.self)
-        .resourceURL!
-        .appendingPathComponent("SourceFixtures/Resources/App/ThirdParty", isDirectory: true)
-#endif
 }
 
 @Test("router DHCP diagnostic requires cached server_identifier evidence")
@@ -2131,17 +2028,6 @@ private actor StaticCommandRunner: CommandRunning {
 
     func run(executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult {
         result
-    }
-}
-
-private final class TestMonotonicClock: @unchecked Sendable {
-    private let lock = NSLock()
-    private var nanoseconds: UInt64 = 0
-
-    func read() -> UInt64 { lock.withLock { nanoseconds } }
-
-    func advance(seconds: UInt64) {
-        lock.withLock { nanoseconds += seconds * 1_000_000_000 }
     }
 }
 
