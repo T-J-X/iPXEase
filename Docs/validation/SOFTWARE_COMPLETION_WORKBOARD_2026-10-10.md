@@ -344,17 +344,17 @@ PXE/installation testing remains **DEFERRED** by the owner's software-first orde
 
 ## Current native queue
 
-Reviewed 27 December 2026. Keep this section current and retain the dated
-records above. Use the [native handoff](CLOUD_NATIVE_HANDOFF_2026-12-26.md)
+Reviewed 27 December 2026 after source integration. Keep this section current
+and retain the dated records above. Use the [native handoff](CLOUD_NATIVE_HANDOFF_2026-12-26.md)
 for exact prerequisites and the Mac acceptance checklist. The October gap
 report named above is absent from this recovery. Check the current code
 before treating an older task or assignment as open.
 
 | Owner and state | Next action and evidence required |
 | --- | --- |
-| Integration · OPEN | Recheck [draft PR #4](https://github.com/T-J-X/iPXEase/pull/4) on `review/october-native-recovery` at signed `24b60e17e8646216f034d93c13e07ba46b2d5049`. The default `master` at `39e5497` predates recovery. Compare any new Mac source, especially the unconfirmed S3 change. Preserve newer edits. |
+| Integration · SOURCE_CHECKPOINT_MERGED | [Master](https://github.com/T-J-X/iPXEase/tree/b6fd3a6d9dc41af69aa919c9dfe2cf5c3ec4669d) now has the exact Qualification 14 source tree. Its signed original is preserved by the verified non-release tag archive/ipxease-recovery-20261227. The older review PRs #4 and #6 are closed. Reconcile any newer Mac source, especially the unconfirmed S3 change; preserve newer edits. |
 | Source and independent reviewer · ONGOING | Run [portable checks](../Development.md#portable-checks) on each candidate. Exercise ordering, loss, update cancellation and cleanup with inert inputs. Retain executed counts, skips, tool versions and tree ID. Source checks cannot authorize a boot. |
-| Signing owner · OPEN | Verify parent signature, patch digest and resulting tree in an isolated checkout. Sign locally with GPG on `codex/ipxease-source-qualification` targeting the recovery branch. Reconcile changed refs first. Advance only verified source and keep unsigned cloud commits local. |
+| Signing owner · QUALIFICATION 14 COMPLETE; FUTURE REVIEWS OPEN | Qualification 14 was signed and recovered without changing the source tree. Do not recreate retired review branches or reapply the included patches. For future work verify the live parent, patch digest and result tree in an isolated checkout, then obtain the owner's local GPG signature before a review push. |
 | Runtime and native build owner · BLOCKED | Review and rebuild the [excluded WinPE input](../Development.md#review-the-winpe-bootstrap), privately scan it and check all nine pins. Verify the local model and XCFramework. Run `make check-portable`, regenerate the project and complete `make check` on macOS. Keep any failing output. |
 | Mac app and installer owner · NOT_RUN | Check the paired upgrade and rollback against reader 28, then exercise the installed nine routes, sheets, keyboard, VoiceOver and interrupted updates. Record actual identities and results. Confirm no listeners start on launch. |
 | Qualification owner · DEFERRED | After software closure and explicit resumption, retain separate measurements and results for authorized wired clients, protected shares, Secure Boot, cleanup and immutable soak. Account, servicing and release gates stay open independently. |
@@ -381,6 +381,7 @@ plus ten offline Linux Rust tests per tree. The first run began on
 | `081f9cc1ebcbec602c9e3cf516763d0391b5ce5c` | Runner leases, delayed launches and truthful idle status | 481 | 112 | 9 |
 | `57d766fa99fa2bac0a4b93de38e36e4d831dc88e` | Download checkpoints, controls and recovery | 487 | 112 | 9 |
 | `0268742fe343df39b97fb5240c1ea2ad28be85a9` | Start eligibility, diagnostics and PC installation preflight | 487 | 112 | 9 |
+| `5b37ef7a6eaf590153c0c35a4aef24cc37d659db` | Provider byte lifetime and session-history fixture; Qualification 14 merged source | 487 | 112 | 9 |
 
 Two file operations require macOS. From the second run, the installer
 publication suite ran three portable cases and skipped seven Darwin cases.
@@ -396,6 +397,11 @@ captures out of public materials. Verify VoiceOver on the installed pair.
 SQLite 3.46.1 still stop at schema 24. The separate 3.53.1 Linux run
 reached schema 28 and exposed a provider byte-lifetime defect. After the
 repair, 51 repository tests and five synthetic store probes passed together.
-These overlap the regular gate and stay outside its totals. Follow the
+These overlap the regular gate and stay outside its totals. Qualification 14
+then passed 114 supported methods on the synthetic SQLite 3.53.1 setup;
+the initial 116-method run retained two failures (automatic import and
+duplicate reuse) because the substitute deliberately refuses those writes.
+The regular gate remains 609 passed / 9 skipped (487 Swift, 112 Python, 10
+Rust). No Xcode compilation or actual automatic import was established. Follow the
 [engine comparison and native checks](CLOUD_NATIVE_HANDOFF_2026-12-26.md#verify-catalog-upgrades)
 before testing an installed upgrade. Preserve both approved fingerprints.

@@ -7,7 +7,7 @@ was attached. The latest local Git state and installed app are unverified.
 
 | Source | What the retained files establish |
 | --- | --- |
-| GitHub master `39e5497` | September harness and records for PXEase Build 116. XPC 22 and SQLite reader 24. |
+| Historical GitHub master `39e5497` | September harness and records for PXEase Build 116. XPC 22 and SQLite reader 24. |
 | Installed Build 123 record | The [project runbook](PROJECT_COMPLETION_RUNBOOK_2026-09-30.md) records the paired installation and schema 26. Its local Windows preparation and attended menu are bounded results. |
 | October source `11f934a7` | The combined Build 125 candidate declares XPC 23 and SQLite reader 28. Its first full gate stopped in service tests before the Xcode and package phases. |
 | Saved master `bb53bbf9` | Fixture corrections followed the failed run. Seven targeted tests passed. The [workboard](SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md) has no completed second full run. |
@@ -21,12 +21,20 @@ with tree `eca6a846e464537b961f7723421cc585ba4b0e6c` on top of September
 master. All 863 retained paths in the [recovery record](../import/IMPORT_STATUS_2026-12-26.md)
 matched that checkpoint. The excluded WinPE executable remains absent.
 
+**27 December source integration.** GitHub master
+`b6fd3a6d9dc41af69aa919c9dfe2cf5c3ec4669d` matches Qualification 14's
+exact source tree `5b37ef7a6eaf590153c0c35a4aef24cc37d659db`. The
+owner-signed original commit `646ceb29f431f09344fb11ba4603ac005708f844`
+is retained by the verified annotated, non-release tag
+`archive/ipxease-recovery-20261227`. PRs #4 and #6 are closed. This is
+source recovery, not an installed or release-qualified candidate. Preserve
+the existing historical import manifest and archive. Do not reapply the
+already included cumulative or incremental patches.
+
 The [current native queue](SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
-starts at that signed checkpoint. Apply each incremental patch only to its
-specified base tree in an isolated worktree. A cumulative patch already
-includes earlier changes. Compare the resulting tree with the signing
-package and reconcile any later signed changes before use.
-Keep the historical import manifest unchanged. It describes the parent.
+starts from that recovered source. Reconcile any newer Mac changes before
+installation, including the owner's still-unverified S3 report. For new
+reviews only, use the verified current parent in a separate worktree.
 
 The V14 packet has the same Git tree in both sources. Historical validation
 requires the original ancestry, remote tracking reference, V10 documents
