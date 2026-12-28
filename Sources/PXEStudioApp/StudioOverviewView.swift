@@ -114,7 +114,8 @@ struct StudioOverviewView: View {
     }
 
     private var testBootSheet: some View {
-        VStack(alignment: .leading, spacing: StudioSpacing.large) {
+        let generationID = model.presentedBootMenu.currentGenerationID
+        return VStack(alignment: .leading, spacing: StudioSpacing.large) {
             VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
                 Text("Configure Test Boot")
                     .font(.title2.weight(.semibold))
@@ -126,7 +127,7 @@ struct StudioOverviewView: View {
 
             Form {
                 LabeledContent("Active generation") {
-                    Text(model.presentedBootMenu.currentGenerationID?.uuidString ?? "Unavailable")
+                    Text(generationID?.uuidString ?? "Unavailable")
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                 }
@@ -154,6 +155,7 @@ struct StudioOverviewView: View {
                 .accessibilityIdentifier(StudioControlID.Overview.testBootCancel)
                 Spacer()
                 Button("Launch Local QEMU Client") {
+                    guard let generationID else { return }
                     let firmware = testBootFirmware
                     let diskMegabytes = testBootDiskMB
                     isPresentingTestBoot = false
@@ -161,7 +163,8 @@ struct StudioOverviewView: View {
                         await model.launchTestBoot(
                             firmware: firmware,
                             diskMegabytes: diskMegabytes,
-                            displayCocoa: true
+                            displayCocoa: true,
+                            reviewedGenerationID: generationID
                         )
                     }
                 }

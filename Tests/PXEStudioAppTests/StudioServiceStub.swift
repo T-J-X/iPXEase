@@ -135,6 +135,7 @@ final class StudioServiceStub: StudioServiceFacade {
         windowsSMBMode: PXECore.WindowsSMBProfileMode?,
         clientBinding: String?
     )] = []
+    var testBootCapabilitiesHandler: (@MainActor () async -> LocalTestBootCapabilities)?
     var testClientLaunchCalls = 0
     var testClientStopCalls = 0
     var testClientStatusCalls = 0
@@ -183,6 +184,12 @@ final class StudioServiceStub: StudioServiceFacade {
             configuration, imageID, profileID, firmware, windowsSMBMode, clientBinding
         ))
         return initialSnapshot
+    }
+    func localTestBootCapabilities() async throws -> LocalTestBootCapabilities {
+        guard let testBootCapabilitiesHandler else {
+            return .unavailable("This service composition does not support Local Test Boot.")
+        }
+        return await testBootCapabilitiesHandler()
     }
     func launchTestClient(
         interfaceName: String,

@@ -404,6 +404,12 @@ firmware, then requires explicit registration of the review. UEFI CODE/VARS must
 come from a reviewed matching package. Registration and passive capability checks
 neither install QEMU nor start a client or PXE.
 
+The app rechecks the reviewed menu generation, firmware, current HTTP
+observation and selected network before dispatch. A Stop during that
+queue must record cancellation without a spurious launch error. Do not
+enable another launch until Stop replies. After dispatch the backend
+remains responsible for validating current authority and cleanup.
+
 Keep QEMU unprivileged and app-owned. The installed trusted sibling
 `Contents/MacOS/IPXeaseLocalTestSupervisor` starts a small pre-exec gate at the
 future client PID. The authenticated helper durably registers exact GUI,

@@ -353,9 +353,9 @@ an older task or assignment as open.
 
 | Owner and state | Next action and evidence required |
 | --- | --- |
-| Integration · SOURCE_CHECKPOINT_MERGED | [Master at `5d7d384`](https://github.com/T-J-X/iPXEase/tree/5d7d384de294c2254fd6f43bd888f117b75c1227) includes the Qualification 14 tree from `b6fd3a6`, the updated handoff and model manifest limits. Preserve the non-release tag `archive/ipxease-recovery-20261227`. PRs #4 and #6 are closed. Reconcile newer Mac source and the unconfirmed S3 report before installation. |
+| Integration · SOURCE_CHECKPOINT_MERGED | [PR #9](https://github.com/T-J-X/iPXEase/pull/9) integrated reviews 15–38. [PR #10](https://github.com/T-J-X/iPXEase/pull/10) integrated the exact review 39 tree at [`bca39c5`](https://github.com/T-J-X/iPXEase/tree/bca39c5166eb53523788526ff8a0c7806a7f9a22). Preserve the non-release tag `archive/ipxease-recovery-20261227`. Compare newer Mac source and the recalled S3 fix before installation. |
 | Source and independent reviewer · ONGOING | Run [portable checks](../Development.md#portable-checks) on each candidate. Exercise ordering, loss, update cancellation and cleanup with inert inputs. Retain executed counts, skips, tool versions and tree ID. Source checks cannot authorize a boot. |
-| Signing owner · QUALIFICATION 14 COMPLETE; FUTURE REVIEWS OPEN | Qualification 14 was signed and recovered without changing the source tree. Do not recreate retired review branches or reapply the included patches. For future work verify the live parent, patch digest and result tree in an isolated checkout, then obtain the owner's local GPG signature before a review push. |
+| Signing owner · REVIEW 39 INTEGRATED | PR #10's [signed review](https://github.com/T-J-X/iPXEase/commit/97859534e84f156d70545b18952afe0755e0eeaa) and unsigned integration share a parent and tree. Do not reapply integrated changes. For later reviews verify the live parent, trusted signature, patch digest and result tree in an isolated checkout. Obtain the owner's local GPG signature before a review push. |
 | Runtime and native build owner · BLOCKED | Review and rebuild the [excluded WinPE input](../Development.md#review-the-winpe-bootstrap), privately scan it and check all nine pins. Verify the local model and XCFramework. Run `make check-portable`, regenerate the project and complete `make check` on macOS. Keep any failing output. |
 | Mac app and installer owner · NOT_RUN | Check the paired upgrade and rollback against reader 28, then exercise the installed nine routes, sheets, keyboard, VoiceOver and interrupted updates. Record actual identities and results. Confirm no listeners start on launch. |
 | Qualification owner · DEFERRED | After software closure and explicit resumption, retain separate measurements and results for authorized wired clients, protected shares, Secure Boot, cleanup and immutable soak. Account, servicing and release gates stay open independently. |
@@ -408,6 +408,7 @@ Record the owner's signed commit separately.
 | `deb818ccd43a7a2427880e8d6cf0edb8e539a1ab` | Schema 24 refusal evidence and reporting for skipped required tests | 595 | 134 | 9 |
 | `9a1ef4433db2c8d037606fc1784e093c2df9d6cb` | Reviewed ISO confirmation, wake status and unconfirmed server history | 596 | 134 | 9 |
 | `3ac4ee92ff58f15371d645b3086a5e894409741f` | Bind the private qualification bundle to its source commit and verify its layout | 596 | 136 | 9 |
+| `a13015f2e8bd7bf2354e3663723dec978e19aba5` | Guard catalog storage and recover a complete display snapshot | 599 | 136 | 9 |
 
 Two file operations require macOS. From the second run, the installer
 publication suite ran three portable cases and skipped seven Darwin cases.

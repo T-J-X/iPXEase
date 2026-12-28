@@ -185,21 +185,34 @@ struct NativeAccountOAuthClientTests {
         }
     }
 
-    @Test("Quit generation fencing preserves committed storage and rejects held API reply")
-    func terminationFence() async throws {
+    enum HeldReply: CaseIterable, Sendable { case success, failure, oversized }
+
+    @Test("retired reads drain without publishing stale success or failure",
+          arguments: HeldReply.allCases, [false, true])
+    func terminationFence(reply: HeldReply, cancel: Bool) async throws {
         try await withAccountFixture { fixture in
             let credential = try fixture.seed()
             try await fixture.run { try await fixture.client.restoreCredentials() }
-            fixture.transport.enqueue(.init(status: 200, body: fixtureLicence()))
+            let body = reply == .oversized
+                ? Data(repeating: 0, count: NativeAccountLicenceWire.maximumLicenceBytes + 1)
+                : fixtureLicence()
+            fixture.transport.enqueue(.init(status: 200, body: body))
             fixture.transport.holdResponses()
             let request = fixture.start { try await fixture.client.currentLicence() }
             try await accountWait { fixture.transport.count == 1 }
             try await fixture.run { await fixture.client.invalidatePendingRequests() }
-            request.cancel()
+            if cancel { request.cancel() }
             let drained = try await fixture.run { await fixture.client.requestsAreDrained() }
             #expect(!drained)
-            fixture.transport.releaseAll()
-            await #expect(throws: CancellationError.self) { try await request.valueWithinBound() }
+            let failure: NativeAccountError? = reply == .failure ? (cancel ? .cancelled : .invalidResponse) : nil
+            fixture.transport.releaseAll(throwing: failure)
+            if cancel {
+                await #expect(throws: CancellationError.self) { try await request.valueWithinBound() }
+            } else {
+                await #expect(throws: NativeAccountError.superseded) { try await request.valueWithinBound() }
+            }
+            #expect(await fixture.client.requestsAreDrained())
+            #expect(fixture.transport.count == 1)
             #expect(try fixture.repository.load()?.revision == credential.revision)
         }
     }
@@ -466,21 +479,24 @@ private final class AccountScriptedTransport: NativeAccountHTTPTransport, @unche
     private var sent: [NativeAccountHTTPRequest] = []
     private var responses: [NativeAccountHTTPResponse] = []
     private var holding = false
-    private var held: [(CheckedContinuation<NativeAccountHTTPResponse, Never>, NativeAccountHTTPResponse)] = []
+    private var held: [(CheckedContinuation<NativeAccountHTTPResponse, any Error>, NativeAccountHTTPResponse)] = []
     var count: Int { lock.withLock { sent.count } }
     var requests: [NativeAccountHTTPRequest] { lock.withLock { sent } }
     func enqueue(_ response: NativeAccountHTTPResponse) { lock.withLock { responses.append(response) } }
     func holdResponses() { lock.withLock { holding = true } }
-    func releaseAll() {
-        let pending = lock.withLock { () -> [(CheckedContinuation<NativeAccountHTTPResponse, Never>, NativeAccountHTTPResponse)] in
+    func releaseAll(throwing failure: NativeAccountError? = nil) {
+        let pending = lock.withLock { () -> [(CheckedContinuation<NativeAccountHTTPResponse, any Error>, NativeAccountHTTPResponse)] in
             holding = false; let pending = held; held.removeAll(); return pending
         }
-        for (continuation, response) in pending { continuation.resume(returning: response) }
+        for (continuation, response) in pending {
+            if let failure { continuation.resume(throwing: failure) }
+            else { continuation.resume(returning: response) }
+        }
     }
     func send(_ request: NativeAccountHTTPRequest) async throws -> NativeAccountHTTPResponse {
         // Cancellation deliberately does not end this physical fixture until
         // releaseAll, allowing the test to inspect retained client admission.
-        await withCheckedContinuation { continuation in
+        try await withCheckedThrowingContinuation { continuation in
             let response = lock.withLock { () -> NativeAccountHTTPResponse? in
                 sent.append(request)
                 let response = responses.isEmpty ? .init(status: 200, body: fixtureTokens(refresh: "new-fixture-refresh")) : responses.removeFirst()

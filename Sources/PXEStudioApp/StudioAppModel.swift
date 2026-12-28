@@ -1851,17 +1851,32 @@ final class StudioAppModel {
             && hasPrivilegedServiceAuthority
     }
     var testBootLaunchAvailability: StudioControlAvailability {
-        if !clientOnlyTestBootLauncherAvailable && localTestBootCapabilities?.availableFirmware.isEmpty != false {
-            return .disabled(isRefreshingLocalTestBootCapabilities ? "Checking the local Test Boot provider…" :
-                "Set up and review installed QEMU and firmware with Set Up Provider, then refresh availability.")
+        testBootReadiness(for: nil)
+    }
+    func testBootLaunchAvailability(for firmware: PXECore.FirmwareMode) -> StudioControlAvailability {
+        testBootReadiness(for: firmware)
+    }
+    private func testBootReadiness(
+        for firmware: PXECore.FirmwareMode?,
+        admittedOperationID: UUID? = nil
+    ) -> StudioControlAvailability {
+        // A queued launch can finish before its separate Stop request returns.
+        if isStoppingTestClient { return testBootStopAvailability }
+        if !clientOnlyTestBootLauncherAvailable && isRefreshingLocalTestBootCapabilities {
+            return .disabled("Checking the local Test Boot provider…")
+        }
+        let availableFirmware = clientOnlyTestBootLauncherAvailable
+            ? Set(PXECore.FirmwareMode.allCases)
+            : (localTestBootCapabilities?.availableFirmware ?? [])
+        if availableFirmware.isEmpty {
+            return .disabled("Set up and review installed QEMU and firmware with Set Up Provider, then refresh availability.")
         }
         if testClientStatus?.cleanupDetail != nil { return .disabled("Finish the retained local-client cleanup before launching another. Use Stop Test Client to retry.") }
         if testClientStatus?.running == true { return .disabled("Stop the current local test client before launching another.") }
-        if isTestClientOperationRunning {
-            return .disabled(operations.active[.testClient]?.label
-                ?? "Wait for the current test-client operation to finish.")
+        if let operation = operations.active[.testClient], operation.id != admittedOperationID {
+            return .disabled(operation.label)
         }
-        if let operation = activeOperations.first {
+        if let operation = activeOperations.first(where: { $0.id != admittedOperationID }) {
             return .disabled("Wait for \(operation.label.lowercased()) to finish before launching a test client.")
         }
         if !canBeginPrivilegedOperation {
@@ -1882,14 +1897,27 @@ final class StudioAppModel {
         if !isConfirmedOnline {
             return .disabled("Start PXE services explicitly before configuring Test Boot. Test Boot never starts or republishes services.")
         }
+        guard snapshot.selectedInterface == interfaceName, snapshot.serverAddress == serverAddress else {
+            return .disabled("The selected interface or address differs from the running service. Refresh service status and review the network selection.")
+        }
         let menu = presentedBootMenu
         if menu.currentPublication == nil, snapshot.activeBootMenu != nil {
             return .disabled("Refresh service status to confirm the current menu before launching a test client.")
         }
         guard let publication = menu.currentPublication,
               publication.state == .active,
-              publication.generationID != nil else {
+              let generationID = publication.generationID else {
             return .disabled("Publish an immutable Active boot generation before launching a test client.")
+        }
+        // HTTP reports the generation served by the coordinator. The
+        // privileged runner's DHCP and TFTP rows do not carry a generation.
+        let httpRows = snapshot.services.filter { $0.kind == .http }
+        guard publication.catalogRevision != nil,
+              httpRows.count == 1, let http = httpRows.first, http.isHealthy,
+              http.lastError?.isEmpty != false, let observedAt = http.observedAt,
+              StudioEvidenceTime.isCurrent(observedAt, at: currentDate(), lifetime: snapshot.staleAfter),
+              http.activeGeneration?.lowercased() == generationID.uuidString.lowercased() else {
+            return .disabled("Refresh service status to confirm the HTTP service and catalog revision for this Active generation.")
         }
         switch publication.desiredMatchesActive {
         case .some(true):
@@ -1902,23 +1930,18 @@ final class StudioAppModel {
         if publication.entries.isEmpty {
             return .disabled("The immutable Active generation has no boot entries for a test client.")
         }
+        if let firmware {
+            guard availableFirmware.contains(firmware) else {
+                return .disabled(localTestBootCapabilities?.reasonsByFirmware[firmware] ?? "Register a reviewed provider for this firmware.")
+            }
+            guard publication.entries.contains(where: { $0.allowedFirmware.contains(firmware) }) else {
+                let firmwareName = firmware == .uefiX64 ? "UEFI" : "Legacy BIOS"
+                return .disabled("The immutable Active generation has no \(firmwareName) entry.")
+            }
+        } else if publication.entries.allSatisfy({ availableFirmware.isDisjoint(with: $0.allowedFirmware) }) {
+            return .disabled("No Active entry supports the available local firmware. Review the provider or publish a compatible entry.")
+        }
         return .enabled("Configure a local QEMU client against the already-running immutable Active generation. This does not start services and is not physical-client or Secure Boot proof.")
-    }
-    func testBootLaunchAvailability(
-        for firmware: PXECore.FirmwareMode
-    ) -> StudioControlAvailability {
-        let availability = testBootLaunchAvailability
-        guard availability.isEnabled else { return availability }
-        if !clientOnlyTestBootLauncherAvailable, localTestBootCapabilities?.availableFirmware.contains(firmware) != true {
-            return .disabled(localTestBootCapabilities?.reasonsByFirmware[firmware] ?? "Register a reviewed provider for this firmware.")
-        }
-        guard snapshot.activeBootMenu?.entries.contains(where: {
-            $0.allowedFirmware.contains(firmware)
-        }) == true else {
-            let firmwareName = firmware == .uefiX64 ? "UEFI" : "Legacy BIOS"
-            return .disabled("The immutable Active generation has no \(firmwareName) entry.")
-        }
-        return availability
     }
     var testBootStopAvailability: StudioControlAvailability {
         if isStoppingTestClient { return .disabled("Stopping the local test client and confirming cleanup…") }
@@ -6455,11 +6478,19 @@ final class StudioAppModel {
     func launchTestBoot(
         firmware: PXECore.FirmwareMode,
         diskMegabytes: Int = 0,
-        displayCocoa: Bool = true
+        displayCocoa: Bool = true,
+        reviewedGenerationID: UUID? = nil
     ) async {
+        struct CancelledBeforeDispatch: Error {}
         let availability = testBootLaunchAvailability(for: firmware)
         guard availability.isEnabled else {
             presentedError = availability.help
+            return
+        }
+        let changed = "The Active generation or network selection changed. Review Test Boot again before launching."
+        guard let generationID = snapshot.activeBootMenu?.generationID,
+              reviewedGenerationID == nil || reviewedGenerationID == generationID else {
+            presentedError = changed
             return
         }
         guard let operationID = beginOperation(.testClient, label: "Launching local test client…") else {
@@ -6469,8 +6500,20 @@ final class StudioAppModel {
         do {
             let service = self.service
             let interface = interfaceName
+            let address = serverAddress
             let task = Task { @MainActor in
-                try await service.launchTestClient(interfaceName: interface, firmware: firmware,
+                // Another main-actor turn may refresh the menu or cancel this
+                // operation before the queued request reaches the service.
+                guard !Task.isCancelled, self.operations.active[.testClient]?.id == operationID else {
+                    throw CancelledBeforeDispatch()
+                }
+                let latest = self.testBootReadiness(for: firmware, admittedOperationID: operationID)
+                guard latest.isEnabled else { throw ServiceError.invalidConfiguration(latest.help) }
+                guard self.snapshot.activeBootMenu?.generationID == generationID,
+                      self.interfaceName == interface, self.serverAddress == address else {
+                    throw ServiceError.invalidConfiguration(changed)
+                }
+                return try await service.launchTestClient(interfaceName: interface, firmware: firmware,
                     diskMegabytes: diskMegabytes, displayCocoa: displayCocoa)
             }
             testClientLaunchTask = task
@@ -6481,6 +6524,9 @@ final class StudioAppModel {
             presentedError = nil
             startTestClientPolling()
             finishOperation(.testClient, id: operationID, outcome: .succeeded)
+        } catch is CancelledBeforeDispatch {
+            // No client was requested. Stop owns its own cleanup result and any retry notice.
+            finishOperation(.testClient, id: operationID, outcome: .cancelled)
         } catch {
             let detail = "The test boot could not start: \(error.localizedDescription)"
             if let status = try? await service.testClientStatus() { testClientStatus = status }

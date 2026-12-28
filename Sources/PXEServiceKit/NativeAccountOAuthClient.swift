@@ -238,7 +238,14 @@ public actor NativeAccountOAuthClient {
         try Task.checkCancellation()
         let id = UUID(); physicalRequestID = id
         defer { if physicalRequestID == id { physicalRequestID = nil } }
-        let response = try await transport.send(request)
+        // Retired responses and transport errors belong to the old account context.
+        // Drain the physical request before checking either kind of completion.
+        let requestEpoch = epoch
+        let result: Result<NativeAccountHTTPResponse, any Error>
+        do { result = .success(try await transport.send(request)) }
+        catch { result = .failure(error) }
+        try current(requestEpoch)
+        let response = try result.get()
         guard response.body.count <= request.maximumResponseBytes else { throw NativeAccountError.responseTooLarge }
         return response
     }

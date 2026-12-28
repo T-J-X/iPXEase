@@ -238,8 +238,14 @@ the provider identity; **Register Reviewed Provider** confirms those exact files
 This setup does not start a VM or PXE, and QEMU is not required for physical PCs.
 
 After resolving server and network prerequisites, **Configure Test Boot…** opens
-the explicit client launch controls. A temporary install disk, if selected, is
-removed after the client stops. Stop/Quit wait for owned client and bridge cleanup.
+the launch controls. Select firmware supported by both the local provider
+and at least one entry in the Active menu. If the menu or network settings
+change, refresh service status and review the generation before launching.
+Test Boot never republishes a menu or starts the PXE server.
+
+A temporary install disk, if selected, is removed after the client stops.
+Wait for **Stop Test Client** to finish before trying another launch.
+If cleanup is unconfirmed, retry Stop. Quit also waits for cleanup.
 Local Test Boot is separate from Qualification Capture; a VM result does not prove
 physical boot or Secure Boot support. Live-provider checks remain pending for the
 combined candidate.

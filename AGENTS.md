@@ -105,8 +105,11 @@ and read-only review can continue during a build. After integrating source
 changes, the build owner verifies the resulting candidate.
 
 For cloud handoff, preserve unpublished edits first. Fetch the current
-signed `master` and any active review head. Compare trees before replaying
-a patch. Qualification 14 is already integrated. Keep historical Pass 09
+`master` and active review heads. Verify signatures and compare trees before
+replaying a patch. When a merge changes the commit ID, verify the signed
+review and compare its parent and tree with the integrated commit. Record
+each signature separately. Use the latest integrated checkpoint on the
+workboard to avoid reapplying changes. Keep historical Pass 09
 and retired website branches separate. Use the current native queue above
 as the task board. Supply the exact parent, candidate tree, changed paths,
 source-only diff, SHA-256 and executed checks in the private Library.

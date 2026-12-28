@@ -31,8 +31,21 @@ source recovery, not an installed or release-qualified candidate. Preserve
 the existing historical import manifest and archive. Do not reapply the
 already included cumulative or incremental patches.
 
-The [current native queue](SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
-starts from that recovered source. Reconcile any newer Mac changes before
+**28 December portable checkpoint.** [PR #9](https://github.com/T-J-X/iPXEase/pull/9)
+integrated the reviewed tree `3ac4ee92ff58f15371d645b3086a5e894409741f`
+at signed `master` commit `a79b53d298a1249bde0c50dfc866d9260d00a7fa`.
+This includes reviews 15 through 38. The source and host checks recorded
+596 Swift, 136 Python and 10 Rust passes with nine Darwin skips.
+
+[PR #10](https://github.com/T-J-X/iPXEase/pull/10) added the protected
+display cache. The signed review `97859534e84f156d70545b18952afe0755e0eeaa`
+and the unsigned integration `bca39c5166eb53523788526ff8a0c7806a7f9a22`
+share the exact review 39 tree `a13015f2e8bd7bf2354e3663723dec978e19aba5`
+and the same PR #9 parent. Verify the signed review separately. The merge
+did not transfer its signature.
+
+Use the [current native queue](SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue).
+Reconcile any newer Mac changes before
 installation, including the owner's still-unverified S3 report. For new
 reviews only, use the verified current parent in a separate worktree.
 
@@ -66,6 +79,7 @@ sorted checksum list is `6415cd6c82c3c98d962fc5301794d961a75a373339e112f53b7ab59
 | --- | ---: | ---: | ---: | ---: |
 | Recovery `24b60e1` | 481 | 29 | 0 | 4 |
 | Signed master `5d7d384` | 423 | 87 | 0 | 18 |
+| Signed master `a79b53d` | 367 | 143 | 0 | 20 |
 
 The latest four Swift files in that copy concern Windows CAB handling on
 20 October. Preserve the later extraction checks on master. The original
@@ -524,6 +538,18 @@ ORDER BY i.name, x.seqno;
   widths and with VoiceOver. Only a current publication can show the active
   default, generation and cache. Confirm the correct route failure appears
   and stale evidence never enables the simulated launcher.
+  Include `ActionCapabilityTests`. Use a service double to change firmware,
+  address, interface or generation while the request is queued. Keep the
+  menu fresh while expiring just the HTTP row. Verify zero obsolete launches.
+  Cancel before dispatch, delay Stop and check the cancellation history.
+  After a cleanup failure, Stop must remain available for retry.
+- Run `swift test --no-parallel --filter NativeAccountOAuthClientTests`
+  with the injected transport and temporary repository. Retire a held
+  response before success, a transport failure and an oversize response.
+  Confirm request admission stays closed until drain. A cancelled task
+  should report cancellation, a retired context should report supersession
+  and a current request should preserve its actual error. Leave account
+  access disabled. Live service approval remains separate.
 - Run `swift test --no-parallel --filter 'StudioProtectedWindowsSMBTests|HealthTelemetryPresentationTests|StudioShellStatusTests|InProcessStudioServiceTests'`.
   Use injected service snapshots. Change only the published generation,
   expire just the SMB observation and switch the selected interface.
