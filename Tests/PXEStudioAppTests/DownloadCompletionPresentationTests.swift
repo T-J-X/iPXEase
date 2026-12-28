@@ -182,6 +182,80 @@ struct DownloadCompletionPresentationTests {
         #expect(model.downloadListing == latest)
     }
 
+    @Test("Downloads settings distinguishes a failed first read from a confirmed empty catalog")
+    func downloadSettingsFirstRead() async {
+        let service = StudioServiceStub()
+        service.downloadListingResults = [
+            .failure(StudioServiceStub.StubError.unimplemented), .success(.init())
+        ]
+        let model = StudioAppModel(service: service)
+
+        #expect(model.downloadSettingsListing == nil)
+        await model.refreshDownloadsForSettings()
+        #expect(model.downloadSettingsListing == nil)
+        #expect(model.downloadFailure != nil)
+        #expect(model.downloadSettingsRefreshAvailability.isEnabled)
+        #expect(service.downloadListingResults.count == 1)
+
+        await model.refreshDownloadsForSettings()
+        #expect(model.downloadSettingsListing == DownloadListing())
+        #expect(model.downloadFailure == nil)
+        #expect(service.downloadListingResults.isEmpty)
+    }
+
+    @Test("Downloads settings preserves the last counts on a failed refresh and respects update holds")
+    func downloadSettingsRetainedCounts() async {
+        let latest = DownloadListing(revision: 9, jobs: [makeJob()])
+        let service = StudioServiceStub()
+        service.downloadListingResults = [
+            .success(latest), .failure(StudioServiceStub.StubError.unimplemented), .success(.init(revision: 10))
+        ]
+        let model = StudioAppModel(service: service)
+        await model.refreshDownloadsForSettings()
+        await model.refreshDownloadsForSettings()
+        #expect(model.downloadSettingsListing == latest)
+        #expect(model.downloadFailure != nil)
+
+        model.updateState = .checking
+        #expect(!model.downloadSettingsRefreshAvailability.isEnabled)
+        #expect(model.downloadSettingsRefreshAvailability.help.contains("software update"))
+        #expect(service.downloadListingResults.count == 1)
+        model.updateState = .ready
+        await model.refreshDownloadsForSettings()
+        #expect(model.downloadSettingsListing?.jobs.isEmpty == true)
+        #expect(model.downloadFailure == nil)
+    }
+
+    @Test("An interrupted Settings read can recover from a fresh Downloads workspace listing")
+    func downloadSettingsServiceInterruption() async {
+        let service = StudioServiceStub()
+        let latest = DownloadListing(revision: 9, jobs: [makeJob()])
+        service.downloadListingResults = [
+            .failure(CancellationError()), .success(latest), .failure(CancellationError()),
+            .success(.init(revision: 10)), .failure(CancellationError())
+        ]
+        let model = StudioAppModel(service: service)
+
+        await model.refreshDownloadsForSettings()
+        #expect(model.downloadSettingsListing == nil)
+        #expect(model.downloadFailure != nil)
+        await model.refreshDownloads()
+        #expect(model.downloadSettingsListing == latest)
+        #expect(model.downloadFailure == nil)
+
+        await model.refreshDownloadsForSettings()
+        #expect(model.downloadSettingsListing == latest)
+        #expect(model.downloadFailure != nil)
+        await model.refreshDownloads()
+        #expect(model.downloadSettingsListing?.revision == 10)
+        #expect(model.downloadFailure == nil)
+
+        // Routine workspace cancellation remains silent.
+        await model.refreshDownloads()
+        #expect(model.downloadFailure == nil)
+        #expect(service.downloadListingResults.isEmpty)
+    }
+
     @Test("a catalog rollback is reported in place and clears on a current refresh")
     func downloadReadRecovery() async {
         let latest = DownloadListing(revision: 9, jobs: [makeJob()])

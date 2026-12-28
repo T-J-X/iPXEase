@@ -70,6 +70,40 @@ struct ServiceSessionInventoryTests {
         #expect(closed.observation(at: now).availability == .stale)
     }
 
+    @Test("Recovered history ranks the latest evidence before trimming sessions and omitting events")
+    func restoredHistory() throws {
+        var rows = Array(try history(34).reversed())
+        let lastEvent = now.addingTimeInterval(-2)
+        rows[32].endedAt = now.addingTimeInterval(-3)
+        rows[33].endedAt = nil
+        rows[33].events.append(.init(
+            sequence: 2, timestamp: lastEvent, stage: .discovered, message: "Retained private detail"
+        ))
+        func restored() -> ServiceSessionInventory {
+            ServiceSessionInventory(
+                sessions: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) }),
+                order: rows.map(\.id), monitoringStartedAt: nil, lastObservedAt: nil, discontinuity: nil
+            )
+        }
+        let result = restored().observation(at: now)
+        let page = try #require(result.value)
+        #expect(result.availability == .stale)
+        #expect(result.observedAt == lastEvent)
+        #expect(page.map(\.id) == [rows[33].id, rows[32].id] + rows.prefix(30).map(\.id))
+        #expect(page.allSatisfy { $0.events.isEmpty })
+
+        // Ties retain the catalog order. A confirmed Stop uses the same page.
+        rows[32].endedAt = now.addingTimeInterval(-1)
+        rows[33].endedAt = rows[32].endedAt
+        let closed = restored()
+        let stale = closed.observation(at: now)
+        #expect(stale.observedAt == now.addingTimeInterval(-1))
+        #expect(stale.value?.prefix(2).map(\.id) == [rows[32].id, rows[33].id])
+        let confirmed = try closed.confirmedAfterStop(in: stopped(closed), hasUnendedSessions: false)
+        #expect(confirmed.value == stale.value)
+        #expect(confirmed.observedAt == now)
+    }
+
     @Test("An open or missing record beyond the display window still blocks Stop confirmation")
     func hiddenSession() throws {
         var rows = try history(33)

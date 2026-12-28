@@ -54,17 +54,50 @@ struct ImageLocationPresentationTests {
         #expect(model.presentedError == nil)
     }
 
+    enum ReferenceChange: CaseIterable, Sendable { case scopeChanged, replaced, removed }
+
+    @Test("detachment cannot adopt a later location review", arguments: ReferenceChange.allCases)
+    func staleDetachment(_ change: ReferenceChange) async {
+        let imageID = UUID()
+        let reviewed = makeReferencedLocation(id: UUID(), imageID: imageID, hint: "Reviewed")
+        let other = makeReferencedLocation(id: UUID(), imageID: imageID, hint: "Other")
+        let initial = makeListing(imageID: imageID, revision: 17, displayName: "Installer",
+                                  secondaryLocations: [reviewed, other])
+        var current = initial
+        switch change {
+        case .scopeChanged:
+            current.revision += 1
+            current.locations.removeLast()
+        case .replaced:
+            current.locations[1].volumeIdentifierHint = "Replacement"
+        case .removed:
+            current.revision += 1
+            current.locations.removeAll { $0.id == reviewed.id }
+        }
+        let service = StudioServiceStub()
+        service.imageLocationListingResults = [.success(initial), .success(current)]
+        let model = makeAuthorizedModel(service: service, imageIDs: [imageID])
+        await model.refreshImageLocations(for: imageID)
+        await model.refreshImageLocations(for: imageID)
+        model.detachImageLocation(reviewed, from: initial)
+        await waitUntil { !model.isImageLocationOperationRunning(imageID) }
+        #expect(service.imageLocationDetachmentCalls.isEmpty)
+        #expect(model.presentedError?.contains("Review") == true)
+        #expect(model.imageLocationState(for: imageID).value == current)
+    }
+
     @Test("detach forwards the current revision and installs the returned listing")
     func detachUsesCurrentRevisionAndAuthoritativeResult() async {
         let imageID = UUID(uuidString: "83000000-0000-0000-0000-000000000001")!
         let referencedID = UUID(uuidString: "83000000-0000-0000-0000-000000000002")!
         let retainedReferenceID = UUID(uuidString: "83000000-0000-0000-0000-000000000003")!
+        let reviewed = makeReferencedLocation(id: referencedID, imageID: imageID, hint: "Installer SSD")
         let initial = makeListing(
             imageID: imageID,
             revision: 17,
             displayName: "Fedora Workstation",
             secondaryLocations: [
-                makeReferencedLocation(id: referencedID, imageID: imageID, hint: "Installer SSD"),
+                reviewed,
                 makeReferencedLocation(id: retainedReferenceID, imageID: imageID, hint: "Archive Disk"),
             ]
         )
@@ -87,7 +120,7 @@ struct ImageLocationPresentationTests {
         let model = makeAuthorizedModel(service: service, imageIDs: [imageID])
 
         await model.refreshImageLocations(for: imageID)
-        model.detachImageLocation(referencedID, from: imageID)
+        model.detachImageLocation(reviewed, from: initial)
         await waitUntil {
             service.imageLocationDetachmentCalls.count == 1
                 && !model.isImageLocationOperationRunning(imageID)
@@ -336,6 +369,226 @@ struct ImageLocationPresentationTests {
         #expect(model.presentedError?.contains("choose the copy again") == true)
     }
 
+    @Test("a late preparation cannot replace or reopen a newer image review",
+          arguments: [false, true], [false, true])
+    func lateRemovalPreparation(failed: Bool, dismissed: Bool) async {
+        let earlier = removalReview(imageID: UUID(), managed: false)
+        let later = removalReview(imageID: UUID(), managed: false)
+        let service = StudioServiceStub()
+        let model = makeAuthorizedModel(service: service, imageIDs: [earlier.imageID, later.imageID])
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        var waiting = false
+        service.imageRemovalPreflightHandler = { imageID in
+            guard imageID == earlier.imageID else { return later }
+            waiting = true
+            for await _ in gate { break }
+            if failed { throw StudioServiceStub.StubError.unimplemented }
+            return earlier
+        }
+        model.prepareImageRemoval(for: earlier.imageID)
+        await waitUntil { waiting }
+        model.prepareImageRemoval(for: later.imageID)
+        await waitUntil { !model.isImageRemovalRunning(later.imageID) }
+        #expect(model.imageRemovalPreflight == later)
+        if dismissed { model.cancelImageRemoval(later) }
+        release.yield(())
+        await waitUntil { !model.isImageRemovalRunning(earlier.imageID) }
+        #expect(model.imageRemovalPreflight == (dismissed ? nil : later))
+        #expect(model.presentedError == nil)
+        #expect(service.imageRemovalExecutionCalls.isEmpty)
+    }
+
+    @Test("closing Image Locations retires an outstanding managed-copy review")
+    func closeDuringManagedCopyPreparation() async throws {
+        let preflight = removalReview(imageID: UUID(), managed: true)
+        let consequence = try #require(preflight.managedCopyConsequence)
+        let service = StudioServiceStub()
+        service.imageLocationListingResults = [.success(.init(
+            revision: preflight.catalogRevision, canonicalImageID: preflight.imageID,
+            canonicalDisplayName: consequence.canonicalDisplayName,
+            locations: consequence.remainingLocations + [consequence.affectedLocation]
+        ))]
+        service.managedCopyRemovalPreflightResults = [.success(preflight)]
+        let model = makeAuthorizedModel(service: service, imageIDs: [preflight.imageID])
+        model.imageLocationManagerImageID = preflight.imageID
+        await model.refreshImageLocations(for: preflight.imageID)
+        model.prepareManagedCopyRemoval(consequence.affectedLocation.id, from: preflight.imageID)
+        try #require(model.isImageLocationOperationRunning(preflight.imageID))
+        model.closeImageLocationManager()
+        await waitUntil { !model.isImageLocationOperationRunning(preflight.imageID) }
+        #expect(model.imageLocationManagerImageID == nil)
+        #expect(model.managedCopyRemovalConfirmation == nil)
+        #expect(model.presentedError == nil)
+        #expect(service.imageRemovalExecutionCalls.isEmpty)
+    }
+
+    @Test("managed-copy confirmation matches the reviewed image and remaining copies", arguments: [false, true])
+    func mismatchedManagedConsequence(otherImage: Bool) async throws {
+        let imageID = UUID()
+        let listing = makeManagedListing(
+            imageID: imageID, revision: 50, displayName: "Reviewed", primaryID: UUID(), secondaryID: UUID()
+        )
+        var consequence = ManagedCopyRemovalConsequence(
+            canonicalDisplayName: listing.canonicalDisplayName,
+            affectedLocation: listing.locations[1], remainingLocations: [listing.locations[0]],
+            reclaimedByteCount: 4_096
+        )
+        if otherImage {
+            let other = UUID()
+            consequence.affectedLocation.canonicalImageID = other
+            consequence.remainingLocations[0].canonicalImageID = other
+        } else {
+            consequence.remainingLocations[0].storedFilename = "other.iso"
+        }
+        try consequence.validate()
+        let service = StudioServiceStub()
+        service.imageLocationListingResults = [.success(listing)]
+        service.managedCopyRemovalPreflightResults = [
+            .success(makeManagedCopyRemovalPreflight(listing: listing, consequence: consequence))
+        ]
+        let model = makeAuthorizedModel(service: service, imageIDs: [imageID])
+        await model.refreshImageLocations(for: imageID)
+        model.prepareManagedCopyRemoval(listing.locations[1].id, from: imageID)
+        await waitUntil { !model.isImageLocationOperationRunning(imageID) }
+        #expect(model.managedCopyRemovalConfirmation == nil)
+        #expect(model.presentedError != nil)
+        #expect(service.imageRemovalExecutionCalls.isEmpty)
+    }
+
+    @Test("same-revision refresh retires a changed copy review but preserves an identical one")
+    func changedCopyAfterPreparation() async throws {
+        let preflight = removalReview(imageID: UUID(), managed: true)
+        let c = try #require(preflight.managedCopyConsequence)
+        let listing = ImageLocationDisclosureListing(
+            revision: preflight.catalogRevision, canonicalImageID: preflight.imageID,
+            canonicalDisplayName: c.canonicalDisplayName, locations: c.remainingLocations + [c.affectedLocation]
+        )
+        var changed = listing
+        changed.locations[1].availability = .missing
+        let service = StudioServiceStub()
+        service.imageLocationListingResults = [.success(listing), .success(listing), .success(changed)]
+        service.managedCopyRemovalPreflightResults = [.success(preflight)]
+        let model = makeAuthorizedModel(service: service, imageIDs: [preflight.imageID])
+        model.imageLocationManagerImageID = preflight.imageID
+        await model.refreshImageLocations(for: preflight.imageID)
+        model.prepareManagedCopyRemoval(c.affectedLocation.id, from: preflight.imageID)
+        await waitUntil { !model.isImageLocationOperationRunning(preflight.imageID) }
+        await model.refreshImageLocations(for: preflight.imageID)
+        #expect(model.managedCopyRemovalConfirmation == preflight)
+        await model.refreshImageLocations(for: preflight.imageID)
+        #expect(model.managedCopyRemovalConfirmation == nil)
+        model.executeManagedCopyRemoval(preflight)
+        await waitUntil { !model.isImageLocationOperationRunning(preflight.imageID) }
+        #expect(service.imageRemovalExecutionCalls.isEmpty)
+        #expect(model.presentedError?.contains("Review") == true)
+    }
+
+    enum RemovalReply: CaseIterable, Sendable { case confirmed, stale, retained }
+
+    @Test("image deletion keeps a newer selection and requires authoritative absence", arguments: RemovalReply.allCases)
+    func fullImageRemovalReply(_ response: RemovalReply) async {
+        let reviewed = removalReview(imageID: UUID(), managed: false)
+        let selected = UUID()
+        let service = StudioServiceStub()
+        let model = makeAuthorizedModel(service: service, imageIDs: [reviewed.imageID, UUID(), selected])
+        var current = model.snapshot
+        current.revision += 1
+        _ = model.applySnapshot(current)
+        var reply = current
+        if response == .stale { reply.revision -= 1 } else { reply.revision += 1 }
+        if response != .retained { reply.images.removeFirst() }
+        service.imageRemovalExecutionResults = [.success(reply)]
+        model.imageRemovalPreflight = reviewed
+        model.executeImageRemoval(reviewed)
+        model.selectedImageIDs = [selected]
+        await waitUntil { !model.isImageRemovalRunning(reviewed.imageID) }
+        #expect(model.selectedImageIDs == [selected])
+        #expect(service.imageRemovalExecutionCalls.count == 1)
+        #expect((model.operations.history.first?.outcome == .succeeded) == (response == .confirmed))
+        if response != .confirmed { #expect(model.presentedError?.contains("confirm") == true) }
+    }
+
+    @Test("a retained removal action cannot submit or dismiss another review", arguments: [false, true], [false, true])
+    func supersededRemovalReview(managed: Bool, sameImage: Bool) async {
+        let reviewed = removalReview(imageID: UUID(), managed: managed)
+        let current = removalReview(imageID: sameImage ? reviewed.imageID : UUID(), managed: managed)
+        let service = StudioServiceStub()
+        let model = makeAuthorizedModel(
+            service: service,
+            imageIDs: sameImage ? [reviewed.imageID] : [reviewed.imageID, current.imageID]
+        )
+        if managed {
+            model.imageLocationManagerImageID = current.imageID
+            model.managedCopyRemovalConfirmation = current
+            model.executeManagedCopyRemoval(reviewed)
+            model.cancelManagedCopyRemoval(reviewed)
+        } else {
+            model.imageRemovalPreflight = current
+            model.executeImageRemoval(reviewed)
+            model.cancelImageRemoval(reviewed)
+        }
+        await waitUntil { model.operations.active.isEmpty }
+        let retained = managed ? model.managedCopyRemovalConfirmation : model.imageRemovalPreflight
+        #expect(service.imageRemovalExecutionCalls.isEmpty)
+        #expect(retained?.confirmationToken == current.confirmationToken)
+        #expect(model.presentedError?.contains("Review") == true)
+    }
+
+    @Test("completion clears only its own removal review", arguments: [false, true], [false, true])
+    func replacementDuringRemoval(managed: Bool, cancelled: Bool) async {
+        let reviewed = removalReview(imageID: UUID(), managed: managed)
+        let current = removalReview(imageID: UUID(), managed: managed)
+        let service = StudioServiceStub()
+        let model = makeAuthorizedModel(service: service, imageIDs: [reviewed.imageID, current.imageID])
+        var result = model.snapshot
+        result.revision += 1
+        if !managed { result.images.removeFirst() }
+        service.imageRemovalExecutionResults = [cancelled ? .failure(CancellationError()) : .success(result)]
+        if let consequence = reviewed.managedCopyConsequence {
+            var removed = consequence.affectedLocation
+            removed.availability = .missing
+            service.imageLocationListingResults = [.success(.init(
+                revision: reviewed.catalogRevision + 1, canonicalImageID: reviewed.imageID,
+                canonicalDisplayName: consequence.canonicalDisplayName,
+                locations: consequence.remainingLocations + [removed]
+            ))]
+            model.imageLocationManagerImageID = reviewed.imageID
+            model.managedCopyRemovalConfirmation = reviewed
+            model.executeManagedCopyRemoval(reviewed)
+            model.imageLocationManagerImageID = current.imageID
+            model.managedCopyRemovalConfirmation = current
+        } else {
+            model.imageRemovalPreflight = reviewed
+            model.executeImageRemoval(reviewed)
+            model.imageRemovalPreflight = current
+        }
+        await waitUntil { model.operations.active.isEmpty }
+        let retained = managed ? model.managedCopyRemovalConfirmation : model.imageRemovalPreflight
+        #expect(service.imageRemovalExecutionCalls.map(\.confirmationToken) == [reviewed.confirmationToken])
+        #expect(retained?.confirmationToken == current.confirmationToken)
+    }
+
+    private func removalReview(imageID: UUID, managed: Bool) -> StudioImageRemovalPreflight {
+        if managed {
+            let listing = makeManagedListing(
+                imageID: imageID, revision: 50, displayName: "Test image",
+                primaryID: UUID(), secondaryID: UUID()
+            )
+            return makeManagedCopyRemovalPreflight(listing: listing, consequence: .init(
+                canonicalDisplayName: listing.canonicalDisplayName,
+                affectedLocation: listing.locations[1],
+                remainingLocations: [listing.locations[0]],
+                reclaimedByteCount: 4_096
+            ))
+        }
+        return StudioImageRemovalPreflight(
+            imageID: imageID, catalogRevision: 50,
+            resolvedTargets: [.init(core: .init(target: .catalogRecord, ownership: .metadata, exists: true))],
+            blockers: [], confirmationToken: UUID(), expiresAt: Date(timeIntervalSince1970: 50_300)
+        )
+    }
+
     @Test("successful managed-copy deletion keeps the sheet open and refreshes the missing row")
     func managedCopyExecutionRefreshesAuthoritativeLocations() async {
         let imageID = UUID(uuidString: "88000000-0000-0000-0000-000000000001")!
@@ -385,7 +638,7 @@ struct ImageLocationPresentationTests {
             model.managedCopyRemovalConfirmation != nil
                 && !model.isImageLocationOperationRunning(imageID)
         }
-        model.executeManagedCopyRemoval()
+        model.executeManagedCopyRemoval(preflight)
         await waitUntil {
             service.imageRemovalExecutionCalls.count == 1
                 && service.imageLocationListingCalls.count == 2
@@ -498,7 +751,7 @@ struct ImageLocationPresentationTests {
 
         #expect(preflight.canExecute(at: currentDate) == shouldCallService)
 
-        model.executeManagedCopyRemoval()
+        model.executeManagedCopyRemoval(preflight)
 
         if shouldCallService {
             await waitUntil {

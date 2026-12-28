@@ -13,6 +13,87 @@ struct InProcessStudioServiceTests {
         case conflict
     }
 
+    @Test("mini-TFTP receipts require a valid install and explicit evidence", arguments: [false, true], [false, true])
+    func miniTFTPEvidence(capturing: Bool, requested: Bool) throws {
+        let root = URL(fileURLWithPath: "/fixture/operator/TFTP", isDirectory: true)
+        let manifest = MiniTFTPPayloadManifest(entries: [
+            try .init(relativePath: "fixture.bin", sha256: String(repeating: "a", count: 64), byteCount: 7)
+        ])
+        let start = DaemonStartPayload(
+            interfaceName: "en7", address: "192.0.2.1",
+            qualificationCapture: capturing ? .init(imageID: UUID(), firmware: .uefiX64) : nil,
+            proxyDHCPHostedByRunner: true
+        )
+        func evidence(_ receipt: MiniTFTPPayloadInstallResult) throws -> Data? {
+            try StudioQualificationEvidence.$current.withValue(requested ? .record : .silent) {
+                try InProcessStudioService.validatedMiniTFTPEvidence(
+                    for: start, tftpRoot: root, manifest: manifest, receipt: receipt
+                )
+            }
+        }
+
+        let invalid = [
+            MiniTFTPPayloadInstallResult(boundPort: 70, entryCount: 1, totalPayloadBytes: 7),
+            .init(boundPort: 69, entryCount: 2, totalPayloadBytes: 7),
+            .init(boundPort: 69, entryCount: 1, totalPayloadBytes: 8)
+        ]
+        for receipt in invalid {
+            #expect(throws: ServiceError.self) { try evidence(receipt) }
+        }
+        let valid = MiniTFTPPayloadInstallResult(boundPort: 69, entryCount: 1, totalPayloadBytes: 7)
+        let line = try evidence(valid)
+        guard capturing, requested else {
+            #expect(line == nil)
+            return
+        }
+        struct Record: Decodable {
+            let schemaVersion: Int
+            let capturedAt: Date
+            let payloadRoot: String
+            let manifest: MiniTFTPPayloadManifest
+            let receipt: MiniTFTPPayloadInstallResult
+        }
+        let bytes = try #require(line)
+        let prefix = "qualification-capture: mini-tftp-installed=".utf8
+        #expect(bytes.starts(with: prefix))
+        #expect(bytes.last == 10)
+        #expect(bytes.filter { $0 == 10 }.count == 1)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let record = try decoder.decode(Record.self, from: bytes.dropFirst(prefix.count))
+        #expect(record.schemaVersion == 1)
+        #expect(record.payloadRoot == root.standardizedFileURL.path)
+        #expect(record.manifest == manifest)
+        #expect(record.receipt == valid)
+    }
+
+    @Test("a lost or invalid first Windows reply leaves cleanup unconfirmed")
+    func windowsFirstReplyUnconfirmed() {
+        let failures: [any Error] = [
+            DaemonXPCContractError.kindMismatch,
+            DaemonXPCContractError.correlationMismatch,
+            DaemonXPCContractError.deadlineExceeded,
+            DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Fixture")),
+            ServiceError.invalidConfiguration("Expired fixture challenge"),
+            ServiceErrorDTO(code: "windowsSMBCleanupIncomplete", message: "Fixture"),
+        ]
+        for failure in failures {
+            let result = PrivilegedWindowsSMBSessionAdmissionProvider.initialChallengeFailure(failure)
+            #expect(result as? WindowsSMBSessionAdmissionFailure == .cleanupIncomplete)
+        }
+    }
+
+    @Test("a Windows refusal, stage failure or cancellation keeps its original meaning")
+    func windowsFirstReplyExplicitFailure() {
+        let refusal = ServiceErrorDTO(code: "windowsSMBProviderUnavailable", message: "Fixture")
+        let stage = WindowsSMBPreparationFailure(stage: .publicationSnapshot)
+        let failure = PrivilegedWindowsSMBSessionAdmissionProvider.initialChallengeFailure
+        #expect(failure(refusal) as? ServiceErrorDTO == refusal)
+        #expect(failure(ServiceErrorDTO(code: stage.serviceErrorCode, message: "Fixture"))
+                as? WindowsSMBPreparationFailure == stage)
+        #expect(failure(CancellationError()) is CancellationError)
+    }
+
     private func makeService(
         runner: PrivilegedRunnerStub = PrivilegedRunnerStub(),
         rootFixture: RootFixture = .initialized,
@@ -367,6 +448,31 @@ struct InProcessStudioServiceTests {
         let residual = try await service.heartbeat()
         #expect(residual.phase == .degraded)
         #expect(runner.calls == ["heartbeat", "refresh", "heartbeat", "refresh", "heartbeat", "refresh"])
+    }
+
+    @Test("A delayed refresh cannot replace a newer runner heartbeat", arguments: [false, true])
+    func delayedRunnerObservation(cancelled: Bool) async throws {
+        let runner = PrivilegedRunnerStub()
+        let (service, root) = try makeService(runner: runner)
+        defer {
+            runner.refreshHandler = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        // The delayed success would incorrectly confirm Offline after a
+        // newer runner failure. A retired read must not degrade fresh idle.
+        if !cancelled { runner.heartbeatError = RunnerTestError.heartbeatFailed }
+        runner.refreshHandler = {
+            let delayed = runner.snapshot
+            _ = try await service.heartbeat()
+            if cancelled { throw CancellationError() }
+            return delayed
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await service.refreshSnapshot()
+        }
+        #expect(runner.calls == ["refresh", "heartbeat"])
+        #expect(service.initialSnapshot.phase == (cancelled ? .offline : .degraded))
+        #expect(service.initialSnapshot.connectionState == .available)
     }
 
     @Test("runner refresh failure never projects its services as stopped or healthy")
@@ -1056,7 +1162,11 @@ struct InProcessStudioServiceTests {
         runner.snapshot.services[proxy].processIdentifier = nil
         let idle = await service.presentCompletedDiagnostics(local)
         #expect(idle.phase == .offline)
-        #expect(runner.calls == ["refresh", "refresh", "refresh"])
+        runner.refreshError = CancellationError()
+        let interrupted = await service.presentCompletedDiagnostics(local)
+        #expect(interrupted.phase == .degraded)
+        #expect(interrupted.diagnostics.first?.detail == "Local report")
+        #expect(runner.calls == ["refresh", "refresh", "refresh", "refresh"])
     }
 
     enum InvalidRunnerReport: CaseIterable, Sendable {
@@ -1364,6 +1474,7 @@ private final class InProcessGemmaProbeEngine: GemmaGenerationEngine, @unchecked
 private final class PrivilegedRunnerStub: PrivilegedRunnerServicing {
     var calls: [String] = []
     var refreshError: (any Error)?
+    var refreshHandler: (@MainActor () async throws -> StudioSnapshot)?
     var heartbeatError: (any Error)?
     var stopError: (any Error)?
     var prepareDataRootHandler: (@MainActor (URL) async throws -> PXECore.DataRootMigrationDisposition)?
@@ -1418,6 +1529,7 @@ private final class PrivilegedRunnerStub: PrivilegedRunnerServicing {
 
     func refreshSnapshot() async throws -> StudioSnapshot {
         calls.append("refresh")
+        if let refreshHandler { return try await refreshHandler() }
         if let refreshError { throw refreshError }
         return snapshot
     }

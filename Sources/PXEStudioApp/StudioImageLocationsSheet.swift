@@ -34,10 +34,15 @@ struct StudioImageLocationsSheet: View {
     @Environment(StudioAppModel.self) private var model
     let image: StudioBootImage
 
+    private struct DetachmentReview: Sendable {
+        let location: PXECore.ImageLocationDisclosure
+        let listing: PXECore.ImageLocationDisclosureListing
+    }
+
     @State private var isShowingReferencePicker = false
     @State private var pickerError: String?
-    @State private var pendingDetachment: PXECore.ImageLocationDisclosure?
-    @State private var pendingPreparation: StudioImagePreparationCandidate?
+    @State private var pendingDetachment: StudioDialogReview<DetachmentReview>?
+    @State private var pendingPreparation: StudioDialogReview<StudioImagePreparationCandidate>?
     /// Snapshot-tick-stable copy of the preparation candidate. The live
     /// derivation reads the per-tick library snapshot; caching it here keeps
     /// the sheet body from re-deriving and re-laying out on every snapshot
@@ -77,9 +82,9 @@ struct StudioImageLocationsSheet: View {
     private var managedCopyRemovalPresentationBinding: Binding<StudioManagedCopyRemovalPresentation?> {
         Binding(
             get: { managedCopyRemovalPresentation },
-            set: { presentation in
-                if presentation == nil {
-                    model.cancelManagedCopyRemoval()
+            set: { [preflight = managedCopyRemovalPresentation?.preflight] presentation in
+                if presentation == nil, let preflight {
+                    model.cancelManagedCopyRemoval(preflight)
                 }
             }
         )
@@ -122,44 +127,42 @@ struct StudioImageLocationsSheet: View {
         }
         .confirmationDialog(
             "Detach this referenced ISO?",
-            isPresented: Binding(
-                get: { pendingDetachment != nil },
-                set: { if !$0 { pendingDetachment = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Detach Reference", role: .destructive, action: detachPendingReference)
-                .accessibilityIdentifier(StudioControlID.ImageLocations.detachConfirm)
-            Button("Cancel", role: .cancel) { pendingDetachment = nil }
+            isPresented: StudioDialogReview.isPresented($pendingDetachment),
+            titleVisibility: .visible,
+            presenting: pendingDetachment?.presentation
+        ) { review in
+            Button("Detach Reference", role: .destructive) {
+                review.finish($pendingDetachment) { model.detachImageLocation($0.location, from: $0.listing) }
+            }
+            .accessibilityIdentifier(StudioControlID.ImageLocations.detachConfirm)
+            Button("Cancel", role: .cancel) { review.finish($pendingDetachment) }
                 .accessibilityIdentifier(StudioControlID.ImageLocations.detachCancel)
-        } message: {
-            Text(detachmentMessage)
+        } message: { review in
+            Text(detachmentMessage(for: review.value))
         }
         .confirmationDialog(
             "Prepare this image for PXE?",
-            isPresented: Binding(
-                get: { pendingPreparation != nil },
-                set: { if !$0 { pendingPreparation = nil } }
-            ),
+            isPresented: StudioDialogReview.isPresented($pendingPreparation),
             titleVisibility: .visible,
-            presenting: pendingPreparation
-        ) { candidate in
+            presenting: pendingPreparation?.presentation
+        ) { review in
             Button("Prepare for PXE") {
-                pendingPreparation = nil
-                // Dismiss the dialog first, then start the operation in a
-                // later runloop turn so the dismissal transaction and the
-                // sheet's progress-content swap never share a layout pass.
-                Task { @MainActor in
-                    await Task.yield()
-                    model.prepareReferencedImage(for: candidate.imageID)
+                review.finish($pendingPreparation) { candidate in
+                    // Let SwiftUI dismiss the dialog before swapping progress content.
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard pendingPreparation == nil else { return }
+                        model.prepareReferencedImage(candidate)
+                        preparationCandidate = model.imagePreparationCandidate(for: image.id)
+                    }
                 }
             }
             .accessibilityIdentifier(StudioControlID.ImageLocations.prepareStart)
-            Button("Cancel", role: .cancel) { pendingPreparation = nil }
+            Button("Cancel", role: .cancel) { review.finish($pendingPreparation) }
                 .accessibilityIdentifier(StudioControlID.ImageLocations.prepareCancel)
-        } message: { candidate in
+        } message: { review in
             Text(
-                "IPXease will verify \(candidate.filename) in place and create only disposable derived PXE artifacts. The original in \(candidate.sourceName) remains user-owned and untouched. The image is offered to PXE clients only if authoritative service state becomes Ready."
+                "IPXease will verify \(review.value.filename) in \(review.value.sourceName) and create temporary PXE files. The original ISO stays untouched. Check for Ready status and a published menu entry before booting a client."
             )
         }
         .alert(
@@ -348,17 +351,28 @@ struct StudioImageLocationsSheet: View {
                 cancelPreparationButton
             }
             .accessibilityIdentifier("images.locations.prepare.progress")
+        case .awaitingRefresh:
+            StudioNotice(
+                title: "Preparation completed",
+                detail: "Boot readiness is still unconfirmed. Refresh the service status to check this image.",
+                symbol: "clock.arrow.circlepath",
+                tint: StudioPalette.amber,
+                actionTitle: "Refresh Status",
+                action: { model.reconcileServiceState() },
+                actionAccessibilityIdentifier: "images.locations.prepare.refreshStatus"
+            )
+            .accessibilityIdentifier("images.locations.prepare.awaitingRefresh")
         case .ready:
             StudioNotice(
-                title: "Managed media is Ready",
-                detail: "The refreshed authoritative service snapshot reports this image as Ready and the original referenced ISO remains untouched. If the server is running, confirm Operations has no publication retry pending before booting a client.",
+                title: "Image is Ready",
+                detail: "The service reports this image as Ready. If the server is running, check Operations for pending publication retries before booting a client.",
                 symbol: "checkmark.seal.fill",
                 tint: StudioPalette.mint
             )
             .accessibilityIdentifier("images.locations.prepare.ready")
         case .blocked(let detail):
             preparationResultNotice(
-                title: "Referenced source needs attention",
+                title: "Image needs attention",
                 detail: detail,
                 symbol: "exclamationmark.triangle.fill",
                 tint: StudioPalette.amber,
@@ -368,7 +382,7 @@ struct StudioImageLocationsSheet: View {
         case .cancelled:
             preparationResultNotice(
                 title: "Preparation cancelled",
-                detail: "IPXease stopped waiting for this source verification. Refresh the image locations before retrying if the helper may already have created disposable session artifacts.",
+                detail: "IPXease stopped waiting for the image check. Refresh status and image locations before retrying.",
                 symbol: "stop.circle",
                 tint: StudioPalette.amber,
                 candidate: candidate
@@ -407,10 +421,10 @@ struct StudioImageLocationsSheet: View {
         _ candidate: StudioImagePreparationCandidate
     ) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.xSmall) {
-            Text("Create a managed boot copy")
+            Text("Verify the ISO in place")
                 .font(.body.weight(.semibold))
             Text(
-                "IPXease can copy the verified \(candidate.filename) into its managed library, validate its boot assets, and leave the original file untouched."
+                "IPXease checks \(candidate.filename) where it is and creates temporary PXE files. The original ISO stays untouched."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -418,18 +432,23 @@ struct StudioImageLocationsSheet: View {
         }
     }
 
+    private var preparationAvailability: StudioControlAvailability {
+        let help = model.imagePreparationHelp(candidateIsAvailable: true)
+        return StudioControlAvailability(
+            isEnabled: model.canStartReferencedImagePreparation,
+            enabledHelp: help,
+            disabledReason: help
+        )
+    }
+
     private func prepareButton(
         _ candidate: StudioImagePreparationCandidate
     ) -> some View {
         Button("Prepare for PXE", systemImage: "shippingbox.and.arrow.backward") {
-            pendingPreparation = candidate
+            pendingPreparation = .init(candidate)
         }
         .buttonStyle(.borderedProminent)
-        .studioControlAvailability(StudioControlAvailability(
-            isEnabled: model.canStartReferencedImagePreparation,
-            enabledHelp: model.imagePreparationHelp(candidateIsAvailable: true),
-            disabledReason: model.imagePreparationHelp(candidateIsAvailable: true)
-        ))
+        .studioControlAvailability(preparationAvailability)
         .accessibilityIdentifier(StudioControlID.ImageLocations.prepareStart)
     }
 
@@ -469,9 +488,10 @@ struct StudioImageLocationsSheet: View {
             tint: tint,
             actionTitle: candidate == nil ? nil : "Retry…",
             action: candidate.map { candidate in
-                { pendingPreparation = candidate }
+                { pendingPreparation = .init(candidate) }
             },
-            actionAccessibilityIdentifier: StudioControlID.ImageLocations.prepareRetry
+            actionAccessibilityIdentifier: StudioControlID.ImageLocations.prepareRetry,
+            actionAvailability: preparationAvailability
         )
     }
 
@@ -545,7 +565,8 @@ struct StudioImageLocationsSheet: View {
         Menu("Location Actions", systemImage: "ellipsis.circle") {
             if location.ownership == .referenced, !location.isPrimary {
                 Button("Detach Reference…", systemImage: "link.badge.minus", role: .destructive) {
-                    pendingDetachment = location
+                    guard let listing, listing.locations.contains(location) else { return }
+                    pendingDetachment = .init(DetachmentReview(location: location, listing: listing))
                 }
                 .accessibilityIdentifier(StudioControlID.ImageLocations.location("detach", id: location.id))
             }
@@ -587,23 +608,15 @@ struct StudioImageLocationsSheet: View {
         }
     }
 
-    private func detachPendingReference() {
-        guard let pendingDetachment else { return }
-        self.pendingDetachment = nil
-        model.detachImageLocation(pendingDetachment.id, from: image.id)
-    }
-
-    private var detachmentMessage: String {
-        guard let pendingDetachment, let listing else {
-            return "The original ISO stays where it is and will not be deleted."
-        }
-        let remainingLocations = listing.locations.filter { $0.id != pendingDetachment.id }
+    private func detachmentMessage(for pendingDetachment: DetachmentReview) -> String {
+        let listing = pendingDetachment.listing
+        let remainingLocations = listing.locations.filter { $0.id != pendingDetachment.location.id }
         let managedCopies = remainingLocations.filter(\.hasManagedCopy).count
         let availableManagedCopies = remainingLocations.filter {
             $0.hasManagedCopy && $0.availability == .available
         }.count
         let referencedFiles = remainingLocations.filter(\.hasReferencedFile).count
-        let locationName = locationTitle(pendingDetachment)
+        let locationName = locationTitle(pendingDetachment.location)
         let primaryDetail = remainingLocations.first(where: \.isPrimary).map {
             " PXE boot continues to use \($0.studioTitle) (\($0.availability.studioTitle))."
         } ?? ""
@@ -819,7 +832,7 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
                             Button(
                                 "Delete Managed Copy",
                                 role: .destructive,
-                                action: model.executeManagedCopyRemoval
+                                action: { model.executeManagedCopyRemoval(preflight) }
                             )
                             .buttonStyle(.borderedProminent)
                             .studioControlAvailability(removalAvailability(at: context.date))
@@ -846,7 +859,8 @@ private struct StudioManagedCopyRemovalConfirmationSheet: View {
     }
 
     private func cancel() {
-        model.cancelManagedCopyRemoval()
+        guard !isWorking, model.managedCopyRemovalConfirmation == preflight else { return }
+        model.cancelManagedCopyRemoval(preflight)
         dismiss()
     }
 

@@ -33,8 +33,57 @@ struct StudioEvidenceTimeTests {
     }
 }
 
+@Suite("Transfer rate presentation")
+struct StudioThroughputPresentationTests {
+    @Test("Small rates and rounded zero do not imply there are no transfers")
+    func smallRates() {
+        for count: Int? in [nil, 1] {
+            #expect(StudioThroughputPresentation.text(
+                megabytesPerSecond: 0.000_001, activeWorkCount: count
+            ) == "Under 0.1 MB/s")
+            #expect(StudioThroughputPresentation.text(megabytesPerSecond: 0, activeWorkCount: count) == "0 MB/s")
+        }
+        #expect(StudioThroughputPresentation.text(megabytesPerSecond: 0, activeWorkCount: 0) == "No active transfer")
+        #expect(StudioThroughputPresentation.text(megabytesPerSecond: 0.09, activeWorkCount: 0) == "No active transfer")
+        #expect(StudioThroughputPresentation.text(megabytesPerSecond: 0.1, activeWorkCount: 1) == "0.1 MB/s")
+        #expect(StudioThroughputPresentation.text(megabytesPerSecond: nil, activeWorkCount: 0) == "Unavailable")
+    }
+}
+
 @Suite("Support summary")
 struct StudioSupportSummaryTests {
+    @Test("Only explicit qualification tasks emit detailed events")
+    @MainActor
+    func captureEvidence() async throws {
+        var evaluations = 0
+        func message() -> String {
+            evaluations += 1
+            return "operator-stop-requested"
+        }
+        #expect(StudioQualificationEvidence.current.event(message) == nil)
+        #expect(evaluations == 0)
+        let started = StudioQualificationEvidence.$current.withValue(.record) {
+            Task {
+                await Task.yield()
+                return StudioQualificationEvidence.current
+            }
+        }
+        // A separate GUI operation after the launch call stays silent. Stop
+        // uses the mode retained by the successful start, even in a new task.
+        let normal = await Task { StudioQualificationEvidence.current }.value
+        let capture = await started.value
+        #expect(normal == .silent)
+        #expect(capture == .record)
+        let recorded = try #require(capture.event(message))
+        #expect(evaluations == 1)
+        let event = String(decoding: recorded, as: UTF8.self)
+        #expect(event.hasPrefix("qualification-capture: operator-stop-requested event-utc="))
+        #expect(event.contains("Z uptime-ns="))
+        #expect(event.hasSuffix("\n"))
+        #expect(normal.event(message) == nil)
+        #expect(evaluations == 1)
+    }
+
     private let build = StudioBuildInfo(infoDictionary: [
         "CFBundleShortVersionString": "0.1.0-rc.2",
         "CFBundleVersion": "125",
@@ -105,6 +154,30 @@ struct StudioSupportSummaryTests {
         #expect(!text.contains("Checks:"))
         #expect(text.hasPrefix("[IPXease] Version Unknown, build Unknown\n"))
         #expect(text.contains("Preflight: Not run"))
+    }
+
+    @Test("Copied activity preserves UTC milliseconds across repeated events and local clock changes")
+    func activityReportTime() {
+        func line(_ seconds: TimeInterval) -> String {
+            StudioActivityEvent(
+                id: UUID(), date: Date(timeIntervalSince1970: seconds), level: .warning,
+                title: "Refresh", detail: "Retrying", symbol: "private-symbol"
+            ).reportLine
+        }
+        let cases: [(TimeInterval, String)] = [
+            (1_700_000_000.125, "2023-11-14T22:13:20.125Z"),
+            (1_700_000_000.375, "2023-11-14T22:13:20.375Z"),
+            // Both times read 01:30 in New York when daylight saving ends.
+            (1_699_162_200, "2023-11-05T05:30:00.000Z"),
+            (1_699_165_800, "2023-11-05T06:30:00.000Z"),
+            (4_102_444_800.5, "2100-01-01T00:00:00.500Z"),
+            (.nan, "Time unavailable"),
+            (.infinity, "Time unavailable"),
+            (.greatestFiniteMagnitude, "Time unavailable")
+        ]
+        for (seconds, expected) in cases {
+            #expect(line(seconds) == "[\(expected)] [Warning] Refresh — Retrying")
+        }
     }
 
     @Test("Detailed reports carry the status of retained checks alongside their original details")

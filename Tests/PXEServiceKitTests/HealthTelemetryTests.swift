@@ -273,6 +273,70 @@ func diagnosticsPublishDurableEvents() async throws {
     #expect(reopenedPage == page)
 }
 
+private struct HeldPreflightRunner: CommandRunning {
+    let entered: AsyncStream<Void>.Continuation
+    let resume: AsyncStream<Void>
+
+    func run(executable _: URL, arguments: [String], timeout _: Duration) async throws -> CommandResult {
+        // Fail at the version probe, before any config file or child is created.
+        #expect(arguments == ["--version"])
+        entered.yield(())
+        for await _ in resume { break }
+        throw ServiceError.invalidConfiguration("Held preflight")
+    }
+}
+
+@Test("Stop owns cleanup until an interrupted preflight returns", arguments: [false, true])
+func stopDuringStartup(shutdown: Bool) async throws {
+    let root = URL(fileURLWithPath: "/fixture/unused", isDirectory: true)
+    let (entry, entered) = AsyncStream<Void>.makeStream()
+    let (resume, release) = AsyncStream<Void>.makeStream()
+    defer { release.finish() }
+    let dns = DNSMasqSupervisor(
+        executableURL: root.appendingPathComponent("unused"), configurationURL: root.appendingPathComponent("unused.conf"),
+        runner: HeldPreflightRunner(entered: entered, resume: resume)
+    )
+    let smb = try TemporarySMBShareManager(
+        allowedRoot: root, ledgerURL: root.appendingPathComponent("unused.json"),
+        runner: SuccessfulHealthCommandRunner(), canMutateExternalShares: false
+    )
+    let coordinator = PXEServiceCoordinator(dnsmasq: dns, http: nil, smb: smb)
+    let startup = Task {
+        defer { entered.finish() }
+        return try await coordinator.start(.init(
+            proxyDHCP: .init(
+                interfaceName: "fixture0", subnetNetwork: "192.0.2.0", subnetMask: "255.255.255.0",
+                serverAddress: "192.0.2.2", tftpRoot: root, runsWithoutPrivileges: true
+            ),
+            httpProcess: .init(executableURL: root.appendingPathComponent("unused"), arguments: []),
+            ownerPID: 42, activeGeneration: "pending"
+        ))
+    }
+    var reached = false
+    for await _ in entry { reached = true; break }
+    try #require(reached)
+    let stop = Task {
+        if shutdown { try await coordinator.shutdown(maximumAttempts: 1) }
+        else { try await coordinator.stop(force: true) }
+    }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    var during = await coordinator.snapshot()
+    while during.state == .starting, ContinuousClock.now < deadline {
+        await Task.yield()
+        during = await coordinator.snapshot()
+    }
+    #expect(during.state == .stopping)
+    release.finish()
+    await #expect(throws: ServiceError.invalidConfiguration("Held preflight")) { _ = try await startup.value }
+    try await stop.value
+    let stopped = await coordinator.snapshot()
+    #expect(stopped.state == .idle)
+    #expect(stopped.lease == nil)
+    #expect(stopped.activeGeneration == nil)
+    #expect(stopped.lastError == nil)
+    #expect(stopped.services.allSatisfy { $0.lifecycle == .stopped })
+}
+
 private actor SuccessfulHealthCommandRunner: CommandRunning {
     func run(executable _: URL, arguments _: [String], timeout _: Duration) async throws -> CommandResult {
         CommandResult(status: 0, standardOutput: Data("ok".utf8), standardError: Data())

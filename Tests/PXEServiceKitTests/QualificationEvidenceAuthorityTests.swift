@@ -25,6 +25,51 @@ struct QualificationEvidenceAuthorityTests {
         #expect(persisted.dimensions == record.dimensions)
     }
 
+    @Test("Incompatible legacy BIOS evidence stays readable but cannot be accepted or published")
+    func incompatibleHistoricalClient() async throws {
+        struct HistoricalState: Encodable {
+            let schemaVersion = 2
+            let records: [QualificationEvidenceRecord]
+            let campaigns: [QualificationCampaignRecord]
+        }
+        let fixture = try Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        var records = try [fixture.record(gate: .q0), fixture.record(gate: .q1)]
+        for index in records.indices {
+            records[index].dimensions.firmware = .legacyBIOS
+            records[index].dimensions.clientArchitecture = .arm64
+        }
+        let campaign = QualificationCampaignRecord(
+            id: fixture.campaignID, displayName: "Historical BIOS fixture",
+            evidenceRecordIDs: records.map(\.id), authorityID: "helper"
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        let parent = fixture.databaseURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
+        let history = HistoricalState(records: records, campaigns: [campaign])
+        let bytes = try encoder.encode(history)
+        try bytes.write(to: fixture.databaseURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fixture.databaseURL.path)
+
+        let authority = try QualificationEvidenceAuthority(databaseURL: fixture.databaseURL)
+        let stored = try #require(await authority.list().first { $0.gate == .q0 })
+        let accepted = try #require(await authority.listCampaigns().first)
+        #expect(accepted.id == campaign.id)
+        #expect(await authority.admittedRecord(for: .q0, dimensions: stored.dimensions) == nil)
+        #expect(await authority.publicationAdmission(
+            for: stored.dimensions.routeIdentity, publicationGenerationID: UUID()
+        ) == nil)
+        await #expect(throws: QualificationEvidenceAuthorityError.self) {
+            _ = try await authority.accept(stored)
+        }
+        await #expect(throws: QualificationEvidenceAuthorityError.self) {
+            _ = try await authority.acceptCampaign(accepted)
+        }
+        #expect(try Data(contentsOf: fixture.databaseURL) == bytes)
+    }
+
     @Test("revocation persists and immediately denies admission")
     func revocationPersists() async throws {
         let fixture = try Fixture()

@@ -73,6 +73,9 @@ public enum BootCatalogueIPXERenderer {
             lines.append(
                 "chain \(endpoint.url(for: selectionPath)) || goto selection_failed"
             )
+            // A successful child can return after the user chooses Local.
+            // Stop here so the next profile label cannot run.
+            lines.append("exit 0")
         }
         lines.append(contentsOf: [
             "",
@@ -122,6 +125,7 @@ public enum BootCatalogueIPXERenderer {
             lines.append(
                 "chain \(endpoint.url(for: selectionPath)) || goto return_to_catalogue"
             )
+            lines.append("exit 0")
 
         case .loaded(let identity, let bootScriptPath):
             guard case .profile(let profile) = entry.origin,
@@ -137,6 +141,7 @@ public enum BootCatalogueIPXERenderer {
             lines.append(
                 "chain \(endpoint.url(for: bootScriptPath)) || goto return_to_catalogue"
             )
+            lines.append("exit 0")
 
         case .unavailable(let reason):
             try IPXEScriptRenderer.validateText(reason)

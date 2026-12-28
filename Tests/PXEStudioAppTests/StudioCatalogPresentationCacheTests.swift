@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 import Testing
 @testable import PXEStudioApp
 
@@ -103,9 +104,14 @@ struct StudioCatalogPresentationCacheTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let target = root.appendingPathComponent("target.plist")
-        try Data("not a catalog".utf8).write(to: target)
+        let original = StudioCatalogPresentationCache(fileURL: target)
+        let image = sampleImage()
+        await original.save(images: [image], profiles: [], at: Date())
+        #expect(try #require(original.load()).images == [image])
+        let originalBytes = try Data(contentsOf: target)
         let cacheURL = root.appendingPathComponent("catalog.plist")
         try FileManager.default.createSymbolicLink(at: cacheURL, withDestinationURL: target)
+        let destination = try FileManager.default.destinationOfSymbolicLink(atPath: cacheURL.path)
         let cache = StudioCatalogPresentationCache(fileURL: cacheURL)
 
         #expect(cache.load() == nil)
@@ -114,7 +120,164 @@ struct StudioCatalogPresentationCacheTests {
             profiles: [],
             at: Date()
         )
-        #expect(try Data(contentsOf: target) == Data("not a catalog".utf8))
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: cacheURL.path) == destination)
+        #expect(try Data(contentsOf: target) == originalBytes)
+        #expect(cache.load() == nil)
+    }
+
+    @Test("the cache encodes only profile display fields, including disabled drafts")
+    func savesDisplayFieldsOnly() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StudioCatalogPresentationCache(fileURL: root.appendingPathComponent("catalog.plist"))
+        let image = sampleImage()
+        let now = Date()
+        var visible = sampleProfile(imageID: image.id)
+        visible.isDefault = true
+        visible.sortOrder = 3
+        visible.allowedFirmware = [.uefiX64]
+        visible.installMode = .automated
+        visible.revision = 7
+        var windows = visible
+        windows.unattendedPayload = windowsFixture()
+        let digest = String(repeating: "a", count: 64)
+        let version = PXECore.SemanticVersion("1.0.0")
+        windows.automatedInstall = .init(
+            adapter: .windowsUnattend,
+            recipePack: .init(packID: "fixture", version: try #require(version)),
+            recipePackManifestSHA256: digest,
+            bundleAsset: .init(relativePath: try .init(rawValue: "fixture.xml"), byteCount: 1, sha256: digest)
+        )
+        windows.customScript = "fixture-script"
+        windows.kernelArguments = ["fixture-argument"]
+        windows.customization = .init(notes: "fixture-note")
+
+        var disabled = sampleProfile(imageID: image.id)
+        disabled.isEnabled = false
+        var draft = disabled
+        draft.unattendedPayload = .ubuntuNoCloud(.init(
+            locale: "en_US", keyboard: "us", timezone: "UTC",
+            users: [.init(
+                username: "fixture", passwordHandle: .init(label: "fixture-label", keychainIdentifier: "fixture-id")
+            )]
+        ))
+
+        await cache.save(images: [image], profiles: [windows, draft], at: now)
+        let data = try Data(contentsOf: cache.fileURL)
+        let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let rows = try #require(plist["profiles"] as? [[String: Any]])
+        let privateFields = ["unattendedPayload", "automatedInstall", "kernelArguments", "customScript", "customization"]
+        #expect(rows.count == 2)
+        for row in rows {
+            #expect(Set(row.keys).isDisjoint(with: privateFields))
+        }
+        #expect(try #require(cache.load()).profiles == [visible, disabled])
+
+        windows.customScript = "another-fixture"
+        await cache.save(images: [image], profiles: [windows, draft], at: now.addingTimeInterval(10))
+        #expect(try Data(contentsOf: cache.fileURL) == data)
+    }
+
+    @Test("image rows exclude arguments, source paths, notes, arbitrary metadata and assessment")
+    func savesImageDisplayFieldsOnly() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StudioCatalogPresentationCache(fileURL: root.appendingPathComponent("catalog.plist"))
+        var visible = sampleImage()
+        visible.recipeID = "fixture"
+        visible.firmwareModes = ["UEFI x64"]
+        visible.supportedFirmware = [.uefiX64]
+        visible.edition = "Example"
+        visible.isReferencedOnly = true
+        var image = visible
+        image.kernelArguments = ["fixture-argument"]
+        image.sourceFilename = "/fixture/folder/source.iso"
+        image.note = "fixture-note"
+        image.qualificationNote = "fixture-qualification"
+        image.metadata = ["windows.bootBuild": "fixture-build", "fixture-path": "/fixture/location"]
+
+        let now = Date()
+        await cache.save(images: [image], profiles: [], at: now)
+        let data = try Data(contentsOf: cache.fileURL)
+        let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let row = try #require((plist["images"] as? [[String: Any]])?.first)
+        let allowed: Set<String> = [
+            "id", "name", "release", "family", "recipeID", "architecture", "sizeBytes",
+            "readiness", "secureBoot", "firmwareModes", "supportedFirmware", "checksum",
+            "importedAt", "edition", "isReferencedOnly"
+        ]
+        #expect(Set(row.keys) == allowed)
+        #expect(try #require(cache.load()).images == [visible])
+
+        image.kernelArguments = []
+        image.metadata = [:]
+        await cache.save(images: [image], profiles: [], at: now.addingTimeInterval(1))
+        #expect(try Data(contentsOf: cache.fileURL) == data)
+    }
+
+    @Test("duplicate catalog identities cannot seed the first frame")
+    func rejectsDuplicateIdentities() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StudioCatalogPresentationCache(fileURL: root.appendingPathComponent("catalog.plist"))
+        let image = sampleImage()
+        let profile = sampleProfile(imageID: image.id)
+        await cache.save(images: [image, image], profiles: [profile], at: Date())
+        #expect(cache.load() == nil)
+        await cache.save(images: [image], profiles: [profile, profile], at: Date())
+        #expect(cache.load() == nil)
+        await cache.save(images: [image], profiles: [profile], at: Date())
+        #expect(try #require(cache.load()).images == [image])
+    }
+
+    @Test("legacy settings are ignored on read and replaced on the next save")
+    func legacyRowsAreDisplayOnly() async throws {
+        struct LegacyRecord: Encodable {
+            let schemaVersion = 1
+            let savedAt: Date
+            let images: [StudioBootImage]
+            let profiles: [StudioBootProfile]
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = StudioCatalogPresentationCache(fileURL: root.appendingPathComponent("catalog.plist"))
+        let image = sampleImage()
+        var visible = sampleProfile(imageID: image.id)
+        visible.isEnabled = false
+        var draft = visible
+        draft.unattendedPayload = windowsFixture()
+        let now = Date()
+        var legacyImage = image
+        legacyImage.note = "fixture-note"
+        legacyImage.qualificationNote = "fixture-qualification"
+        legacyImage.sourceFilename = "/fixture/source.iso"
+        legacyImage.metadata["fixture"] = "fixture-metadata"
+        legacyImage.kernelArguments = ["fixture-argument"]
+        let legacy = LegacyRecord(savedAt: now, images: [legacyImage], profiles: [draft])
+        let data = try PropertyListEncoder().encode(legacy)
+        try data.write(to: cache.fileURL)
+
+        #expect(try #require(cache.load()).profiles == [visible])
+        #expect(try #require(cache.load()).images == [image])
+        #expect(try Data(contentsOf: cache.fileURL) == data)
+        await cache.save(images: [legacyImage], profiles: [draft], at: now)
+        let updated = try Data(contentsOf: cache.fileURL)
+        let plist = try #require(try PropertyListSerialization.propertyList(from: updated, format: nil) as? [String: Any])
+        #expect(plist["schemaVersion"] as? Int == 2)
+        let row = try #require((plist["profiles"] as? [[String: Any]])?.first)
+        #expect(!row.keys.contains("unattendedPayload"))
+        let updatedImage = try #require((plist["images"] as? [[String: Any]])?.first)
+        #expect(Set(updatedImage.keys).isDisjoint(with: [
+            "kernelArguments", "metadata", "note", "qualificationNote", "sourceFilename", "assessment"
+        ]))
+    }
+
+    private func windowsFixture() -> PXECore.UnattendedInstallPayload {
+        .windowsUnattend(.init(
+            imageName: "Fixture", productKey: "fixture-product", localAccountUsername: "fixture-user",
+            localAccountPassword: "fixture-value", autoLogon: false, firstLogonCommands: ["fixture-action"]
+        ))
     }
 
     private func sampleImage() -> StudioBootImage {

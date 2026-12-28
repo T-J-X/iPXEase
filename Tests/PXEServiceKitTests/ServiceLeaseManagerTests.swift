@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 import Testing
 @testable import PXEServiceKit
 
@@ -168,6 +169,56 @@ func actorLeaseReleaseAndClear() async throws {
 
     await manager.clear()
     #expect(await manager.current() == nil)
+}
+
+@Suite("Supervisor observations")
+struct SupervisorObservationTests {
+    @Test("A snapshot reads the last committed lease without a second actor hop")
+    func committedLease() async throws {
+        let manager = ServiceLeaseManager(timeToLive: 30, monotonicNow: { 0 })
+        let time = Date(timeIntervalSince1970: 10_000)
+        #expect(manager.observedLease == nil)
+        let first = await manager.acquire(ownerPID: 42, now: time)
+        #expect(manager.observedLease == first)
+        let renewed = try await manager.heartbeat(leaseID: first.id, ownerPID: 42, now: time.addingTimeInterval(1))
+        #expect(manager.observedLease == renewed)
+        let reclaimed = try await manager.reclaim(leaseID: first.id, ownerPID: 73, now: time.addingTimeInterval(2))
+        #expect(manager.observedLease == reclaimed)
+        await #expect(throws: ServiceError.leaseRejected) {
+            _ = try await manager.heartbeat(leaseID: first.id, ownerPID: 42, now: time.addingTimeInterval(3))
+        }
+        #expect(!(await manager.release(leaseID: UUID())))
+        #expect(manager.observedLease == reclaimed)
+        #expect(await manager.release(leaseID: reclaimed.id))
+        #expect(manager.observedLease == nil)
+        let next = await manager.acquire(ownerPID: 73, now: time.addingTimeInterval(4))
+        #expect(!(await manager.release(leaseID: first.id)))
+        #expect(manager.observedLease == next)
+        await manager.clear()
+        #expect(manager.observedLease == nil)
+    }
+
+    @Test("Uncertain SMB status changes the running report without surrendering the lease")
+    func smbReporting() {
+        let time = Date(timeIntervalSince1970: 10_000)
+        let lease = ServiceLease(ownerPID: 42, expiresAt: time.addingTimeInterval(30))
+        let other: [(ServiceRunState, PXECore.ServiceState)] = [
+            (.idle, .stopped), (.starting, .starting), (.stopping, .stopping), (.failed, .failed),
+        ]
+        for lifecycle in PXECore.ServiceComponentLifecycle.allCases {
+            let component = PXECore.ServiceComponentSnapshot(
+                kind: .smb, lifecycle: lifecycle, observedAt: time, lastTransitionAt: time
+            )
+            let value = BackendServiceSnapshot(state: .running, lease: lease, services: [component])
+            let uncertain = lifecycle == .unavailable || lifecycle == .failed
+            #expect(value.reportedState == (uncertain ? .degraded : .running))
+            #expect(value.state == .running)
+            #expect(value.lease == lease)
+            for (state, expected) in other {
+                #expect(BackendServiceSnapshot(state: state, services: [component]).reportedState == expected)
+            }
+        }
+    }
 }
 
 private final class TestMonotonicClock: @unchecked Sendable {

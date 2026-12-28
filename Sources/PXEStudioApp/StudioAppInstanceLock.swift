@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 enum StudioAppInstanceLockError: Error, Equatable {
@@ -7,6 +11,26 @@ enum StudioAppInstanceLockError: Error, Equatable {
     case openFailed(path: String, code: Int32)
     case restrictFailed(path: String, code: Int32)
     case lockFailed(path: String, code: Int32)
+
+    // Keep the failing operation and code without the user path or FileManager details.
+    static func logSummary(for error: any Error) -> String {
+        guard let failure = error as? Self else {
+            let underlying = error as NSError
+            let domain = switch underlying.domain {
+            case NSCocoaErrorDomain: "Cocoa"
+            case NSPOSIXErrorDomain: "POSIX"
+            default: "system"
+            }
+            return "\(domain) error \(underlying.code)"
+        }
+        return switch failure {
+        case .defaultPathUnavailable: "Application Support unavailable"
+        case .alreadyRunning: "already running"
+        case .openFailed(_, let code): "open failed (errno \(code))"
+        case .restrictFailed(_, let code): "permissions failed (errno \(code))"
+        case .lockFailed(_, let code): "lock failed (errno \(code))"
+        }
+    }
 }
 
 /// A process-wide cooperative lock for the normal IPXease GUI.
@@ -35,37 +59,82 @@ final class StudioAppInstanceLock: @unchecked Sendable {
 
     init(path: URL) throws {
         let parent = path.deletingLastPathComponent()
+        let name = path.lastPathComponent
+        guard path.isFileURL, !path.path.utf8.contains(0), !name.isEmpty,
+              name != ".", name != "..", !name.contains("/") else {
+            throw StudioAppInstanceLockError.openFailed(path: path.path, code: EINVAL)
+        }
         try FileManager.default.createDirectory(
             at: parent,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: NSNumber(value: 0o700)]
         )
-        let descriptor = Darwin.open(
-            path.path,
-            O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW,
+
+        // Pin the existing Application Support directory. A writable shared
+        // directory can swap the name out from under a running instance.
+        let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else {
+            throw StudioAppInstanceLockError.openFailed(path: path.path, code: errno)
+        }
+        defer { _ = close(directory) }
+        var folder = stat()
+        guard fstat(directory, &folder) == 0 else {
+            throw StudioAppInstanceLockError.openFailed(path: path.path, code: errno)
+        }
+        guard folder.st_uid == geteuid(), folder.st_mode & 0o022 == 0 else {
+            throw StudioAppInstanceLockError.restrictFailed(path: path.path, code: EPERM)
+        }
+
+        // Never change the mode of another file through a hard link. Check
+        // before opening special files and again on the actual descriptor.
+        let unsafeItem = StudioAppInstanceLockError.restrictFailed(path: path.path, code: EPERM)
+        var existing = stat()
+        if fstatat(directory, name, &existing, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard Self.isPrivateFile(existing) else { throw unsafeItem }
+        } else if errno != ENOENT {
+            throw StudioAppInstanceLockError.openFailed(path: path.path, code: errno)
+        }
+        let descriptor = openat(
+            directory, name,
+            O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
             mode_t(0o600)
         )
         guard descriptor >= 0 else {
             throw StudioAppInstanceLockError.openFailed(path: path.path, code: errno)
         }
-        guard fchmod(descriptor, mode_t(0o600)) == 0 else {
-            let code = errno
-            Darwin.close(descriptor)
-            throw StudioAppInstanceLockError.restrictFailed(path: path.path, code: code)
-        }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            let code = errno
-            Darwin.close(descriptor)
-            if code == EWOULDBLOCK || code == EAGAIN {
-                throw StudioAppInstanceLockError.alreadyRunning
+        do {
+            var item = stat()
+            guard fstat(descriptor, &item) == 0 else {
+                throw StudioAppInstanceLockError.openFailed(path: path.path, code: errno)
             }
-            throw StudioAppInstanceLockError.lockFailed(path: path.path, code: code)
+            guard Self.isPrivateFile(item) else { throw unsafeItem }
+            guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+                let code = errno
+                if code == EWOULDBLOCK || code == EAGAIN {
+                    throw StudioAppInstanceLockError.alreadyRunning
+                }
+                throw StudioAppInstanceLockError.lockFailed(path: path.path, code: code)
+            }
+            var current = stat()
+            guard fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  Self.isPrivateFile(current), item.st_dev == current.st_dev,
+                  item.st_ino == current.st_ino else { throw unsafeItem }
+            guard fchmod(descriptor, mode_t(0o600)) == 0 else {
+                throw StudioAppInstanceLockError.restrictFailed(path: path.path, code: errno)
+            }
+        } catch {
+            _ = close(descriptor)
+            throw error
         }
         self.descriptor = descriptor
     }
 
+    private static func isPrivateFile(_ item: stat) -> Bool {
+        item.st_mode & S_IFMT == S_IFREG && item.st_nlink == 1 && item.st_uid == geteuid()
+    }
+
     deinit {
         _ = flock(descriptor, LOCK_UN)
-        Darwin.close(descriptor)
+        _ = close(descriptor)
     }
 }

@@ -38,6 +38,7 @@ protocol PrivilegedRunnerServicing: AnyObject {
         payloadRoot: URL
     ) async throws -> MiniTFTPPayloadInstallResult
     func refreshSnapshot() async throws -> StudioSnapshot
+    func refreshAfterCommand() async throws -> StudioSnapshot
     func prepareDataRoot(
         at targetRoot: URL
     ) async throws -> PXECore.DataRootMigrationDisposition
@@ -56,6 +57,12 @@ protocol PrivilegedRunnerServicing: AnyObject {
     func localTestClientBridgeStatus(_ reference: LocalTestClientBridgeReference) async throws -> LocalTestClientBridgeStatus
     func heartbeat() async throws -> StudioSnapshot
     func prepareForApplicationTermination()
+}
+
+extension PrivilegedRunnerServicing {
+    func refreshAfterCommand() async throws -> StudioSnapshot {
+        try await refreshSnapshot()
+    }
 }
 
 @MainActor
@@ -103,6 +110,7 @@ protocol StudioServiceFacade: AnyObject {
     func stop() async throws -> StudioSnapshot
     func prepareForHelperMaintenance() async throws -> StudioSnapshot
     func refreshSnapshot() async throws -> StudioSnapshot
+    func hasUnsettledHostedDownloads() async -> Bool
     func importImage(from url: URL) async throws -> StudioSnapshot
     func reinspectManagedWindowsImage(
         imageID: UUID,
@@ -444,12 +452,14 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
     private let registration = HelperServiceRegistration()
     private var client = ServiceXPCClient()
     private var isConnected = false
+    private let statusReads = StudioStatusReadOrder()
     private var snapshot = StudioSnapshot.empty
     private var imageRemovalCommandIDs: [UUID: UUID] = [:]
     private let serviceEventReplay = StudioEventReplay()
     private var serviceEventSequences: Set<UInt64> = []
     private var projectedServiceEvents: [PXECore.ServiceEvent] = []
     private var projectedActivityEvents: [StudioActivityEvent] = []
+    private var removalHistory = StudioRemovalWarningHistory()
     private var sessionEventsBySessionID: [UUID: [PXECore.ClientSessionEvent]] = [:]
     private var sessionRatesBySessionID: [UUID: SessionRateObservation] = [:]
     private var diagnosticReportsByKind: [PXECore.DiagnosticKind: PXECore.DiagnosticReport] = [:]
@@ -563,11 +573,31 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         return snapshot
     }
 
+    // This retained XPC client hosts no download manager. The remote service
+    // must still admit a maintenance Stop before installation.
+    func hasUnsettledHostedDownloads() async -> Bool { false }
+
+    private enum SnapshotRead {
+        case passive(ticket: Int)
+        case afterCommand(checkpoint: Int)
+    }
+
     func refreshSnapshot() async throws -> StudioSnapshot {
-        try await connect()
-        let response = try await client.send(payload: .snapshot(PXECore.SnapshotRequest()))
-        snapshot = try await decodeSnapshot(response)
-        return snapshot
+        try await statusReads.perform { ticket in
+            try await readSnapshot(.passive(ticket: ticket))
+        }
+    }
+
+    func refreshAfterCommand() async throws -> StudioSnapshot {
+        try await readSnapshot(.afterCommand(checkpoint: statusReads.settled))
+    }
+
+    private func readSnapshot(_ purpose: SnapshotRead) async throws -> StudioSnapshot {
+        try await connectForStatus()
+        let read = try await StudioStatusReadOrder.readCurrentStatus(current: { client }) {
+            try await $0.send(payload: .snapshot(PXECore.SnapshotRequest()))
+        }
+        return try await decodeSnapshot(read.response, observing: read.source, purpose: purpose)
     }
 
     func importImage(from url: URL) async throws -> StudioSnapshot {
@@ -1117,7 +1147,8 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             ))
         )
         let response = try await sendWithReconnectRetry(request)
-        guard case .imageRemoved(let typed) = try response.successPayload(for: request) else {
+        guard case .imageRemoved(let typed) = try response.successPayload(for: request),
+              typed.auditResult.imageID == preflight.imageID else {
             throw DaemonXPCContractError.kindMismatch
         }
         imageRemovalCommandIDs.removeValue(forKey: confirmationToken)
@@ -1141,6 +1172,9 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         // The catalog commit and its audit remain authoritative even when
         // generating the convenience snapshot failed. Fetch it separately
         // instead of replaying the already committed deletion.
+        if removalHistory.record(response) {
+            snapshot.activity = removalHistory.merging(snapshot.activity, limit: Self.maximumActivityEvents)
+        }
         let authoritativeSnapshot: PXECore.ServiceSnapshot
         if let freshSnapshot = response.snapshot {
             authoritativeSnapshot = freshSnapshot
@@ -1152,19 +1186,6 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             hydratedSnapshot.profiles = try await loadProfiles()
         }
         snapshot = presentAndStore(hydratedSnapshot)
-        if response.cleanupPending {
-            snapshot.activity.insert(
-                StudioActivityEvent(
-                    id: response.operationID,
-                    date: .now,
-                    level: .warning,
-                    title: "Image removed; cleanup pending",
-                    detail: response.auditResult.message,
-                    symbol: "exclamationmark.triangle.fill"
-                ),
-                at: 0
-            )
-        }
         return snapshot
     }
 
@@ -1496,7 +1517,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         if !enabled { profile.isDefault = false }
         profile.updatedAt = Date()
         _ = try await mutateCatalogMetadata(.upsertProfile(profile))
-        return try await refreshSnapshot()
+        return try await refreshAfterCommand()
     }
 
     func makeDefaultProfile(_ id: UUID) async throws -> StudioSnapshot {
@@ -1505,12 +1526,12 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         profile.isDefault = true
         profile.updatedAt = Date()
         _ = try await mutateCatalogMetadata(.upsertProfile(profile))
-        return try await refreshSnapshot()
+        return try await refreshAfterCommand()
     }
 
     func upsertProfile(_ profile: PXECore.BootProfile) async throws -> StudioSnapshot {
         _ = try await mutateCatalogMetadata(.upsertProfile(profile))
-        return try await refreshSnapshot()
+        return try await refreshAfterCommand()
     }
 
     func removeProfile(id: UUID, expectedRevision: UInt64) async throws -> StudioSnapshot {
@@ -1518,12 +1539,12 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             id: id,
             expectedRevision: expectedRevision
         )))
-        return try await refreshSnapshot()
+        return try await refreshAfterCommand()
     }
 
     func reorderProfiles(_ order: PXECore.BootProfileOrder) async throws -> StudioSnapshot {
         _ = try await mutateCatalogMetadata(.reorderProfiles(order))
-        return try await refreshSnapshot()
+        return try await refreshAfterCommand()
     }
 
     private func catalogProfile(id: UUID) async throws -> PXECore.BootProfile {
@@ -1533,10 +1554,10 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         throw StudioServiceError.profileUnavailable
     }
 
-    private func catalogProfiles() async throws -> [PXECore.BootProfile] {
+    private func catalogProfiles(observing source: ServiceXPCClient? = nil) async throws -> [PXECore.BootProfile] {
         try await connect()
         return try await collectCatalogProfiles { [self] request in
-            let response = try await client.send(payload: .listCatalogMetadata(request))
+            let response = try await sendObservation(.listCatalogMetadata(request), observing: source)
             guard case .catalogMetadataListed(let page) = response else {
                 throw DaemonXPCContractError.kindMismatch
             }
@@ -1592,27 +1613,20 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
     }
 
     func heartbeat() async throws -> StudioSnapshot {
-        try await connect()
-        do {
-            let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
-                processIdentifier: ProcessInfo.processInfo.processIdentifier
-            )))
-            snapshot = try await decodeSnapshot(response)
-            return snapshot
-        } catch {
-            // A decoded service error (for example the expected leaseRejected
-            // response while the server is stopped) is a business answer, not
-            // a transport failure: the connection stays healthy and shared
-            // requests in flight must not be invalidated by a reset. Only
-            // genuine transport failures warrant reconnect-and-retry.
-            guard !(error is PXECore.ServiceErrorDTO) else { throw error }
-            resetConnection()
-            try await connect()
-            let response = try await client.send(payload: .heartbeat(DaemonHeartbeatPayload(
-                processIdentifier: ProcessInfo.processInfo.processIdentifier
-            )))
-            snapshot = try await decodeSnapshot(response)
-            return snapshot
+        try await statusReads.perform { ticket in
+            try await connectForStatus()
+            let read = try await StudioStatusReadOrder.readCurrentStatus(current: { client }, reconnect: { [self] in
+                try statusReads.check(ticket)
+                resetConnection()
+                try await connectForStatus()
+            }) {
+                try await $0.send(payload: .heartbeat(DaemonHeartbeatPayload(
+                    processIdentifier: ProcessInfo.processInfo.processIdentifier
+                )))
+            }
+            return try await decodeSnapshot(
+                read.response, observing: read.source, purpose: .passive(ticket: ticket)
+            )
         }
     }
 
@@ -1620,13 +1634,25 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         resetConnection()
     }
 
+    private func connectForStatus() async throws {
+        let source = client
+        do {
+            try await connect()
+        } catch {
+            try checkObservation(source)
+            throw error
+        }
+    }
+
     private func connect() async throws {
         guard registration.status == .enabled else {
             throw StudioServiceError.helperUnavailable
         }
         if !isConnected {
-            client.resume()
-            _ = try await client.negotiateVersion()
+            let source = client
+            source.resume()
+            _ = try await source.negotiateVersion()
+            guard source === client else { throw CancellationError() }
             isConnected = true
         }
     }
@@ -1637,9 +1663,9 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         isConnected = false
     }
 
-    private func refreshServiceEvents() async throws {
+    private func refreshServiceEvents(observing source: ServiceXPCClient?) async throws {
         try await synchronizeServiceEvents { [self] request in
-            let response = try await client.send(payload: .listServiceEvents(request))
+            let response = try await sendObservation(.listServiceEvents(request), observing: source)
             guard case .serviceEventsListed(let page) = response else {
                 throw DaemonXPCContractError.kindMismatch
             }
@@ -1667,7 +1693,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         sessionEventsBySessionID.removeAll(keepingCapacity: true)
         sessionRatesBySessionID.removeAll(keepingCapacity: true)
         diagnosticReportsByKind.removeAll(keepingCapacity: true)
-        snapshot.activity = []
+        snapshot.activity = removalHistory.warnings
     }
 
     private func ingestServiceEvent(_ event: PXECore.ServiceEvent) {
@@ -1845,7 +1871,9 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
                 symbol = "clock.fill"
             }
             title = "\(operationName): \(operation.phase.rawValue)"
-            detail = operation.message ?? "The durable operation phase changed."
+            detail = operation.kind == .removeImage
+                ? "Check Operations for removal status."
+                : operation.message ?? "The durable operation phase changed."
         case .sessionEvent(_, let sessionEvent):
             level = sessionEvent.stage == .failed ? .error
                 : sessionEvent.stage == .completed ? .success : .info
@@ -1919,16 +1947,14 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
 
     private func sendWithReconnectRetry(_ request: DaemonXPCRequest) async throws -> DaemonXPCResponse {
         try await performWithReconnectRetry(
-            shouldRetry: Self.isRetryableXPCTransportError
+            shouldRetry: StudioStatusReadOrder.isRetryableXPCTransportError
         ) {
             try await self.client.send(request)
         }
     }
 
-    /// Serializes every client request so overlapping heartbeat, reconcile,
-    /// refresh, and command traffic can never race the reconnect path (two
-    /// concurrent retryable failures would each reset the connection and
-    /// cancel the other's in-flight request, churning the session forever).
+    /// Serialize requests that share this retry path. Passive status
+    /// reads can overlap and check their connection and read order separately.
     private let requestGate = AsyncRequestGate()
 
     private func performWithReconnectRetry<Result: Sendable>(
@@ -1949,41 +1975,70 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         }
     }
 
-    nonisolated static func isRetryableXPCTransportError(_ error: Error) -> Bool {
-        let error = error as NSError
-        guard error.domain == NSCocoaErrorDomain else { return false }
-        return error.code == CocoaError.Code.xpcConnectionInterrupted.rawValue
-            || error.code == CocoaError.Code.xpcConnectionInvalid.rawValue
-            || error.code == CocoaError.Code.xpcConnectionReplyInvalid.rawValue
-    }
-
     nonisolated static func isIndeterminateDescriptorOutcome(_ error: Error) -> Bool {
         if let contractError = error as? DaemonXPCContractError,
            contractError == .deadlineExceeded {
             return true
         }
-        return isRetryableXPCTransportError(error)
+        return StudioStatusReadOrder.isRetryableXPCTransportError(error)
     }
 
-    private func decodeSnapshot(_ response: DaemonXPCResponsePayload) async throws -> StudioSnapshot {
-        var backend = try decodeCoreSnapshot(response)
-        guard includesControlPlaneSnapshotEnrichment else {
-            return presentAndStore(backend)
+    private func sendObservation(
+        _ payload: DaemonXPCRequestPayload, observing source: ServiceXPCClient?
+    ) async throws -> DaemonXPCResponsePayload {
+        guard let source else { return try await client.send(payload: payload) }
+        // An enrichment failure from a retired client cannot settle this
+        // status read or trigger another heartbeat on its replacement.
+        try checkObservation(source)
+        let read = try await StudioStatusReadOrder.readCurrentStatus(current: { client }) {
+            try await $0.send(payload: payload)
         }
+        return read.response
+    }
+
+    private func checkObservation(_ source: ServiceXPCClient?) throws {
+        guard let source else { return }
+        try Task.checkCancellation()
+        guard source === client else { throw CancellationError() }
+    }
+
+    private func decodeSnapshot(
+        _ response: DaemonXPCResponsePayload,
+        observing source: ServiceXPCClient? = nil,
+        purpose: SnapshotRead? = nil
+    ) async throws -> StudioSnapshot {
+        try checkObservation(source)
+        var backend = try decodeCoreSnapshot(response)
+        // A foreground operation (for example Start) can also request a
+        // runner snapshot. Return its reply without regressing the cache.
+        func present(_ value: PXECore.ServiceSnapshot) throws -> StudioSnapshot {
+            switch purpose {
+            case .passive(let ticket):
+                try statusReads.check(ticket)
+            case .afterCommand(let checkpoint) where checkpoint != statusReads.settled:
+                return adapt(value)
+            default:
+                statusReads.retirePending()
+            }
+            return presentAndStore(value)
+        }
+        guard includesControlPlaneSnapshotEnrichment else { return try present(backend) }
         // The privileged runner lane does not serve catalog metadata or
         // service events (in-app carve-out); enrichment is best-effort there.
         do {
-            backend.profiles = try await catalogProfiles()
+            backend.profiles = try await catalogProfiles(observing: source)
         } catch let error as PXECore.ServiceErrorDTO where error.code == "runnerOnly" {
             // Profiles are supplied by the in-process lane in the split design.
         }
+        try checkObservation(source)
         do {
-            try await refreshServiceEvents()
+            try await refreshServiceEvents(observing: source)
         } catch let error as PXECore.ServiceErrorDTO where error.code == "runnerOnly" {
             // Service events are supplied by the in-process lane in the split design.
         }
+        try checkObservation(source)
         backend = applyServiceEventProjection(to: backend)
-        return presentAndStore(backend)
+        return try present(backend)
     }
 
     func applyServiceEventProjection(
@@ -2095,11 +2150,10 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
         case .unavailable:
             throughput = []
         }
-        let componentByKind = Dictionary(uniqueKeysWithValues: backend.services.map { ($0.kind, $0) })
-        var seenActivityIDs: Set<UUID> = []
-        let activity = (projectedActivityEvents + snapshot.activity).filter {
-            seenActivityIDs.insert($0.id).inserted
-        }.prefix(Self.maximumActivityEvents)
+        let componentByKind = StudioServiceRows.components(backend.services)
+        let activity = removalHistory.merging(
+            projectedActivityEvents + snapshot.activity, limit: Self.maximumActivityEvents
+        )
 
         let presentation: (serverAddress: String, selectedInterface: String, interfaceLabel: String)
         if let configuration = backend.configuration {
@@ -2165,7 +2219,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             sessionTelemetryObservedAt: backend.sessions.observedAt,
             throughputTelemetryMessage: backend.throughput.unavailableReason,
             activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
-            activity: Array(activity),
+            activity: activity,
             diagnostics: adaptDiagnostics(backend.diagnostics),
             importJobs: backend.importJobs,
             authoritativeActiveWorkCount: backend.activeTransferCount.value,
@@ -2207,7 +2261,7 @@ final class ProductionStudioService: StudioServiceFacade, PrivilegedRunnerServic
             bindEndpoints: [],
             observedAt: observedAt,
             lastTransitionAt: nil,
-            lastError: "The helper did not include this service in its authoritative snapshot.",
+            lastError: "The helper did not report this service exactly once. Refresh status.",
             activeGeneration: nil,
             healthEvidence: [],
             observationAvailability: .unavailable

@@ -77,6 +77,30 @@ struct RuntimeObservationParserTests {
 
 @Suite("Transfer rate evidence")
 struct TransferRateEvidenceTests {
+    @Test("Completion time controls the rate even after a delayed drain or clock rollback")
+    func completionTime() throws {
+        let now = Date(timeIntervalSince1970: 20_000)
+        func completed(_ time: Date) -> HTTPTransferTelemetryRecord {
+            .init(phase: .completed, resource: .init(kind: .menu), bytesTransferred: 700,
+                  elapsedNanoseconds: 500_000_000, observedAt: time)
+        }
+        let early = now.addingTimeInterval(-3)
+        let future = now.addingTimeInterval(1)
+        #expect(completed(future).completedRate(receivedAt: now, replacing: nil) == nil)
+        #expect(completed(early).completedRate(receivedAt: now, replacing: now) == nil)
+        let restored = try #require(completed(now).completedRate(receivedAt: now, replacing: future))
+        #expect(restored.observedAt == now)
+        #expect(restored.bytesPerSecond == 1_400)
+        let same = try #require(completed(now).completedRate(receivedAt: now, replacing: now))
+        #expect(same.observedAt == now)
+        let sample = try #require(completed(early).completedRate(receivedAt: now, replacing: nil))
+        let rate = ThroughputSnapshot(bytesPerSecond: sample.bytesPerSecond)
+        let report = rate.rateObservation(
+            observedAt: sample.observedAt, reportedAt: now.addingTimeInterval(13), monitoring: true
+        )
+        #expect(report == .stale(value: rate, observedAt: early))
+    }
+
     @Test("A timed rate is current only at ages zero through fifteen seconds while monitoring")
     func rateWindow() {
         let observed = Date(timeIntervalSince1970: 20_000)
@@ -200,5 +224,73 @@ struct RuntimeOutputTests {
         _ = http.ingest(Data(wire.utf8))
         #expect(dns.finish() == [String(decoding: prefix.data, as: UTF8.self)])
         #expect(http.finish() == [wire])
+    }
+}
+
+@Suite("On-demand transfer identities")
+struct GenerationTransferResourceTests {
+    @Test("generation telemetry carries only the profile or image identity required by the wire contract")
+    func routeIdentities() throws {
+        let profileID = UUID()
+        let imageID = UUID()
+        let cases: [(String, HTTPTransferResource)] = [
+            ("/boot/profile/\(profileID).ipxe", .init(kind: .imageScript, profileID: profileID)),
+            ("/assets/\(imageID)/source.iso", .init(kind: .asset, imageID: imageID)),
+            ("/assets/\(imageID)/session/unattend-\(profileID).xml", .init(kind: .asset, imageID: imageID)),
+            ("/unattended/\(profileID)/user-data", .init(kind: .unattended)),
+            ("/unattended/\(profileID)/meta-data", .init(kind: .unattended))
+        ]
+        for (route, expected) in cases {
+            let resource = try #require(HTTPTransferResource.generationResource(for: route))
+            #expect(resource == expected)
+            let record = HTTPTransferTelemetryRecord(
+                phase: .completed, resource: resource, bytesTransferred: 64, elapsedNanoseconds: 100,
+                observedAt: Date(timeIntervalSince1970: 2_000_000_000)
+            )
+            try record.validate()
+            let payload = try JSONEncoder().encode(record)
+            let line = HTTPTransferTelemetryRecord.linePrefix + String(decoding: payload, as: UTF8.self)
+            #expect(try HTTPTransferTelemetryRecord.decodeTelemetryLine(line) == record)
+        }
+    }
+
+    @Test("missing identities and non-generation routes do not produce transfer resources")
+    func invalidRoutes() {
+        for route in [
+            "/boot/profile/invalid.ipxe", "/assets/invalid/source.iso", "/assets/\(UUID())/",
+            "/boot/image/\(UUID()).ipxe", "/boot/menu.ipxe", "/boot/catalogue/select/example.ipxe"
+        ] {
+            #expect(HTTPTransferResource.generationResource(for: route) == nil)
+        }
+    }
+}
+
+@Suite("HTTP response cache policy")
+struct HTTPAnswerCacheTests {
+    @Test("HTTP responses forbid caching unattended answers and Windows session files")
+    func publicationCachePolicy() {
+        let imageID = UUID()
+        let profileID = UUID()
+        func file(_ path: String) -> URL {
+            URL(filePath: "/Payloads/\(path)", directoryHint: .notDirectory)
+        }
+        let unattended = HTTPTransferResource(kind: .unattended)
+        for name in ["user-data", "meta-data"] {
+            #expect(unattended.cacheControl(for: file("Unattended/\(profileID)/\(name)")) == "no-store")
+        }
+        // Cache policy must not depend on telemetry identifiers.
+        for resource in [HTTPTransferResource(kind: .asset, imageID: imageID), .init(kind: .asset)] {
+            for name in [
+                "unattend.xml", "unattend-\(profileID).xml", "install.bat",
+                "install-\(profileID).bat", "winpeshl.ini", "pxease-media.iso", "pxease-winpe-bootstrap.exe",
+            ] {
+                #expect(resource.cacheControl(for: file("\(imageID)/assets/session/\(name)")) == "no-store")
+            }
+            #expect(resource.cacheControl(for: file("\(imageID)/assets/init.ipxe")) == "no-store")
+            #expect(resource.cacheControl(for: file("\(imageID)/assets/init.IPXE")) == "no-store")
+            for path in ["source.iso", "assets/sources/boot.wim", "assets/config.xml", "assets/session-tools/setup.ini"] {
+                #expect(resource.cacheControl(for: file("\(imageID)/\(path)")) == "public, max-age=3600")
+            }
+        }
     }
 }

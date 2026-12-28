@@ -405,6 +405,12 @@ struct StudioSetupAssistantView: View {
 
     private var footer: some View {
         VStack(alignment: .trailing, spacing: StudioSpacing.small) {
+            if model.isPresentingCachedCatalog {
+                Text(reviewAvailability.help)
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("Opens an unsaved, disabled draft")
                 .font(StudioTypography.caption)
                 .foregroundStyle(.secondary)
@@ -435,6 +441,9 @@ struct StudioSetupAssistantView: View {
     }
 
     private var reviewAvailability: StudioControlAvailability {
+        guard !model.isPresentingCachedCatalog else {
+            return .disabled("Wait for the catalog to load or refresh it in Boot Profiles before reviewing this draft.")
+        }
         guard selectedImage != nil else { return .disabled("Choose an image from your library first.") }
         guard !profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .disabled("Enter a name for this profile.")
@@ -448,6 +457,7 @@ struct StudioSetupAssistantView: View {
     private func reviewDraft() {
         assistant.cancel()
         assistant.updateContext(context)
+        guard reviewAvailability.isEnabled else { return }
         do {
             var draft = try assistant.plan.makeDisabledDraft(sortOrder: model.snapshot.profiles.count)
             draft.name = profileName.trimmingCharacters(in: .whitespacesAndNewlines)

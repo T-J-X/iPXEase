@@ -53,8 +53,9 @@ struct DownloadPresentationTests {
             providers: [provider],
             providerManifestSHA256: [provider.providerID: verified.manifestSHA256]
         )
+        let jobID = UUID()
         let job = DownloadJob(
-            id: UUID(),
+            id: jobID,
             providerID: provider.providerID,
             providerVersion: provider.version,
             providerManifestSHA256: verified.manifestSHA256,
@@ -66,7 +67,7 @@ struct DownloadPresentationTests {
             state: .paused,
             expectedByteCount: artifact.byteCount,
             expectedSHA256: artifact.sha256,
-            stagingRelativePath: "jobs/test.part",
+            stagingRelativePath: "jobs/\(jobID.uuidString).part",
             events: [.init(sequence: 0, kind: .queued, message: "Queued.")]
         )
         let created = DownloadListing(
@@ -194,8 +195,10 @@ struct DownloadPresentationTests {
 
     @Test("destructive history copy distinguishes retained ISO deletion")
     func destructiveHistoryCopy() {
+        let jobID = UUID()
+        let now = Date()
         var retained = DownloadJob(
-            id: UUID(),
+            id: jobID,
             providerID: "org.example.provider",
             providerVersion: SemanticVersion("1.0.0")!,
             providerManifestSHA256: String(repeating: "a", count: 64),
@@ -210,9 +213,9 @@ struct DownloadPresentationTests {
             receivedByteCount: 1,
             expectedSHA256: String(repeating: "b", count: 64),
             actualSHA256: String(repeating: "b", count: 64),
-            stagingRelativePath: "jobs/test.part",
-            completedRelativePath: "completed/test/recovery.iso",
-            completedAt: Date()
+            stagingRelativePath: "jobs/\(jobID.uuidString).part",
+            completedRelativePath: "completed/\(jobID.uuidString)/recovery.iso",
+            createdAt: now, updatedAt: now, completedAt: now
         )
         #expect(StudioDownloadDestructiveCopy.historyRemovalTitle(for: retained).contains("Delete ISO"))
         #expect(StudioDownloadDestructiveCopy.historyRemovalMessage(for: retained).contains("permanently deletes"))

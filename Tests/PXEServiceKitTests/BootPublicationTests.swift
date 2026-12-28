@@ -943,6 +943,26 @@ struct BootPublicationTests {
         #expect(observedFirst || observedSecond)
     }
 
+    @Test("A locally registered answer is not a published network resource")
+    func looseAnswerIsNotPublished() throws {
+        let fixture = try PublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let manager = UnattendedSessionManager()
+        let bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()))
+        try manager.registerSession(bundle, libraryRoot: fixture.root)
+        defer { manager.revokeSession(id: bundle.id, libraryRoot: fixture.root) }
+
+        let router = try HTTPAssetRouter(contentRoot: fixture.root)
+        for filename in ["user-data", "meta-data"] {
+            let route = "/unattended/\(bundle.id.uuidString)/\(filename)"
+            let local = fixture.root.appendingPathComponent("Unattended/\(bundle.id.uuidString)/\(filename)")
+            #expect(FileManager.default.fileExists(atPath: local.path))
+            #expect(throws: (any Error).self) { _ = try router.route(uri: route) }
+            #expect(throws: (any Error).self) { _ = try router.openRoute(uri: route) }
+        }
+        #expect(manager.retrievePayload(id: bundle.id) == bundle.payload)
+    }
+
     @Test("the HTTP server streams descriptor-backed bodies, ranges, and HEAD end-to-end")
     func httpServerStreamsPublishedMenu() async throws {
         let fixture = try PublicationFixture()

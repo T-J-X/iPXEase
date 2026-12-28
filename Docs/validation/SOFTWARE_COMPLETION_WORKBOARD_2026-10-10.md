@@ -344,15 +344,16 @@ PXE/installation testing remains **DEFERRED** by the owner's software-first orde
 
 ## Current native queue
 
-Reviewed 27 December 2026 after source integration. Keep this section current
+Reviewed 28 December 2026 after source integration. Keep this section current
 and retain the dated records above. Use the [native handoff](CLOUD_NATIVE_HANDOFF_2026-12-26.md)
-for exact prerequisites and the Mac acceptance checklist. The October gap
-report named above is absent from this recovery. Check the current code
-before treating an older task or assignment as open.
+for exact prerequisites and the Mac acceptance checklist. The restored October
+[gap report](SOFTWARE_COMPLETION_GAPS_2026-10-10.md) records the Build 123
+baseline. Check the later results above and current code before treating
+an older task or assignment as open.
 
 | Owner and state | Next action and evidence required |
 | --- | --- |
-| Integration · SOURCE_CHECKPOINT_MERGED | [Master](https://github.com/T-J-X/iPXEase/tree/b6fd3a6d9dc41af69aa919c9dfe2cf5c3ec4669d) now has the exact Qualification 14 source tree. Its signed original is preserved by the verified non-release tag archive/ipxease-recovery-20261227. The older review PRs #4 and #6 are closed. Reconcile any newer Mac source, especially the unconfirmed S3 change; preserve newer edits. |
+| Integration · SOURCE_CHECKPOINT_MERGED | [Master at `5d7d384`](https://github.com/T-J-X/iPXEase/tree/5d7d384de294c2254fd6f43bd888f117b75c1227) includes the Qualification 14 tree from `b6fd3a6`, the updated handoff and model manifest limits. Preserve the non-release tag `archive/ipxease-recovery-20261227`. PRs #4 and #6 are closed. Reconcile newer Mac source and the unconfirmed S3 report before installation. |
 | Source and independent reviewer · ONGOING | Run [portable checks](../Development.md#portable-checks) on each candidate. Exercise ordering, loss, update cancellation and cleanup with inert inputs. Retain executed counts, skips, tool versions and tree ID. Source checks cannot authorize a boot. |
 | Signing owner · QUALIFICATION 14 COMPLETE; FUTURE REVIEWS OPEN | Qualification 14 was signed and recovered without changing the source tree. Do not recreate retired review branches or reapply the included patches. For future work verify the live parent, patch digest and result tree in an isolated checkout, then obtain the owner's local GPG signature before a review push. |
 | Runtime and native build owner · BLOCKED | Review and rebuild the [excluded WinPE input](../Development.md#review-the-winpe-bootstrap), privately scan it and check all nine pins. Verify the local model and XCFramework. Run `make check-portable`, regenerate the project and complete `make check` on macOS. Keep any failing output. |
@@ -361,10 +362,11 @@ before treating an older task or assignment as open.
 
 ### Portable review evidence
 
-Each row describes one candidate's contents. Record the owner's signed
-commit separately. Counts include the portable Swift and Python checks
-plus ten offline Linux Rust tests per tree. The first run began on
-26 December 2026 UTC. The following runs began on 27 December.
+Each row identifies a tested tree. Add ten offline Linux Rust tests to the
+Swift and Python counts. Review 01 began on 26 December 2026 UTC, reviews
+02–14 on 27 December and the post-integration reviews on 28 December.
+See the private review manifest for the time, skips and exact input tree.
+Record the owner's signed commit separately.
 
 | Git tree | Scope | Swift | Python | Skipped |
 | --- | --- | ---: | ---: | ---: |
@@ -382,6 +384,29 @@ plus ten offline Linux Rust tests per tree. The first run began on
 | `57d766fa99fa2bac0a4b93de38e36e4d831dc88e` | Download checkpoints, controls and recovery | 487 | 112 | 9 |
 | `0268742fe343df39b97fb5240c1ea2ad28be85a9` | Start eligibility, diagnostics and PC installation preflight | 487 | 112 | 9 |
 | `5b37ef7a6eaf590153c0c35a4aef24cc37d659db` | Provider byte lifetime and session-history fixture; Qualification 14 merged source | 487 | 112 | 9 |
+| `fd48740fcd1bfe4e5fe986c0a935cdc5ee703780` | Post-integration download retirement and maintenance | 487 | 114 | 9 |
+| `01da0a1e5f68402a0f5b97d548ac6e9fe91d5776` | Bundled model files and release build numbers | 487 | 118 | 9 |
+| `cf87a4cf971ea5cc07534062d9fdf75a87cb815d` | Activity rollover, transfer timing and Downloads settings | 491 | 118 | 9 |
+| `bd49268168454ae93670bfe207c9c5060797a2bc` | Client selection, driver sources and firmware evidence | 513 | 118 | 9 |
+| `5ea62f3ba9c070f5fe737e8182cfd5ed190d0503` | Verified downloads, managed copy reuse and recovery guidance | 514 | 118 | 9 |
+| `b18814638c01a3a44b3254219f9ec3004cdca846` | Download history paths, migration compatibility and quoted driver filenames | 518 | 118 | 9 |
+| `c5a84fda937ce134daac197f4bf336a604042d8f` | Windows share recovery, restored sessions and detailed reports | 519 | 118 | 9 |
+| `c835799f447ad3f33cd38611ee2797d8715b819f` | Image, folder and profile confirmations | 519 | 118 | 9 |
+| `a44e0aa2f44ba8675d33466a4fc3b436dd295d42` | Installer migration journal and offline checks | 519 | 123 | 9 |
+| `932ed12ac33c66c3c090093dcbba0fca4fa9ab60` | Download ownership checks and restored October gap report | 519 | 123 | 9 |
+| `033e136e9902281d8db540270f42c3c69ed06bfd` | Session warnings and overlapping Activity refreshes | 522 | 123 | 9 |
+| `1ca38deb3740a43fefcecab7a8d6c9dba6c26041` | Windows driver profile admission | 525 | 123 | 9 |
+| `bf931173f88d62a5d771e9032ed8dd2d01496548` | Boot menu evidence, Windows cleanup and service lifecycle | 533 | 123 | 9 |
+| `76033ea07fdffe1c5caeeea46bda796cac34e94c` | Installer ownership, archive metadata and update channels | 534 | 132 | 9 |
+| `5eabbf637063bf904fef5fd3c6b822737b21f503` | Heartbeat retries and status ordering after reconnect | 542 | 132 | 9 |
+| `97f53a90e3e41e26b2fc3e4ea6690919c4c9258a` | Installed app checks, release metadata and UTC report times | 545 | 133 | 9 |
+| `45473c0f32bef9a383b85b0c5851cadd7f2f76c3` | Windows edition choices, draft limits and Setup refresh | 563 | 133 | 9 |
+| `4feb5fd7d9ee96988a879f2eba6c41600a4777be` | Current SMB readiness and duplicate component recovery | 569 | 133 | 9 |
+| `812a3778442c708af4898a85ae757197c4b06661` | Manifest bound answers, private files and on-demand transfer history | 579 | 133 | 9 |
+| `0560d8de9fdc637bd2e6103b27c273c4e84ef97c` | Explicit launch logging, instance lock ownership and October source comparison | 586 | 133 | 9 |
+| `eb4b0418cfc7682d69273304896717a51a717560` | Display-only startup catalog, current editing and Setup eligibility | 595 | 133 | 9 |
+| `deb818ccd43a7a2427880e8d6cf0edb8e539a1ab` | Schema 24 refusal evidence and reporting for skipped required tests | 595 | 134 | 9 |
+| `9a1ef4433db2c8d037606fc1784e093c2df9d6cb` | Reviewed ISO confirmation, wake status and unconfirmed server history | 596 | 134 | 9 |
 
 Two file operations require macOS. From the second run, the installer
 publication suite ran three portable cases and skipped seven Darwin cases.
@@ -398,10 +423,11 @@ SQLite 3.46.1 still stop at schema 24. The separate 3.53.1 Linux run
 reached schema 28 and exposed a provider byte-lifetime defect. After the
 repair, 51 repository tests and five synthetic store probes passed together.
 These overlap the regular gate and stay outside its totals. Qualification 14
-then passed 114 supported methods on the synthetic SQLite 3.53.1 setup;
-the initial 116-method run retained two failures (automatic import and
+then passed 114 supported methods on the synthetic SQLite 3.53.1 setup.
+The initial 116-method run retained two failures (automatic import and
 duplicate reuse) because the substitute deliberately refuses those writes.
-The regular gate remains 609 passed / 9 skipped (487 Swift, 112 Python, 10
-Rust). No Xcode compilation or actual automatic import was established. Follow the
+Qualification 14 recorded 609 passes and nine skips. Review 15 exercised
+117 methods in a separate run on the same engine. Neither run established
+Xcode compilation or actual automatic import. Follow the
 [engine comparison and native checks](CLOUD_NATIVE_HANDOFF_2026-12-26.md#verify-catalog-upgrades)
 before testing an installed upgrade. Preserve both approved fingerprints.

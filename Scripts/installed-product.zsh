@@ -3,46 +3,69 @@
 # remain fixed during the visible product rename; no launchd mutation occurs here.
 
 ipxease_no_writable_acl() {
-  local acl_details
-  acl_details="$(/bin/ls -lde "$1")" || return 65
-  if /usr/bin/printf '%s\n' "$acl_details" | /usr/bin/awk '
+  setopt localoptions pipefail
+  /bin/ls -lde "$1" | /usr/bin/awk '
     NR > 1 && / allow / && /(^|[ ,])(write|append|add_file|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown)(,|$)/ {bad=1}
-    END {exit !bad}'; then
-    return 65
-  fi
+    END {exit (bad || NR == 0)}' || return 65
+}
+
+ipxease_stat_matches() {
+  local value
+  value="$(/usr/bin/stat -f "$2" "$1")" || return 65
+  [[ "$value" == "$3" ]]
+}
+
+ipxease_read_mode() {
+  local permissions
+  permissions="$(/usr/bin/stat -f '%Lp' "$1")" || return 65
+  # zsh interprets an empty octal operand as zero.
+  [[ -n "$permissions" && "$permissions" != *[^0-7]* && ${#permissions} -le 4 ]] || return 65
+  print -r -- "$permissions"
 }
 
 ipxease_applications_parent() {
   local applications_path="$1" parent_mode
-  [[ -d "$applications_path" && ! -L "$applications_path" &&
-     "$(/usr/bin/stat -f '%u' "$applications_path")" == 0 ]] || return 65
-  parent_mode="$(/usr/bin/stat -f '%Lp' "$applications_path")" || return 65
+  [[ -d "$applications_path" && ! -L "$applications_path" ]] || return 65
+  ipxease_stat_matches "$applications_path" '%u' 0 || return 65
+  parent_mode="$(ipxease_read_mode "$applications_path")" || return 65
   (( (8#$parent_mode & 8#002) == 0 )) || return 65
   if (( (8#$parent_mode & 8#020) != 0 )); then
     # macOS normally ships /Applications root:admin 0775. Its existing admin
     # write permission is not a reason to alter system directory policy.
-    [[ "$(/usr/bin/stat -f '%g' "$applications_path")" == 80 && "$parent_mode" == 775 ]] || return 65
+    [[ "$parent_mode" == 775 ]] && ipxease_stat_matches "$applications_path" '%g' 80 || return 65
   fi
   ipxease_no_writable_acl "$applications_path"
 }
 
+ipxease_protected_entry() {
+  local entry_mode
+  ipxease_stat_matches "$1" '%Su' root || return 65
+  entry_mode="$(ipxease_read_mode "$1")" || return 65
+  (( (8#$entry_mode & 8#022) == 0 )) && ipxease_no_writable_acl "$1"
+}
+
 ipxease_protected_directory() {
-  [[ -d "$1" && ! -L "$1" && "$(/usr/bin/stat -f '%Su' "$1")" == root ]] &&
-    (( (8#$(/usr/bin/stat -f '%Lp' "$1") & 8#022) == 0 )) && ipxease_no_writable_acl "$1"
+  [[ -d "$1" && ! -L "$1" ]] && ipxease_protected_entry "$1"
 }
 
 ipxease_protected_file() {
-  [[ -f "$1" && ! -L "$1" && "$(/usr/bin/stat -f '%Su' "$1")" == root &&
-     "$(/usr/bin/stat -f '%l' "$1")" == 1 ]] &&
-    (( (8#$(/usr/bin/stat -f '%Lp' "$1") & 8#022) == 0 )) && ipxease_no_writable_acl "$1"
+  [[ -f "$1" && ! -L "$1" ]] && ipxease_stat_matches "$1" '%l' 1 && ipxease_protected_entry "$1"
+}
+
+ipxease_plist_matches() {
+  local value
+  value="$(/usr/bin/plutil -extract "$2" raw -o - "$1")" || return 65
+  [[ "$value" == "$3" ]]
 }
 
 ipxease_select_installed_app() {
+  setopt localoptions pipefail
   local modern_app="/Applications/IPXease.app"
   local previous_app="/Applications/PXE Studio.app"
   local pair_root="/Library/Application Support/PXEase"
   local pair_path="$pair_root/peer-pair.plist"
-  local app executable helper job program details helper_details team architecture actual expected shape query_status acl_details bundle_link resolved_bundle_link
+  local app executable helper job program details helper_details team architecture actual expected shape query_status
+  local nonroot writable bundle_links bundle_link resolved_bundle_link
   REPLY=""
 
   if job="$(/bin/launchctl print system/dev.pxestudio.daemon 2>&1)"; then
@@ -75,28 +98,38 @@ ipxease_select_installed_app() {
     print -u2 "The installed application path is not a protected root-owned bundle: $app"
     return 65
   fi
-  if [[ -n "$(/usr/bin/find -P "$app" ! -user root -print -quit)" ||
-        -n "$(/usr/bin/find -P "$app" ! -type l \( -perm -020 -o -perm -002 \) -print -quit)" ]]; then
+  # An empty result is evidence only after the complete scan succeeds.
+  if ! nonroot="$(/usr/bin/find -P "$app" ! -user root -print -quit)" ||
+     ! writable="$(/usr/bin/find -P "$app" ! -type l \( -perm -020 -o -perm -002 \) -print -quit)"; then
+    print -u2 "Could not verify ownership and permissions throughout the installed application."
+    return 65
+  fi
+  if [[ -n "$nonroot" || -n "$writable" ]]; then
     print -u2 "The installed bundle contains content writable by another account."
     return 65
   fi
-  while IFS= read -r -d '' bundle_link; do
+  if ! bundle_links="$(/usr/bin/find -P "$app" -type l -print0)"; then
+    print -u2 "Could not inspect all symbolic links in the installed application."
+    return 65
+  fi
+  for bundle_link in "${(@0)bundle_links}"; do
+    [[ -n "$bundle_link" ]] || continue
     resolved_bundle_link="${bundle_link:A}"
     if [[ ! -e "$bundle_link" || "$resolved_bundle_link" != "$app/"* ]]; then
       print -u2 "The installed bundle contains a dangling link or a target outside its sealed root."
       return 65
     fi
-  done < <(/usr/bin/find -P "$app" -type l -print0)
-  acl_details="$(/usr/bin/find -P "$app" -exec /bin/ls -lde {} +)" || return 65
-  if /usr/bin/printf '%s\n' "$acl_details" | /usr/bin/awk '
+  done
+  # Stream the listing so a large bundle cannot exceed the argument limit.
+  if ! /usr/bin/find -P "$app" -exec /bin/ls -lde {} + | /usr/bin/awk '
     / allow / && /(^|[ ,])(write|append|add_file|add_subdirectory|delete|delete_child|writeattr|writeextattr|writesecurity|chown)(,|$)/ {bad=1}
-    END {exit !bad}'; then
-    print -u2 "The installed bundle grants mutable access through an ACL."
+    END {exit bad}'; then
+    print -u2 "The installed bundle grants mutable access or its ACLs could not be verified."
     return 65
   fi
   executable="$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$app/Contents/Info.plist")" || return 65
-  if [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" != dev.pxestudio.app ||
-        ( "$app" == "$modern_app" && "$executable" != IPXease ) ||
+  if ! ipxease_plist_matches "$app/Contents/Info.plist" CFBundleIdentifier dev.pxestudio.app ||
+     [[ ( "$app" == "$modern_app" && "$executable" != IPXease ) ||
         ( "$app" == "$previous_app" && "$executable" != "PXE Studio" ) ||
         ! -x "$app/Contents/MacOS/$executable" || -L "$app/Contents/MacOS/$executable" ]]; then
     print -u2 "The installed application has an unexpected product identity: $app"
@@ -121,9 +154,9 @@ ipxease_select_installed_app() {
     if ! ipxease_protected_directory /Library ||
        ! ipxease_protected_directory '/Library/Application Support' ||
        ! ipxease_protected_directory "$pair_root" || ! ipxease_protected_file "$pair_path" ||
-       [[ "$(/usr/bin/plutil -extract schemaVersion raw -o - "$pair_path")" != 2 ||
-          "$(/usr/bin/plutil -extract applicationIdentifier raw -o - "$pair_path")" != dev.pxestudio.app ||
-          "$(/usr/bin/plutil -extract helperIdentifier raw -o - "$pair_path")" != dev.pxestudio.daemon ]]; then
+       ! ipxease_plist_matches "$pair_path" schemaVersion 2 ||
+       ! ipxease_plist_matches "$pair_path" applicationIdentifier dev.pxestudio.app ||
+       ! ipxease_plist_matches "$pair_path" helperIdentifier dev.pxestudio.daemon; then
       print -u2 "The private helper pairing record is invalid; repair the installation before launching."
       return 65
     fi

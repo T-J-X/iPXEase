@@ -59,6 +59,83 @@ rollback_migration() {
 
 
 class MigrationTrapScopeTests(unittest.TestCase):
+    def test_admission_requires_a_completed_journal_before_replacing_either_path(self):
+        # Stop the real preparation code before authentication or snapshot writes.
+        prefix = SOURCE.split("prepare_migration() {", 1)[1].split(
+            '  [[ -n "$team_identifier" ]] && authentication_lane=', 1
+        )[0]
+        parents = "trusted_parents() {" + SOURCE.split(
+            "trusted_parents() {", 1
+        )[1].split("\n}\n", 1)[0] + "\n}\n"
+        initializer = (parents + INITIALIZER).replace("/usr/bin/stat", "fixture_stat").replace(
+            "/bin/mkdir", "fixture_write"
+        ).replace("/bin/chmod", "fixture_write")
+        script = r"""set -euo pipefail
+legacy_app=old modern_app=new journal_root=root active_file=active journal_dir=saved
+registered_program='' team_identifier='' journal_id=fixture pair_root=pair launch_root=launch
+script_action="$1" state="$2" phase="$3" layout="$4"
+fail() { print -u2 -- "$*"; exit 65; }
+exists() {
+  case "$1" in
+    old) [[ "$layout" == old || "$layout" == both || "$layout" == conflict || "$layout" == broken ]] ;;
+    new) [[ "$layout" == new || "$layout" == both || "$layout" == missing || "$layout" == mismatch ]] ;;
+    saved/LegacyApp.app) [[ "$layout" == new || "$layout" == neither || "$layout" == conflict || "$layout" == mismatch ]] ;;
+    active|pair|root) [[ "$state" != none ]] ;;
+    *) fail unexpected-path ;;
+  esac
+}
+trusted_applications_parent() { :; }
+trusted_directory() {
+  case "$1" in old|saved/*) exists "$1" && [[ "$layout" != broken ]] || fail missing ;; esac
+}
+fixture_write() { print WRITE; }
+fixture_stat() { print 700; }
+acquire_lock() { print LOCK; }
+load_journal() { :; }
+assert_offline() { :; }
+read_registered_program() { :; }
+assert_no_helper_processes() { :; }
+plist_value() {
+  case "$2" in
+    status) print -r -- "$state" ;;
+    phase) print -r -- "$phase" ;;
+    teamIdentifier) if [[ "$layout" == mismatch ]]; then print ABCDE12345; else print -r -- ""; fi ;;
+    *) fail unexpected-field ;;
+  esac
+}
+""" + initializer + "prepare_migration() {" + prefix + """
+  print SNAPSHOT
+}
+""" + DISPATCH
+        self.assertNotRegex(script, r"/(?:usr/)?s?bin/")
+        cases = [
+            ("none", "none", "old", True), ("none", "none", "new", True),
+            ("none", "none", "neither", True), ("none", "none", "both", False),
+            ("retired", "retired", "new", True), ("rolledBack", "rolledBack", "old", True),
+            ("prepared", "retiring", "new", False), ("prepared", "prepared", "old", False),
+            ("retired", "preservingModern", "new", False), ("retired", "restoringOld", "neither", False),
+            ("retired", "restoringOld", "old", False), ("retired", "bootstrappingOld", "old", False),
+            ("rolledBack", "bootstrappingOld", "old", False), ("rolledBack", "rolledBack", "new", False),
+            ("retired", "retired", "old", False), ("retired", "retired", "missing", False),
+            ("retired", "retired", "mismatch", False), ("rolledBack", "rolledBack", "conflict", False),
+            ("retired", "retired", "neither", True), ("none", "none", "broken", False),
+        ]
+        for action in ("preflight", "prepare"):
+            for state, phase, layout, allowed in cases:
+                with self.subTest(action=action, state=state, phase=phase, layout=layout):
+                    result = subprocess.run(
+                        ["/bin/zsh", "-f", "-s", "--", action, state, phase, layout],
+                        input=script, text=True, capture_output=True, timeout=3,
+                        env={"PATH": "/usr/bin:/bin"},
+                    )
+                    self.assertEqual(result.returncode, 0 if allowed else 65, result)
+                    self.assertEqual("SNAPSHOT" in result.stdout, allowed and action == "prepare" and layout == "old")
+                    if action == "preflight":
+                        self.assertNotIn("LOCK", result.stdout)
+                        self.assertNotIn("WRITE", result.stdout)
+                    elif state != "none":
+                        self.assertIn("LOCK", result.stdout)
+
     def test_prepare_publishes_record_before_script_cleanup(self):
         result = run_fixture()
         self.assertEqual(result.returncode, 0, result.stderr)

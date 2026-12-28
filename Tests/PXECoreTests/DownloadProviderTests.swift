@@ -106,8 +106,10 @@ struct DownloadProviderTests {
 
         let provider = try DownloadProviderManifest.verifiedBuiltInUbuntu()
         let artifact = try provider.manifest.artifact(id: "ubuntu-24.04.4-desktop-amd64")
-        let job = DownloadJob(
-            id: UUID(),
+        let jobID = UUID()
+        let now = Date()
+        var job = DownloadJob(
+            id: jobID,
             providerID: provider.manifest.providerID,
             providerVersion: provider.manifest.version,
             providerManifestSHA256: provider.manifestSHA256,
@@ -121,10 +123,57 @@ struct DownloadProviderTests {
             expectedByteCount: artifact.byteCount,
             receivedByteCount: artifact.byteCount,
             expectedSHA256: artifact.sha256,
-            stagingRelativePath: "jobs/test.part",
-            completedAt: Date(),
+            stagingRelativePath: "jobs/\(jobID.uuidString).part",
+            createdAt: now, updatedAt: now, completedAt: now,
             events: [.init(sequence: 0, kind: .completed, message: "not actually verified")]
         )
+        #expect(throws: DownloadProviderError.self) { try job.validate() }
+        job.verificationState = .verified
+        job.actualSHA256 = job.expectedSHA256
+        try job.validate()
+    }
+
+    @Test("Download cleanup paths must identify the job and its exact retained filename")
+    func downloadPathOwnership() throws {
+        let id = try #require(UUID(uuidString: "ABCDEF00-1234-4567-890A-000000000001"))
+        let other = UUID()
+        let digest = String(repeating: "a", count: 64)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        var job = DownloadJob(
+            id: id, providerID: "org.example.fixture", providerVersion: SemanticVersion("1.0.0")!,
+            providerManifestSHA256: digest, artifactID: "fixture", artifactDisplayName: "Fixture",
+            filename: "Résumé.iso", destinationMode: .downloadOnly, automaticallyImport: false,
+            state: .completed, verificationState: .verified, expectedByteCount: 1, receivedByteCount: 1,
+            expectedSHA256: digest, actualSHA256: digest, stagingRelativePath: "jobs/\(id.uuidString).part",
+            completedRelativePath: "completed/\(id.uuidString)/Résumé.iso",
+            createdAt: date, updatedAt: date, completedAt: date
+        )
+        try job.validate()
+        var legacy = job
+        legacy.stagingRelativePath = "downloads/\(id.uuidString.lowercased()).partial"
+        try legacy.validate()
+        for partial in [
+            "jobs/\(other.uuidString).part", "completed/\(id.uuidString)/Résumé.iso",
+            "downloads/\(other.uuidString.lowercased()).partial", "downloads/\(id.uuidString).partial",
+            "jobs/\(id.uuidString.lowercased()).part", "downloads/\(id.uuidString.lowercased()).part"
+        ] {
+            var changed = job
+            changed.stagingRelativePath = partial
+            #expect(throws: DownloadProviderError.self) { try changed.validate() }
+        }
+        for retained in [
+            "completed/\(other.uuidString)/Résumé.iso", "completed/\(id.uuidString)/another.iso",
+            "completed/\(id.uuidString)/Re\u{301}sume\u{301}.iso", job.stagingRelativePath
+        ] {
+            var changed = job
+            changed.completedRelativePath = retained
+            #expect(throws: DownloadProviderError.self) { try changed.validate() }
+        }
+        job.completedRelativePath = nil
+        job.destinationMode = .managedLibrary
+        job.automaticallyImport = true
+        try job.validate()
+        job.filename = "old.iso\0other.iso"
         #expect(throws: DownloadProviderError.self) { try job.validate() }
     }
 

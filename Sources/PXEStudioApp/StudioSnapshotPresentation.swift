@@ -111,7 +111,7 @@ enum StudioSnapshotPresentation {
             bindEndpoints: [],
             observedAt: observedAt,
             lastTransitionAt: nil,
-            lastError: "The helper did not include this service in its authoritative snapshot.",
+            lastError: "The helper did not report this service exactly once. Refresh status.",
             activeGeneration: nil,
             healthEvidence: [],
             observationAvailability: .unavailable

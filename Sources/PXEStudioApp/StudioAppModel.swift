@@ -273,12 +273,15 @@ enum StudioInspectorContent: Equatable, Sendable {
 
 private enum StudioHelperMaintenanceError: LocalizedError {
     case activeWork
+    case activeDownloads
     case unconfirmedStatus
 
     var errorDescription: String? {
         switch self {
         case .activeWork:
             "The privileged helper still owns active PXE services or work. Stop them before changing its registration."
+        case .activeDownloads:
+            "Wait for download work to finish, or pause or cancel the active download, then check again."
         case .unconfirmedStatus:
             "Could not confirm current service status. Refresh status and try again."
         }
@@ -372,6 +375,8 @@ final class StudioAppModel {
     @ObservationIgnored private let currentDate: @Sendable () -> Date
     @ObservationIgnored private let launchArguments: [String]
     @ObservationIgnored private let catalogPresentationCache: StudioCatalogPresentationCache?
+    private(set) var isPresentingCachedCatalog = false
+    private var requestedCachedCatalogRefresh = false
     @ObservationIgnored private let revealDownloadInFinder: @MainActor (URL) -> Void
     @ObservationIgnored private let clientOnlyTestBootLauncherAvailable: Bool
     @ObservationIgnored private let uiTestAllowsOnboardingInLocalAdHocLane: Bool
@@ -384,15 +389,16 @@ final class StudioAppModel {
         case active(UUID), sleeping, terminating
     }
     private var serviceObservationState = ServiceObservationState.active(UUID())
-    @ObservationIgnored private var isReconcilingSnapshot = false
+    private var isReconcilingSnapshot = false
     @ObservationIgnored private var needsFollowUpSnapshotReconciliation = false
     @ObservationIgnored private var updateAdmission: StudioUpdateAdmission?
+    @ObservationIgnored private var downloadAccessGeneration = UUID()
     @ObservationIgnored private var legacyOperationID: UUID?
     @ObservationIgnored private var retiredServiceInstanceIDs: [UUID] = []
     @ObservationIgnored private var didProcessQualificationCaptureArguments = false
     @ObservationIgnored private var didProcessImportArguments = false
     @ObservationIgnored private var qualificationCaptureActive = false
-    @ObservationIgnored private var qualificationCaptureServerStarted = false
+    @ObservationIgnored private var runningCaptureEvidence: StudioQualificationEvidence?
     private static let maximumRetiredServiceInstances = 16
     private static let heartbeatWarmupGrace: TimeInterval = 15
     private static let helperDiagnosticID = "helper"
@@ -412,6 +418,7 @@ final class StudioAppModel {
     var operations = StudioOperationTracker()
     private var imagePreparationResults: [UUID: StudioImagePreparationState] = [:]
     private var managedWindowsReinspectionProgress: [UUID: ImportProgress] = [:]
+    @ObservationIgnored private var pendingWindowsSetupRefreshes: [UUID: (checksum: String, size: Int64)] = [:]
     var destination: StudioDestination = .overview {
         didSet {
             if destination != oldValue { inspectorTab = .details }
@@ -504,9 +511,7 @@ final class StudioAppModel {
     /// interrupt it through the same composite Stop used by ordinary runs;
     /// stopping the capture does not establish a successful client outcome.
     var isQualificationCaptureRunning: Bool {
-        qualificationCaptureActive
-            && qualificationCaptureServerStarted
-            && snapshot.phase != .offline
+        runningCaptureEvidence != nil && snapshot.phase != .offline
     }
     var isShowingOperations = false
     var isScanningLibrarySource: Bool {
@@ -572,6 +577,10 @@ final class StudioAppModel {
     }
     var isShowingBulkOrganizer = false
     var bulkImageMetadataResult: PXECore.ImageMetadataBulkResult?
+    // Independent image operations share one presentation per removal type.
+    // A late preparation must not replace or dismiss a later review.
+    @ObservationIgnored private var imageRemovalPreparation: (imageID: UUID, operationID: UUID)?
+    @ObservationIgnored private var managedCopyRemovalPreparation: (imageID: UUID, operationID: UUID)?
     var imageRemovalPreflight: StudioImageRemovalPreflight?
     var managedCopyRemovalConfirmation: StudioImageRemovalPreflight?
     private var imageLocationStates: [UUID: StudioLoadableState<PXECore.ImageLocationDisclosureListing?>] = [:]
@@ -727,6 +736,7 @@ final class StudioAppModel {
         if initialSnapshot.images.isEmpty,
            initialSnapshot.profiles.isEmpty,
            let cachedCatalog = catalogPresentationCache?.load() {
+            isPresentingCachedCatalog = true
             initialSnapshot.images = cachedCatalog.images
             initialSnapshot.profiles = cachedCatalog.profiles
             initialSnapshot.connectionState = .stale
@@ -789,10 +799,32 @@ final class StudioAppModel {
     var usesPrivilegedService: Bool { service.requiresEnabledHelper }
     /// The still-required data-plane runner registration.
     var usesPrivilegedRunner: Bool { service.requiresEnabledRunner }
+    var isRefreshingCachedCatalog: Bool {
+        isPresentingCachedCatalog && isReconcilingSnapshot
+    }
+
+    var cachedCatalogHelp: String {
+        if usesPrivilegedService, helperStatus != .enabled {
+            return "Showing saved names. Approve the helper in Settings to refresh the catalog."
+        }
+        if isRefreshingCachedCatalog { return "Checking the saved catalog against the current service…" }
+        if requestedCachedCatalogRefresh {
+            return "The current catalog is still unavailable. Check the service and try again."
+        }
+        return "Showing saved names. Refresh the catalog to verify readiness and load the current settings."
+    }
+
+    // Cached rows contain display labels and intent, but no settings to validate.
+    var bootProfilePlan: StudioBootMenuProjection? {
+        guard !isPresentingCachedCatalog else { return nil }
+        return StudioBootMenuPresentation.projection(profiles: snapshot.profiles, images: snapshot.images)
+    }
     var canEditProfiles: Bool {
-        service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
+        !isPresentingCachedCatalog && service.supportsProfileEditing
+            && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
     var profileEditingHelp: String {
+        if isPresentingCachedCatalog { return cachedCatalogHelp }
         if !service.supportsProfileEditing { return "This service connection exposes profiles as read-only." }
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
@@ -803,9 +835,7 @@ final class StudioAppModel {
         if !hasManagementOwner { return "Claim the management owner in Security settings before editing profiles." }
         return "Create or update a boot profile. Publication remains a separate daemon-authoritative step."
     }
-    var canReorderProfiles: Bool {
-        service.supportsProfileEditing && canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
-    }
+    var canReorderProfiles: Bool { canEditProfiles }
     var activeOperations: [StudioOperationRecord] { operations.activeRecords }
     var isServerCommandRunning: Bool { operations.isActive(.server) }
     var isDiagnosticsRunning: Bool { operations.isActive(.diagnostics) }
@@ -842,6 +872,15 @@ final class StudioAppModel {
     var serviceEvidencePresentation: StudioServiceEvidencePresentation {
         StudioServiceEvidencePresentation(shellStatus: shellStatus)
     }
+    var presentedBootMenu: StudioActiveBootMenuPresentation {
+        .observe(
+            snapshot.activeBootMenu,
+            connection: snapshot.connectionState,
+            generatedAt: snapshot.generatedAt,
+            at: currentDate(),
+            lifetime: snapshot.staleAfter
+        )
+    }
     var presentedSessionTelemetryAvailability: StudioObservationAvailability {
         serviceEvidencePresentation.availability(for: snapshot.sessionTelemetryAvailability)
     }
@@ -871,20 +910,18 @@ final class StudioAppModel {
         )
     }
     var protectedWindowsSMBIsReady: Bool {
-        snapshot.services.contains { service in
-            let tcpEndpoints = service.bindEndpoints.filter { $0.transport == .tcp }
-            let smbAddresses = Set(tcpEndpoints.lazy.filter { $0.port == 445 }.map(\.address))
-            let brokerAddresses = Set(tcpEndpoints.lazy.filter { $0.port != 445 }.map(\.address))
-            guard service.kind == .smb,
-                  service.isHealthy,
-                  service.activeGeneration.flatMap({ UUID(uuidString: $0) }) != nil,
-                  !smbAddresses.isDisjoint(with: brokerAddresses) else {
-                return false
-            }
-            return service.healthEvidence.contains {
-                $0.kind == .protectedWindowsSMBReady
-            }
-        }
+        serviceEvidencePresentation.confirmsProtectedWindowsSMB(
+            services: snapshot.services, menu: snapshot.activeBootMenu,
+            address: snapshot.serverAddress, interfaceName: snapshot.selectedInterface,
+            at: currentDate(), lifetime: snapshot.staleAfter
+        )
+    }
+    func presentedServiceHealth(for service: StudioServiceState) -> StudioServiceHealthPresentation {
+        .resolve(
+            service: service,
+            availability: presentedServiceAvailability(for: service),
+            protectedSMBReady: service.kind == .smb && protectedWindowsSMBIsReady
+        )
     }
     var presentedTransferMetricTitle: String {
         if protectedWindowsSMBIsReady { return "Windows source" }
@@ -936,7 +973,7 @@ final class StudioAppModel {
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish" }
         if isServerCommandRunning { return lastCommandLabel ?? "IPXease is completing a server command" }
         if isDiagnosticsRunning { return "Wait for the current preflight diagnostics to finish" }
-        if shouldOfferServerStop { return "Stop PXE services and close temporary shares" }
+        if shouldOfferServerStop { return "Stop PXE services and request cleanup of temporary shares" }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish" }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first" }
         if usesPrivilegedRunner && helperStatus != .enabled {
@@ -1193,7 +1230,13 @@ final class StudioAppModel {
 
     func imagePreparationState(for imageID: UUID) -> StudioImagePreparationState {
         if operations.isActive(.imagePreparation(imageID)) { return .running }
-        return imagePreparationResults[imageID] ?? .idle
+        let result = imagePreparationResults[imageID] ?? .idle
+        return result == .ready && !hasCurrentPreparationStatus ? .awaitingRefresh : result
+    }
+
+    private var hasCurrentPreparationStatus: Bool {
+        guard case .active = serviceObservationState else { return false }
+        return hasCurrentConnectionEvidence
     }
 
     func imagePreparationOperationLabel(for imageID: UUID) -> String? {
@@ -1210,6 +1253,7 @@ final class StudioAppModel {
     }
 
     func managedWindowsRecheckAvailability(for imageID: UUID) -> StudioControlAvailability {
+        guard !isPresentingCachedCatalog else { return .disabled(cachedCatalogHelp) }
         guard service.supportsManagedWindowsReinspection else {
             return .disabled("Open the current installed IPXease application to recheck this ISO.")
         }
@@ -1244,8 +1288,9 @@ final class StudioAppModel {
             : "Rechecking Windows ISO and preparing boot files…"
         guard let operationID = beginOperation(key, label: label) else { return }
         imagePreparationResults[imageID] = nil
+        pendingWindowsSetupRefreshes[imageID] = image.readiness == .ready ? (image.checksum, image.sizeBytes) : nil
         managedWindowsReinspectionProgress[imageID] = .init(phase: .validating, totalBytes: image.sizeBytes)
-        imagePreparationTasks[imageID] = Task { @MainActor in
+        imagePreparationTasks[imageID] = Task { @MainActor [self] in
             var outcome: StudioOperationOutcome = .succeeded
             defer {
                 imagePreparationTasks[imageID] = nil
@@ -1276,6 +1321,14 @@ final class StudioAppModel {
                       refreshed.checksum == image.checksum, refreshed.sizeBytes == image.sizeBytes else {
                     throw ServiceError.invalidConfiguration("The service did not confirm this ISO's original identity after rechecking it.")
                 }
+                if image.readiness == .ready, refreshed.readiness == .ready {
+                    guard hasCurrentWindowsSetupVersion(for: refreshed) else {
+                        throw ServiceError.invalidConfiguration(
+                            "The current image record does not confirm the updated Windows Setup version. Refresh Image Library before retrying."
+                        )
+                    }
+                    pendingWindowsSetupRefreshes[imageID] = nil
+                }
                 imagePreparationResults[imageID] = preparationResultState(for: refreshed)
             } catch is CancellationError {
                 outcome = .cancelled
@@ -1294,6 +1347,22 @@ final class StudioAppModel {
         }
     }
 
+    func windowsSetupSource(for imageID: UUID) -> StudioWindowsSetupSelection.Source? {
+        guard hasCurrentConnectionEvidence,
+              let image = snapshot.images.first(where: { $0.id == imageID }),
+              image.family == .windows, !image.isReferencedOnly, image.readiness == .ready else { return nil }
+        return .init(
+            imageID: image.id, checksum: image.checksum, byteCount: image.sizeBytes, metadata: image.metadata
+        )
+    }
+
+    private func hasCurrentWindowsSetupVersion(for image: StudioBootImage) -> Bool {
+        // Refresh confirms the inspected version, even when Setup predates driver delivery.
+        guard hasCurrentConnectionEvidence, image.family == .windows, !image.isReferencedOnly,
+              let version = image.metadata["windows.bootBuild"], let build = UInt32(version) else { return false }
+        return build >= 10_240
+    }
+
     private func recordManagedWindowsReinspectionProgress(
         _ progress: ImportProgress, imageID: UUID, operationID: UUID
     ) {
@@ -1302,7 +1371,8 @@ final class StudioAppModel {
     }
 
     func imagePreparationCandidate(for imageID: UUID) -> StudioImagePreparationCandidate? {
-        guard let image = snapshot.images.first(where: { $0.id == imageID }),
+        guard imagePreparationResults[imageID] != .awaitingRefresh,
+              let image = snapshot.images.first(where: { $0.id == imageID }),
               image.readiness == .actionRequired,
               !librarySourcesAreStale else { return nil }
 
@@ -1339,6 +1409,7 @@ final class StudioAppModel {
                   let contentSHA256 = identity.contentSHA256,
                   contentSHA256.lowercased() == normalizedImageDigest,
                   identity.observationFingerprintSHA256.count == 64,
+                  identity.observationFingerprintSHA256 == observation.observationFingerprintSHA256,
                   contentSHA256.count == 64,
                   (try? identity.validateForPersistence()) != nil else { continue }
             if let current = matchingObservation {
@@ -1360,6 +1431,11 @@ final class StudioAppModel {
             observationID: matchingObservation.id,
             filename: matchingObservation.filename,
             sourceName: source.name,
+            sourceRevision: source.revision,
+            sourceBookmarkSHA256: source.bookmarkSHA256,
+            observationFingerprintSHA256: matchingObservation.observationFingerprintSHA256,
+            contentSHA256: normalizedImageDigest,
+            byteCount: matchingObservation.byteCount,
             expectedCatalogRevision: listing.revision
         )
     }
@@ -1370,13 +1446,17 @@ final class StudioAppModel {
     }
 
     var canStartReferencedImagePreparation: Bool {
-        canBeginPrivilegedOperation
+        hasCurrentPreparationStatus
+            && canBeginPrivilegedOperation
             && hasPrivilegedServiceAuthority
             && !isImporting
             && !isLibrarySourceDomainBusy
     }
 
     func imagePreparationHelp(candidateIsAvailable: Bool) -> String {
+        guard hasCurrentPreparationStatus else {
+            return "Refresh service status before preparing this image."
+        }
         guard candidateIsAvailable else {
             return "Refresh Image Locations and ISO Folders to confirm an available exact referenced ISO."
         }
@@ -1392,7 +1472,7 @@ final class StudioAppModel {
         if !canBeginPrivilegedOperation || !hasPrivilegedServiceAuthority {
             return imageLocationManagementHelp
         }
-        return "Verify the referenced source in place and keep the original ISO untouched; IPXease creates only disposable derived PXE artifacts."
+        return "Verify the ISO in place. IPXease leaves the original untouched and creates only temporary PXE files."
     }
 
     func imagePreparationHelp(for imageID: UUID) -> String {
@@ -1461,6 +1541,7 @@ final class StudioAppModel {
         // inherit preflight approval from a different known instance.
         if let previous = snapshot.serviceInstanceID, previous != candidate.serviceInstanceID {
             invalidateConfigurationDiagnostics()
+            runningCaptureEvidence = nil
         }
         rememberRetiredServiceInstanceIfNeeded(replacedBy: candidate)
         let hadImageSelection = !selectedImageIDs.isEmpty
@@ -1470,6 +1551,13 @@ final class StudioAppModel {
         // Only an accepted preflight or a configuration change retires our failure.
         let failure = snapshot.diagnostics.first { $0.id == Self.diagnosticRunFailureID }
         snapshot = candidate
+        let currentCatalog = hasCurrentConnectionEvidence
+        if currentCatalog {
+            if candidate.phase == .offline { runningCaptureEvidence = nil }
+            // First-frame rows intentionally omit settings. Wait for a
+            // current replacement before saving, editing or validating them.
+            if isPresentingCachedCatalog { isPresentingCachedCatalog = false }
+        }
         if !completingPreflight, var failure {
             failure.status = .failed
             snapshot.diagnostics.removeAll { $0.id == Self.diagnosticRunFailureID }
@@ -1480,7 +1568,7 @@ final class StudioAppModel {
         }
         var imagesByID: [UUID: StudioBootImage] = [:]
         for image in candidate.images { imagesByID[image.id] = image }
-        reconcileImagePreparationResults(imagesByID: imagesByID)
+        reconcileImagePreparationResults(imagesByID: imagesByID, refreshedStatus: true)
 
         let visibleImageIDs = Set(imagesByID.keys)
         selectedImageIDs.formIntersection(visibleImageIDs)
@@ -1501,6 +1589,12 @@ final class StudioAppModel {
            !candidate.profiles.contains(where: { $0.id == selectedProfileID }) {
             self.selectedProfileID = hadProfileSelection ? candidate.profiles.first?.id : nil
         }
+        if let pending = imageRemovalPreparation, !visibleImageIDs.contains(pending.imageID) {
+            imageRemovalPreparation = nil
+        }
+        if let pending = managedCopyRemovalPreparation, !visibleImageIDs.contains(pending.imageID) {
+            managedCopyRemovalPreparation = nil
+        }
         if let imageID = imageRemovalPreflight?.imageID, !visibleImageIDs.contains(imageID) {
             imageRemovalPreflight = nil
         }
@@ -1512,8 +1606,7 @@ final class StudioAppModel {
             profiles: candidate.profiles,
             images: candidate.images
         )
-        if candidate.connectionState == .available,
-           let catalogPresentationCache {
+        if currentCatalog, let catalogPresentationCache {
             let images = candidate.images
             let profiles = candidate.profiles
             let generatedAt = candidate.generatedAt
@@ -1529,18 +1622,37 @@ final class StudioAppModel {
     }
 
     private func reconcileImagePreparationResults(
-        imagesByID: [UUID: StudioBootImage]
+        imagesByID: [UUID: StudioBootImage],
+        refreshedStatus: Bool = false
     ) {
-        for imageID in Array(imagePreparationResults.keys)
-            where !operations.isActive(.imagePreparation(imageID)) {
+        guard hasCurrentPreparationStatus else { return }
+        for imageID in Array(imagePreparationResults.keys) {
             guard let priorState = imagePreparationResults[imageID] else { continue }
+            // A location listing alone cannot settle a pending check. A
+            // current heartbeat can confirm it while the command is active.
+            if priorState == .awaitingRefresh {
+                guard refreshedStatus else { continue }
+            } else if operations.isActive(.imagePreparation(imageID)) {
+                continue
+            }
             guard let image = imagesByID[imageID] else {
                 imagePreparationResults[imageID] = nil
+                pendingWindowsSetupRefreshes[imageID] = nil
+                continue
+            }
+            if priorState == .awaitingRefresh {
+                imagePreparationResults[imageID] = preparationResultState(for: image)
                 continue
             }
             let managedCopyIsVisible = imageLocationState(for: imageID).value?
                 .locations.contains(where: \.hasManagedCopy) == true
             if image.readiness == .ready {
+                // A pre-existing Ready row can reappear on an unrelated refresh.
+                if let expected = pendingWindowsSetupRefreshes[imageID] {
+                    guard image.checksum == expected.checksum, image.sizeBytes == expected.size,
+                          hasCurrentWindowsSetupVersion(for: image) else { continue }
+                    pendingWindowsSetupRefreshes[imageID] = nil
+                }
                 imagePreparationResults[imageID] = .ready
             } else if priorState == .ready || managedCopyIsVisible {
                 imagePreparationResults[imageID] = preparationResultState(for: image)
@@ -1611,10 +1723,11 @@ final class StudioAppModel {
         return "Add a folder to discover ISO files; verify an exact file before linking it to matching canonical media."
     }
     var canManageImageLocations: Bool {
-        canBeginPrivilegedOperation
+        !isPresentingCachedCatalog && canBeginPrivilegedOperation
             && hasPrivilegedServiceAuthority
     }
     var imageLocationManagementHelp: String {
+        if isPresentingCachedCatalog { return cachedCatalogHelp }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
         if !usesPrivilegedService { return "Review and manage the selected image's recorded storage locations." }
@@ -1710,10 +1823,18 @@ final class StudioAppModel {
             && !isImporting
             && hasPrivilegedServiceAuthority
     }
-    var canManageImages: Bool {
+    // Definitions use their own taxonomy snapshot. Assigning them to
+    // selected images also requires the current image catalog.
+    var canManageLibraryTaxonomy: Bool {
         canBeginPrivilegedOperation && hasPrivilegedServiceAuthority
     }
+    var canManageImages: Bool {
+        !isPresentingCachedCatalog && canManageLibraryTaxonomy
+    }
     var imageManagementHelp: String {
+        isPresentingCachedCatalog ? cachedCatalogHelp : libraryTaxonomyManagementHelp
+    }
+    var libraryTaxonomyManagementHelp: String {
         if isPreparingReferencedImage { return "Wait for the current image preparation to finish." }
         if isMaintainingHelper { return "Wait for privileged-helper maintenance to finish." }
         if updateState.holdsLifecycleMaintenance { return "Finish or dismiss the current software update first." }
@@ -1761,7 +1882,11 @@ final class StudioAppModel {
         if !isConfirmedOnline {
             return .disabled("Start PXE services explicitly before configuring Test Boot. Test Boot never starts or republishes services.")
         }
-        guard let publication = snapshot.activeBootMenu,
+        let menu = presentedBootMenu
+        if menu.currentPublication == nil, snapshot.activeBootMenu != nil {
+            return .disabled("Refresh service status to confirm the current menu before launching a test client.")
+        }
+        guard let publication = menu.currentPublication,
               publication.state == .active,
               publication.generationID != nil else {
             return .disabled("Publish an immutable Active boot generation before launching a test client.")
@@ -1816,6 +1941,15 @@ final class StudioAppModel {
     var activeWorkMayExist: Bool {
         if let activeWorkCount { return activeWorkCount > 0 }
         return snapshot.phase != .offline || isImporting || isPreparingReferencedImage
+    }
+    func serverStopConfirmation(quitting: Bool) -> String {
+        let impact = activeWorkMayExist
+            ? "Stopping the server can interrupt active clients and Windows installations."
+            : "A client may still be booting. Stopping the server can interrupt it."
+        let cleanup = quitting
+            ? "IPXease requests cleanup before quitting. If you quit without confirmation, reopen IPXease and check services and temporary shares."
+            : "Wait for confirmation that services have stopped and temporary shares are closed."
+        return "\(impact) \(cleanup)"
     }
     var canCompleteNetworkOnboarding: Bool {
         guard !interfaceName.isEmpty, !serverAddress.isEmpty else { return false }
@@ -1973,16 +2107,27 @@ final class StudioAppModel {
             .updateAuthorization,
             label: "Authorizing software update check…"
         ) else { return }
+        let downloadGeneration = downloadAccessGeneration
         Task {
             do {
                 guard observation == serviceObservationState else { throw CancellationError() }
                 let authoritative = try await service.refreshSnapshot()
+                guard observation == serviceObservationState else { throw CancellationError() }
+                guard downloadsHaveUsableSnapshot || (!isRefreshingDownloads && revealingDownloadIDs.isEmpty) else {
+                    throw StudioHelperMaintenanceError.activeDownloads
+                }
+                let downloadsBusy = await service.hasUnsettledHostedDownloads()
                 guard observation == serviceObservationState,
                       applySnapshot(authoritative), hasCurrentConnectionEvidence else {
                     throw StudioHelperMaintenanceError.unconfirmedStatus
                 }
+                // A queue or control command can start and finish while either
+                // read is suspended, leaving the transfer running in the host.
+                guard !downloadsBusy, downloadGeneration == downloadAccessGeneration else {
+                    throw StudioHelperMaintenanceError.activeDownloads
+                }
                 guard authoritative.phase == .offline,
-                      authoritative.authoritativeActiveWorkCount == 0,
+                      activeWorkCount == 0,
                       !isImporting,
                       operations.active.keys.allSatisfy({ $0 == .updateAuthorization }),
                       !isMaintainingHelper else {
@@ -2018,9 +2163,7 @@ final class StudioAppModel {
         if shouldStop {
             let alert = NSAlert()
             alert.messageText = activeWorkMayExist ? "Stop active or unobserved PXE work?" : "Stop the PXE server?"
-            alert.informativeText = activeWorkMayExist
-                ? "Active client sessions will be interrupted and temporary Windows shares will be removed."
-                : "Connected clients may be booting even when transfer telemetry is unavailable. PXE services and temporary shares will be stopped."
+            alert.informativeText = serverStopConfirmation(quitting: false)
             alert.alertStyle = .warning
             alert.addButton(withTitle: "Stop Server")
             alert.addButton(withTitle: "Cancel")
@@ -2035,13 +2178,15 @@ final class StudioAppModel {
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(.server, id: operationID, outcome: outcome) }
+            let observation = serviceObservationState
+            let reply: Result<StudioSnapshot, any Error>
             do {
                 if shouldStop {
-                    if isQualificationCaptureRunning {
-                        qualificationCaptureLog("operator-stop-requested")
+                    if isQualificationCaptureRunning, let runningCaptureEvidence {
+                        qualificationCaptureLog("operator-stop-requested", evidence: runningCaptureEvidence)
                     }
-                    snapshot.phase = .stopping
-                    applySnapshot(try await service.stop())
+                    if case .active = observation { snapshot.phase = .stopping }
+                    reply = .success(try await service.stop())
                 } else {
                     // The main actor can accept an edit, sleep, or a new
                     // observation between the user's click and this task.
@@ -2054,14 +2199,30 @@ final class StudioAppModel {
                     }
                     heartbeatFailureCount = 0
                     snapshot.phase = .starting
-                    applySnapshot(
-                        try await service.start(
-                            configuration: configuration,
-                            hostsProxyDHCPForUserAccount: nil
-                        )
-                    )
+                    runningCaptureEvidence = nil
+                    reply = .success(try await service.start(
+                        configuration: configuration,
+                        hostsProxyDHCPForUserAccount: nil
+                    ))
                 }
             } catch {
+                reply = .failure(error)
+            }
+
+            // A dispatched command can finish after sleep or shutdown. Neither
+            // its old snapshot nor its error describes the new observation.
+            guard case .active = observation, observation == serviceObservationState else {
+                outcome = .unconfirmed
+                // Keep a current or pending wake observation. Only retry the read.
+                if !hasCurrentConnectionEvidence && !isReconcilingSnapshot {
+                    reconcileServiceState()
+                }
+                return
+            }
+            switch reply {
+            case .success(let observed):
+                applySnapshot(observed)
+            case .failure(let error):
                 outcome = .failed(error.localizedDescription)
                 snapshot.markConnectionStale(at: Date())
                 presentedError = error.localizedDescription
@@ -2079,7 +2240,9 @@ final class StudioAppModel {
         guard let request = QualificationCaptureLaunchRequest.parse(
             arguments: launchArguments
         ) else { return }
-        _ = beginQualificationCapture(request, operatorInitiated: false)
+        StudioQualificationEvidence.$current.withValue(.record) {
+            _ = beginQualificationCapture(request, operatorInitiated: false)
+        }
     }
 
     func physicalPCBootAvailability(profileID: UUID) -> StudioControlAvailability {
@@ -2312,7 +2475,6 @@ final class StudioAppModel {
         guard case .active = serviceObservationState else { return false }
         let contextID = diagnosticsContextID
         qualificationCaptureActive = true
-        qualificationCaptureServerStarted = false
         qualificationCaptureLog(
             "launch-request image=\(request.imageID.uuidString) profile=\(request.profileID?.uuidString ?? "none") firmware=\(request.firmware.rawValue) " +
             "source=\(request.windowsSMBMode?.rawValue ?? "profile") " +
@@ -2545,17 +2707,19 @@ final class StudioAppModel {
             do {
                 qualificationCaptureLog("preflight-approved server-start-begin")
                 snapshot.phase = .starting
+                runningCaptureEvidence = nil
+                let started: StudioSnapshot
                 if let reference = request.windowsServicingDerivative {
                     guard let profileID = request.profileID else { throw WindowsServicingError.invalidSelection }
-                    applySnapshot(try await service.startWindowsServicingQualificationCapture(
+                    started = try await service.startWindowsServicingQualificationCapture(
                         configuration: request.configuration,
                         imageID: request.imageID,
                         profileID: profileID,
                         reference: reference,
                         durationSeconds: durationSeconds
-                    ))
+                    )
                 } else {
-                    applySnapshot(try await service.startQualificationCapture(
+                    started = try await service.startQualificationCapture(
                         configuration: request.configuration,
                         imageID: request.imageID,
                         profileID: request.profileID,
@@ -2563,9 +2727,18 @@ final class StudioAppModel {
                         durationSeconds: request.durationSeconds,
                         windowsSMBMode: request.windowsSMBMode,
                         clientBinding: request.clientBinding
-                    ))
+                    )
                 }
-                qualificationCaptureServerStarted = true
+                applySnapshot(started)
+                // A transient Offline can arrive during the initial readiness
+                // poll. Retain Stop evidence only for the resulting live run,
+                // including one needing cleanup after a failed poll.
+                defer {
+                    if snapshot.phase != .offline,
+                       started.serviceInstanceID == nil || started.serviceInstanceID == snapshot.serviceInstanceID {
+                        runningCaptureEvidence = StudioQualificationEvidence.current
+                    }
+                }
                 qualificationCaptureLog(
                     "server-start-complete phase=\(String(describing: snapshot.phase)) " +
                     "status=\(snapshot.statusMessage ?? "none")"
@@ -2577,6 +2750,9 @@ final class StudioAppModel {
                 }
                 guard snapshot.phase == .online else {
                     throw QualificationCapturePreflightError.serviceReadinessTimedOut
+                }
+                guard started.serviceInstanceID == nil || started.serviceInstanceID == snapshot.serviceInstanceID else {
+                    throw QualificationCapturePreflightError.unavailable
                 }
                 qualificationCaptureLog(
                     "service-started phase=\(String(describing: snapshot.phase)) " +
@@ -2688,14 +2864,13 @@ final class StudioAppModel {
         return true
     }
 
-    private func qualificationCaptureLog(_ message: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-        let uptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
-        FileHandle.standardError.write(
-            Data(
-                "qualification-capture: \(message) event-utc=\(timestamp) uptime-ns=\(uptimeNanoseconds)\n".utf8
-            )
-        )
+    private func qualificationCaptureLog(
+        _ message: @autoclosure () -> String,
+        evidence: StudioQualificationEvidence = .current
+    ) {
+        if let line = evidence.event(message) {
+            FileHandle.standardError.write(line)
+        }
     }
 
     private func authenticatedSMBTokenProfileID(
@@ -2891,40 +3066,54 @@ final class StudioAppModel {
         importTask.cancel()
     }
 
-    func prepareReferencedImage(for imageID: UUID) {
-        guard let candidate = imagePreparationCandidate(for: imageID),
+    func prepareReferencedImage(_ candidate: StudioImagePreparationCandidate) {
+        let imageID = candidate.imageID
+        guard imagePreparationCandidate(for: imageID) == candidate,
               let source = librarySources.first(where: { $0.id == candidate.sourceID }),
               let observation = discoveredLibraryImages.first(where: {
                   $0.id == candidate.observationID && $0.sourceID == candidate.sourceID
               }) else {
-            presentedError = "Refresh Image Locations and ISO Folders before preparing this referenced image."
+            presentedError = "The image or source changed. Refresh Image Locations and ISO Folders, then review this ISO again."
+            return
+        }
+        guard canStartReferencedImagePreparation else {
+            presentedError = imagePreparationHelp(candidateIsAvailable: true)
             return
         }
         guard admitPrivilegedOperation("prepare this image for PXE"),
               admitPrivilegedServiceAuthority("prepare this image for PXE"),
-              canStartReferencedImagePreparation,
               let operationID = beginOperation(
                   .imagePreparation(imageID),
                   label: "Verifying the referenced source and preparing disposable PXE artifacts…"
               ) else { return }
 
         imagePreparationResults[imageID] = nil
+        pendingWindowsSetupRefreshes[imageID] = nil
+        let admission = serviceObservationState
         imagePreparationTasks[imageID] = Task {
             var operationOutcome: StudioOperationOutcome = .succeeded
-            var helperCommittedPreparation = false
             defer {
                 imagePreparationTasks[imageID] = nil
-                finishOperation(
-                    .imagePreparation(imageID),
-                    id: operationID,
-                    outcome: operationOutcome
-                )
+                finishOperation(.imagePreparation(imageID), id: operationID, outcome: operationOutcome)
                 var imagesByID: [UUID: StudioBootImage] = [:]
                 for image in snapshot.images { imagesByID[image.id] = image }
+                // A second heartbeat can arrive while the locations read runs.
+                if operationOutcome == .succeeded, let result = imagePreparationResults[imageID],
+                   result != .awaitingRefresh, let image = imagesByID[imageID] {
+                    imagePreparationResults[imageID] = hasCurrentPreparationStatus
+                        ? preparationResultState(for: image) : .awaitingRefresh
+                }
                 reconcileImagePreparationResults(imagesByID: imagesByID)
             }
 
             do {
+                // A queued cancellation must not open the source descriptor.
+                try Task.checkCancellation()
+                guard admission == serviceObservationState, hasCurrentPreparationStatus,
+                      hasPrivilegedServiceAuthority,
+                      imagePreparationCandidate(for: imageID) == candidate else {
+                    throw CancellationError()
+                }
                 _ = try await service.prepareReferencedImage(
                     source: source,
                     observation: observation,
@@ -2932,26 +3121,42 @@ final class StudioAppModel {
                     referencedLocationID: candidate.referencedLocationID,
                     expectedCatalogRevision: candidate.expectedCatalogRevision
                 )
-                helperCommittedPreparation = true
-                let authoritative = try await service.refreshSnapshot()
-                guard authoritative.connectionState == .available else {
-                    throw StudioServiceError.helperUnavailable
-                }
-                _ = applySnapshot(authoritative)
-                guard snapshot.connectionState == .available,
-                      let preparedImage = snapshot.images.first(where: { $0.id == imageID }) else {
-                    throw DaemonXPCContractError.kindMismatch
-                }
-                imagePreparationResults[imageID] = preparationResultState(for: preparedImage)
             } catch is CancellationError {
                 operationOutcome = .cancelled
                 imagePreparationResults[imageID] = .cancelled
+                return
             } catch {
                 let message = mapServiceError(error, action: "prepare image for PXE")
                 operationOutcome = .failed(message)
                 imagePreparationResults[imageID] = .failed(message)
+                return
             }
-            if helperCommittedPreparation {
+
+            // The helper committed. A superseded read cannot cancel that work
+            // or replace the evidence from a later wake.
+            imagePreparationResults[imageID] = .awaitingRefresh
+            let statusObservation = serviceObservationState
+            guard case .active = statusObservation else { return }
+            do {
+                let authoritative = try await service.refreshSnapshot()
+                guard statusObservation == serviceObservationState else { return }
+                guard authoritative.connectionState == .available else {
+                    throw StudioServiceError.helperUnavailable
+                }
+                applySnapshot(authoritative)
+                guard snapshot.connectionState == .available,
+                      snapshot.images.contains(where: { $0.id == imageID }) else {
+                    throw DaemonXPCContractError.kindMismatch
+                }
+            } catch is CancellationError {
+                // The next current status read can confirm readiness.
+            } catch {
+                guard statusObservation == serviceObservationState else { return }
+                let message = mapServiceError(error, action: "check image status after preparation")
+                operationOutcome = .failed(message)
+                imagePreparationResults[imageID] = .failed(message)
+            }
+            if statusObservation == serviceObservationState {
                 await refreshImageLocations(for: imageID)
             }
         }
@@ -2970,16 +3175,16 @@ final class StudioAppModel {
         case .actionRequired:
             return .blocked(
                 image.note
-                    ?? "The referenced source was retained in place, but the authoritative service still reports Action Required."
+                    ?? "The service reports Action Required. Review the image details before using it for PXE."
             )
         case .unsupported:
             return .blocked(
                 image.note
-                    ?? "The referenced source was retained in place, but the authoritative service reports that this image is unsupported."
+                    ?? "The service reports that this image is unsupported."
             )
         case .importing:
             return .blocked(
-                "The authoritative service still reports that preparation is in progress. Refresh before offering this image to PXE clients."
+                "Preparation is still in progress. Refresh status before offering this image to PXE clients."
             )
         }
     }
@@ -2990,6 +3195,10 @@ final class StudioAppModel {
     }
 
     func prepareImageRemoval(for imageID: UUID) {
+        guard !isPresentingCachedCatalog else {
+            presentedError = cachedCatalogHelp
+            return
+        }
         guard admitPrivilegedOperation("prepare image removal"),
               admitPrivilegedServiceAuthority("prepare image removal"),
               let operationID = beginOperation(
@@ -2997,14 +3206,27 @@ final class StudioAppModel {
                 label: "Preparing image removal…"
               ) else { return }
         selectedImageIDs = [imageID]
+        imageRemovalPreparation = (imageID, operationID)
         imageRemovalPreflight = nil
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer {
                 finishOperation(.imageRemoval(imageID), id: operationID, outcome: outcome)
             }
+            let reply: Result<StudioImageRemovalPreflight, any Error>
             do {
-                let preflight = try await service.preflightImageRemoval(imageID: imageID)
+                reply = .success(try await service.preflightImageRemoval(imageID: imageID))
+            } catch {
+                reply = .failure(error)
+            }
+            guard imageRemovalPreparation?.operationID == operationID else {
+                outcome = .cancelled
+                return
+            }
+            imageRemovalPreparation = nil
+            do {
+                let preflight = try reply.get()
+                guard preflight.imageID == imageID else { throw DaemonXPCContractError.kindMismatch }
                 if preflight.canExecute, !preflight.canExecute(at: currentDate()) {
                     let message = "The image-removal confirmation expired before it could be presented. Review the removal scope and try again."
                     outcome = .failed(message)
@@ -3021,9 +3243,9 @@ final class StudioAppModel {
         }
     }
 
-    func executeImageRemoval() {
-        guard let preflight = imageRemovalPreflight else {
-            presentedError = "Prepare image removal first."
+    func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) {
+        guard imageRemovalPreflight == preflight else {
+            presentedError = "The removal request changed. Review the image and its targets again."
             return
         }
         guard preflight.canExecute else {
@@ -3044,12 +3266,20 @@ final class StudioAppModel {
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer {
-                imageRemovalPreflight = nil
+                if imageRemovalPreflight == preflight { imageRemovalPreflight = nil }
                 finishOperation(.imageRemoval(preflight.imageID), id: operationID, outcome: outcome)
             }
             do {
-                if applySnapshot(try await service.executeImageRemoval(preflight)) {
-                    selectedImageIDs = Set(snapshot.images.first.map { [$0.id] } ?? [])
+                let response = try await service.executeImageRemoval(preflight)
+                // Snapshot application already reconciles selection. Preserve a
+                // different image selected while the helper was working.
+                applySnapshot(response)
+                guard !response.images.contains(where: { $0.id == preflight.imageID }),
+                      !snapshot.images.contains(where: { $0.id == preflight.imageID }) else {
+                    let message = "IPXease could not confirm image removal in the latest catalog. Refresh and review the library."
+                    outcome = .failed(message)
+                    presentedError = message
+                    return
                 }
                 await refreshLibrarySources()
             } catch {
@@ -3059,7 +3289,9 @@ final class StudioAppModel {
         }
     }
 
-    func cancelImageRemoval() {
+    func cancelImageRemoval(_ preflight: StudioImageRemovalPreflight) {
+        guard imageRemovalPreflight == preflight,
+              !isImageRemovalRunning(preflight.imageID) else { return }
         imageRemovalPreflight = nil
     }
 
@@ -3073,6 +3305,7 @@ final class StudioAppModel {
             isCompactInspectorPresented = false
             return
         }
+        managedCopyRemovalPreparation = nil
         managedCopyRemovalConfirmation = nil
         imageLocationManagerImageID = imageID
         guard canManageImageLocations else { return }
@@ -3086,6 +3319,7 @@ final class StudioAppModel {
     }
 
     func closeImageLocationManager() {
+        managedCopyRemovalPreparation = nil
         managedCopyRemovalConfirmation = nil
         imageLocationManagerImageID = nil
     }
@@ -3132,16 +3366,29 @@ final class StudioAppModel {
         }
     }
 
-    func detachImageLocation(_ locationID: UUID, from imageID: UUID) {
+    func detachImageLocation(
+        _ location: PXECore.ImageLocationDisclosure,
+        from reviewed: PXECore.ImageLocationDisclosureListing
+    ) {
+        let imageID = reviewed.canonicalImageID
         guard admitPrivilegedOperation("detach a referenced ISO"),
               admitPrivilegedServiceAuthority("detach a referenced ISO") else { return }
         performImageLocationMutation(
             for: imageID,
             action: "detach referenced ISO",
-            label: "Detaching referenced ISO…"
+            label: "Detaching referenced ISO…",
+            admissionFailure: { current in
+                guard current == reviewed, location.canonicalImageID == imageID,
+                      current.locations.contains(location), location.ownership == .referenced,
+                      !location.isPrimary,
+                      self.imageLocationManagerImageID == nil || self.imageLocationManagerImageID == imageID else {
+                    return "The image or its locations changed. Review the reference before detaching it."
+                }
+                return nil
+            }
         ) { expectedRevision in
             try await self.service.detachImageLocation(
-                id: locationID,
+                id: location.id,
                 from: imageID,
                 expectedRevision: expectedRevision
             )
@@ -3194,19 +3441,31 @@ final class StudioAppModel {
             operationKey,
             label: "Preparing managed-copy deletion…"
         ) else { return }
+        managedCopyRemovalPreparation = (imageID, operationID)
         managedCopyRemovalConfirmation = nil
         Task {
+            let reply: Result<StudioImageRemovalPreflight, any Error>
+            do {
+                reply = .success(try await service.preflightManagedCopyRemoval(
+                    imageID: imageID,
+                    locationID: locationID
+                ))
+            } catch {
+                reply = .failure(error)
+            }
+            guard managedCopyRemovalPreparation?.operationID == operationID else {
+                finishOperation(operationKey, id: operationID, outcome: .cancelled)
+                return
+            }
+            managedCopyRemovalPreparation = nil
             var outcome: StudioOperationOutcome = .succeeded
             var shouldRefreshLocations = false
             do {
-                let preflight = try await service.preflightManagedCopyRemoval(
-                    imageID: imageID,
-                    locationID: locationID
-                )
+                let preflight = try reply.get()
                 guard preflight.imageID == imageID else {
                     throw DaemonXPCContractError.kindMismatch
                 }
-                if preflight.catalogRevision != listing.revision {
+                if preflight.catalogRevision != listing.revision || imageLocationState(for: imageID).value != listing {
                     let message = "Image locations changed while deletion was prepared. Review the refreshed locations and choose the copy again."
                     outcome = .failed(message)
                     var state = imageLocationState(for: imageID)
@@ -3227,7 +3486,9 @@ final class StudioAppModel {
                     presentedError = message
                 } else {
                     guard let consequence = preflight.managedCopyConsequence,
-                          consequence.affectedLocation.id == locationID else {
+                          consequence.affectedLocation == location,
+                          consequence.canonicalDisplayName == listing.canonicalDisplayName,
+                          consequence.remainingLocations == listing.locations.filter({ $0.id != locationID }) else {
                         throw DaemonXPCContractError.kindMismatch
                     }
                     try consequence.validate()
@@ -3251,10 +3512,10 @@ final class StudioAppModel {
         }
     }
 
-    func executeManagedCopyRemoval() {
-        guard let preflight = managedCopyRemovalConfirmation,
+    func executeManagedCopyRemoval(_ preflight: StudioImageRemovalPreflight) {
+        guard managedCopyRemovalConfirmation == preflight,
               let consequence = preflight.managedCopyConsequence else {
-            presentedError = "Prepare managed-copy deletion first."
+            presentedError = "The deletion request changed. Review the managed copy again."
             return
         }
         guard preflight.canExecute else {
@@ -3288,20 +3549,18 @@ final class StudioAppModel {
                     throw DaemonXPCContractError.kindMismatch
                 }
                 _ = applySnapshot(authoritative)
-                managedCopyRemovalConfirmation = nil
                 shouldRefreshLocations = true
             } catch is CancellationError {
                 outcome = .cancelled
-                managedCopyRemovalConfirmation = nil
             } catch {
                 outcome = .failed(error.localizedDescription)
-                managedCopyRemovalConfirmation = nil
                 recordImageLocationMutationFailure(
                     error,
                     imageID: imageID,
                     action: "delete managed copy"
                 )
             }
+            if managedCopyRemovalConfirmation == preflight { managedCopyRemovalConfirmation = nil }
             finishOperation(operationKey, id: operationID, outcome: outcome)
             if shouldRefreshLocations {
                 await refreshImageLocations(for: imageID, presentsError: true)
@@ -3309,9 +3568,9 @@ final class StudioAppModel {
         }
     }
 
-    func cancelManagedCopyRemoval() {
-        guard let imageID = managedCopyRemovalConfirmation?.imageID,
-              !isImageLocationOperationRunning(imageID) else { return }
+    func cancelManagedCopyRemoval(_ preflight: StudioImageRemovalPreflight) {
+        guard managedCopyRemovalConfirmation == preflight,
+              !isImageLocationOperationRunning(preflight.imageID) else { return }
         managedCopyRemovalConfirmation = nil
     }
 
@@ -3363,6 +3622,7 @@ final class StudioAppModel {
         _ listing: PXECore.ImageLocationDisclosureListing
     ) {
         var state = imageLocationState(for: listing.canonicalImageID)
+        let changed = state.value != listing
         let didApply = state.succeed(with: listing, revision: listing.revision)
         imageLocationStates[listing.canonicalImageID] = state
         if didApply {
@@ -3372,7 +3632,7 @@ final class StudioAppModel {
         }
         if didApply,
            managedCopyRemovalConfirmation?.imageID == listing.canonicalImageID,
-           managedCopyRemovalConfirmation?.catalogRevision != listing.revision {
+           changed || managedCopyRemovalConfirmation?.catalogRevision != listing.revision {
             managedCopyRemovalConfirmation = nil
         }
     }
@@ -3595,13 +3855,14 @@ final class StudioAppModel {
             try await self.service.discardExtractedWindowsDriverSource(sourceID: id, expectedReceiptSHA256: digest)
         }
         environment.profileAttachmentChoices = { [weak self] in
-            guard let self else { return [] }
+            guard let self, !self.isPresentingCachedCatalog else { return [] }
             return self.snapshot.profiles.filter { profile in
                 self.snapshot.images.contains { $0.id == profile.imageID && $0.family == .windows }
             }
         }
         environment.stageExtractedPackage = { [weak self] selection, profileID in
-            guard let self, self.canBeginPrivilegedOperation, self.hasPrivilegedServiceAuthority,
+            guard let self, !self.isPresentingCachedCatalog,
+                  self.canBeginPrivilegedOperation, self.hasPrivilegedServiceAuthority,
                   !self.isAddingWindowsDriverSource,
                   let profile = self.snapshot.profiles.first(where: { $0.id == profileID }),
                   let image = self.snapshot.images.first(where: { $0.id == profile.imageID && $0.family == .windows }) else { return false }
@@ -3678,6 +3939,13 @@ final class StudioAppModel {
         }
     }
 
+    static let driverProfileLinksPending = "Refresh the catalog to check which profiles use this driver source."
+
+    func driverProfileLinks(for sourceID: UUID) -> [StudioWindowsDriverSourcePresentation.ProfileLink]? {
+        guard !isPresentingCachedCatalog else { return nil }
+        return StudioWindowsDriverSourcePresentation.linkedProfiles(sourceID: sourceID, profiles: snapshot.profiles)
+    }
+
     func removeWindowsDriverSource(_ source: PXECore.WindowsDriverSourceRecord) async {
         guard admitPrivilegedOperation("remove a driver inventory entry"),
               canBeginPrivilegedOperation,
@@ -3690,9 +3958,11 @@ final class StudioAppModel {
             presentedError = "This driver inventory entry changed. Refresh the inventory and review it again."
             return
         }
-        guard StudioWindowsDriverSourcePresentation.linkedProfiles(
-            sourceID: source.id, profiles: snapshot.profiles
-        ).isEmpty else {
+        guard let links = driverProfileLinks(for: source.id) else {
+            presentedError = Self.driverProfileLinksPending
+            return
+        }
+        guard links.isEmpty else {
             presentedError = "This driver source is linked to a boot profile. Remove its driver selection or reference from the profile first."
             return
         }
@@ -3803,8 +4073,47 @@ final class StudioAppModel {
         }
     }
 
+    // The first listing can restart a persisted queue. Once a listing has
+    // succeeded, recovery has completed and ordinary reads can continue.
+    private var canLoadDownloadsWhileUpdating: Bool {
+        downloadsHaveUsableSnapshot || (!isAuthorizingUpdateCheck && !updateState.holdsLifecycleMaintenance)
+    }
+
+    var downloadSettingsListing: PXECore.DownloadListing? {
+        downloadsHaveUsableSnapshot ? downloadListing : nil
+    }
+
+    var downloadSettingsRefreshAvailability: StudioControlAvailability {
+        if isAuthorizingUpdateCheck { return .disabled(updateCheckHelp) }
+        if updateState.holdsLifecycleMaintenance {
+            return .disabled("Finish or dismiss the software update before refreshing downloads.")
+        }
+        if isMaintainingHelper { return .disabled("Wait for helper maintenance to finish.") }
+        if isDownloadDomainBusy { return .disabled("Wait for the current download operation to finish.") }
+        return .enabled("Reload the download catalog and history.")
+    }
+
+    // Settings has a single view-scoped load. Wait for eligibility without
+    // polling or leaving a deferred recovery behind when the view closes.
+    func refreshDownloadsForSettings() async {
+        let hadSnapshot = downloadsHaveUsableSnapshot
+        let readiness = Observations { self.downloadSettingsRefreshAvailability.isEnabled }
+        for await ready in readiness {
+            guard !Task.isCancelled else { return }
+            guard ready, downloadSettingsRefreshAvailability.isEnabled else { continue }
+            if hadSnapshot || !downloadsHaveUsableSnapshot {
+                await loadDownloadListing(reportInterruption: true)
+            }
+            return
+        }
+    }
+
     func refreshDownloads() async {
-        guard !Task.isCancelled, !isRefreshingDownloads,
+        await loadDownloadListing(reportInterruption: false)
+    }
+
+    private func loadDownloadListing(reportInterruption: Bool) async {
+        guard !Task.isCancelled, !isRefreshingDownloads, canLoadDownloadsWhileUpdating,
               !operations.hasActiveOperation(in: .download) else { return }
         downloadState.beginLoading()
         do {
@@ -3813,11 +4122,15 @@ final class StudioAppModel {
             downloadState.finishDownloadRefresh(listing)
             downloadFailure = downloadState.failure?.message
         } catch {
-            if Task.isCancelled || error is CancellationError {
+            // Leaving the pane cancels its task. A service interruption while
+            // Settings is still visible needs a retry until the next good read.
+            if Task.isCancelled || (!reportInterruption && error is CancellationError) {
                 downloadState.cancelLoading()
                 return
             }
-            let message = mapServiceError(error, action: "load downloads")
+            let message = error is CancellationError
+                ? "The download catalog request was interrupted."
+                : mapServiceError(error, action: "load downloads")
             downloadState.fail(message)
             downloadFailure = message
         }
@@ -3974,7 +4287,7 @@ final class StudioAppModel {
     }
 
     func showCompletedDownloadInFinder(_ jobID: UUID) async {
-        guard revealingDownloadIDs.insert(jobID).inserted else { return }
+        guard canLoadDownloadsWhileUpdating, revealingDownloadIDs.insert(jobID).inserted else { return }
         defer { revealingDownloadIDs.remove(jobID) }
         do {
             let url = try await service.completedDownloadFileURL(for: jobID)
@@ -4491,17 +4804,34 @@ final class StudioAppModel {
         }
     }
 
-    func removeLibrarySource(_ sourceID: UUID) {
+    func librarySourceReviewFailure(_ reviewed: StudioLibrarySource) -> String? {
+        // Reconnect can reuse both the saved ID and the display name.
+        guard librarySources.first(where: { $0.id == reviewed.id }) == reviewed else {
+            return "This ISO folder changed or was removed. Review the current folders and try again."
+        }
+        return nil
+    }
+
+    func removeLibrarySource(_ source: StudioLibrarySource) {
+        if let reason = librarySourceReviewFailure(source) {
+            presentedError = reason
+            return
+        }
+        let sourceID = source.id
         let operationKey = StudioOperationKey.librarySource(sourceID)
         guard admitPrivilegedOperation("remove a library source"),
               admitPrivilegedServiceAuthority("remove a library source"),
               !isRefreshingLibrarySources,
-              let source = librarySources.first(where: { $0.id == sourceID }),
               let operationID = beginOperation(operationKey, label: "Removing library source…") else { return }
         Task {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
+                if let reason = librarySourceReviewFailure(source) {
+                    outcome = .failed(reason)
+                    presentedError = reason
+                    return
+                }
                 let listing = try await service.removeLibrarySource(source)
                 applyLibrarySourceListing(listing)
                 if folderBrowserSourceID == sourceID { closeFolderBrowser() }
@@ -4513,8 +4843,12 @@ final class StudioAppModel {
         }
     }
 
-    func releaseLibrarySource(_ sourceID: UUID) {
-        updateLibrarySource(sourceID) { source in
+    func releaseLibrarySource(_ reviewed: StudioLibrarySource) {
+        if let reason = librarySourceReviewFailure(reviewed) {
+            presentedError = reason
+            return
+        }
+        updateLibrarySource(reviewed.id, reviewed: reviewed) { source in
             source.isAccessReleased = true
             source.isEnabled = false
             source.availability = .permissionDenied
@@ -4610,6 +4944,7 @@ final class StudioAppModel {
 
     private func updateLibrarySource(
         _ sourceID: UUID,
+        reviewed: StudioLibrarySource? = nil,
         mutation: (inout StudioLibrarySource) -> Void
     ) {
         let operationKey = StudioOperationKey.librarySource(sourceID)
@@ -4623,6 +4958,11 @@ final class StudioAppModel {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
+                if let reviewed, let reason = librarySourceReviewFailure(reviewed) {
+                    outcome = .failed(reason)
+                    presentedError = reason
+                    return
+                }
                 applyLibrarySourceListing(try await service.upsertLibrarySource(source))
                 await reloadFolderObservationAfterCommit()
             } catch {
@@ -5129,6 +5469,10 @@ final class StudioAppModel {
     }
 
     func applyImageMetadataBulk(_ request: PXECore.ImageMetadataBulkRequest) {
+        guard !isPresentingCachedCatalog else {
+            presentedError = cachedCatalogHelp
+            return
+        }
         guard admitPrivilegedOperation("organize image metadata"),
               admitPrivilegedServiceAuthority("organize image metadata"),
               !isRefreshingLibraryTaxonomy,
@@ -5418,6 +5762,11 @@ final class StudioAppModel {
             completion?(false)
             return
         }
+        if !isProfileOperationRunning(profile.id), let reason = profileDriverSaveBlockReason(for: profile) {
+            presentedError = reason
+            completion?(false)
+            return
+        }
         guard let operationID = beginOperation(operationKey, label: "Saving boot profile…") else {
             presentedError = "This boot profile is already being updated."
             completion?(false)
@@ -5457,13 +5806,23 @@ final class StudioAppModel {
             var outcome: StudioOperationOutcome = .succeeded
             defer { finishOperation(operationKey, id: operationID, outcome: outcome) }
             do {
-                if applySnapshot(
-                    try await service.removeProfile(
-                        id: profile.id,
-                        expectedRevision: profile.revision
-                    )
-                ) {
-                    selectedProfileID = snapshot.profiles.first?.id
+                // A new row can reuse the reviewed UUID and revision after deletion.
+                guard snapshot.profiles.first(where: { $0.id == profile.id }) == profile else {
+                    let message = "This boot profile changed or was removed. Review the current profiles before deleting."
+                    outcome = .failed(message)
+                    presentedError = message
+                    return
+                }
+                let response = try await service.removeProfile(id: profile.id, expectedRevision: profile.revision)
+                // Snapshot application reconciles selection. The separately
+                // published menu may still point at an older generation.
+                applySnapshot(response)
+                guard !response.profiles.contains(where: { $0.id == profile.id }),
+                      !snapshot.profiles.contains(where: { $0.id == profile.id }) else {
+                    let message = "IPXease could not confirm deletion in the latest catalog. Refresh and review the profiles."
+                    outcome = .failed(message)
+                    presentedError = message
+                    return
                 }
             } catch {
                 outcome = .failed(error.localizedDescription)
@@ -5635,6 +5994,7 @@ final class StudioAppModel {
             return
         }
         isReconcilingSnapshot = true
+        if isPresentingCachedCatalog { requestedCachedCatalogRefresh = true }
         Task {
             defer {
                 isReconcilingSnapshot = false
@@ -5657,6 +6017,8 @@ final class StudioAppModel {
                 }
                 hasManagementOwner = true
                 heartbeatFailureCount = 0
+            } catch is CancellationError {
+                return
             } catch {
                 guard observation == serviceObservationState else { return }
                 let failureKind = classifyPrivilegedServiceFailure(error)
@@ -5860,6 +6222,7 @@ final class StudioAppModel {
     private func beginOperation(_ key: StudioOperationKey, label: String) -> UUID? {
         let id = operations.begin(key, label: label)
         if id != nil {
+            if key.domain == .download { downloadAccessGeneration = UUID() }
             invalidateUpdateAdmission()
         }
         return id
@@ -5950,6 +6313,9 @@ final class StudioAppModel {
                             self.serviceObservationNotice = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
+                        } catch is CancellationError {
+                            // A newer status already owns the presentation.
+                            guard !Task.isCancelled else { return }
                         } catch {
                             guard !Task.isCancelled else { return }
                             lastAttemptFailed = true
@@ -5958,17 +6324,26 @@ final class StudioAppModel {
                                 // has not settled yet. Stay silent; the backoff
                                 // sleep below paces the retry.
                             } else {
-                                self.heartbeatFailureCount += 1
-                                let latest = try? await self.service.refreshSnapshot()
-                                guard !Task.isCancelled else { return }
-                                if let latest {
-                                    self.applySnapshot(latest)
-                                    if latest.phase == .offline {
-                                        self.heartbeatFailureCount = 0
-                                        self.serviceObservationNotice = nil
-                                    }
+                                let latest: StudioSnapshot?
+                                do {
+                                    latest = try await self.service.refreshSnapshot()
+                                } catch is CancellationError {
+                                    guard !Task.isCancelled else { return }
+                                    // A newer observation superseded the fallback.
+                                    try? await Task.sleep(for: self.heartbeatInterval)
+                                    continue
+                                } catch {
+                                    latest = nil
                                 }
-                                if self.heartbeatFailureCount >= 3 {
+                                guard !Task.isCancelled else { return }
+                                self.heartbeatFailureCount += 1
+                                if let latest, self.applySnapshot(latest), latest.phase == .offline,
+                                   self.hasCurrentConnectionEvidence, self.hasPrivilegedRunnerAuthority {
+                                    self.heartbeatFailureCount = 0
+                                    self.serviceObservationNotice = nil
+                                    lastAttemptFailed = false
+                                    backoff = heartbeatInterval
+                                } else if self.heartbeatFailureCount >= 3 {
                                     self.snapshot.markConnectionUnavailable(
                                         at: Date(),
                                         reason: "The privileged helper could not be reached after three consecutive observations."
@@ -6001,6 +6376,9 @@ final class StudioAppModel {
                             self.serviceObservationNotice = nil
                             lastAttemptFailed = false
                             backoff = heartbeatInterval
+                        } catch is CancellationError {
+                            // A newer status already owns the presentation.
+                            guard !Task.isCancelled else { return }
                         } catch {
                             guard !Task.isCancelled else { return }
                             lastAttemptFailed = true
@@ -6634,9 +7012,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
         if model.snapshot.phase != .offline {
             let alert = NSAlert()
             alert.messageText = model.activeWorkMayExist ? "Stop active or unobserved PXE work and quit?" : "Stop the PXE server and quit?"
-            alert.informativeText = model.activeWorkMayExist
-                ? "Quitting will interrupt active client sessions, stop network services, and close temporary shares."
-                : "A client may still be booting when transfer telemetry is unavailable. Quitting stops network services and closes temporary shares."
+            alert.informativeText = model.serverStopConfirmation(quitting: true)
             alert.alertStyle = .warning
             alert.addButton(withTitle: "Stop & Quit")
             alert.addButton(withTitle: "Cancel")

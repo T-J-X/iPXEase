@@ -24,11 +24,19 @@ final class StudioEventReplay {
         do {
             // The journal retains at most 4,096 events in pages of 32.
             var initialTail: UInt64?
+            var restartedWindow = false
             var pages = 0
             while pages < 128 {
                 let base = projectionVersion
                 let request = ServiceEventListingRequest(cursor: cursor)
-                let page = try await fetchPage(request)
+                let page: ServiceEventPage
+                do {
+                    page = try await fetchPage(request)
+                } catch where request.cursor != cursor {
+                    // Another poll committed a page during this fetch. A
+                    // failure at the retired cursor cannot erase that progress.
+                    return
+                }
                 // An overlapping request has already advanced the projection.
                 // Only the newest pending fetch may retry with the new cursor.
                 if base != projectionVersion {
@@ -48,10 +56,14 @@ final class StudioEventReplay {
                 // A live journal can grow while we read it. Finish the window
                 // we started and pick up later appends on the next refresh.
                 if initialTail == nil || page.discontinuity == .journalReset {
+                    restartedWindow = pages > 1
                     initialTail = page.latestSequence
                 }
                 if !page.hasMore || page.cursor.afterSequence >= (initialTail ?? 0) { return }
             }
+            // Pages from a retired journal used part of this poll's budget.
+            // Continue the replacement from its committed cursor next time.
+            if restartedWindow { return }
             throw ServiceEventContractError.invalid("The bounded service-event replay did not terminate.")
         } catch {
             guard activeRefresh == refresh else { return }

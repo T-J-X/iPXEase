@@ -325,7 +325,8 @@ struct IPXeaseApp: App {
             NSLog("IPXease refused a second GUI instance while another instance is active.")
             Darwin.exit(0)
         } catch {
-            NSLog("IPXease could not acquire its GUI instance lock: \(error)")
+            NSLog("IPXease could not acquire its GUI instance lock: %@",
+                  StudioAppInstanceLockError.logSummary(for: error))
             Darwin.exit(1)
         }
         instanceLock = acquiredInstanceLock

@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 import PXEServiceKit
 import Testing
 @testable import PXEStudioApp
@@ -62,6 +63,138 @@ struct StudioUpdateControllerTests {
         #expect(updating.admissionProvider?() == false)
         #expect(!model.isAuthorizingUpdateCheck)
         #expect(model.presentedError?.contains("could not safely begin") == true)
+    }
+
+    @Test("hosted download activity blocks the check and leaves transfer controls available until retry")
+    func hostedDownloadAdmission() async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        service.hostedDownloadActivity = { true }
+        service.downloadListingResults = [.success(.init(revision: 7))]
+        let model = StudioAppModel(service: service, updater: updating)
+
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+        #expect(updating.checkCalls == 0)
+        #expect(updating.admissionProvider?() == false)
+        #expect(model.canManageDownloads)
+        #expect(model.presentedError?.contains("download") == true)
+        #expect(service.downloadListingResults.count == 1)
+
+        service.hostedDownloadActivity = { false }
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+        #expect(updating.checkCalls == 1)
+        #expect(updating.admissionDuringCheck == true)
+        #expect(service.downloadListingResults.count == 1)
+    }
+
+    @Test("a completed queue command invalidates an earlier idle observation")
+    func downloadQueuedDuringUpdateAdmission() async throws {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        service.downloadMutationResults = [.success(.init(commandID: UUID(), listing: .init(revision: 1)))]
+        let provider = DownloadProviderManifest.builtInUbuntu
+        let artifact = try #require(provider.artifacts.first)
+        let model = StudioAppModel(service: service, updater: updating)
+        var pending: CheckedContinuation<Bool, Never>?
+        service.hostedDownloadActivity = { await withCheckedContinuation { pending = $0 } }
+        defer { pending?.resume(returning: true) }
+
+        model.checkForUpdates()
+        await waitUntil { pending != nil }
+        let reply = try #require(pending)
+        model.createDownload(provider: provider, artifact: artifact, automaticallyImport: true)
+        await waitUntil { !model.isDownloadDomainBusy }
+        #expect(service.downloadCreationCalls.count == 1)
+        #expect(model.downloadListing.revision == 1)
+        pending = nil
+        reply.resume(returning: false)
+        await waitForUpdateAuthorization(model)
+
+        #expect(updating.checkCalls == 0)
+        #expect(updating.admissionProvider?() == false)
+        #expect(model.canManageDownloads)
+    }
+
+    @Test("an update cannot trigger first-listing recovery and dismissal restores it")
+    func deferFirstDownloadRead() async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        service.downloadListingResults = [.success(.init(revision: 7))]
+        let model = StudioAppModel(service: service, updater: updating)
+
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+        #expect(updating.admissionDuringCheck == true)
+        await model.refreshDownloads()
+        #expect(service.downloadListingResults.count == 1)
+        #expect(!model.isRefreshingDownloads)
+
+        updating.stateDidChange?(.ready)
+        await model.refreshDownloads()
+        #expect(model.downloadListing.revision == 7)
+    }
+
+    @Test("Downloads settings waits for update dismissal only while visible", arguments: [false, true])
+    func deferredDownloadSettings(close: Bool) async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.downloadListingResults = [.success(.init(revision: 7))]
+        let model = StudioAppModel(service: service, updater: updating)
+        updating.stateDidChange?(.checking)
+        var started = false
+        var returned = false
+        let load = Task { @MainActor in
+            started = true
+            await model.refreshDownloadsForSettings()
+            returned = true
+        }
+        defer { load.cancel() }
+        await waitUntil { started }
+        #expect(!returned)
+        #expect(service.downloadListingResults.count == 1)
+
+        if close {
+            load.cancel()
+            await waitUntil { returned }
+        }
+        updating.stateDidChange?(.ready)
+        await waitUntil { returned }
+        #expect(service.downloadListingResults.count == (close ? 1 : 0))
+        #expect(model.downloadListing.revision == (close ? 0 : 7))
+        #expect(!model.isRefreshingDownloads)
+    }
+
+    @Test("a refreshed active session stops the check before synchronous updater callbacks")
+    func refreshedSessionBlocksCheck() async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let service = StudioServiceStub()
+        service.initialSnapshot = maintenanceSnapshot(activeWorkCount: 0)
+        var refreshed = service.initialSnapshot
+        refreshed.sessions = [.init(
+            id: UUID(), deviceName: "Fixture", manufacturer: "", macAddress: "", ipAddress: "",
+            firmware: "", architecture: "", imageName: "", stage: .transferring,
+            bytesPerSecond: nil, startedAt: refreshed.generatedAt, endedAt: nil, lastSeen: refreshed.generatedAt
+        )]
+        service.refreshSnapshotResults = [.success(refreshed)]
+        let model = StudioAppModel(service: service, updater: updating)
+
+        model.checkForUpdates()
+        await waitForUpdateAuthorization(model)
+
+        #expect(updating.checkCalls == 0)
+        #expect(updating.admissionProvider?() == false)
+        #expect(model.activeWorkCount == 1)
     }
 
     @Test("manual check is forwarded when the helper is authoritatively idle")
@@ -319,6 +452,74 @@ struct StudioUpdateControllerTests {
 
         #expect(service.helperMaintenanceCalls == 1)
         _ = model
+    }
+
+    @Test("Unconfirmed Windows cleanup offers Stop without claiming a closed share or idle work", arguments: [false, true])
+    func unconfirmedWindowsStop(otherShare: Bool) async {
+        let updating = UpdateServiceStub(configuration: configuration())
+        let observedAt = Date(timeIntervalSince1970: 20_000)
+        let instruction = "Choose Stop Server to retry Windows cleanup."
+        let endpoint = ServiceBindEndpoint(address: "192.0.2.2", port: 445, transport: .tcp, interfaceName: "fixture0")
+        let smb = StudioSnapshotPresentation.adaptService(.init(
+            kind: .smb, lifecycle: .failed, bindEndpoints: otherShare ? [endpoint] : [],
+            observedAt: observedAt, lastTransitionAt: observedAt,
+            lastError: instruction,
+            healthEvidence: [.init(kind: .notObserved, summary: instruction, observedAt: observedAt)]
+        ), kind: .smb)
+        var initial = StudioSnapshot.empty
+        initial.connectionState = .available
+        initial.generatedAt = observedAt
+        initial.services = [smb]
+        initial.phase = InProcessStudioService.combinedPhase(backendState: .failed, services: initial.services)
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = initial
+        var failedStop = initial
+        failedStop.revision += 1
+        service.helperMaintenanceResults = [.success(failedStop)]
+        let model = StudioAppModel(
+            service: service, helperRegistration: UpdateHelperServiceStub(), updater: updating,
+            interfaceDiscovery: { [] }, currentDate: { observedAt }, launchArguments: []
+        )
+
+        #expect(model.shellStatus == .attention)
+        #expect(model.snapshot.windowsRecoveryMessage == instruction)
+        let guidance = model.snapshot.windowsRecoveryGuidance
+        #expect(guidance?.hasPrefix("Stop Server can interrupt other installations.") == true)
+        #expect(guidance?.hasSuffix(instruction) == true)
+        #expect(model.serverStopConfirmation(quitting: false).contains("Wait for confirmation"))
+        #expect(model.serverStopConfirmation(quitting: true).contains("without confirmation"))
+        let configured = "Configured · TCP 192.0.2.2:445 on fixture0"
+        #expect(smb.endpointSummary == (otherShare ? configured : "Binding unconfirmed"))
+        #expect(model.presentedActiveSessionCountText == "Unavailable")
+        #expect(model.presentedActiveWorkCount == nil)
+        #expect(model.activeWorkMayExist)
+        #expect(model.serverToggleTitle == "Stop Server")
+        #expect(model.canToggleServer)
+        #expect(!model.canPrepareForUpdate)
+        await #expect(throws: (any Error).self) { try await updating.installationPreparation?() }
+        #expect(service.helperMaintenanceCalls == 1)
+        #expect(model.snapshot.revision == failedStop.revision)
+        #expect(model.canToggleServer)
+
+        initial.connectionState = .stale
+        #expect(initial.windowsRecoveryMessage == nil)
+        #expect(initial.windowsRecoveryGuidance == nil)
+        initial.connectionState = .available
+        initial.services[0].observationAvailability = .stale
+        #expect(initial.windowsRecoveryMessage == nil)
+        initial.services[0].observationAvailability = .available
+        initial.services[0].lifecycle = .stopping
+        #expect(initial.windowsRecoveryMessage == nil)
+        #expect(initial.services[0].endpointSummary == (otherShare ? configured : "Cleanup in progress"))
+        initial.services[0].lifecycle = .unavailable
+        #expect(initial.windowsRecoveryMessage == nil)
+        #expect(initial.services[0].endpointSummary == (otherShare ? configured : "Binding status unavailable"))
+        initial.services[0].lifecycle = .stopped
+        initial.services[0].bindEndpoints = []
+        #expect(initial.windowsRecoveryMessage == nil)
+        #expect(initial.services[0].endpointSummary == "Not bound")
     }
 
     @Test("update installation rejects unavailable session evidence after maintenance Stop")

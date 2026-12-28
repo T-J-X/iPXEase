@@ -145,7 +145,7 @@ public enum WindowsSMBSessionAdmissionFailure: Error, Equatable, Sendable, Local
         case .requirementsRejected:
             return "The Windows Setup provider rejected the required read-only, guest-disabled, per-session SMB policy. Review the worker configuration; IPXease will not fall back to guest SMB."
         case .cleanupIncomplete:
-            return "Windows Setup session cleanup has not been confirmed. IPXease retained recovery evidence and has not published the session. Review recovery details before retrying; restarting the helper alone does not prove a verification process exited."
+            return "Windows Setup session cleanup is unconfirmed. Retry Stop for a retained admission. If no matching admission is available, confirm protected SMB startup recovery before reopening IPXease. Restarting the helper alone does not prove a verification process exited."
         }
     }
 }
@@ -1338,6 +1338,20 @@ public struct WindowsSMBSessionAdmission: Codable, Equatable, Sendable {
             $0.isHexDigit && !$0.isUppercase
         }
     }
+}
+
+/// In-process handoff when the provider has a non-secret admission but
+/// cannot confirm rollback. The manager must still match the request UUID.
+/// No handoff capability or provider diagnostic crosses this boundary.
+public struct WindowsSMBPendingSessionCleanup: Error, Sendable, LocalizedError, CustomStringConvertible {
+    let admission: WindowsSMBSessionAdmission
+
+    public init(admission: WindowsSMBSessionAdmission) {
+        self.admission = admission
+    }
+
+    public var description: String { WindowsSMBSessionAdmissionFailure.cleanupIncomplete.localizedDescription }
+    public var errorDescription: String? { description }
 }
 
 /// A provider owns the platform-specific credential and ACL lifecycle. It may

@@ -627,6 +627,9 @@ public actor DaemonServiceRuntime {
     /// stay pinned only while the authenticated runtime owns the session.
     private var activePublicationLeaseIDs: Set<UUID> = []
     private var windowsInstallSessions: WindowsInstallSessionManager?
+    private var pendingWindowsRecovery: WindowsAdmissionRecoveryEvidence?
+    private var windowsRecoveryUnverifiable = false
+    private var windowsRecoveryInFlight = false
     private var lazyPublicationControlServer: LazyPublicationControlServer?
     private var lazyPublicationSelectionCoordinator: LazyPublicationSelectionCoordinator?
     private var automaticWindowsCaptureScope: DaemonAutomaticWindowsCaptureScope?
@@ -677,6 +680,8 @@ public actor DaemonServiceRuntime {
     private let gemmaClassifier: (any GemmaEvidenceClassifying)?
     private let windowsSMBAdmissionProviderOverride: (any WindowsSMBSessionAdmissionProviding)?
     private let localTestClientLauncher: (any LocalTestClientLaunching)?
+    /// Only the app's in-process snapshot carries editor metadata. Preserve the XPC envelope budget.
+    private let includesWindowsEditionBoundaries: Bool
     private var localTestClientScope: OwnedLocalTestClientScope?
     private var localTestTelemetryOwners: [UUID: UUID] = [:]
     private var localTestProcessIdentityResolver: @Sendable (Int32) throws -> LocalTestClientProcessIdentity = {
@@ -699,7 +704,8 @@ public actor DaemonServiceRuntime {
         failureInsightSource: (any GemmaEvidenceClassifying)? = nil,
         gemmaClassifier: (any GemmaEvidenceClassifying)? = nil,
         windowsSMBAdmissionProvider: (any WindowsSMBSessionAdmissionProviding)? = nil,
-        localTestClientLauncher: (any LocalTestClientLaunching)? = nil
+        localTestClientLauncher: (any LocalTestClientLaunching)? = nil,
+        includesWindowsEditionBoundaries: Bool = false
     ) {
         self.baseRoot = baseRoot.standardizedFileURL
         self.thirdPartyRoot = thirdPartyRoot
@@ -715,6 +721,7 @@ public actor DaemonServiceRuntime {
         self.gemmaClassifier = gemmaClassifier
         self.windowsSMBAdmissionProviderOverride = windowsSMBAdmissionProvider
         self.localTestClientLauncher = localTestClientLauncher
+        self.includesWindowsEditionBoundaries = includesWindowsEditionBoundaries
         self.initializedAt = Date()
     }
 
@@ -1121,7 +1128,12 @@ public actor DaemonServiceRuntime {
             Self.runtimeLog.error(
                 "request \(String(describing: request.kind), privacy: .public) failed in \(Date().timeIntervalSince(requestStartedAt), privacy: .public)s: \(String(describing: error), privacy: .public)"
             )
-            response = .failure(for: request, error: Self.transportError(error))
+            var failure = Self.transportError(error)
+            if request.kind == .start || request.kind == .stop,
+               failure.code == "windowsSessionCleanupIncomplete", let guidance = unconfirmedWindowsCleanup {
+                failure.message = guidance
+            }
+            response = .failure(for: request, error: failure)
         }
         finishCommand(response, key: commandKey, fingerprint: fingerprint)
         return response
@@ -4879,6 +4891,8 @@ public actor DaemonServiceRuntime {
     /// This is intentionally bounded but retries cleanup before returning an error.
     public func shutdown() async throws {
         stopGeneration &+= 1
+        let generation = stopGeneration
+        var retainedWindows: WindowsInstallSessionManager?
         localTestClientScope = nil
         closeFailureInsightAdmission()
         var localTestClientCleanupFailure: Error?
@@ -4916,6 +4930,11 @@ public actor DaemonServiceRuntime {
             cleanupBlocked = false
             revision &+= 1
             await recordRevisionChange()
+        } else {
+            if windowsInstallSessions == nil, unconfirmedWindowsCleanup != nil {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            retainedWindows = try await stopRetainedWindowsPreparation(generation: generation, timeout: 15)
         }
         await releaseLazyPreparedGenerations()
         do {
@@ -4936,8 +4955,13 @@ public actor DaemonServiceRuntime {
             ))
             throw error
         }
-        closeQualificationWindowsDerivative()
-        if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
+        if let retainedWindows {
+            if let localTestClientCleanupFailure { throw localTestClientCleanupFailure }
+            try releaseWindowsPreparation(retainedWindows, generation: generation)
+        } else {
+            closeQualificationWindowsDerivative()
+            if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
+        }
     }
 
     private func start(
@@ -4998,6 +5022,9 @@ public actor DaemonServiceRuntime {
         try await acquireMutation(.starting, authorization: authorization, client: client)
         defer { releaseMutation() }
         let admittedStopGeneration = stopGeneration
+        if unconfirmedWindowsCleanup != nil {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
         guard !cleanupBlocked, qualificationWindowsDerivative == nil else {
             throw ServiceError.serviceAlreadyRunning
         }
@@ -5546,10 +5573,151 @@ public actor DaemonServiceRuntime {
                 closeQualificationWindowsDerivative()
                 cleanupBlocked = false
                 await recordStateTransition(.stopped)
-                await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
+                await recordServiceComponents(unsupervisedServiceComponents(observedAt: Date()))
             }
             throw startupError
         }
+    }
+
+    // An authenticated Windows capture can fail after obtaining a provider
+    // admission but before installing a coordinator. Retain this exact manager
+    // through every cleanup await so Start cannot replace its recovery proof.
+    private func stopRetainedWindowsPreparation(
+        generation: UInt64,
+        timeout: TimeInterval
+    ) async throws -> WindowsInstallSessionManager? {
+        guard let retained = windowsInstallSessions else { return nil }
+        guard coordinator == nil, stopGeneration == generation else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        cleanupBlocked = true
+        do {
+            try await Self.runBounded(timeout: timeout, label: "Windows preparation cleanup") {
+                try await retained.stopAll()
+            }
+            try requireCurrentWindowsCleanup(retained, generation: generation)
+            return retained
+        } catch {
+            if coordinator == nil, windowsInstallSessions === retained, stopGeneration == generation {
+                await recordStateTransition(.failed)
+                await recordServiceComponents(unsupervisedServiceComponents(
+                    observedAt: Date(), windowsFailure: unconfirmedWindowsCleanup
+                ))
+            }
+            throw error
+        }
+    }
+
+    private func requireCurrentWindowsCleanup(
+        _ retained: WindowsInstallSessionManager, generation: UInt64
+    ) throws {
+        try Task.checkCancellation()
+        guard coordinator == nil, windowsInstallSessions === retained,
+              stopGeneration == generation, mutationPhase != .starting else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+    }
+
+    private func releaseWindowsPreparation(
+        _ retained: WindowsInstallSessionManager, generation: UInt64
+    ) throws {
+        try requireCurrentWindowsCleanup(retained, generation: generation)
+        windowsInstallSessions = nil
+        cleanupBlocked = false
+        owner = nil
+        lease = nil
+        serviceConfiguration = nil
+        activeDeploymentRunIdentity = nil
+        closeQualificationWindowsDerivative()
+    }
+
+    private var windowsRecoveryRoot: URL {
+        baseRoot.appendingPathComponent("State", isDirectory: true)
+    }
+
+    // Either status or Stop may be the first reader after relaunch. If
+    // that read fails, disappearance or replacement cannot prove cleanup.
+    // Only an already pinned original can be recognized again on retry.
+    private func observeWindowsRecovery() throws -> WindowsAdmissionRecoveryEvidence? {
+        guard !windowsRecoveryUnverifiable else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        do {
+            let evidence = try WindowsAdmissionRecoveryEvidence.read(in: windowsRecoveryRoot)
+            if pendingWindowsRecovery == nil { pendingWindowsRecovery = evidence }
+            return evidence
+        } catch {
+            if pendingWindowsRecovery == nil { windowsRecoveryUnverifiable = true }
+            throw error
+        }
+    }
+
+    private var unconfirmedWindowsCleanup: String? {
+        guard coordinator == nil else { return nil }
+        if windowsInstallSessions != nil {
+            return cleanupBlocked ? WindowsSMBSessionAdmissionFailure.cleanupIncomplete.localizedDescription : nil
+        }
+        do {
+            let evidence = try observeWindowsRecovery()
+            guard evidence != nil || pendingWindowsRecovery != nil else { return nil }
+            if let pendingWindowsRecovery, evidence != pendingWindowsRecovery {
+                return "Saved Windows cleanup evidence changed. Keep PXE stopped and contact support before continuing."
+            }
+            guard windowsSMBAdmissionProviderOverride != nil else {
+                return "A previous Windows session needs its protected cleanup provider. Keep PXE stopped and review helper recovery instructions."
+            }
+            return "A previous Windows session still needs cleanup confirmation. Choose Stop Server to retry. If the helper cannot confirm cleanup, review its recovery instructions."
+        } catch {
+            return "Saved Windows cleanup evidence could not be verified. Keep PXE stopped and contact support before continuing."
+        }
+    }
+
+    private func requireCurrentRecovery(_ evidence: WindowsAdmissionRecoveryEvidence, generation: UInt64) throws {
+        try Task.checkCancellation()
+        guard stopGeneration == generation, mutationPhase != .starting, coordinator == nil,
+              owner == nil, lease == nil, windowsInstallSessions == nil, pendingWindowsRecovery == evidence else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        try evidence.requireCurrent()
+    }
+
+    /// No caller can claim a previous connection's ownership. Only an
+    /// authorized Stop may submit the exact records for provider reconciliation.
+    private func retryWindowsRecovery(
+        generation: UInt64, timeout: TimeInterval,
+        authorization: ManagementAuthorizationGrant, client: DaemonXPCClientIdentity
+    ) async throws -> WindowsAdmissionRecoveryEvidence? {
+        guard !windowsRecoveryInFlight else { throw ServiceError.busy(retryAfterMilliseconds: 250) }
+        guard let evidence = try observeWindowsRecovery() else {
+            guard pendingWindowsRecovery == nil else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+            return nil
+        }
+        guard let provider = windowsSMBAdmissionProviderOverride, pendingWindowsRecovery == evidence else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        try requireCurrentRecovery(evidence, generation: generation)
+        windowsRecoveryInFlight = true
+        let attempt = Task {
+            defer { windowsRecoveryInFlight = false }
+            for admission in evidence.admissions {
+                try await ensureManagementPolicy().revalidate(authorization, client: client)
+                try requireCurrentRecovery(evidence, generation: generation)
+                do { try await provider.reconcileAndRevoke(admission) }
+                catch { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+            }
+        }
+        // A provider can return after the caller's deadline. The task never
+        // writes the ledger and keeps retries serialized until it drains.
+        defer { attempt.cancel() }
+        try await withTaskCancellationHandler {
+            try await Self.runBounded(timeout: timeout, label: "Windows session recovery") {
+                try await attempt.value
+            }
+        } onCancel: {
+            attempt.cancel()
+        }
+        try requireCurrentRecovery(evidence, generation: generation)
+        return evidence
     }
 
     private struct CompletedStop {
@@ -5560,6 +5728,13 @@ public actor DaemonServiceRuntime {
     private var hasPendingMaintenanceWork: Bool {
         mutationPhase != nil || !mutationWaiters.isEmpty || hostedMutationCount != 0
             || dataRootMigrationInFlight
+    }
+
+    // Download workers can outlive the command that queued them. Keep the
+    // maintenance decision separate from network boot transfer telemetry.
+    private func canReserveMaintenance() async -> Bool {
+        if let downloadManager, await downloadManager.hasUnsettledWork { return false }
+        return await authoritativeActiveWorkCount() == 0
     }
 
     private func requireMaintenanceAccess() throws {
@@ -5576,7 +5751,7 @@ public actor DaemonServiceRuntime {
         client: DaemonXPCClientIdentity,
         expectedCaptureExpiry: DaemonQualificationCaptureExpiryScope? = nil
     ) async throws -> CompletedStop? {
-        try await ensureManagementPolicy().authorize(
+        let authorization = try await ensureManagementPolicy().authorize(
             operationID: operationID,
             operation: .stopServer,
             target: "server",
@@ -5598,7 +5773,7 @@ public actor DaemonServiceRuntime {
             let admittedGeneration = stopGeneration
             let claim = maintenanceBarrier.reserve()
             reservation = claim
-            guard await authoritativeActiveWorkCount() == 0,
+            guard await canReserveMaintenance(),
                   stopGeneration == admittedGeneration, maintenanceBarrier.owns(claim),
                   !hasPendingMaintenanceWork else {
                 throw ServiceError.busy(retryAfterMilliseconds: 250)
@@ -5620,21 +5795,43 @@ public actor DaemonServiceRuntime {
         }
         await stopLazyPublicationControl()
         guard let coordinator else {
+            let timeout = max(0.25, min(gracePeriod, 30))
+            let retainedWindows = try await stopRetainedWindowsPreparation(
+                generation: completion.generation, timeout: timeout
+            )
+            let recovery = retainedWindows == nil ? try await retryWindowsRecovery(
+                generation: completion.generation, timeout: timeout,
+                authorization: authorization, client: client
+            ) : nil
             await finishDataPlaneObservationCapture(
                 endingSessions: true,
                 reason: "PXE service observation stopped."
             )
             try await cleanupPublicationSessions(revoking: false)
             await releaseLazyPreparedGenerations()
-            self.lease = nil
-            self.owner = nil
-            activeDeploymentRunIdentity = nil
+            if let retainedWindows {
+                if let localTestClientCleanupFailure { throw localTestClientCleanupFailure }
+                try releaseWindowsPreparation(retainedWindows, generation: completion.generation)
+            } else {
+                if let recovery {
+                    if let localTestClientCleanupFailure { throw localTestClientCleanupFailure }
+                    try await ensureManagementPolicy().revalidate(authorization, client: client)
+                    try requireCurrentRecovery(recovery, generation: completion.generation)
+                    try recovery.retireAfterConfirmation()
+                    pendingWindowsRecovery = nil
+                }
+                self.lease = nil
+                self.owner = nil
+                activeDeploymentRunIdentity = nil
+            }
             revision &+= 1
             await recordStateTransition(.stopped)
-            await recordServiceComponents(stoppedServiceComponents(observedAt: Date()))
+            await recordServiceComponents(unsupervisedServiceComponents(observedAt: Date()))
             await recordRevisionChange()
-            closeQualificationWindowsDerivative()
-            if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
+            if retainedWindows == nil {
+                closeQualificationWindowsDerivative()
+                if let localTestClientCleanupFailure { cleanupBlocked = true; throw localTestClientCleanupFailure }
+            }
             completed = true
             return completion
         }
@@ -5674,7 +5871,7 @@ public actor DaemonServiceRuntime {
         await recordBackendObservations(await coordinator.snapshot())
         await recordRevisionChange()
         if holdForMaintenance {
-            guard await authoritativeActiveWorkCount() == 0 else {
+            guard await canReserveMaintenance() else {
                 throw ServiceError.busy(retryAfterMilliseconds: 250)
             }
         }
@@ -5695,6 +5892,12 @@ public actor DaemonServiceRuntime {
         // The in-memory registry is bounded. An older unfinished session
         // can sit beyond the hydration limit, even when all recent rows ended.
         let hasUnendedSessions = try await existingManagedLibrary()?.hasUnendedClientSessions() ?? false
+        if completion?.reservation != nil, let downloadManager, await downloadManager.hasUnsettledWork {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        if unconfirmedWindowsCleanup != nil {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
         // No suspension between rechecking ownership and returning evidence.
         guard let completion, completion.generation == stopGeneration, !Task.isCancelled,
               coordinator == nil, owner == nil, lease == nil, !cleanupBlocked,
@@ -5797,7 +6000,7 @@ public actor DaemonServiceRuntime {
         guard Self.requiresStopAfterLastOwnerConnectionInvalidates(
             owner: owner,
             disconnectedClient: client,
-            serviceIsActive: coordinator != nil
+            serviceIsActive: coordinator != nil || windowsInstallSessions != nil
         ) else { return }
         guard mutationPhase == nil else {
             pendingDisconnectedOwnerIdentity = client
@@ -6965,6 +7168,14 @@ public actor DaemonServiceRuntime {
         return metadata.st_uid
     }
 
+    /// Read-only hint for the hosting app before a manual update check.
+    /// Never create a manager or recover queued jobs here. Installation still
+    /// requires an authoritative maintenance Stop.
+    public func hasUnsettledHostedDownloads() async -> Bool {
+        guard let downloadManager else { return false }
+        return await downloadManager.hasUnsettledWork
+    }
+
     private func ensureDownloadManager() throws -> DownloadManager {
         if let downloadManager { return downloadManager }
         let library = try ensureManagedLibrary()
@@ -6972,12 +7183,12 @@ public actor DaemonServiceRuntime {
             libraryRoot: library.root,
             library: library,
             transport: downloadTransport,
-            verifiedImporter: { [weak self] stagedURL, artifact, operationID in
+            descriptorImporter: { [weak self] input, _, artifact, operationID in
                 guard let self else {
                     throw ServiceError.invalidConfiguration("The download import runtime is unavailable.")
                 }
                 return try await self.importVerifiedDownload(
-                    at: stagedURL,
+                    from: input,
                     artifact: artifact,
                     operationID: operationID
                 )
@@ -6988,7 +7199,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func importVerifiedDownload(
-        at stagedURL: URL,
+        from input: FileHandle,
         artifact: PXECore.DownloadProviderArtifact,
         operationID: UUID
     ) async throws -> ManagedBootImage {
@@ -6997,14 +7208,13 @@ public actor DaemonServiceRuntime {
         if publicationRequired {
             _ = try await reconcileLibraryOperationsIfRequired(library)
         }
-        let input = try FileHandle(forReadingFrom: stagedURL)
-        defer { try? input.close() }
         let image = try await library.importISO(
             fromReadOnlyFileHandle: input,
             originalFilename: artifact.filename,
             options: ImportOptions(preferredDisplayName: artifact.displayName),
             operationID: operationID,
-            publicationRequired: publicationRequired
+            publicationRequired: publicationRequired,
+            expectedDownload: artifact
         )
         if publicationRequired {
             _ = try await reconcileLibraryOperationsIfRequired(library)
@@ -8310,11 +8520,10 @@ public actor DaemonServiceRuntime {
                 throughputSnapshotValue.totalBytesServed,
                 record.bytesTransferred
             )
-            throughputSnapshotValue.bytesPerSecond = PXECore.ServiceTransferObservation.wholeBytesPerSecond(
-                byteCount: record.bytesTransferred,
-                elapsedNanoseconds: record.elapsedNanoseconds
-            )
-            throughputRateObservedAt = observedAt
+            if let rate = record.completedRate(receivedAt: observedAt, replacing: throughputRateObservedAt) {
+                throughputSnapshotValue.bytesPerSecond = rate.bytesPerSecond
+                throughputRateObservedAt = rate.observedAt
+            }
             revision &+= 1
             _ = await recordServiceEvent(
                 .transferObserved(.init(
@@ -9093,22 +9302,27 @@ public actor DaemonServiceRuntime {
         // boundary and timestamp the completed response there; otherwise a
         // valid snapshot can arrive already beyond its staleAfter interval.
         let backend = await coordinator?.snapshot()
+        let windowsFailure = unconfirmedWindowsCleanup
         let snapshotUpdatedAt = Date()
         return PXECore.ServiceSnapshot(
             instanceID: instanceID,
             revision: revision &+ catalog.revision,
-            state: mapState(backend?.state ?? .idle),
+            state: windowsFailure == nil ? mapState(backend) : .failed,
             configuration: serviceConfiguration,
             images: images,
             profiles: profiles,
-            services: backend?.services ?? stoppedServiceComponents(observedAt: observedAt),
+            services: backend?.services ?? unsupervisedServiceComponents(
+                observedAt: observedAt, windowsFailure: windowsFailure
+            ),
             sessions: sessionInventory.observation(at: observedAt),
             importJobs: importJobOrder.compactMap { importJobs[$0] },
             diagnostics: diagnosticReports,
             throughput: throughputTelemetry(reportedAt: snapshotUpdatedAt),
-            activeTransferCount: activeTransferTelemetry(backend: backend, observedAt: observedAt),
+            activeTransferCount: activeTransferTelemetry(
+                backend: backend, observedAt: observedAt, windowsFailure: windowsFailure
+            ),
             activeBootMenu: activeBootMenu,
-            statusMessage: combinedStatusMessage(backendError: backend?.lastError),
+            statusMessage: combinedStatusMessage(backendError: backend?.lastError ?? windowsFailure),
             updatedAt: snapshotUpdatedAt
         )
     }
@@ -9147,8 +9361,12 @@ public actor DaemonServiceRuntime {
 
     private func activeTransferTelemetry(
         backend: BackendServiceSnapshot?,
-        observedAt: Date
+        observedAt: Date,
+        windowsFailure: String?
     ) -> PXECore.TelemetryValue<Int> {
+        if let failure = windowsFailure {
+            return .unavailable(observedAt: observedAt, reason: failure)
+        }
         if telemetryMonitoringStartedAt == nil,
            (backend == nil || backend?.state == .idle),
            backend?.activeSMBShares.isEmpty != false {
@@ -9160,16 +9378,20 @@ public actor DaemonServiceRuntime {
         )
     }
 
-    private func stoppedServiceComponents(observedAt: Date) -> [PXECore.ServiceComponentSnapshot] {
+    private func unsupervisedServiceComponents(
+        observedAt: Date, windowsFailure: String? = nil
+    ) -> [PXECore.ServiceComponentSnapshot] {
         PXECore.ServiceComponentKind.allCases.map { kind in
-            PXECore.ServiceComponentSnapshot(
+            let failure = kind == .smb ? windowsFailure : nil
+            return PXECore.ServiceComponentSnapshot(
                 kind: kind,
-                lifecycle: .stopped,
+                lifecycle: failure == nil ? .stopped : .failed,
                 observedAt: observedAt,
-                lastTransitionAt: initializedAt,
+                lastTransitionAt: failure == nil ? initializedAt : observedAt,
+                lastError: failure,
                 healthEvidence: [PXECore.ServiceHealthEvidence(
                     kind: .notObserved,
-                    summary: "The daemon owns no supervisor for this service in the current stopped state.",
+                    summary: failure ?? "The daemon owns no supervisor for this service in the current stopped state.",
                     observedAt: observedAt
                 )]
             )
@@ -9219,7 +9441,9 @@ public actor DaemonServiceRuntime {
             if let bootServicingBuild = media.bootServicingBuild {
                 values["windows.bootServicingBuild"] = String(bootServicingBuild)
             }
-            if !media.editions.isEmpty {
+            if includesWindowsEditionBoundaries {
+                PXECore.WindowsSetupEditions.record(media.editions, in: &values)
+            } else if !media.editions.isEmpty {
                 values["windows.editions"] = media.editions.joined(separator: ", ")
             }
             return values
@@ -9260,9 +9484,11 @@ public actor DaemonServiceRuntime {
             metadata["os.baseFamily"] = "Arch Linux"
             metadata["os.derivative"] = "CachyOS"
         }
-        let windowsEdition = image.classification.windowsMedia?.editions
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .joined(separator: ", ")
+        let windowsEdition = includesWindowsEditionBoundaries
+            ? metadata["windows.editions"]
+            : image.classification.windowsMedia?.editions
+                .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .joined(separator: ", ")
         return PXECore.BootImage(
             id: image.id,
             displayName: image.classification.displayName,
@@ -9330,14 +9556,8 @@ public actor DaemonServiceRuntime {
         )
     }
 
-    private func mapState(_ state: ServiceRunState) -> PXECore.ServiceState {
-        switch state {
-        case .idle: .stopped
-        case .starting: .starting
-        case .running: .running
-        case .stopping: .stopping
-        case .failed: .failed
-        }
+    private func mapState(_ backend: BackendServiceSnapshot?) -> PXECore.ServiceState {
+        backend?.reportedState ?? .stopped
     }
 
     private func locateHTTPExecutable() throws -> URL {
@@ -10070,7 +10290,7 @@ public actor DaemonServiceRuntime {
     }
 
     private func recordBackendObservations(_ backend: BackendServiceSnapshot) async {
-        await recordStateTransition(mapState(backend.state))
+        await recordStateTransition(mapState(backend))
         await recordServiceComponents(backend.services)
     }
 
@@ -10131,6 +10351,27 @@ public actor DaemonServiceRuntime {
     }
 
 #if DEBUG
+    /// Model the precise state after Windows preparation and rollback both
+    /// failed before a coordinator was installed. No listener is started.
+    func retainFailedWindowsStartForTesting(
+        _ manager: WindowsInstallSessionManager, client: DaemonXPCClientIdentity
+    ) throws {
+        guard coordinator == nil, windowsInstallSessions == nil, owner == nil,
+              lease == nil, !cleanupBlocked, mutationPhase == nil, pendingCommands.isEmpty else {
+            throw ServiceError.busy(retryAfterMilliseconds: 250)
+        }
+        windowsInstallSessions = manager
+        owner = client
+        cleanupBlocked = true
+    }
+
+    func matchesWindowsPreparationForTesting(
+        _ manager: WindowsInstallSessionManager?, owner expectedOwner: DaemonXPCClientIdentity?
+    ) -> Bool {
+        coordinator == nil && lease == nil && windowsInstallSessions === manager
+            && cleanupBlocked == (manager != nil) && owner == expectedOwner
+    }
+
     /// Local-only seam for exercising the authenticated publication handoff
     /// without starting listeners, child processes, or ServiceManagement.
     func configurePublicationContextForTesting(

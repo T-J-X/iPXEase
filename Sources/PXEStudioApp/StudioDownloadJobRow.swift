@@ -77,6 +77,19 @@ struct StudioDownloadJobRow: View {
                     .font(StudioTypography.caption)
                     .foregroundStyle(StudioPalette.rose)
                     .fixedSize(horizontal: false, vertical: true)
+                if let path = job.stagingRecoveryPath {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        Text("If the file is still present, move it outside the library before choosing Retry or Remove History.")
+                        Text(verbatim: path)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .accessibilityLabel("Staging path in the library")
+                            .accessibilityValue(path)
+                    }
+                    .font(StudioTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             } else if let latest = job.events.last?.message {
                 Text(latest)
                     .font(StudioTypography.caption)

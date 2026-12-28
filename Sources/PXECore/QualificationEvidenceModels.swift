@@ -274,6 +274,17 @@ public struct QualificationEvidenceDimensions: Codable, Hashable, Sendable {
         }
     }
 
+    /// Keep historical evidence readable for audit. Admission requires a
+    /// known client CPU that can actually use the recorded firmware path.
+    public var hasCompatibleClientFirmware: Bool {
+        switch firmware {
+        case .legacyBIOS:
+            !secureBoot && (clientArchitecture == .x86_64 || clientArchitecture == .i386)
+        case .uefiX64:
+            clientArchitecture == .x86_64
+        }
+    }
+
     /// All publication-affecting dimensions. Capture campaign/generation
     /// provenance is intentionally excluded and remains separately retained on
     /// each evidence record.
@@ -528,6 +539,7 @@ public struct QualificationEvidenceRecord: Codable, Identifiable, Hashable, Send
         now: Date = Date()
     ) -> Bool {
         guard status == .passed,
+              dimensions.hasCompatibleClientFirmware,
               revokedAt == nil,
               expiresAt.map({ $0 > now }) ?? true,
               (try? validate(now: now)) != nil,
@@ -549,6 +561,7 @@ public struct QualificationEvidenceRecord: Codable, Identifiable, Hashable, Send
         guard schemaVersion == Self.currentSchema,
               status == .passed,
               dimensions.campaignID == campaignID,
+              dimensions.hasCompatibleClientFirmware,
               dimensions.routeIdentity == requestedIdentity,
               revokedAt == nil,
               expiresAt.map({ $0 > now }) ?? true,

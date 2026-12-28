@@ -1,4 +1,20 @@
 # Shared by the distribution entrypoints. Sourcing this file has no side effects.
+ipxease_require_build_number() {
+  local build="$1"
+  if [[ ! "$build" =~ '^[1-9][0-9]*$' ]]; then
+    echo "BUILD_NUMBER must be a positive monotonic integer." >&2
+    return 64
+  fi
+  # StudioBuildNumber reads UInt64 components. Compare decimal strings
+  # without converting a valid unsigned build to signed shell arithmetic.
+  local LC_ALL=C maximum_build=18446744073709551615
+  if (( ${#build} > ${#maximum_build} )) ||
+      { (( ${#build} == ${#maximum_build} )) && [[ "$build" > "$maximum_build" ]]; }; then
+    echo "Build number exceeds the native updater limit of $maximum_build." >&2
+    return 64
+  fi
+}
+
 ipxease_distribution_version() {
   local project="$1" version="$2" build="$3"
   if [[ -z "$version" ]]; then
@@ -7,11 +23,11 @@ ipxease_distribution_version() {
   if [[ -z "$build" ]]; then
     build="$(/usr/bin/awk '$1 == "CURRENT_PROJECT_VERSION:" { gsub(/"/, "", $2); print $2 }' "$project")" || return
   fi
-  if [[ ! "$version" =~ '^[0-9]+(\.[0-9]+){1,2}(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$' ||
-        ! "$build" =~ '^[1-9][0-9]*$' ]]; then
-    echo "Expected a dotted marketing version and positive integer build number." >&2
+  if [[ ! "$version" =~ '^[0-9]+(\.[0-9]+){1,2}(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$' ]]; then
+    echo "Expected a dotted marketing version." >&2
     return 64
   fi
+  ipxease_require_build_number "$build" || return
   reply=("$version" "$build")
 }
 

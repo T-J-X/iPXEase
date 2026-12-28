@@ -1296,7 +1296,8 @@ private struct StudioServerInspector: View {
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
                 ForEach(model.snapshot.services) { service in
-                    StudioPropertyRow(title: service.kind.rawValue, value: service.detail, symbol: service.kind.symbol)
+                    let health = model.presentedServiceHealth(for: service)
+                    StudioPropertyRow(title: service.kind.rawValue, value: health.value, symbol: service.kind.symbol)
                 }
             }
         case .online:
@@ -1313,10 +1314,7 @@ private struct StudioServerInspector: View {
                 )
                 Text("Service health").font(StudioTypography.groupTitle).padding(.top, StudioSpacing.xSmall)
                 ForEach(model.snapshot.services) { service in
-                    let presentation = StudioServiceHealthPresentation.resolve(
-                        service: service,
-                        availability: model.presentedServiceAvailability(for: service)
-                    )
+                    let presentation = model.presentedServiceHealth(for: service)
                     StudioPropertyRow(
                         title: service.kind.rawValue,
                         value: presentation.value,

@@ -7,11 +7,14 @@ private enum DownloadManagerError: Error, LocalizedError {
     case insufficientCapacity(required: Int64, available: Int64)
     case checksumMismatch(actual: String)
     case transferInterrupted
+    case stagingChanged
 
     var errorDescription: String? {
         switch self {
         case .insufficientCapacity(let required, let available):
             "The download requires \(required) available bytes including staging, import copy, and reserve; \(available) bytes are available."
+        case .stagingChanged:
+            "The staged download changed. Check the job’s staging file before retrying."
         case .transferInterrupted:
             "The transfer was interrupted. Choose Retry to recheck the source and continue."
         case .checksumMismatch:
@@ -32,18 +35,33 @@ public actor DownloadManager {
     public let downloadsDirectory: URL
     private let jobsDirectory: URL
     private let completedDirectory: URL
+    // Pin the managed parents for this manager's lifetime. A same-name
+    // replacement can have the same owner and permissions as the original.
+    private var directoryPins: [String: FileHandle] = [:]
+    private var completedSeals: [UUID: ReadOnlyISODescriptorVerifier.Seal] = [:]
+    private struct PendingPartialRemoval {
+        let eventID: UUID
+        let seal: ReadOnlyISODescriptorVerifier.Seal
+    }
+    private var pendingPartialRemovals: [UUID: PendingPartialRemoval] = [:]
     private let library: ManagedLibrary
     private let catalogStore: CatalogStore
     private let transport: any DownloadTransport
-    private let verifiedImporter: VerifiedImporter
+    typealias DescriptorImporter = @Sendable (
+        FileHandle, URL, DownloadProviderArtifact, UUID
+    ) async throws -> ManagedBootImage
+    private let verifiedImporter: DescriptorImporter
     private let seedProviders: [VerifiedDownloadProvider]
     private let availableCapacity: CapacityProvider
-    private let managedFileRemover: ManagedFileRemover
+    private let managedFileRemover: ManagedFileRemover?
     private let minimumFreeSpaceReserve: Int64
     private var activeTasks: [UUID: Task<Void, Never>] = [:]
     private var progressAttempts: [UUID: DownloadTransferAttempt] = [:]
     private var controlInFlightJobIDs: Set<UUID> = []
     private var completedControls: UInt64 = 0
+    private var schedulingReadID: UUID?
+    private var attemptedQueueEvents: [UUID: UUID] = [:]
+    private var hasUnconfirmedQueuedWork = false
     private var recoveryTask: Task<Void, Error>?
     private var recovered = false
 
@@ -54,8 +72,42 @@ public actor DownloadManager {
         seedProvider: VerifiedDownloadProvider? = nil,
         minimumFreeSpaceReserve: Int64 = 512 * 1_024 * 1_024,
         availableCapacity: @escaping CapacityProvider = DownloadManager.volumeAvailableCapacity,
-        managedFileRemover: @escaping ManagedFileRemover = { try FileManager.default.removeItem(at: $0) },
+        managedFileRemover: ManagedFileRemover? = nil,
         verifiedImporter: VerifiedImporter? = nil
+    ) throws {
+        try self.init(
+            libraryRoot: libraryRoot, library: library, transport: transport, seedProvider: seedProvider,
+            minimumFreeSpaceReserve: minimumFreeSpaceReserve, availableCapacity: availableCapacity,
+            managedFileRemover: managedFileRemover,
+            descriptorImporter: { input, stagedURL, artifact, operationID in
+                if let verifiedImporter {
+                    return try await verifiedImporter(stagedURL, artifact, operationID)
+                }
+                return try await library.importISO(
+                    fromReadOnlyFileHandle: input,
+                    originalFilename: artifact.filename,
+                    options: ImportOptions(
+                        preferredDisplayName: artifact.displayName,
+                        minimumFreeSpaceReserve: minimumFreeSpaceReserve
+                    ),
+                    operationID: operationID,
+                    expectedDownload: artifact
+                )
+            }
+        )
+    }
+
+    // Native importers read the same descriptor we hashed, even after a
+    // suspension. The public URL-based injection point remains available.
+    init(
+        libraryRoot: URL,
+        library: ManagedLibrary,
+        transport: any DownloadTransport,
+        seedProvider: VerifiedDownloadProvider? = nil,
+        minimumFreeSpaceReserve: Int64 = 512 * 1_024 * 1_024,
+        availableCapacity: @escaping CapacityProvider = DownloadManager.volumeAvailableCapacity,
+        managedFileRemover: ManagedFileRemover? = nil,
+        descriptorImporter: @escaping DescriptorImporter
     ) throws {
         guard minimumFreeSpaceReserve >= 0 else {
             throw ServiceError.invalidConfiguration("The download free-space reserve cannot be negative.")
@@ -64,9 +116,19 @@ public actor DownloadManager {
         let downloads = root.appendingPathComponent("Support/Downloads", isDirectory: true)
         let jobs = downloads.appendingPathComponent("jobs", isDirectory: true)
         let completed = downloads.appendingPathComponent("completed", isDirectory: true)
-        try Self.createOrValidatePrivateDirectory(downloads)
-        try Self.createOrValidatePrivateDirectory(jobs)
-        try Self.createOrValidatePrivateDirectory(completed)
+        if !FileManager.default.fileExists(atPath: downloads.path) {
+            try FileManager.default.createDirectory(
+                at: downloads, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+            )
+        }
+        for directory in [downloads, jobs, completed] {
+            guard let pin = try Self.checkedDirectory(directory, create: true) else {
+                throw ServiceError.invalidConfiguration("Could not prepare the private Downloads folders.")
+            }
+            directoryPins[directory.path] = pin
+        }
+        let legacy = downloads.appendingPathComponent("downloads", isDirectory: true)
+        directoryPins[legacy.path] = try? Self.checkedDirectory(legacy, create: false)
         self.downloadsDirectory = downloads
         self.jobsDirectory = jobs
         self.completedDirectory = completed
@@ -78,25 +140,26 @@ public actor DownloadManager {
         self.minimumFreeSpaceReserve = minimumFreeSpaceReserve
         self.availableCapacity = availableCapacity
         self.managedFileRemover = managedFileRemover
-        self.verifiedImporter = verifiedImporter ?? { stagedURL, artifact, operationID in
-            let input = try FileHandle(forReadingFrom: stagedURL)
-            defer { try? input.close() }
-            return try await library.importISO(
-                fromReadOnlyFileHandle: input,
-                originalFilename: artifact.filename,
-                options: ImportOptions(
-                    preferredDisplayName: artifact.displayName,
-                    minimumFreeSpaceReserve: minimumFreeSpaceReserve
-                ),
-                operationID: operationID
-            )
-        }
+        self.verifiedImporter = descriptorImporter
+    }
+
+    /// This observation cannot start recovery or dispatch a queued job.
+    /// Keep maintenance out while a cancelled writer retires and while the
+    /// scheduler is between jobs or cannot resolve a queued event.
+    var hasUnsettledWork: Bool {
+        recoveryTask != nil || schedulingReadID != nil || !activeTasks.isEmpty
+            || !controlInFlightJobIDs.isEmpty || !attemptedQueueEvents.isEmpty || hasUnconfirmedQueuedWork
     }
 
     public func listing() async throws -> DownloadListing {
         try await recoverIfNeeded()
         await reconcileCancelledCleanup()
-        return try await catalogStore.downloadListing()
+        // A scheduling read can fail after enqueue commits. Only a read
+        // started for that same outstanding request may satisfy it.
+        let pending = schedulingReadID
+        let listing = try await catalogStore.downloadListing()
+        if let pending { finishSchedulingRead(id: pending, listing: listing) }
+        return listing
     }
 
     @discardableResult
@@ -190,6 +253,9 @@ public actor DownloadManager {
             updatedAt: now,
             events: [.init(sequence: 0, timestamp: now, kind: .queued, message: "Download queued.")]
         )
+        guard downloadPartialFileObservation(for: job).state == .missing else {
+            throw ServiceError.unsafePath("Move the unexpected file out of download staging before creating this job.")
+        }
         let listing = try await catalogStore.insertDownloadJob(job, expectedRevision: request.expectedRevision)
         await scheduleAvailableJob()
         return listing
@@ -217,18 +283,40 @@ public actor DownloadManager {
 
     private func applyControl(_ request: DownloadJobControlRequest) async throws -> DownloadListing {
         try await recoverIfNeeded()
-        await reconcileCancelledCleanup()
+        await reconcileCancelledCleanup(applying: request.jobID)
         guard let observedJob = try await catalogStore.downloadJob(id: request.jobID) else {
             throw ServiceError.invalidConfiguration("The download job no longer exists.")
         }
+        // Hash before the revision-checked transaction, then recheck the
+        // descriptor and path before unlinking. A filename is not ownership.
+        let completed = request.action == .removeHistory ? try await verifiedCompletion(for: observedJob) : nil
         let stopping = request.action == .pause || request.action == .cancel
         let attempt = stopping ? progressAttempts[request.jobID] : nil
         let commit: DownloadJobControlCommit
+        let partial: StagedFile?
         attempt?.beginControl()
         do {
             let observation = downloadPartialFileObservation(for: observedJob)
+            // A failed identity check is durable. Retry and Remove History
+            // must not later discard someone else's replacement file.
+            if observedJob.failureCode == "stagingChanged", observation.state != .missing {
+                throw ServiceError.unsafePath("Move the unexpected file out of download staging before continuing.")
+            }
             if observation.state == .unsafe, request.action != .pause {
                 throw ServiceError.unsafePath("The download staging path is not a private regular file.")
+            }
+            if request.action != .pause, observedJob.state != .completed,
+               let count = observation.regularFileByteCount {
+                guard observedJob.state != .cancelled || observedJob.receivedByteCount > 0 else {
+                    throw ServiceError.unsafePath("Move the unexpected file out of cancelled download staging first.")
+                }
+                let file = try StagedFile(at: stagingURL(for: observedJob), expectedByteCount: count)
+                guard hasTransferEvidence(for: observedJob) || matchesPendingRemoval(file, for: observedJob) else {
+                    throw ServiceError.unsafePath("Move the unexpected file out of download staging before continuing.")
+                }
+                partial = file
+            } else {
+                partial = nil
             }
             commit = try await catalogStore.commitDownloadJobControl(
                 request,
@@ -244,39 +332,60 @@ public actor DownloadManager {
         progressAttempts.removeValue(forKey: request.jobID)
         if stopping { activeTasks[request.jobID]?.cancel() }
         var result = commit.listing
-        if commit.shouldRemoveStagingFile {
-            try removeJobOwnedFileIfPresent(at: stagingURL(for: commit.previousJob))
+        if request.action != .pause { pendingPartialRemovals.removeValue(forKey: request.jobID) }
+        if commit.shouldRemoveStagingFile, let partial {
+            // Resume and Retry clear the byte count before attempting cleanup.
+            // Keep authority for that exact file if the first unlink fails.
+            if let next = result.jobs.first(where: { $0.id == request.jobID }),
+               next.state == .queued || next.state == .cancelled, let eventID = next.events.last?.id {
+                pendingPartialRemovals[request.jobID] = PendingPartialRemoval(eventID: eventID, seal: partial.seal)
+            }
+            try partial.requireCurrent()
+            try removeJobOwnedFileIfPresent(at: partial.url, matching: partial.input)
+            pendingPartialRemovals.removeValue(forKey: request.jobID)
         }
         if commit.requiresHistoryRemovalFinalization {
-            if let completedURL = completedURL(for: commit.previousJob) {
-                try removeJobOwnedFileIfPresent(at: completedURL)
-                try removeEmptyParentIfOwned(
-                    completedURL.deletingLastPathComponent(),
-                    beneath: completedDirectory
-                )
+            if let completed {
+                guard completed.url == completedURL(for: commit.previousJob) else {
+                    throw ServiceError.unsafePath("The completed download path changed.")
+                }
+                try completed.requireCurrent()
+                try removeJobOwnedFileIfPresent(at: completed.url, matching: completed.input)
+                try removeEmptyParentIfOwned(completed.url.deletingLastPathComponent())
             }
             result = try await catalogStore.removeDownloadJob(
                 id: request.jobID,
                 expectedRevision: request.expectedRevision
             )
+            directoryPins.removeValue(forKey: completedDirectory.appendingPathComponent(request.jobID.uuidString).path)
+            completedSeals.removeValue(forKey: request.jobID)
         }
         return result
     }
 
-    /// A cancelled row with zero retained bytes is the durable cleanup intent.
-    /// Retrying this bounded reconciliation on reads makes transient unlink
-    /// failures and process termination replayable without ever reusing bytes.
-    private func reconcileCancelledCleanup() async {
+    /// A zero-byte cancellation records intent, not file identity. Only a
+    /// matching observation from this manager can authorize a cleanup retry.
+    /// After a restart, preserve unexpected files for the operator to move.
+    private func reconcileCancelledCleanup(applying jobID: UUID? = nil) async {
+        guard !pendingPartialRemovals.isEmpty else { return }
         let observedControls = completedControls
         guard let listing = try? await catalogStore.downloadListing(),
               observedControls == completedControls else { return }
         // A retry may already be writing to the same path. Only the manager
         // that still sees the cancelled generation may honor cleanup intent.
         for job in listing.jobs where job.state == .cancelled && job.receivedByteCount == 0
-            && activeTasks[job.id] == nil {
+            && activeTasks[job.id] == nil && (job.id == jobID || !controlInFlightJobIDs.contains(job.id)) {
+            guard let receipt = pendingPartialRemovals[job.id], receipt.eventID == job.events.last?.id else { continue }
             let observation = downloadPartialFileObservation(for: job)
-            guard observation.state != .unsafe else { continue }
-            try? removeJobOwnedFileIfPresent(at: stagingURL(for: job))
+            if observation.state == .missing { pendingPartialRemovals.removeValue(forKey: job.id) }
+            guard let count = observation.regularFileByteCount else { continue }
+            do {
+                let file = try StagedFile(at: stagingURL(for: job), expectedByteCount: count)
+                guard file.seal == receipt.seal else { continue }
+                try file.requireCurrent()
+                try removeJobOwnedFileIfPresent(at: file.url, matching: file.input)
+                pendingPartialRemovals.removeValue(forKey: job.id)
+            } catch { continue }
         }
     }
 
@@ -327,16 +436,36 @@ public actor DownloadManager {
     }
 
     private func scheduleAvailableJob() async {
-        guard activeTasks.isEmpty,
-              let listing = try? await catalogStore.downloadListing(),
-              activeTasks.isEmpty, // Another caller may have claimed the one transfer slot.
-              let job = listing.jobs
-                .filter({ $0.state == .queued && !controlInFlightJobIDs.contains($0.id) })
-                .sorted(by: { $0.createdAt < $1.createdAt })
-                .first else { return }
+        guard activeTasks.isEmpty else { return }
+        let id = UUID()
+        schedulingReadID = id
+        guard let listing = try? await catalogStore.downloadListing() else { return }
+        finishSchedulingRead(id: id, listing: listing)
+    }
+
+    private func finishSchedulingRead(id: UUID, listing: DownloadListing) {
+        guard schedulingReadID == id else { return }
+        schedulingReadID = nil
+        guard activeTasks.isEmpty else { return }
+        // If the catalog could neither claim nor fail a queued event, do
+        // not dispatch it in a tight loop. A new Resume or Retry event is
+        // independently eligible. Keep only the bounded current queue.
+        // A queued row needs a matching event. Only an explicit control can
+        // retire an unresolved row or give it a new queue event.
+        let pending = listing.jobs.filter { $0.state == .queued }
+        let queued = pending.filter { $0.events.last?.kind == .queued }
+        hasUnconfirmedQueuedWork = pending.count != queued.count
+        attemptedQueueEvents = attemptedQueueEvents.filter { id, event in
+            queued.contains { $0.id == id && $0.events.last?.id == event }
+        }
+        guard let job = queued
+                .filter({ !controlInFlightJobIDs.contains($0.id) && $0.events.last?.id != attemptedQueueEvents[$0.id] })
+                .min(by: { $0.createdAt < $1.createdAt }),
+              let eventID = job.events.last?.id else { return }
+        attemptedQueueEvents[job.id] = eventID
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.run(jobID: job.id)
+            await self.run(jobID: job.id, queuedEventID: eventID)
             await self.finished(jobID: job.id)
         }
         activeTasks[job.id] = task
@@ -347,9 +476,11 @@ public actor DownloadManager {
         await scheduleAvailableJob()
     }
 
-    private func run(jobID: UUID) async {
+    private func run(jobID: UUID, queuedEventID: UUID) async {
+        var unclaimedEvent: UUID? = queuedEventID
         do {
-            guard var job = try await catalogStore.downloadJob(id: jobID), job.state == .queued else { return }
+            guard var job = try await catalogStore.downloadJob(id: jobID), job.state == .queued,
+                  job.events.last?.kind == .queued, job.events.last?.id == queuedEventID else { return }
             guard let provider = try await catalogStore.installedDownloadProvider(
                 providerID: job.providerID,
                 version: job.providerVersion,
@@ -365,6 +496,7 @@ public actor DownloadManager {
                 message: "Checking managed staging and storage capacity.",
                 advanceRevision: false
             )
+            unclaimedEvent = nil
             try Task.checkCancellation()
             try preflight(job: job)
             try await transfer(job: &job, artifact: artifact)
@@ -372,9 +504,9 @@ public actor DownloadManager {
             // A transport can end on its own. Only a control that retired
             // this task has already committed a replacement state.
             guard !Task.isCancelled else { return }
-            await fail(jobID: jobID, error: DownloadManagerError.transferInterrupted)
+            await fail(jobID: jobID, error: DownloadManagerError.transferInterrupted, unclaimedEvent: unclaimedEvent)
         } catch {
-            await fail(jobID: jobID, error: error)
+            await fail(jobID: jobID, error: error, unclaimedEvent: unclaimedEvent)
         }
     }
 
@@ -422,6 +554,9 @@ public actor DownloadManager {
                 let result = try await transferWithRestart(
                     request, job: &job, allowResume: artifact.supportsRangeRequests
                 )
+                guard try privateParent(of: destination) != nil else { throw DownloadManagerError.stagingChanged }
+                let staging = try StagedFile(at: destination, expectedByteCount: artifact.byteCount)
+                defer { try? staging.input.close() }
                 let expectedVerificationJob = job
                 job.receivedByteCount = result.totalByteCount
                 job.resolvedURL = result.resolvedURLForCatalog
@@ -434,12 +569,12 @@ public actor DownloadManager {
                     replacing: expectedVerificationJob,
                     advanceRevision: false
                 )
-                let digest = try await sha256File(at: destination, expectedByteCount: artifact.byteCount)
+                let digest = try await staging.digest()
                 job.actualSHA256 = digest
                 guard digest == artifact.sha256 else {
                     let expectedChecksumFailureJob = job
                     job.verificationState = .failed
-                    try removeJobOwnedFileIfPresent(at: destination)
+                    try removeJobOwnedFileIfPresent(at: destination, matching: staging.input)
                     job.receivedByteCount = 0
                     job.updatedAt = Date()
                     try await catalogStore.updateDownloadJobWithoutListing(
@@ -464,13 +599,18 @@ public actor DownloadManager {
                     replacing: expectedVerificationPassedJob,
                     advanceRevision: false
                 )
-                try await finishVerified(job: &job, artifact: artifact, at: destination)
+                try await finishVerified(job: &job, artifact: artifact, staging: staging)
                 return
+            } catch DownloadManagerError.stagingChanged {
+                throw DownloadManagerError.stagingChanged
             } catch is CancellationError {
                 throw CancellationError()
             } catch DownloadTransportError.cancelled {
                 throw DownloadTransportError.cancelled
             } catch {
+                // Local import or publication failures cannot be repaired by
+                // downloading the same verified bytes from another mirror.
+                guard job.verificationState != .verified else { throw error }
                 lastError = error
                 let expectedMirrorFailureJob = job
                 job.retryCount += 1
@@ -502,6 +642,7 @@ public actor DownloadManager {
         allowResume: Bool
     ) async throws -> DownloadTransferResult {
         try Task.checkCancellation()
+        guard try privateParent(of: request.destinationURL) != nil else { throw DownloadManagerError.stagingChanged }
         var next = request
         if request.resumeOffset > 0 {
             // Pin the original inode across the response and catalog decision.
@@ -598,7 +739,7 @@ public actor DownloadManager {
     private func finishVerified(
         job: inout DownloadJob,
         artifact: DownloadProviderArtifact,
-        at stagingURL: URL
+        staging: StagedFile
     ) async throws {
         let expectedCompletionJob: DownloadJob
         if job.automaticallyImport {
@@ -612,42 +753,50 @@ public actor DownloadManager {
             )
             expectedCompletionJob = job
             let catalog = try await library.catalogSnapshot()
-            if let existing = catalog.images.first(where: {
-                $0.sha256 == artifact.sha256 && $0.byteCount == artifact.byteCount
-            }) {
-                job.imageID = existing.id
-                try removeJobOwnedFileIfPresent(at: stagingURL)
-                appendEvent(
-                    .importCompleted,
-                    "Verified content already exists in the managed library; reused its canonical image.",
-                    to: &job,
-                    at: Date()
-                )
-            } else {
-                let image = try await verifiedImporter(
-                    stagingURL,
-                    artifact,
-                    importOperationID(for: job)
-                )
-                guard image.sha256 == artifact.sha256, image.byteCount == artifact.byteCount else {
-                    throw ServiceError.importFailed("Post-download import disagreed with verified provider metadata.")
+            try staging.requireCurrent()
+            let image: ManagedBootImage
+            let message: String
+            do {
+                if let existing = catalog.images.first(where: {
+                    $0.sha256 == artifact.sha256 && $0.byteCount == artifact.byteCount
+                }) {
+                    try await library.requireDownloadDuplicate(existing)
+                    image = existing
+                    message = "Verified content already exists in the managed library; reused its canonical image."
+                } else {
+                    image = try await verifiedImporter(staging.input, staging.url, artifact, importOperationID(for: job))
+                    message = "Verified ISO imported into the managed library."
                 }
-                job.imageID = image.id
-                try removeJobOwnedFileIfPresent(at: stagingURL)
-                appendEvent(.importCompleted, "Verified ISO imported into the managed library.", to: &job, at: Date())
+            } catch {
+                try staging.requireCurrent()
+                throw error
             }
+            try staging.requireCurrent()
+            guard image.sha256 == artifact.sha256, image.byteCount == artifact.byteCount else {
+                throw ServiceError.importFailed("Post-download import disagreed with verified provider metadata.")
+            }
+            try removeJobOwnedFileIfPresent(at: staging.url, matching: staging.input)
+            job.imageID = image.id
+            appendEvent(.importCompleted, message, to: &job, at: Date())
         } else {
             expectedCompletionJob = job
             let directory = completedDirectory.appendingPathComponent(job.id.uuidString, isDirectory: true)
-            try Self.createOrValidatePrivateDirectory(directory)
             let destination = directory.appendingPathComponent(job.filename)
             guard destination.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL else {
                 throw ServiceError.unsafePath("The completed download escaped its managed directory.")
             }
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try removeJobOwnedFileIfPresent(at: destination)
+            try staging.requireCurrent()
+            guard let source = try privateParent(of: staging.url),
+                  let target = try privateParent(of: destination, create: true) else {
+                throw DownloadManagerError.stagingChanged
             }
-            try FileManager.default.moveItem(at: stagingURL, to: destination)
+            guard renameatx_np(
+                source.fileDescriptor, staging.url.lastPathComponent,
+                target.fileDescriptor, destination.lastPathComponent, UInt32(RENAME_EXCL)
+            ) == 0 else {
+                throw ServiceError.importFailed("Could not move the verified download to a new, unused destination.")
+            }
+            completedSeals[job.id] = try staging.requireMovedFile(at: destination)
             job.completedRelativePath = "completed/\(job.id.uuidString)/\(job.filename)"
         }
         let now = Date()
@@ -681,15 +830,23 @@ public actor DownloadManager {
         )
     }
 
-    private func fail(jobID: UUID, error: Error) async {
+    private func fail(jobID: UUID, error: Error, unclaimedEvent: UUID?) async {
         guard var job = try? await catalogStore.downloadJob(id: jobID),
-              !Task.isCancelled, job.state != .paused, job.state != .cancelled else { return }
+              !Task.isCancelled, job.state != .paused, !job.state.isTerminal else { return }
+        if let unclaimedEvent {
+            guard job.state == .queued, job.events.last?.kind == .queued,
+                  job.events.last?.id == unclaimedEvent else { return }
+        } else if job.state == .queued { return }
         let expectedJob = job
         let now = Date()
         job.state = .failed
         job.completedAt = now
         job.updatedAt = now
         job.failureCode = failureCode(for: error)
+        if job.failureCode == "stagingChanged" {
+            job.verificationState = .failed
+            job.actualSHA256 = nil
+        }
         job.failureMessage = String(error.localizedDescription.prefix(2_048))
         appendEvent(.failed, job.failureMessage ?? "Download failed.", to: &job, at: now)
         try? await catalogStore.updateDownloadJobWithoutListing(
@@ -719,6 +876,9 @@ public actor DownloadManager {
     }
 
     private func preflight(job: DownloadJob) throws {
+        guard try privateParent(of: stagingURL(for: job), create: true) != nil else {
+            throw DownloadManagerError.stagingChanged
+        }
         let existing = max(0, safeRegularFileSize(at: stagingURL(for: job)) ?? 0)
         let remaining = max(0, job.expectedByteCount - existing)
         let importCopy = job.automaticallyImport ? job.expectedByteCount : 0
@@ -738,19 +898,42 @@ public actor DownloadManager {
         return job.resolvedURL.map { $0.absoluteString.utf8.elementsEqual(original.absoluteString.utf8) } ?? true
     }
 
+    private func hasTransferEvidence(for job: DownloadJob) -> Bool {
+        // Pause, preflight and interruption do not write bytes. An earlier
+        // source selection stops counting when a new queue entry is recorded.
+        job.receivedByteCount > 0 || job.events.last(where: {
+            $0.kind == .queued || $0.kind == .sourceSelected
+        })?.kind == .sourceSelected
+    }
+
+    private func matchesPendingRemoval(_ file: StagedFile, for job: DownloadJob) -> Bool {
+        guard let receipt = pendingPartialRemovals[job.id] else { return false }
+        return receipt.eventID == job.events.last(where: { $0.kind == .queued })?.id && receipt.seal == file.seal
+    }
+
     private func reconcilePartialFile(
         for job: inout DownloadJob,
         artifact: DownloadProviderArtifact,
         source: DownloadProviderSource
     ) throws {
-        let actualSize = safeRegularFileSize(at: stagingURL(for: job))
-        if actualSize == nil {
+        let observation = downloadPartialFileObservation(for: job)
+        if observation.state == .unsafe { throw DownloadManagerError.stagingChanged }
+        guard let actualSize = observation.regularFileByteCount else {
+            pendingPartialRemovals.removeValue(forKey: job.id)
             job.receivedByteCount = 0
             job.etag = nil
             job.lastModified = nil
             return
         }
-        guard actualSize == job.receivedByteCount, actualSize! < job.expectedByteCount else {
+        if !hasTransferEvidence(for: job) {
+            let file = try StagedFile(at: stagingURL(for: job), expectedByteCount: actualSize)
+            guard matchesPendingRemoval(file, for: job) else { throw DownloadManagerError.stagingChanged }
+            try file.requireCurrent()
+            try removeJobOwnedFileIfPresent(at: file.url, matching: file.input)
+            pendingPartialRemovals.removeValue(forKey: job.id)
+            return
+        }
+        guard actualSize == job.receivedByteCount, actualSize < job.expectedByteCount else {
             try resetPartial(for: &job, message: "Partial-file metadata changed; restarted from byte zero.")
             return
         }
@@ -813,6 +996,7 @@ public actor DownloadManager {
         case DownloadTransportError.incomplete: "truncatedResponse"
         case DownloadManagerError.insufficientCapacity: "insufficientCapacity"
         case DownloadManagerError.checksumMismatch: "checksumMismatch"
+        case DownloadManagerError.stagingChanged: "stagingChanged"
         case DownloadManagerError.transferInterrupted: "transferInterrupted"
         default: "downloadFailed"
         }
@@ -846,7 +1030,11 @@ public actor DownloadManager {
 
     private func downloadPartialFileObservation(for job: DownloadJob) -> DownloadPartialFileObservation {
         let url = stagingURL(for: job)
-        guard url.path.hasPrefix(downloadsDirectory.path + "/") else {
+        do {
+            guard try privateParent(of: url) != nil else {
+                return .init(stagingRelativePath: job.stagingRelativePath, state: .missing)
+            }
+        } catch {
             return .init(stagingRelativePath: job.stagingRelativePath, state: .unsafe)
         }
         var metadata = stat()
@@ -869,7 +1057,7 @@ public actor DownloadManager {
     }
 
     private func safeRegularFileSize(at url: URL) -> Int64? {
-        guard url.path.hasPrefix(downloadsDirectory.path + "/") else { return nil }
+        guard (try? privateParent(of: url)) != nil else { return nil }
         var metadata = stat()
         guard lstat(url.path, &metadata) == 0,
               metadata.st_mode & S_IFMT == S_IFREG,
@@ -879,11 +1067,9 @@ public actor DownloadManager {
     }
 
     private func removeJobOwnedFileIfPresent(at url: URL, matching partial: FileHandle? = nil) throws {
-        guard url.path.hasPrefix(downloadsDirectory.path + "/") else {
-            throw ServiceError.unsafePath("The download cleanup target escaped its managed root.")
-        }
+        guard let parent = try privateParent(of: url) else { return }
         var metadata = stat()
-        if lstat(url.path, &metadata) != 0 {
+        if fstatat(parent.fileDescriptor, url.lastPathComponent, &metadata, AT_SYMLINK_NOFOLLOW) != 0 {
             guard errno == ENOENT else { throw ServiceError.importFailed("Could not inspect download cleanup state.") }
             return
         }
@@ -899,61 +1085,145 @@ public actor DownloadManager {
                 throw DownloadTransportError.unsafeDestination
             }
         }
-        try managedFileRemover(url)
-    }
-
-    private func removeEmptyParentIfOwned(_ url: URL, beneath root: URL) throws {
-        guard url.standardizedFileURL.deletingLastPathComponent() == root.standardizedFileURL else { return }
-        let contents = try FileManager.default.contentsOfDirectory(atPath: url.path)
-        if contents.isEmpty { try FileManager.default.removeItem(at: url) }
-    }
-
-    private func sha256File(at url: URL, expectedByteCount: Int64) async throws -> String {
-        let descriptor = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
-        guard descriptor >= 0 else { throw ServiceError.importFailed("Could not open the completed download for verification.") }
-        defer { Darwin.close(descriptor) }
-        var metadata = stat()
-        guard fstat(descriptor, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFREG,
-              metadata.st_uid == geteuid(),
-              metadata.st_nlink == 1,
-              Int64(metadata.st_size) == expectedByteCount else {
-            throw ServiceError.importFailed("The completed download changed before verification.")
+        if let managedFileRemover {
+            try managedFileRemover(url)
+        } else if unlinkat(parent.fileDescriptor, url.lastPathComponent, 0) != 0, errno != ENOENT {
+            throw ServiceError.importFailed("Could not remove the managed download.")
         }
-        var digest = SHA256()
-        var total: Int64 = 0
-        var buffer = [UInt8](repeating: 0, count: 4 * 1_024 * 1_024)
-        while true {
+    }
+
+    private func verifiedCompletion(for job: DownloadJob) async throws -> StagedFile? {
+        guard let url = completedURL(for: job), try privateParent(of: url) != nil else { return nil }
+        var metadata = stat()
+        if lstat(url.path, &metadata) != 0, errno == ENOENT { return nil }
+        guard job.state == .completed, !job.automaticallyImport,
+              job.verificationState == .verified, job.actualSHA256 == job.expectedSHA256,
+              let file = try? StagedFile(at: url, expectedByteCount: job.expectedByteCount),
+              completedSeals[job.id].map({ $0 == file.seal }) ?? true,
+              try await file.digest() == job.expectedSHA256 else {
+            throw ServiceError.unsafePath("Move the unexpected file out of the completed download folder first.")
+        }
+        return file
+    }
+
+    private func removeEmptyParentIfOwned(_ directory: URL) throws {
+        guard directory.deletingLastPathComponent().path == completedDirectory.path,
+              let root = directoryPins[completedDirectory.path],
+              let pin = directoryPins[directory.path],
+              try Self.checkedDirectory(directory, matching: pin, create: false) != nil else { return }
+        // Never enumerate then recursively delete. A sibling can appear at any time.
+        if unlinkat(root.fileDescriptor, directory.lastPathComponent, AT_REMOVEDIR) != 0,
+           errno != ENOENT, errno != ENOTEMPTY, errno != EEXIST {
+            throw ServiceError.importFailed("Could not remove the empty completed download folder.")
+        }
+    }
+
+    /// Keep the inode alive until the final move or cleanup. Recheck the
+    /// complete seal after suspending so in-place changes are caught too.
+    private struct StagedFile: Sendable {
+        let url: URL
+        let input: FileHandle
+        let seal: ReadOnlyISODescriptorVerifier.Seal
+
+        init(at url: URL, expectedByteCount: Int64) throws {
+            let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+            guard fd >= 0 else { throw DownloadManagerError.stagingChanged }
+            var metadata = stat()
+            guard fstat(fd, &metadata) == 0,
+                  metadata.st_mode & S_IFMT == S_IFREG, metadata.st_uid == geteuid(),
+                  metadata.st_nlink == 1, Int64(metadata.st_size) == expectedByteCount else {
+                Darwin.close(fd)
+                throw DownloadManagerError.stagingChanged
+            }
+            self.url = url
+            self.input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            self.seal = ReadOnlyISODescriptorVerifier.seal(metadata: metadata)
+        }
+
+        func digest() async throws -> String {
+            let result: ReadOnlyISODescriptorVerifier.Verification
+            do {
+                result = try await ReadOnlyISODescriptorVerifier.verify(
+                    descriptor: input.fileDescriptor, expectedByteCount: seal.byteCount, label: "staged download"
+                )
+            } catch {
+                try requireCurrent()
+                throw error
+            }
+            try requireCurrent()
+            guard result.seal == seal, let digest = result.sha256 else { throw DownloadManagerError.stagingChanged }
+            return digest
+        }
+
+        func requireCurrent() throws {
             try Task.checkCancellation()
-            let count = Darwin.read(descriptor, &buffer, buffer.count)
-            if count == 0 { break }
-            guard count > 0 else { throw ServiceError.importFailed("Could not read the completed download for verification.") }
-            digest.update(data: Data(buffer.prefix(count)))
-            total += Int64(count)
-            guard total <= expectedByteCount else { throw DownloadTransportError.responseTooLarge }
+            var metadata = stat()
+            guard lstat(url.path, &metadata) == 0,
+                  ReadOnlyISODescriptorVerifier.seal(metadata: metadata) == seal else {
+                throw DownloadManagerError.stagingChanged
+            }
         }
-        guard total == expectedByteCount else {
-            throw DownloadTransportError.incomplete(expected: expectedByteCount, actual: total)
+
+        func requireMovedFile(at destination: URL) throws -> ReadOnlyISODescriptorVerifier.Seal {
+            // A rename can update ctime. Check identity, size and mtime.
+            var metadata = stat()
+            guard lstat(destination.path, &metadata) == 0 else { throw DownloadManagerError.stagingChanged }
+            let moved = ReadOnlyISODescriptorVerifier.seal(metadata: metadata)
+            guard moved.device == seal.device, moved.inode == seal.inode, moved.linkCount == 1,
+                  moved.byteCount == seal.byteCount, moved.ownerUserID == seal.ownerUserID,
+                  moved.mode == seal.mode, moved.modifiedSeconds == seal.modifiedSeconds,
+                  moved.modifiedNanoseconds == seal.modifiedNanoseconds else { throw DownloadManagerError.stagingChanged }
+            return moved
         }
-        return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private nonisolated static func createOrValidatePrivateDirectory(_ url: URL) throws {
-        let fileManager = FileManager.default
-        if !fileManager.fileExists(atPath: url.path) {
-            try fileManager.createDirectory(
-                at: url,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
+    /// Only preflight and publication can create a missing child. Observation
+    /// and cleanup must not recreate folders moved away by the operator.
+    private func privateParent(of url: URL, create: Bool = false) throws -> FileHandle? {
+        let folder = url.deletingLastPathComponent()
+        let legacy = downloadsDirectory.appendingPathComponent("downloads", isDirectory: true)
+        var parents = [downloadsDirectory]
+        if folder.deletingLastPathComponent().path == completedDirectory.path,
+           UUID(uuidString: folder.lastPathComponent)?.uuidString == folder.lastPathComponent {
+            parents.append(completedDirectory)
+        } else if folder.path != jobsDirectory.path && folder.path != legacy.path {
+            throw ServiceError.unsafePath("The download path escaped its managed directory.")
         }
+        parents.append(folder)
+        for directory in parents {
+            guard let pin = try Self.checkedDirectory(
+                directory, matching: directoryPins[directory.path], create: create && directory.path != downloadsDirectory.path
+            ) else { return nil }
+            directoryPins[directory.path] = pin
+        }
+        return directoryPins[folder.path]
+    }
+
+    private nonisolated static func checkedDirectory(
+        _ url: URL, matching pin: FileHandle? = nil, create: Bool
+    ) throws -> FileHandle? {
+        let unsafe = ServiceError.unsafePath("The managed download folder changed or is no longer private.")
         var metadata = stat()
-        guard lstat(url.path, &metadata) == 0,
-              metadata.st_mode & S_IFMT == S_IFDIR,
-              metadata.st_uid == geteuid(),
-              (metadata.st_mode & 0o077) == 0 else {
-            throw ServiceError.invalidConfiguration("The managed Downloads directory must be an owner-controlled private directory.")
+        if lstat(url.path, &metadata) != 0 {
+            guard errno == ENOENT else { throw unsafe }
+            guard create else { return nil }
+            guard mkdir(url.path, 0o700) == 0 else { throw unsafe }
+            return try checkedDirectory(url, create: false)
         }
+        guard metadata.st_mode & S_IFMT == S_IFDIR, metadata.st_uid == geteuid(),
+              metadata.st_mode & 0o077 == 0 else { throw unsafe }
+        let handle: FileHandle
+        if let pin {
+            handle = pin
+        } else {
+            let fd = Darwin.open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+            guard fd >= 0 else { throw unsafe }
+            handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        }
+        var original = stat()
+        guard fstat(handle.fileDescriptor, &original) == 0,
+              original.st_dev == metadata.st_dev, original.st_ino == metadata.st_ino else { throw unsafe }
+        return handle
     }
 
     public nonisolated static func volumeAvailableCapacity(at url: URL) throws -> Int64? {

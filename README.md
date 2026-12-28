@@ -20,9 +20,10 @@ offers and preview the menu a PC will see. Your router assigns IP addresses
 through DHCP. When you start the server, the Mac supplies boot instructions
 through **proxyDHCP**. Opening the app leaves the server off.
 
-> **R0 qualification in progress** · [Draft recovery #4](https://github.com/T-J-X/iPXEase/pull/4)
-> brings the October source back into review. The current candidate has no
-> qualified installer. [Check the remaining Mac work](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md).
+> **October source recovery is integrated on `master`.**
+> Native installation and release qualification remain open.
+> [Current native queue](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
+> · [Mac acceptance checklist](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#mac-acceptance-checklist)
 
 <picture>
   <source media="(max-width: 740px)" srcset="Docs/readme-assets/ipxe-flow-narrow.svg">

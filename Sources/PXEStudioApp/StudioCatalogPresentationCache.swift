@@ -1,17 +1,139 @@
 import Foundation
+import PXECore
 
 struct StudioCatalogPresentationCacheRecord: Codable, Equatable, Sendable {
-    static let schemaVersion = 1
+    static let schemaVersion = 2
 
     var schemaVersion = Self.schemaVersion
     var savedAt: Date
-    var images: [StudioBootImage]
-    var profiles: [StudioBootProfile]
+    private var imageRows: [ImageRow]
+    private var profileRows: [ProfileRow]
+
+    var images: [StudioBootImage] { imageRows.map(\.presentation) }
+    var profiles: [StudioBootProfile] { profileRows.map(\.presentation) }
+
+    var canPresent: Bool {
+        (!imageRows.isEmpty || !profileRows.isEmpty)
+            && Set(imageRows.map(\.id)).count == imageRows.count
+            && Set(profileRows.map(\.id)).count == profileRows.count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, savedAt
+        case imageRows = "images"
+        case profileRows = "profiles"
+    }
+
+    init(savedAt: Date, images: [StudioBootImage], profiles: [StudioBootProfile]) {
+        self.savedAt = savedAt
+        imageRows = images.map(ImageRow.init)
+        profileRows = profiles.map(ProfileRow.init)
+    }
+
+    func hasSameCatalog(as other: Self) -> Bool {
+        schemaVersion == other.schemaVersion && imageRows == other.imageRows && profileRows == other.profileRows
+    }
+
+    // Both schema versions decode through the same display fields. Keep
+    // command lines, source paths, arbitrary metadata and notes out of the
+    // first frame. A display name can still be derived from a filename.
+    private struct ImageRow: Codable, Equatable, Sendable {
+        let id: UUID
+        let name: String
+        let release: String
+        let family: StudioImageFamily
+        let recipeID: String?
+        let architecture: String
+        let sizeBytes: Int64
+        let readiness: StudioImageReadiness
+        let secureBoot: Bool
+        let firmwareModes: [String]
+        let supportedFirmware: [PXECore.FirmwareMode]
+        let checksum: String
+        let importedAt: Date
+        let edition: String?
+        let isReferencedOnly: Bool
+
+        init(_ image: StudioBootImage) {
+            id = image.id
+            name = image.name
+            release = image.release
+            family = image.family
+            recipeID = image.recipeID
+            architecture = image.architecture
+            sizeBytes = image.sizeBytes
+            readiness = image.readiness
+            secureBoot = image.secureBoot
+            firmwareModes = image.firmwareModes
+            supportedFirmware = image.supportedFirmware
+            checksum = image.checksum
+            importedAt = image.importedAt
+            edition = image.edition
+            isReferencedOnly = image.isReferencedOnly
+        }
+
+        var presentation: StudioBootImage {
+            StudioBootImage(
+                id: id, name: name, release: release, family: family, recipeID: recipeID,
+                architecture: architecture, sizeBytes: sizeBytes, readiness: readiness,
+                secureBoot: secureBoot, firmwareModes: firmwareModes, supportedFirmware: supportedFirmware,
+                checksum: checksum, importedAt: importedAt, edition: edition, isReferencedOnly: isReferencedOnly
+            )
+        }
+    }
+
+    // This allowlist is also the decoder for v1. Never restore an answer file,
+    // script, boot arguments or customization into a first-frame profile.
+    private struct ProfileRow: Codable, Equatable, Sendable {
+        let id: UUID
+        let name: String
+        let subtitle: String
+        let imageID: UUID?
+        let isEnabled: Bool
+        let isDefault: Bool
+        let timeoutSeconds: Int
+        let firmware: String
+        let sortOrder: Int
+        let allowedFirmware: [PXECore.FirmwareMode]
+        let installMode: PXECore.BootInstallMode
+        let windowsSMBMode: PXECore.WindowsSMBProfileMode
+        let revision: UInt64
+        let createdAt: Date
+        let updatedAt: Date
+
+        init(_ profile: StudioBootProfile) {
+            id = profile.id
+            name = profile.name
+            subtitle = profile.subtitle
+            imageID = profile.imageID
+            isEnabled = profile.isEnabled
+            isDefault = profile.isDefault
+            timeoutSeconds = profile.timeoutSeconds
+            firmware = profile.firmware
+            sortOrder = profile.sortOrder
+            allowedFirmware = profile.allowedFirmware
+            installMode = profile.installMode
+            windowsSMBMode = profile.windowsSMBMode
+            revision = profile.revision
+            createdAt = profile.createdAt
+            updatedAt = profile.updatedAt
+        }
+
+        var presentation: StudioBootProfile {
+            StudioBootProfile(
+                id: id, name: name, subtitle: subtitle, imageID: imageID,
+                isEnabled: isEnabled, isDefault: isDefault, timeoutSeconds: timeoutSeconds,
+                firmware: firmware, sortOrder: sortOrder, allowedFirmware: allowedFirmware,
+                installMode: installMode, windowsSMBMode: windowsSMBMode,
+                revision: revision, createdAt: createdAt, updatedAt: updatedAt
+            )
+        }
+    }
 }
 
-/// A presentation-only cache for the first app frame. It never contains
-/// service state, credentials, publication authority, or qualification
-/// receipts. The helper's first authoritative snapshot always replaces it.
+/// Presentation rows for the first app frame. They cannot authorize
+/// publication, indicate live service health or supply installer settings.
+/// A fresh snapshot replaces the rows before the operator can edit them.
 actor StudioCatalogPresentationCache {
     nonisolated let fileURL: URL
     // Renew an unchanged, actively observed catalog well before load's
@@ -31,6 +153,7 @@ actor StudioCatalogPresentationCache {
     nonisolated static var defaultFileURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("PXEase", isDirectory: true)
+            // Keep the v1 location so a normal successful save replaces legacy bytes.
             .appendingPathComponent("catalog-presentation-v1.plist", isDirectory: false)
     }
 
@@ -50,10 +173,10 @@ actor StudioCatalogPresentationCache {
             StudioCatalogPresentationCacheRecord.self,
             from: data
         ),
-        record.schemaVersion == StudioCatalogPresentationCacheRecord.schemaVersion,
+        record.schemaVersion == 1 || record.schemaVersion == StudioCatalogPresentationCacheRecord.schemaVersion,
         record.savedAt <= Date().addingTimeInterval(60),
         record.savedAt >= Date().addingTimeInterval(-30 * 24 * 60 * 60),
-        !record.images.isEmpty || !record.profiles.isEmpty else {
+        record.canPresent else {
             return nil
         }
         return record
@@ -66,10 +189,7 @@ actor StudioCatalogPresentationCache {
             profiles: profiles
         )
         guard record != lastSavedRecord else { return }
-        if let lastSavedRecord,
-           record.schemaVersion == lastSavedRecord.schemaVersion,
-           images == lastSavedRecord.images,
-           profiles == lastSavedRecord.profiles {
+        if let lastSavedRecord, record.hasSameCatalog(as: lastSavedRecord) {
             let elapsed = date.timeIntervalSince(lastSavedRecord.savedAt)
             if elapsed >= 0, elapsed < Self.renewalInterval { return }
         }

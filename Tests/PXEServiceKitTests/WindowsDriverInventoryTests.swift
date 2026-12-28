@@ -7,7 +7,7 @@ struct WindowsDriverInventoryTests {
     @Test("bounded INF inventory extracts provider, architecture, and hardware IDs")
     func inventoriesExtractedDrivers() throws {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pxease-driver-(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("pxease-driver-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -66,10 +66,102 @@ struct WindowsDriverInventoryTests {
         #expect(record.catalogRelativePath == "driver.cat")
     }
 
+    @Test("CopyFiles verifies the source of a rename and direct files in either section order",
+          arguments: [false, true])
+    func verifiesCopySources(listFirst: Bool) throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ipxease-driver-copy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let declarations = """
+        [Version]
+        Provider="Example; Labs" ; vendor
+        [Manufacturer]
+        Example=Models,NTamd64
+        [Models.NTamd64]
+        %Device%=Install,PCI\\VEN_1234&DEV_5678
+        [Install]
+        CopyFiles=Payload
+        CopyFiles=@direct.dll ; installation files
+        """
+        let list = """
+        [Payload]
+        installed.sys,source.sys,,2
+        companion.sys,,,2
+        """
+        let pieces = listFirst ? [list, declarations] : [declarations, list]
+        try pieces.joined(separator: "\n").write(
+            to: root.appendingPathComponent("driver.inf"), atomically: true, encoding: .utf8
+        )
+        let filenames = ["companion.sys", "direct.dll", "source.sys"]
+        for name in filenames {
+            try Data("fixture".utf8).write(to: root.appendingPathComponent(name))
+        }
+        let inspection = try WindowsDriverInventory.inspect(url: root)
+        let record = try #require(inspection.records.first)
+        #expect(record.provider == #""Example; Labs""#)
+        #expect(record.payloadRelativePaths == filenames)
+        try Data("destination".utf8).write(to: root.appendingPathComponent("installed.sys"))
+        for name in filenames {
+            let file = root.appendingPathComponent(name)
+            try FileManager.default.removeItem(at: file)
+            #expect(throws: WindowsDriverInventoryError.missingPayload(name)) {
+                try WindowsDriverInventory.inspect(url: root)
+            }
+            try Data("fixture".utf8).write(to: file)
+        }
+    }
+
+    @Test("Inventory preserves quoted copy names in a nested package")
+    func quotedCopyNames() throws {
+        let names = ["direct,variant.dll", "source,part.sys", "source;log.sys"]
+        let inspection = try inspectCopies(#"""
+        CopyFiles=@"direct,variant.dll"
+        CopyFiles=Payload
+        [Payload]
+        "installed,stage.sys","source,part.sys",,2
+        "installed=log.sys","source;log.sys",,2 ; trailing comment
+        """#, names: names)
+        #expect(inspection.records.first?.payloadRelativePaths == names.map { "bundle/\($0)" })
+        #expect(throws: WindowsDriverInventoryError.missingPayload("bundle/source,part.sys")) {
+            try inspectCopies("CopyFiles=List\n[List]\ninstalled.sys,\"source,part.sys\"", names: ["source"])
+        }
+    }
+
+    @Test("An empty or unfinished copy reference is malformed",
+          arguments: ["", " ; no value", ",List", "List,", "List,,List", "@", "\"\"", "@\"sample.sys"])
+    func malformedCopyReference(_ declaration: String) throws {
+        #expect(throws: WindowsDriverInventoryError.malformedINF) {
+            try inspectCopies("CopyFiles=\(declaration)\n[List]\nsample.sys", names: ["sample.sys"])
+        }
+    }
+
+    private func inspectCopies(_ declarations: String, names: [String]) throws -> WindowsDriverSourceInspection {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ipxease-copy-fields-\(UUID())", isDirectory: true)
+        let folder = root.appendingPathComponent("bundle", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try """
+        [Version]
+        Provider=Example
+        [Manufacturer]
+        Example=Models,NTamd64
+        [Models.NTamd64]
+        %Device%=Install,PCI\\VEN_1234&DEV_5678
+        [Install]
+        \(declarations)
+        """.write(to: folder.appendingPathComponent("sample.inf"), atomically: true, encoding: .utf8)
+        for name in names {
+            try Data("fixture".utf8).write(to: folder.appendingPathComponent(name))
+        }
+        return try WindowsDriverInventory.inspect(url: root)
+    }
+
     @Test("RST executables are recognized but never executed or treated as injected")
     func recognizesSelfExtractingExecutableWithoutExecution() throws {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Intel-RST.exe")
+            .appendingPathComponent("Intel-RST-\(UUID().uuidString).exe")
         defer { try? FileManager.default.removeItem(at: url) }
         var data = Data(repeating: 0, count: 512)
         data[0] = 0x4D
@@ -174,9 +266,9 @@ struct WindowsDriverInventoryTests {
     @Test("symlinked driver sources fail closed")
     func rejectsSymlinkSource() throws {
         let target = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pxease-driver-target-(UUID().uuidString)")
+            .appendingPathComponent("pxease-driver-target-\(UUID().uuidString)")
         let link = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pxease-driver-link-(UUID().uuidString)")
+            .appendingPathComponent("pxease-driver-link-\(UUID().uuidString)")
         try Data("not a driver".utf8).write(to: target, options: .atomic)
         defer {
             try? FileManager.default.removeItem(at: target)

@@ -12,6 +12,8 @@ output_root="${OUTPUT_ROOT:-$project_root/dist/local-helper}"
 configuration="${CONFIGURATION:-Release}"
 marketing_version="${MARKETING_VERSION:-0.1.0}"
 build_number="${BUILD_NUMBER:-1}"
+source "$project_root/Scripts/distribution-config.zsh"
+ipxease_require_build_number "$build_number"
 architectures="${ARCHS:-arm64 x86_64}"
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 toolchain_root="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p 2>/dev/null || true)}"
@@ -120,7 +122,6 @@ require_file "$project_root/Scripts/LocalInstaller/components.plist"
 for forbidden in SIGN_IDENTITY TEAM_ID INSTALLER_SIGN_IDENTITY; do
   [[ -z "${(P)forbidden:-}" ]] || { echo "$forbidden is not accepted by the local-helper lane." >&2; exit 64; }
 done
-[[ "$build_number" =~ '^[1-9][0-9]*$' ]] || { echo "BUILD_NUMBER must be a positive integer." >&2; exit 64; }
 
 /usr/bin/python3 "$project_root/Scripts/verify-runtime-inputs.py"
 /bin/mkdir -p "$output_root/archives" "$output_root/backups"
@@ -238,8 +239,31 @@ env DEVELOPER_DIR="$toolchain_root" SYSTEM_DEVELOPER_DIR="$toolchain_root" \
   -packageAuthorizationProvider netrc \
   ONLY_ACTIVE_ARCH=NO MACOSX_DEPLOYMENT_TARGET=26.0 \
   MARKETING_VERSION="$marketing_version" CURRENT_PROJECT_VERSION="$build_number" \
+  PXE_STUDIO_SPARKLE_FEED_URL= \
   CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM=
+
+# A private install pins both CDHashes. An app-only update would break the pair.
+# Check the actual archive too, including overrides from an external xcconfig.
+if ! /usr/bin/env -i DEVELOPER_DIR="$toolchain_root" /usr/bin/python3 -I - \
+    "$archived_app/Contents/Info.plist" 2>/dev/null <<'PYTHON_PRIVATE_FEED'
+import plistlib
+import sys
+
+class UniqueKeys(dict):
+    def __setitem__(self, key, value):
+        if key in self:
+            raise ValueError("Duplicate property-list key")
+        super().__setitem__(key, value)
+
+with open(sys.argv[1], "rb") as source:
+    feed = plistlib.load(source, dict_type=UniqueKeys)["SUFeedURL"]
+sys.exit(0 if feed == "" else 1)
+PYTHON_PRIVATE_FEED
+then
+  echo "The private archive requires an empty SUFeedURL. Check build settings and rebuild the paired installer." >&2
+  exit 65
+fi
 
 for artifact in \
   "$archived_app/Contents/MacOS/IPXease" \
@@ -263,41 +287,78 @@ verify_required_architecture \
 require_file "$archived_app/Contents/Library/LaunchDaemons/dev.pxestudio.daemon.plist"
 require_file "$archived_app/Contents/Resources/ThirdParty/manifest.json"
 qualification_root="$archived_app/Contents/Resources/QualificationBundle"
-for qualification_file in \
-  README.md \
-  SOURCE_IDENTITY \
-  SHA256SUMS \
-  Scripts/cleanup-stale-q0-transactions.sh \
-  Scripts/q0-capture-process-pids.sh \
-  Scripts/run-phase0-evidence.sh \
-  Scripts/run-q0-product-transaction.sh \
-  Scripts/run-pass07-windows-diagnostic-smb-build95.sh \
-  Scripts/run-pass07-windows-attended-smb-build95.sh \
-  Scripts/run-pass07-windows-unattended-smb-build95.sh \
-  Scripts/run-pass10-windows-attended-smb-build115.sh \
-  Scripts/run-pass10-windows-unattended-smb-build115.sh \
-  Scripts/run-pass10-windows-attended-smb-build116.sh \
-  Scripts/run-pass10-windows-unattended-smb-build116.sh \
-  Scripts/validate-runtime-manifest.swift \
-  Sources/PXECore/MiniTFTPPayloadManifest.swift \
-  Sources/PXEServiceKit/MiniTFTP.swift \
-  Sources/PXEStudioApp/InProcessStudioService.swift; do
-  require_file "$qualification_root/$qualification_file"
-done
+qualification_files=(
+  README.md
+  SOURCE_IDENTITY
+  Scripts/cleanup-stale-q0-transactions.sh
+  Scripts/q0-capture-process-pids.sh
+  Scripts/run-phase0-evidence.sh
+  Scripts/run-q0-product-transaction.sh
+  Scripts/run-pass07-windows-diagnostic-smb-build95.sh
+  Scripts/run-pass07-windows-attended-smb-build95.sh
+  Scripts/run-pass07-windows-unattended-smb-build95.sh
+  Scripts/run-pass10-windows-attended-smb-build115.sh
+  Scripts/run-pass10-windows-unattended-smb-build115.sh
+  Scripts/run-pass10-windows-attended-smb-build116.sh
+  Scripts/run-pass10-windows-unattended-smb-build116.sh
+  Scripts/validate-runtime-manifest.swift
+  Sources/PXECore/MiniTFTPPayloadManifest.swift
+  Sources/PXEServiceKit/MiniTFTP.swift
+  Sources/PXEStudioApp/InProcessStudioService.swift
+)
 (
+  # Inspect the closed set of paths before reading, normalizing or signing.
+  # Xcode can change owner writability when staging its archive.
+  /usr/bin/python3 -I - "$qualification_root" "${qualification_files[@]}" <<'PYTHON_QUALIFICATION'
+from pathlib import Path
+import stat
+import sys
+
+root = Path(sys.argv[1])
+files = {Path(name) for name in sys.argv[2:]} | {Path("SHA256SUMS")}
+directories = {parent for name in files for parent in name.parents}
+try:
+    for parent in (root.parents[2], root.parents[1], root.parents[0]):
+        if not stat.S_ISDIR(parent.lstat().st_mode):
+            raise ValueError("linked or missing archive directory")
+    for directory in sorted(directories, key=lambda path: len(path.parts)):
+        folder = root / directory
+        expected = {p.name for p in files | directories if p != directory and p.parent == directory}
+        if not stat.S_ISDIR(folder.lstat().st_mode) or {p.name for p in folder.iterdir()} != expected:
+            raise ValueError(f"unexpected qualification layout in {directory}")
+    for name in sorted(files):
+        info = (root / name).lstat()
+        expected_mode = 0o555 if name.suffix == ".sh" else 0o444
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & ~0o200 != expected_mode):
+            raise ValueError(f"invalid qualification file or permissions for {name}")
+except (OSError, ValueError) as error:
+    print(f"Cannot verify the private qualification bundle. {error}", file=sys.stderr)
+    sys.exit(65)
+PYTHON_QUALIFICATION
   cd "$qualification_root"
+  export LC_ALL=C
+  # Recreate project.yml's complete manifest from the claimed commit. Checking
+  # only the supplied rows misses omitted inputs and rehashed stale sources.
+  commit="$(/usr/bin/git -C "$project_root" rev-parse HEAD)"
+  tree="$(/usr/bin/git -C "$project_root" rev-parse "$commit^{tree}")"
+  qualification_input() {
+    local input="$1"
+    case "$input" in
+      SOURCE_IDENTITY) printf 'schema=1\ncommit=%s\ntree=%s\n' "$commit" "$tree"; return ;;
+      README.md) input="Resources/App/QualificationBundle/README.md" ;;
+    esac
+    /usr/bin/git -C "$project_root" cat-file blob "$commit:$input"
+  }
+  for qualification_file in "${(@o)qualification_files}"; do
+    digest="$(qualification_input "$qualification_file" | /usr/bin/shasum -a 256)" || exit 65
+    printf '%s  ./%s\n' "${digest%% *}" "$qualification_file"
+  done | /usr/bin/cmp -s - SHA256SUMS || {
+    echo "The bundled qualification source commit, tree or manifest differs from the package source." >&2
+    exit 65
+  }
   /usr/bin/shasum -a 256 --check SHA256SUMS
 )
-qualification_source_commit="$(/usr/bin/awk -F= '$1 == "commit" { print $2; exit }' "$qualification_root/SOURCE_IDENTITY")"
-qualification_source_tree="$(/usr/bin/awk -F= '$1 == "tree" { print $2; exit }' "$qualification_root/SOURCE_IDENTITY")"
-[[ "$qualification_source_commit" == "$(/usr/bin/git -C "$project_root" rev-parse HEAD)" ]] || {
-  echo "The bundled qualification source commit does not match the package source." >&2
-  exit 65
-}
-[[ "$qualification_source_tree" == "$(/usr/bin/git -C "$project_root" rev-parse HEAD^{tree})" ]] || {
-  echo "The bundled qualification source tree does not match the package source." >&2
-  exit 65
-}
 archived_marketing_version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$archived_app/Contents/Info.plist")"
 archived_build_number="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$archived_app/Contents/Info.plist")"
 if [[ "$archived_marketing_version" != "$marketing_version" ||
@@ -322,7 +383,7 @@ fi
 # ad-hoc re-sign below writes a fresh CodeResources seal; make the staging
 # copy owner-writable first so the signing commands cannot emit a misleading
 # permission diagnostic while still returning success.
-/usr/bin/find -P "$archived_app" -exec /bin/chmod u+rwX {} +
+/usr/bin/find -P "$archived_app" ! -type l -exec /bin/chmod u+rwX {} +
 
 /usr/bin/codesign --force --sign - --timestamp=none --options runtime \
   --identifier dev.pxestudio.daemon \
@@ -416,7 +477,7 @@ payload_root="$staging_root/payload"
 # normalize only this disposable payload staging tree before that walk so
 # pkgbuild cannot emit misleading write diagnostics. The exact protected
 # manifest and launch plist modes are restored immediately below.
-/usr/bin/find -P "$payload_root" -exec /bin/chmod u+rwX {} +
+/usr/bin/find -P "$payload_root" ! -type l -exec /bin/chmod u+rwX {} +
 /bin/chmod 0755 "$payload_root/Library" "$payload_root/Library/Application Support" "$payload_root/Library/Application Support/PXEase"
 /bin/chmod 0755 "$payload_root/Library/LaunchDaemons"
 # `ditto --norsrc` keeps literal Finder/resource-fork sidecars out of the

@@ -308,8 +308,9 @@ struct StudioDevicesView: View {
                 DisclosureGroup("Publication and service details") {
                     VStack(alignment: .leading, spacing: StudioSpacing.small) {
                         LabeledContent("Service identity", value: serviceIdentityText)
-                        LabeledContent("Active publication", value: activeGenerationText)
-                        Text(activePublicationDetail)
+                        let publication = model.presentedBootMenu.currentPublication
+                        LabeledContent("Active publication", value: activeGenerationText(publication))
+                        Text(activePublicationDetail(publication))
                         Text("Client observations come from the selected wired network. IPXease does not scan the LAN.")
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -579,8 +580,8 @@ struct StudioDevicesView: View {
         return "\(model.snapshot.selectedInterface) · \(model.snapshot.serverAddress)"
     }
 
-    private var activeGenerationText: String {
-        guard let menu = model.snapshot.activeBootMenu else { return "Not reported" }
+    private func activeGenerationText(_ menu: BootMenuPublicationSnapshot?) -> String {
+        guard let menu else { return "Not reported" }
         switch menu.state {
         case .active:
             return menu.generationID.map { "Generation \($0.uuidString.prefix(8))" } ?? "Generation identity unavailable"
@@ -589,9 +590,9 @@ struct StudioDevicesView: View {
         }
     }
 
-    private var activePublicationDetail: String {
-        guard let menu = model.snapshot.activeBootMenu else {
-            return "The helper snapshot omitted Active publication metadata."
+    private func activePublicationDetail(_ menu: BootMenuPublicationSnapshot?) -> String {
+        guard let menu, menu.state == .active else {
+            return "Refresh service status to check the published menu."
         }
         if menu.desiredMatchesActive == false {
             return "Desired catalog differs from Active."

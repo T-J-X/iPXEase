@@ -34,6 +34,10 @@ struct IPXERendererTests {
         #expect(script.hasPrefix("#!ipxe\n"))
         #expect(script.contains("choose --timeout 8000 --default ubuntu"))
         #expect(script.contains("chain http://192.168.50.10:8080/boot/image/ubuntu.ipxe"))
+        for entry in entries {
+            let route = endpoint.url(for: entry.scriptPath)
+            #expect(script.contains(":\(entry.id)\nchain \(route) || goto failed\nexit 0\n"))
+        }
         #expect(script.contains(":local\nexit 0"))
     }
 
@@ -50,10 +54,29 @@ struct IPXERendererTests {
             entries: [entry],
             defaultEntryID: "ubuntu"
         )
-        #expect(script.contains("chain http://192.168.50.10:8080/boot/profile/ubuntu.ipxe"))
+        let route = "http://192.168.50.10:8080/boot/profile/ubuntu.ipxe"
+        #expect(script.contains("chain \(route) || goto failed\nexit 0\n"))
         #expect(!script.contains("iseq "))
         #expect(!script.contains("menu "))
         #expect(!script.contains("choose "))
+    }
+
+    @Test("Legacy capture exits locally when its exact default is UEFI only")
+    func legacyCaptureRequiresCompatibleDefault() throws {
+        let bios = try IPXEMenuEntry(
+            id: "bios", title: "Recovery", allowedFirmware: [.legacyBIOS],
+            scriptPath: ManagedRelativePath("boot/profile/recovery.ipxe")
+        )
+        let uefi = try IPXEMenuEntry(
+            id: "uefi", title: "Installer", allowedFirmware: [.uefiX64],
+            scriptPath: ManagedRelativePath("boot/profile/install.ipxe")
+        )
+        let script = try IPXEScriptRenderer.renderLegacyCaptureMenu(
+            endpoint: endpoint, entries: [bios, uefi], defaultEntryID: uefi.id
+        )
+        #expect(!script.contains("chain "))
+        #expect(script.contains("no compatible capture profile"))
+        #expect(script.hasSuffix("exit 0\n"))
     }
 
     @Test("Menu entries are advertised only to compatible BIOS or UEFI clients")
@@ -142,6 +165,7 @@ struct IPXERendererTests {
         let script = try IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: entry)
         #expect(script.contains("image%20one/vmlinuz"))
         #expect(script.contains("initrd=initrd ip=dhcp boot=casper"))
+        #expect(script.contains("boot || goto failed\nexit 0\n"))
 
         do {
             _ = try IPXEBootEntry(
@@ -176,6 +200,16 @@ struct IPXERendererTests {
         #expect(kernel.lowerBound < initrd.lowerBound)
         #expect(initrd.lowerBound < shim.lowerBound)
         #expect(shim.lowerBound < boot.lowerBound)
+        #expect(script.contains("boot || goto failed\nexit 0\n"))
+    }
+
+    @Test("A returning chain stops before the failure menu")
+    func chainedScriptReturn() throws {
+        let path = try ManagedRelativePath("boot/profile/recovery.ipxe")
+        let entry = try IPXEBootEntry(id: "tools", title: "Tools", payload: .chain(script: path))
+        let script = try IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: entry)
+        #expect(script.contains("chain \(endpoint.url(for: path)) || goto failed\nexit 0\n"))
+        #expect(script.contains(":failed\necho Boot failed"))
     }
 
     @Test("Linux arguments reject iPXE control-flow tokens")
@@ -252,6 +286,7 @@ struct IPXERendererTests {
         let script = try IPXEScriptRenderer.renderBootScript(endpoint: endpoint, entry: entry)
         #expect(script.contains("kernel http://192.168.50.10:8080/boot/wimboot"))
         #expect(script.contains("initrd --name boot.wim http://192.168.50.10:8080/assets/win/sources/boot.wim boot.wim"))
+        #expect(script.contains("boot || goto failed\nexit 0\n"))
     }
 }
 

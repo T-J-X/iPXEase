@@ -1,10 +1,67 @@
 import Foundation
 import PXECore
+import SQLite3
 import Testing
 @testable import PXEServiceKit
 
 @Suite("Durable download-provider catalog")
 struct DownloadProviderCatalogTests {
+    @Test("A persisted download keeps its own exact paths across a catalog reopen")
+    func retainedPathBinding() async throws {
+        let root = try downloadCatalogDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("catalog.sqlite3")
+        let store = CatalogStore(catalogURL: url)
+        let provider = try DownloadProviderManifest.verifiedBuiltInUbuntu()
+        let artifact = try provider.manifest.artifact(id: "ubuntu-24.04.4-desktop-amd64")
+        let installed = try await store.installDownloadProvider(provider, activate: true, expectedRevision: 0)
+        let id = UUID()
+        let created = Date(timeIntervalSince1970: 1_780_000_100)
+        let job = DownloadJob(
+            id: id, providerID: provider.manifest.providerID, providerVersion: provider.manifest.version,
+            providerManifestSHA256: provider.manifestSHA256, artifactID: artifact.id,
+            artifactDisplayName: artifact.displayName, filename: artifact.filename,
+            destinationMode: .downloadOnly, automaticallyImport: false,
+            expectedByteCount: artifact.byteCount, expectedSHA256: artifact.sha256,
+            stagingRelativePath: "jobs/\(id.uuidString).part", createdAt: created, updatedAt: created,
+            events: [.init(sequence: 0, timestamp: created, kind: .queued, message: "Download queued.")]
+        )
+        _ = try await store.insertDownloadJob(job, expectedRevision: installed.revision)
+
+        func changeRow(_ statement: String) throws {
+            var database: OpaquePointer?
+            let opened = sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READWRITE, nil)
+            defer { sqlite3_close_v2(database) }
+            try #require(opened == SQLITE_OK)
+            try #require(sqlite3_exec(database, statement, nil, nil, nil) == SQLITE_OK)
+            try #require(sqlite3_changes(database) == 1)
+        }
+
+        for mutation in [
+            "staging_relative_path = 'jobs/\(UUID().uuidString).part'",
+            "completed_relative_path = 'completed/\(id.uuidString)/other.iso'",
+            "staging_relative_path = staging_relative_path || char(0) || 'tail'",
+            "filename = CAST(filename AS BLOB)"
+        ] {
+            try changeRow("UPDATE download_job SET \(mutation)")
+            let reopened = CatalogStore(catalogURL: url)
+            await #expect(throws: ServiceError.self) { _ = try await reopened.downloadJob(id: id) }
+            await #expect(throws: ServiceError.self) { _ = try await reopened.downloadListing() }
+            try changeRow("""
+                UPDATE download_job SET staging_relative_path = 'jobs/\(id.uuidString).part',
+                    completed_relative_path = NULL, filename = CAST(filename AS TEXT)
+                """)
+            #expect(try await reopened.downloadJob(id: id) == job)
+        }
+
+        var historical = job
+        historical.stagingRelativePath = "downloads/\(id.uuidString.lowercased()).partial"
+        try changeRow("UPDATE download_job SET staging_relative_path = '\(historical.stagingRelativePath)'")
+        let migrated = CatalogStore(catalogURL: url)
+        #expect(try await migrated.downloadJob(id: id) == historical)
+        #expect(try await migrated.downloadListing().jobs == [historical])
+    }
+
     @Test("provider and resumable job history are immutable, revisioned, and restart-stable")
     func providerAndJobLifecycle() async throws {
         let root = try downloadCatalogDirectory()
@@ -59,6 +116,12 @@ struct DownloadProviderCatalogTests {
         let inserted = try await store.insertDownloadJob(job, expectedRevision: 1)
         #expect(inserted.revision == 2)
         #expect(inserted.jobs == [job])
+
+        var renamed = job
+        renamed.filename = "different.iso"
+        await #expect(throws: ServiceError.self) {
+            _ = try await store.updateDownloadJob(renamed, advanceRevision: false)
+        }
 
         job.state = .downloading
         job.receivedByteCount = 8 * 1_024 * 1_024

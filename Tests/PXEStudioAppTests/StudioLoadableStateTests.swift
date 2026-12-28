@@ -66,6 +66,30 @@ struct StudioLoadableStateTests {
         #expect(state.observedAt == currentDate)
     }
 
+    @Test("late completion cannot replace an unconfirmed server request or finish its successor")
+    func unconfirmedServerHistory() throws {
+        var tracker = StudioOperationTracker()
+        let firstID = tracker.begin(.server, label: "Start")
+        let first = try #require(firstID)
+        tracker.finish(.server, id: first, outcome: .unconfirmed)
+        let secondID = tracker.begin(.server, label: "Stop")
+        let second = try #require(secondID)
+        tracker.finish(.server, id: first, outcome: .succeeded)
+
+        #expect(tracker.active[.server]?.id == second)
+        let record = try #require(tracker.history.first)
+        #expect(record.id == first)
+        #expect(!record.isActive)
+        #expect(record.outcome == .unconfirmed)
+        #expect(record.outcome.detail?.contains("Refresh server status") == true)
+        tracker.finish(.server, id: second, outcome: .failed("Unavailable"))
+        #expect(!tracker.isActive(.server))
+        #expect(tracker.history.map(\.id) == [second, first])
+        #expect(tracker.history.map(\.outcome) == [.failed("Unavailable"), .unconfirmed])
+        #expect(tracker.history.first?.outcome.detail == "Unavailable")
+        #expect(StudioOperationOutcome.cancelled.detail == nil)
+    }
+
     @Test("aggregate revision domains serialize unrelated target requests")
     func aggregateDomainsAreSingleFlight() {
         var tracker = StudioOperationTracker()
@@ -85,6 +109,79 @@ struct StudioActivityUpdatesTests {
     private enum Row: String, Identifiable, Sendable {
         case first, second, newest
         var id: String { rawValue }
+    }
+
+    @Test("Removal notices are session-only and exclude paths and audit messages")
+    func removalNoticeScope() throws {
+        var history = StudioRemovalWarningHistory()
+        let copy = ResolvedImageRemovalTarget(
+            target: .managedImageLocation(UUID()), ownership: .pxeStudioManaged,
+            exactPath: "/fixture/private.iso", exists: true
+        )
+        let catalog = ResolvedImageRemovalTarget(target: .catalogRecord, ownership: .metadata, exists: true)
+        for (targets, title) in [
+            ([copy], "Managed copy removed from the catalog"),
+            ([copy, catalog], "Image removed from the catalog"),
+            ([], "Removal recorded in the catalog")
+        ] {
+            var audit = ImageRemovalAuditResult(
+                operationID: UUID(), imageID: UUID(), removedTargets: targets, catalogRevision: 8,
+                cleanupPending: false, message: "Sensitive audit details."
+            )
+            let command = audit.operationID
+            let completed = history.record(.init(commandID: command, auditResult: audit))
+            #expect(!completed)
+            audit.cleanupPending = true
+            let result = ImageRemovalResponse(commandID: command, auditResult: audit)
+            let accepted = history.record(result)
+            #expect(accepted)
+            let event = try #require(history.warnings.first)
+            #expect(event.id == audit.operationID)
+            #expect(event.title == title)
+            #expect(event.level == .warning)
+            #expect(event.category == .removalNotice)
+            #expect(event.accessibilityHint.contains("only during this app session"))
+            #expect(!event.accessibilityValue.contains("private.iso"))
+            #expect(!event.accessibilityValue.contains(audit.message))
+            let repeated = history.record(result)
+            #expect(!repeated)
+            #expect(history.warnings.first == event)
+        }
+        #expect(history.warnings.count == 3)
+    }
+
+    @Test("Bounded removal notices preserve replay order and retire old snapshot entries")
+    func removalNoticeLimit() throws {
+        var history = StudioRemovalWarningHistory()
+        var stale: [StudioActivityEvent] = []
+        for index in 0..<19 {
+            let operationID = UUID()
+            let response = ImageRemovalResponse(commandID: operationID, auditResult: .init(
+                operationID: operationID, imageID: UUID(), removedTargets: [], catalogRevision: 1,
+                cleanupPending: true, message: "Fixture"
+            ))
+            // Move the clock backward at each receipt. Follow Newest still
+            // needs receipt order, including when a service event intervenes.
+            let time = Date(timeIntervalSince1970: Double(1_000 - index))
+            let accepted = history.record(response, at: time)
+            #expect(accepted)
+            stale.insert(try #require(history.warnings.first), at: 0)
+        }
+        #expect(history.warnings.count == 16)
+        let latest = try #require(history.warnings.first)
+        func event(_ id: UUID, _ time: Date) -> StudioActivityEvent {
+            StudioActivityEvent(id: id, date: time, level: .info, title: "Fixture", detail: "", symbol: "info.circle")
+        }
+        let ordered = [event(UUID(), .distantPast), event(UUID(), .distantFuture)]
+        let replay = [event(latest.id, .now), ordered[0], ordered[0], ordered[1]] + stale
+        let visible = history.merging(replay, limit: 512)
+        #expect(visible.filter { $0.category == .general } == ordered)
+        #expect(visible.filter { $0.category == .removalNotice } == history.warnings)
+        #expect(history.merging(visible, limit: 512) == visible)
+        #expect(history.merging([], limit: 512).first == latest)
+        #expect(history.merging(replay, limit: 1) == [latest])
+        #expect(history.merging(replay, limit: 0).isEmpty)
+        #expect(history.merging([], limit: 512) == history.warnings)
     }
 
     @Test("Pause captures every row even with zero matches and a changing live journal")
@@ -138,6 +235,29 @@ struct StudioActivityUpdatesTests {
 
 @Suite("Download history confirmation")
 struct StudioDownloadConfirmationTests {
+    @Test("a staging warning identifies only the affected job inside the library")
+    func stagingRecovery() throws {
+        var job = try makeCancelledJob()
+        #expect(job.stagingRecoveryPath == nil)
+        job.state = .failed
+        job.verificationState = .failed
+        job.failureCode = "stagingChanged"
+        job.failureMessage = "File changed"
+        try job.validate()
+        #expect(StudioDownloadEvidence(job) == .failed)
+        #expect(job.stagingRecoveryPath == "Support/Downloads/jobs/\(job.id.uuidString).part")
+        job.stagingRelativePath = "downloads/\(job.id.uuidString.lowercased()).partial"
+        try job.validate()
+        #expect(job.stagingRecoveryPath == "Support/Downloads/" + job.stagingRelativePath)
+        job.failureCode = "checksumMismatch"
+        #expect(job.stagingRecoveryPath == nil)
+        job.failureCode = "stagingChanged"
+        job.stagingRelativePath = "jobs/\(UUID().uuidString).part"
+        #expect(job.stagingRecoveryPath == nil)
+        job.stagingRelativePath = "../outside.part"
+        #expect(job.stagingRecoveryPath == nil)
+    }
+
     @Test("spoken transfer progress waits for the last byte, even on very large downloads")
     func progressAnnouncement() throws {
         var job = try makeCancelledJob()

@@ -9,7 +9,8 @@ migration_companion_directory="${migration_companion_path:h}"
 
 # Administrator-only, fixed-path product rename. This does not migrate user
 # preferences, catalogs, source media, managed media, or authenticated XPC IDs.
-# Installer callers run prepare after quiesce and retire after new-pair checks.
+# Installer callers run read-only preflight before quiesce, prepare under
+# the migration lock after quiesce, and retire after new-pair checks.
 legacy_app='/Applications/PXE Studio.app'
 modern_app='/Applications/IPXease.app'
 application_identifier='dev.pxestudio.app'
@@ -40,12 +41,12 @@ catalog_verifier=''
 
 fail() { print -u2 -- "IPXease migration: $*"; exit 65; }
 usage() {
-  print -u2 -- 'Usage: product-migration.zsh prepare|retire [--team-id PINNED10CHAR]'
+  print -u2 -- 'Usage: product-migration.zsh preflight|prepare|retire [--team-id PINNED10CHAR]'
   print -u2 -- '       product-migration.zsh rollback [--journal-id migration-ID]'
   exit 64
 }
 (( EUID == 0 )) || { print -u2 -- 'Product migration requires an explicit administrator invocation.'; exit 77; }
-[[ "$script_action" == prepare || "$script_action" == retire || "$script_action" == rollback ]] || usage
+[[ "$script_action" == preflight || "$script_action" == prepare || "$script_action" == retire || "$script_action" == rollback ]] || usage
 shift
 while (( $# > 0 )); do
   case "$1" in
@@ -106,6 +107,7 @@ trusted_parents() {
   done
   trusted_applications_parent
   if ! exists "$pair_root"; then
+    [[ "$script_action" != preflight ]] || return 0
     /bin/mkdir -m 0755 "$pair_root"
     /bin/chmod -N "$pair_root"
   fi
@@ -311,7 +313,7 @@ assert_no_helper_processes() {
   fi
 }
 assert_no_recovery_ledgers() {
-  local support_path state_path ledger_path mount_root
+  local support_path state_path ledger_path mount_root shares pending
   for support_path in '/Library/Application Support/PXE Studio' "$pair_root"; do
     exists "$support_path" || continue
     trusted_directory "$support_path"
@@ -323,12 +325,15 @@ assert_no_recovery_ledgers() {
     done
     ledger_path="$state_path/smb-shares.json"
     if exists "$ledger_path"; then
-      [[ -f "$ledger_path" && ! -L "$ledger_path" && "$(/usr/bin/tr -d '[:space:]' < "$ledger_path")" == '[]' ]] || fail 'Stop or repair services; an SMB recovery ledger remains.'
+      [[ -f "$ledger_path" && ! -L "$ledger_path" ]] &&
+        shares="$(/usr/bin/tr -d '[:space:]' < "$ledger_path")" && [[ "$shares" == '[]' ]] ||
+        fail 'Cannot confirm an empty SMB recovery ledger. Stop or repair services first.'
     fi
     mount_root="$state_path/windows-mounts"
     if exists "$mount_root"; then
       [[ -d "$mount_root" && ! -L "$mount_root" ]] || fail 'Unexpected Windows mount ledger type.'
-      [[ -z "$(/usr/bin/find -P "$mount_root" -mindepth 1 -maxdepth 1 -print -quit)" ]] || fail 'Stop or repair services; a Windows mount recovery ledger remains.'
+      pending="$(/usr/bin/find -P "$mount_root" -mindepth 1 -maxdepth 1 -print -quit)" && [[ -z "$pending" ]] ||
+        fail 'Cannot confirm an empty Windows mount ledger. Stop or repair services first.'
     fi
   done
 }
@@ -377,11 +382,13 @@ acquire_lock() {
 initialize_journal_root() {
   trusted_parents
   if ! exists "$journal_root"; then
+    [[ "$script_action" != preflight ]] || return 0
     /bin/mkdir -m 0700 "$journal_root"
     /bin/chmod -N "$journal_root"
   fi
   trusted_directory "$journal_root"
   [[ "$(/usr/bin/stat -f '%Lp' "$journal_root")" == 700 ]] || fail 'Migration journal root must be private (0700).'
+  [[ "$script_action" != preflight ]] || return 0
   acquire_lock
 }
 load_journal() {
@@ -640,21 +647,43 @@ locate_old_app() {
 }
 
 prepare_migration() {
-  local authentication_lane active_status scratch_file
-  if ! exists "$legacy_app"; then
+  local authentication_lane active_status phase_value saved_team scratch_file
+  if ! exists "$legacy_app" && ! exists "$journal_root"; then
     print -- 'No legacy application needs a branding snapshot.'
-    return
+    return 0
   fi
   initialize_journal_root
+  if exists "$legacy_app"; then
+    ! exists "$modern_app" || fail 'Both application paths exist. Recover the previous installation before updating.'
+    trusted_directory "$legacy_app"
+  fi
+  # A rollback changes phase before it changes status. Check both even when
+  # the old app is still in the journal, before another package can replace
+  # the installed pair or supersede the active recovery record.
+  if exists "$active_file"; then
+    load_journal
+    active_status="$(plist_value "$journal_dir/record.plist" status)"
+    phase_value="$(plist_value "$journal_dir/record.plist" phase)"
+    case "$active_status:$phase_value" in
+      retired:retired)
+        ! exists "$legacy_app" || fail "A retired migration conflicts with the legacy path: $journal_id"
+        trusted_directory "$journal_dir/LegacyApp.app"
+        saved_team="$(plist_value "$journal_dir/old-identity.plist" teamIdentifier)" || fail 'Missing migration team identity.'
+        [[ "$saved_team" == "$team_identifier" ]] || fail 'Retirement team differs from the prepared snapshot.'
+        ;;
+      rolledBack:rolledBack)
+        exists "$legacy_app" && ! exists "$journal_dir/LegacyApp.app" || fail "A completed rollback has unexpected legacy paths: $journal_id"
+        ;;
+      *) fail "A previous migration needs recovery first: $journal_id" ;;
+    esac
+  fi
+  if [[ "$script_action" == preflight ]] || ! exists "$legacy_app"; then
+    return 0
+  fi
   assert_offline
   read_registered_program
   [[ -z "$registered_program" ]] || fail 'Quiesce the exact helper before preparing the migration.'
   assert_no_helper_processes
-  if exists "$active_file"; then
-    load_journal
-    active_status="$(plist_value "$journal_dir/record.plist" status)"
-    [[ "$active_status" == retired || "$active_status" == rolledBack ]] || fail "A prepared migration needs recovery first: $journal_id"
-  fi
   [[ -n "$team_identifier" ]] && authentication_lane=developerID || authentication_lane=privateExactPair
   verify_bundle "$legacy_app" 'PXE Studio' "$authentication_lane" "$team_identifier" "$pair_file"
   if exists "$launch_file"; then
@@ -951,7 +980,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 case "$script_action" in
-  prepare) prepare_migration ;;
+  preflight|prepare) prepare_migration ;;
   retire) retire_migration ;;
   rollback) rollback_migration ;;
 esac

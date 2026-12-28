@@ -76,6 +76,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var recipePackActivationCalls: [RecipePackActivationRequest] = []
     var recipePackRollbackCalls: [RecipePackRollbackRequest] = []
     var recipePackRemovalCalls: [RecipePackRemovalRequest] = []
+    var hostedDownloadActivity: (() async -> Bool)?
     var downloadListingResults: [Result<DownloadListing, any Error>] = []
     var downloadMutationResults: [Result<DownloadJobMutationResult, any Error>] = []
     var downloadSourceMutationResults: [Result<DownloadSourceMutationResult, any Error>] = []
@@ -93,6 +94,7 @@ final class StudioServiceStub: StudioServiceFacade {
     var imageLocationPrimaryCalls: [(locationID: UUID, imageID: UUID, expectedRevision: UInt64)] = []
     var managedCopyRemovalPreflightResults: [Result<StudioImageRemovalPreflight, any Error>] = []
     var managedCopyRemovalPreflightCalls: [(imageID: UUID, locationID: UUID)] = []
+    var imageRemovalPreflightHandler: (@MainActor (UUID) async throws -> StudioImageRemovalPreflight)?
     var imageRemovalExecutionResults: [Result<StudioSnapshot, any Error>] = []
     var imageRemovalExecutionCalls: [StudioImageRemovalPreflight] = []
     var libraryTaxonomyResults: [Result<StudioLibraryTaxonomy, any Error>] = []
@@ -122,7 +124,9 @@ final class StudioServiceStub: StudioServiceFacade {
     var stopResults: [Result<StudioSnapshot, any Error>] = []
     var stopCalls = 0
     var startCalls = 0
+    var startHandler: (() async throws -> StudioSnapshot)?
     var startQualificationCaptureCalls = 0
+    var qualificationEvidenceModes: [StudioQualificationEvidence] = []
     var qualificationCaptureRequests: [(
         configuration: StudioServerConfiguration,
         imageID: UUID,
@@ -160,6 +164,7 @@ final class StudioServiceStub: StudioServiceFacade {
         hostsProxyDHCPForUserAccount _: DaemonUserAccount?
     ) async throws -> StudioSnapshot {
         startCalls += 1
+        if let startHandler { return try await startHandler() }
         return initialSnapshot
     }
 
@@ -173,6 +178,7 @@ final class StudioServiceStub: StudioServiceFacade {
         clientBinding: String?
     ) async throws -> StudioSnapshot {
         startQualificationCaptureCalls += 1
+        qualificationEvidenceModes.append(StudioQualificationEvidence.current)
         qualificationCaptureRequests.append((
             configuration, imageID, profileID, firmware, windowsSMBMode, clientBinding
         ))
@@ -217,6 +223,10 @@ final class StudioServiceStub: StudioServiceFacade {
         guard !helperMaintenanceResults.isEmpty else { return initialSnapshot }
         return try helperMaintenanceResults.removeFirst().get()
     }
+    func hasUnsettledHostedDownloads() async -> Bool {
+        await hostedDownloadActivity?() ?? false
+    }
+
     func refreshSnapshot() async throws -> StudioSnapshot {
         refreshSnapshotCalls += 1
         if let refreshSnapshotHandler {
@@ -444,8 +454,9 @@ final class StudioServiceStub: StudioServiceFacade {
         return try catalogOperationsResults.removeFirst().get()
     }
 
-    func preflightImageRemoval(imageID _: UUID) async throws -> StudioImageRemovalPreflight {
-        throw StubError.unimplemented
+    func preflightImageRemoval(imageID: UUID) async throws -> StudioImageRemovalPreflight {
+        guard let imageRemovalPreflightHandler else { throw StubError.unimplemented }
+        return try await imageRemovalPreflightHandler(imageID)
     }
 
     func executeImageRemoval(_ preflight: StudioImageRemovalPreflight) async throws -> StudioSnapshot {

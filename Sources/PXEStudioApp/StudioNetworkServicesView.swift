@@ -112,13 +112,13 @@ struct StudioNetworkServicesView: View {
     }
 
     private var dependencies: [ServiceDependency] {
-        let serviceByKind = Dictionary(uniqueKeysWithValues: model.snapshot.services.map { ($0.kind, $0) })
+        let serviceByKind = StudioServiceRows.presented(model.snapshot.services)
         let proxy = dependency(for: serviceByKind[.proxyDHCP], name: "ProxyDHCP", symbol: StudioServiceKind.proxyDHCP.symbol, impact: "Clients do not learn that IPXease exists.")
         let tftp = dependency(for: serviceByKind[.tftp], name: "TFTP", symbol: StudioServiceKind.tftp.symbol, impact: "Firmware cannot chainload iPXE.")
         let httpState = serviceByKind[.http]
         let ipxe = scriptDependency(for: httpState)
         let http = dependency(for: httpState, name: "HTTP", symbol: StudioServiceKind.http.symbol, impact: "Clients cannot download boot assets.")
-        let smb = dependency(for: serviceByKind[.smb], name: "Windows SMB", symbol: StudioServiceKind.smb.symbol, impact: "Interactive Windows source access is unavailable.")
+        let smb = dependency(for: serviceByKind[.smb], name: "Windows SMB", symbol: StudioServiceKind.smb.symbol, impact: "Windows Setup media access may be interrupted.")
         return [proxy, tftp, ipxe, http, smb, clientDependency]
     }
 
@@ -246,14 +246,16 @@ struct StudioNetworkServicesView: View {
         impact: String
     ) -> ServiceDependency {
         let availability = model.presentedServiceAvailability(for: state)
-        let presentation = servicePresentation(state, availability: availability)
+        let health = state.map { model.presentedServiceHealth(for: $0) }
+        let pendingSMB = health?.needsSMBRefresh == true
+        let presentation = servicePresentation(state, availability: availability, health: health)
         let metadata: String? = availability == .available ? state.map { service in
             let pid = service.processIdentifier.map { "PID \($0)" } ?? "PID —"
             let generation = service.activeGeneration.map { "generation \($0)" } ?? "generation unavailable"
             let transition = service.lastTransitionAt.map { "transition \($0.formatted(date: .omitted, time: .standard))" }
             return [pid, generation, transition].compactMap { $0 }.joined(separator: " · ")
         } : nil
-        let isCurrentHealthy = availability == .available && state?.isHealthy == true
+        let isCurrentHealthy = availability == .available && state?.isHealthy == true && !pendingSMB
         let isCurrentStopped = availability == .available && state?.lifecycle == .stopped
         return ServiceDependency(
             id: name,
@@ -263,7 +265,7 @@ struct StudioNetworkServicesView: View {
             status: presentation.status,
             statusSymbol: presentation.symbol,
             tint: presentation.tint,
-            evidence: serviceEvidenceDetail(state, availability: availability),
+            evidence: serviceEvidenceDetail(state, availability: availability, health: health),
             metadata: metadata,
             lastCheck: state?.observedAt?.formatted(date: .omitted, time: .standard) ?? "Unavailable",
             impact: isCurrentHealthy || isCurrentStopped ? nil : impact
@@ -272,9 +274,13 @@ struct StudioNetworkServicesView: View {
 
     private func servicePresentation(
         _ state: StudioServiceState?,
-        availability: StudioObservationAvailability
+        availability: StudioObservationAvailability,
+        health: StudioServiceHealthPresentation?
     ) -> (status: String, symbol: String, tint: Color) {
         guard let state else { return ("Unavailable", "questionmark.circle", .secondary) }
+        if let health, health.needsSMBRefresh {
+            return ("Check status", health.symbol, StudioPalette.amber)
+        }
         switch availability {
         case .stale: return ("Stale", "clock.badge.exclamationmark", StudioPalette.amber)
         case .unavailable: return ("Unavailable", "questionmark.circle", .secondary)
@@ -292,12 +298,13 @@ struct StudioNetworkServicesView: View {
 
     private func serviceEvidenceDetail(
         _ state: StudioServiceState?,
-        availability: StudioObservationAvailability
+        availability: StudioObservationAvailability,
+        health: StudioServiceHealthPresentation?
     ) -> String {
         guard let state else { return "Not reported by the current service snapshot." }
         switch availability {
         case .available:
-            return state.detail
+            return health?.value ?? "Refresh service status."
         case .stale:
             return "Stale — last observed \(state.observedAt?.formatted(date: .omitted, time: .standard) ?? "at an unknown time")"
         case .unavailable:
@@ -681,11 +688,20 @@ private struct StudioNetworkDependencyDetail: View {
 
     private var guidance: String {
         switch dependency.status {
+        case "Check status" where dependency.id == StudioServiceKind.smb.rawValue:
+            return "Refresh service status. If the message persists, review Diagnostics before starting another Windows installation."
         case "Unavailable", "Stale":
             return "Refresh service observations. If access is still unavailable, open Diagnostics to review the helper connection and its recovery steps."
+        case "Stopping" where dependency.id == StudioServiceKind.smb.rawValue:
+            return "Wait for Windows cleanup to finish, then refresh the service status."
+        case "Stopped" where dependency.id == StudioServiceKind.smb.rawValue && model.shouldOfferServerStop:
+            return "No Windows share is currently reported. Windows Setup uses temporary shares on demand."
         case "Stopped":
             return "Run preflight for this connection, then use Start Server when the required checks pass."
         case "Failed":
+            if dependency.id == StudioServiceKind.smb.rawValue, model.snapshot.windowsRecoveryMessage != nil {
+                return "Follow the Windows recovery instructions above. Stop Server can interrupt other installations."
+            }
             return "Open Diagnostics to resolve this service's reported failure, then run checks again."
         default:
             if dependency.id == "Client" {

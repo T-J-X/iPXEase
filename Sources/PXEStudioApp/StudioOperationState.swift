@@ -76,8 +76,18 @@ enum StudioOperationKey: Hashable, Sendable {
 enum StudioOperationOutcome: Equatable, Sendable {
     case running
     case succeeded
+    case unconfirmed
     case cancelled
     case failed(String)
+
+    var detail: String? {
+        switch self {
+        case .unconfirmed:
+            "Status monitoring paused during this request. Refresh server status in Network & Services before retrying."
+        case .failed(let message): message
+        case .running, .succeeded, .cancelled: nil
+        }
+    }
 }
 
 struct StudioOperationRecord: Identifiable, Equatable, Sendable {

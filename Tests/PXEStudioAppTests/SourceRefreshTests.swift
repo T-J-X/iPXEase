@@ -52,8 +52,8 @@ struct SourceRefreshTests {
         #expect(ProductionStudioService.isIndeterminateDescriptorOutcome(
             DaemonXPCContractError.deadlineExceeded
         ))
-        #expect(!ProductionStudioService.isRetryableXPCTransportError(busy))
-        #expect(!ProductionStudioService.isRetryableXPCTransportError(unauthorized))
+        #expect(!StudioStatusReadOrder.isRetryableXPCTransportError(busy))
+        #expect(!StudioStatusReadOrder.isRetryableXPCTransportError(unauthorized))
     }
 
     @Test("passive helper-enabled failures retain the last listing without interrupting the user")
@@ -135,6 +135,75 @@ struct SourceRefreshTests {
         #expect(model.presentedError?.contains("Source scan failed") == true)
     }
 
+    enum SourceChange: CaseIterable, Sendable { case renamed, reconnected, replaced, removed }
+
+    @Test("a changed folder grant needs fresh confirmation before removal or release",
+          arguments: SourceChange.allCases, [false, true])
+    func staleFolderConfirmation(_ change: SourceChange, release: Bool) async {
+        let reviewed = makeSource()
+        var current = reviewed
+        switch change {
+        case .renamed:
+            current.name = "Renamed"
+            current.revision += 1
+        case .reconnected, .replaced:
+            current.bookmarkData = Data("replacement".utf8)
+            current.bookmarkSHA256 = LibrarySource.digest(current.bookmarkData)
+            current.folderDisplayHint = "Other folder"
+            if change == .reconnected { current.revision += 1 }
+        case .removed:
+            break
+        }
+        let service = StudioServiceStub()
+        let model = authorizedModel(service: service)
+        model.librarySources = change == .removed ? [] : [current]
+        if release { model.releaseLibrarySource(reviewed) }
+        else { model.removeLibrarySource(reviewed) }
+        await waitUntil { !model.isLibrarySourceDomainBusy }
+        #expect(service.removedLibrarySources.isEmpty)
+        #expect(service.upsertedLibrarySources.isEmpty)
+        #expect(model.presentedError?.contains("Review") == true)
+    }
+
+    @Test("a replacement folder grant cannot inherit a queued confirmation", arguments: [false, true])
+    func grantReplacedBeforeDispatch(release: Bool) async {
+        let reviewed = makeSource()
+        var replacement = reviewed
+        replacement.bookmarkData = Data("replacement".utf8)
+        replacement.bookmarkSHA256 = LibrarySource.digest(replacement.bookmarkData)
+        let service = StudioServiceStub()
+        let model = authorizedModel(service: service)
+        model.librarySources = [reviewed]
+        if release { model.releaseLibrarySource(reviewed) }
+        else { model.removeLibrarySource(reviewed) }
+        // Same MainActor turn. The requested operation has not yet reached the service.
+        model.librarySources = [replacement]
+        await waitUntil { !model.isLibrarySourceDomainBusy }
+        #expect(service.removedLibrarySources.isEmpty)
+        #expect(service.upsertedLibrarySources.isEmpty)
+        #expect(model.librarySources == [replacement])
+        #expect(model.presentedError?.contains("Review") == true)
+    }
+
+    @Test("folder removal only submits the reviewed grant, independent of other rows")
+    func confirmedFolderRemoval() async {
+        let reviewed = makeSource()
+        var other = makeSource()
+        other.bookmarkData = Data("other".utf8)
+        other.bookmarkSHA256 = LibrarySource.digest(other.bookmarkData)
+        other.folderDisplayHint = "Other"
+        let service = StudioServiceStub()
+        service.librarySourceRemovalResults = [.success(.init(sources: [other], discoveredImages: []))]
+        let model = authorizedModel(service: service)
+        model.librarySources = [other, reviewed]
+        model.removeLibrarySource(reviewed)
+        await waitUntil { !model.isLibrarySourceDomainBusy }
+        #expect(service.removedLibrarySources.count == 1)
+        #expect(service.removedLibrarySources.first?.id == reviewed.id)
+        #expect(service.removedLibrarySources.first?.revision == reviewed.revision)
+        #expect(model.librarySources.map(\.id) == [other.id])
+    }
+
     @Test("release and Ask Every Time controls persist truthful source state")
     func sourceAccessControlsPersistTruthfulState() async throws {
         let source = makeSource()
@@ -156,7 +225,8 @@ struct SourceRefreshTests {
         #expect(!asked.isAccessReleased)
         #expect(model.librarySources.first?.accessPolicy == .askEveryTime)
 
-        model.releaseLibrarySource(source.id)
+        let updated = try #require(model.librarySources.first)
+        model.releaseLibrarySource(updated)
         await waitUntil {
             service.upsertedLibrarySources.count == 2 && !model.isLibrarySourceDomainBusy
         }

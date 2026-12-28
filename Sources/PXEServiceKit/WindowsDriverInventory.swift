@@ -425,10 +425,11 @@ public enum WindowsDriverInventory {
         var hardwareIDs = Set<String>()
         var copyFileSections = Set<String>()
         var payloadNames = Set<String>()
+        var copyRows: [String: [String]] = [:]
 
         for rawLine in text.components(separatedBy: .newlines) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty, !line.hasPrefix(";") else { continue }
+            let line = WindowsDriverINFFields.content(rawLine)
+            guard !line.isEmpty else { continue }
             if line.first == "[", line.last == "]" {
                 section = String(line.dropFirst().dropLast()).lowercased()
                 if section == "version" { sawVersion = true }
@@ -439,14 +440,15 @@ public enum WindowsDriverInventory {
                 }
                 continue
             }
-            let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let parts = WindowsDriverINFFields.split(line[...], on: "=", limit: 1)
             if parts.count == 2,
                parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "copyfiles" {
-                for name in parts[1].split(separator: ",") {
-                    let sectionName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'@"))
-                        .lowercased()
-                    if !sectionName.isEmpty { copyFileSections.insert(sectionName) }
+                for token in WindowsDriverINFFields.split(parts[1], on: ",") {
+                    guard let entry = WindowsDriverINFFields.reference(token) else {
+                        throw WindowsDriverInventoryError.malformedINF
+                    }
+                    if entry.direct { payloadNames.insert(entry.name) }
+                    else { copyFileSections.insert(entry.name.lowercased()) }
                 }
             }
             if section == "version", parts.count == 2 {
@@ -459,13 +461,8 @@ public enum WindowsDriverInventory {
                     catalogRelativePath = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
                 }
             }
-            if copyFileSections.contains(section), !line.contains("=") {
-                if let first = line.split(separator: ",", maxSplits: 1).first {
-                    let payload = String(first)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .trimmingCharacters(in: CharacterSet(charactersIn: "\"'@"))
-                    if !payload.isEmpty { payloadNames.insert(payload) }
-                }
+            if parts.count == 1 {
+                copyRows[section, default: []].append(line)
             }
             for token in line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "," || $0 == ";" }) {
                 let candidate = token.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
@@ -479,6 +476,16 @@ public enum WindowsDriverInventory {
         guard sawVersion, sawManufacturer,
               !architectures.isEmpty, !hardwareIDs.isEmpty else {
             throw WindowsDriverInventoryError.malformedINF
+        }
+        // Lists can precede CopyFiles. Inventory checks local rows only.
+        // Flat delivery additionally requires every list to resolve here.
+        for name in copyFileSections {
+            for row in copyRows[name] ?? [] {
+                guard let copy = WindowsDriverINFFields.copyRow(row) else {
+                    throw WindowsDriverInventoryError.malformedINF
+                }
+                payloadNames.insert(copy.source)
+            }
         }
         let rawDirectory = (relativePath as NSString).deletingLastPathComponent
         let directory = rawDirectory == "." || rawDirectory == "/" ? "" : rawDirectory
@@ -568,5 +575,46 @@ public enum WindowsDriverInventory {
 
     private static func hex(_ digest: SHA256.Digest) -> String {
         digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Separators inside a quoted INF name are literal. Inventory and flat
+/// delivery must agree on the names before applying their own path rules.
+enum WindowsDriverINFFields {
+    static func split(_ value: Substring, on separator: Character, limit: Int = .max) -> [Substring] {
+        var quoted = false
+        return value.split(maxSplits: limit, omittingEmptySubsequences: false) { character in
+            if character == "\"" { quoted.toggle() }
+            return !quoted && character == separator
+        }
+    }
+
+    static func content(_ line: String) -> String {
+        split(line[...], on: ";", limit: 1)[0].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func name(_ field: Substring) -> String? {
+        let value = field.trimmingCharacters(in: .whitespaces)
+        guard value.contains("\"") else { return value }
+        guard value.count >= 2, value.first == "\"", value.last == "\"" else { return nil }
+        let inner = value.dropFirst().dropLast()
+        return inner.contains("\"") ? nil : String(inner)
+    }
+
+    static func reference(_ token: Substring) -> (name: String, direct: Bool)? {
+        let value = token.trimmingCharacters(in: .whitespaces)
+        let direct = value.first == "@"
+        guard let part = name(direct ? value.dropFirst() : value[...]), !part.isEmpty else { return nil }
+        if !direct && part.first == "@" {
+            return part.count > 1 ? (String(part.dropFirst()), true) : nil
+        }
+        return (part, direct)
+    }
+
+    static func copyRow(_ line: String) -> (destination: String, source: String)? {
+        let fields = split(line[...], on: ",", limit: 2)
+        guard let destination = name(fields[0]), !destination.isEmpty,
+              let source = name(fields.count > 1 ? fields[1] : "") else { return nil }
+        return (destination, source.isEmpty ? destination : source)
     }
 }

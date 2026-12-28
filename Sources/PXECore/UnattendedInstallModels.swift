@@ -86,6 +86,65 @@ public struct WindowsCompatibilityOverrides: Codable, Hashable, Sendable {
     }
 }
 
+/// Presentation metadata for the exact install.wim NAME values, in inspection order.
+/// The lengths describe the existing display string. Neither field grants readiness.
+public enum WindowsSetupEditions {
+    private static let displayKey = "windows.editions"
+    private static let lengthsKey = "windows.editionUTF8Lengths"
+    private static let separator = ", "
+    private static let maximumCount = 64
+    private static let maximumNameBytes = Int(UInt8.max)
+
+    public static func record(_ names: [String], in metadata: inout [String: String]) {
+        metadata[displayKey] = nil
+        metadata[lengthsKey] = nil
+        guard (1...maximumCount).contains(names.count), names.allSatisfy(validName) else { return }
+        metadata[displayKey] = names.joined(separator: separator)
+        guard Set(names).count == names.count else { return }
+        // One byte per name avoids repeating up to 16 KiB of names in each snapshot.
+        metadata[lengthsKey] = encode(Data(names.map { UInt8($0.utf8.count) }))
+    }
+
+    public static func names(in metadata: [String: String]) -> [String]? {
+        let maximumDisplayBytes = maximumCount * maximumNameBytes + (maximumCount - 1) * separator.utf8.count
+        guard let display = metadata[displayKey], display.utf8.count <= maximumDisplayBytes,
+              let encoded = metadata[lengthsKey], encoded.utf8.count <= (maximumCount + 2) / 3 * 4 else { return nil }
+        let base64 = encoded.replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        guard let lengths = Data(base64Encoded: base64), (1...maximumCount).contains(lengths.count),
+              encode(lengths) == encoded else { return nil }
+
+        // A comma and space can also occur inside a single WIM name.
+        var bytes = display.utf8[...]
+        var result: [String] = []
+        for length in lengths {
+            if !result.isEmpty {
+                guard bytes.starts(with: separator.utf8) else { return nil }
+                bytes = bytes.dropFirst(separator.utf8.count)
+            }
+            let count = Int(length)
+            guard count > 0, count <= bytes.count,
+                  let name = String(bytes: bytes.prefix(count), encoding: .utf8),
+                  validName(name) else { return nil }
+            result.append(name)
+            bytes = bytes.dropFirst(count)
+        }
+        guard bytes.isEmpty, Set(result).count == result.count else { return nil }
+        return result
+    }
+
+    // Padded Base64URL avoids JSON escaping a slash for almost every 255-byte name.
+    private static func encode(_ lengths: Data) -> String {
+        lengths.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+    }
+
+    private static func validName(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= maximumNameBytes
+            && !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
+}
+
 public struct WindowsUnattendConfiguration: Codable, Hashable, Sendable {
     public var locale: String
     public var inputLocale: String

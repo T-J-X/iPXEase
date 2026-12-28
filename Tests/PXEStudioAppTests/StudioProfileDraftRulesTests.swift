@@ -270,6 +270,38 @@ struct StudioProfileDraftRulesTests {
         #expect(!saved.isEnabled)
     }
 
+    @Test("Windows defaults respect the edition and observed fact byte limits", arguments: [255, 256, 4_096, 4_097])
+    func windowsEditionDraftBounds(_ bytes: Int) throws {
+        var image = makeImage(family: .windows)
+        // Each full name occupies 250 UTF-8 bytes plus the two-byte separator.
+        var names = (0..<(bytes / 252)).map { String(repeating: "é", count: 123) + String(1000 + $0) }
+        names.append(String(repeating: "X", count: bytes % 252))
+        WindowsSetupEditions.record(names, in: &image.metadata)
+        let joined = try #require(image.metadata["windows.editions"])
+        #expect(joined.utf8.count == bytes)
+        image.edition = joined
+        image.metadata["windows.language"] = "fr-FR"
+
+        let draft = StudioProfileEditorPolicy.draft(for: image, sortOrder: 0)
+        var customization = try #require(draft.customization)
+        let saved = try prepare(draft, image: image, customization: customization)
+        #expect(!saved.isEnabled)
+        #expect(saved.customization?.edition == (bytes <= 255 ? joined : nil))
+        let facts = try #require(saved.customization?.observedFacts)
+        #expect(!facts.contains { $0.key == "windows.editionUTF8Lengths" })
+        #expect(facts.first { $0.key == "windows.editions" }?.value == (bytes <= 4_096 ? joined : nil))
+        #expect(facts.first { $0.key == "windows.language" }?.value == "fr-FR")
+        #expect(WindowsSetupEditions.names(in: image.metadata) == names)
+
+        customization.edition = "Reviewed edition"
+        let edited = try prepare(draft, image: image, customization: customization)
+        #expect(edited.customization?.edition == "Reviewed edition")
+        customization.edition = String(repeating: "é", count: 128)
+        #expect(throws: CatalogMetadataContractError.self) {
+            try prepare(draft, image: image, customization: customization)
+        }
+    }
+
     @Test("changing Windows media resets its password request while preserving the reviewed source policy")
     func windowsToWindowsKeepsSourceChoice() throws {
         let image = makeImage(family: .windows)

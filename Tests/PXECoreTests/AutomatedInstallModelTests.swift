@@ -50,6 +50,73 @@ struct AutomatedInstallModelTests {
         #expect(reference.bundleAsset.relativePath.rawValue == "automation/windows/unattend-qualification.xml")
     }
 
+    @Test("Windows Setup names preserve inspected order, punctuation and UTF-8 through a snapshot")
+    func windowsSetupEditionNames() throws {
+        let names = ["Windows, Education", "教育版", "Pro", "PRO", " Pro ", "E\u{301}dition"]
+        var metadata = ["windows.language": "en-US"]
+        WindowsSetupEditions.record(names, in: &metadata)
+        #expect(metadata["windows.language"] == "en-US")
+        #expect(metadata["windows.editions"] == names.joined(separator: ", "))
+        let data = try JSONEncoder().encode(metadata)
+        let decoded = try JSONDecoder().decode([String: String].self, from: data)
+        let recovered = try #require(WindowsSetupEditions.names(in: decoded))
+        #expect(recovered.map { Array($0.utf8) } == names.map { Array($0.utf8) })
+
+        WindowsSetupEditions.record(["A, B"], in: &metadata)
+        #expect(WindowsSetupEditions.names(in: metadata) == ["A, B"])
+        WindowsSetupEditions.record(["A", "B"], in: &metadata)
+        #expect(metadata["windows.editions"] == "A, B")
+        #expect(WindowsSetupEditions.names(in: metadata) == ["A", "B"])
+    }
+
+    @Test("Windows edition boundaries fit the inspection limits without another list of names")
+    func windowsSetupEditionBounds() throws {
+        let names = (100...163).map { String(repeating: "界", count: 84) + String($0) }
+        var metadata: [String: String] = [:]
+        WindowsSetupEditions.record(names, in: &metadata)
+        #expect(WindowsSetupEditions.names(in: metadata) == names)
+        let encoded = try #require(metadata["windows.editionUTF8Lengths"])
+        #expect(encoded.utf8.count == 88)
+        let bytes = try JSONEncoder().encode(metadata).count
+        metadata["windows.editionUTF8Lengths"] = nil
+        let legacyBytes = try JSONEncoder().encode(metadata).count
+        #expect(bytes - legacyBytes <= 120)
+        #expect(WindowsSetupEditions.names(in: metadata) == nil)
+
+        for invalid in [[], names + ["Extra"], [names[0] + "X"], [""], ["A\nB"], ["A", "A"], ["É", "E\u{301}"]] {
+            WindowsSetupEditions.record(["Old"], in: &metadata)
+            WindowsSetupEditions.record(invalid, in: &metadata)
+            #expect(metadata["windows.editionUTF8Lengths"] == nil)
+            #expect(WindowsSetupEditions.names(in: metadata) == nil)
+        }
+    }
+
+    @Test("Legacy display text and malformed edition boundaries never yield guessed choices")
+    func windowsSetupEditionCorruption() {
+        func decode(_ text: String, _ lengths: [UInt8]) -> [String]? {
+            WindowsSetupEditions.names(in: [
+                "windows.editions": text,
+                "windows.editionUTF8Lengths": Data(lengths).base64EncodedString()
+            ])
+        }
+        #expect(WindowsSetupEditions.names(in: ["windows.editions": "Pro"]) == nil)
+        for encoded in ["", "!", "AR==", String(repeating: "A", count: 89)] {
+            #expect(WindowsSetupEditions.names(in: [
+                "windows.editions": "A", "windows.editionUTF8Lengths": encoded
+            ]) == nil)
+        }
+        #expect(decode("A, B", [0, 2]) == nil)
+        #expect(decode("A: B", [1, 1]) == nil)
+        #expect(decode("A, B", [1]) == nil)
+        #expect(decode("A, B", [1, 2]) == nil)
+        #expect(decode("A, A", [1, 1]) == nil)
+        #expect(decode("界", [1]) == nil)
+        #expect(decode("A\nB", [3]) == nil)
+        #expect(decode(String(repeating: "A", count: 16_447), [1]) == nil)
+        let excess = (100...164).map(String.init).joined(separator: ", ")
+        #expect(decode(excess, Array(repeating: 3, count: 65)) == nil)
+    }
+
     @Test("manual is the durable default and automation metadata is paired")
     func modeAndReferencePairing() throws {
         let imageID = UUID()

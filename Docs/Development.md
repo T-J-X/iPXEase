@@ -72,16 +72,89 @@ cache. The product keeps its own dependency graph and signing settings.
 The portable service target compiles the production catalog and exercises
 schema 19 rollback, retry, attachment deletion and rejection of broken
 relationships on disposable databases. It also checks rejection of altered
-schema 24 inventories and mismatched provider proofs. Those negative cases
-cannot establish a successful upgrade to reader 28. Run the
+schema 24 inventories and mismatched provider proofs. Two unexpected index
+collations must produce distinct refusal fingerprints. Each fingerprint
+must be stable on repeat open, with schema 24 intact and no new backup.
+The test records the SQLite build and the key and auxiliary collations in
+`schema-24-image-tag.tsv`. Those refusals cannot establish a successful
+upgrade to reader 28. Run the
 [catalog upgrade checks](validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#verify-catalog-upgrades)
 on the target Mac before replacing the installed pair.
 
+For required Swift tests, inspect the emitted xUnit reports for skips.
+An overload can share its reported name with a passing case. The portable
+gate rejects that combination. Keep the console output as well, since
+the parser cannot detect skips the producer omits entirely.
+
 Coverage includes PXECore, migration contracts, the service event journal,
 overlapping polls, transfer rates, clock corrections and bundle metadata.
+The client menu tests vary connection state, reply time and menu observation
+time independently. They check the displayed count, default and generation.
+The gate checks the Windows Setup version independently of the installation image,
+including older metadata with no boot version. Profile saves that need a
+current catalog remain a separate [Mac check](validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#mac-acceptance-checklist).
+The operation tracker must preserve an unconfirmed request when a later
+Start or Stop takes the same slot. The portable test covers the tracker.
+Run the native preflight and image preparation suites for the app callbacks.
 The lease tests use simulated time. The session inventory and maintenance
 tests use inert clients. The complete privileged runner still needs the
 [Mac lifecycle tests](validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md).
+
+The gate checks generated iPXE routes, recipe path case, extracted driver
+inventories and the qualification store against disposable files. Linux
+exercises the store's `fsync` path. macOS still tries `F_FULLFSYNC` first.
+A synthetic INF or matching campaign is insufficient evidence of driver
+delivery, firmware compatibility or a successful client boot.
+
+Service checks verify the lease visible after heartbeat, reclaim and
+release, including a rejected release from an older run. They check how
+the supervisor reports unavailable SMB evidence while a lease remains
+valid. An incomplete reading calls for a refresh. A confirmed failure
+during Windows cleanup needs a separate recovery check.
+
+The portable Windows checks exercise edition boundaries, draft choices
+and the real answer-file serializer. Inspect `windows.editions` together
+with `windows.editionUTF8Lengths` in the app's in-process snapshot. The
+second field marks the UTF-8 byte length of each inspected name and
+keeps embedded commas intact. Missing, ambiguous or inconsistent data
+must never supply an edition menu. Preserve the legacy XPC response
+size and catalog schema. A saved profile still needs normal validation.
+Use synthetic account values and keep generated answer files private.
+
+**SwiftPM compatibility.** `UnattendedSessionManager.registerSession`
+provides temporary local storage only. The HTTP router no longer serves
+loose files under `Unattended/`. Publish the complete NoCloud pair through
+the normal generation builder. Both the lookup and streaming paths
+require the admitted manifest. Scripts, Windows session files and NoCloud
+answers request `no-store`. Ordinary media retains its existing policy.
+The portable checks cover local ownership, expiry, cache policy and
+on-demand wire identities. The full publication fixture still needs macOS.
+
+`StudioStatusReadOrderTests` run the app's passive status ordering and
+retry code with in-memory connection objects. An older success or error
+cannot overwrite a newer settled read. Cancellation alone does not retire
+another caller. Only a current heartbeat transport failure can request
+one reconnect. Profiles and activity use the connection that delivered
+the snapshot. A failure there must not cause a second heartbeat. The
+XPC connection and installed helper still require Mac tests.
+
+`StudioCatalogPresentationCacheTests` runs against the complete native
+catalog models using disposable property lists. Explicit schema 2 fields
+also decode legacy rows. Omitted data includes unattended settings,
+commands, answer references, customization, metadata, source filenames,
+notes and local assessments. Operator-entered labels and display names
+can still identify media. Reading does not rewrite an older file. The
+next successful save replaces it at `catalog-presentation-v1.plist`.
+Keep the catalog display projection separate from service authority.
+
+`StudioAppInstanceLockTests` uses private temporary directories. The app
+retains the legacy `PXE Studio/app-instance.lock` path across upgrades. It
+checks the parent directory, file ownership and link count, then acquires
+the lock before restricting permissions. Only the explicitly parsed
+`-PXEaseQualificationCapture` launch enables detailed qualification output.
+Keep that task context through the async Start call. A bounded GUI start
+uses the same service without requesting evidence. Always validate the
+runner receipt, even when no record is written.
 
 The app checks cover pause and follow behavior, support summaries, retained
 diagnostic context, custom source identity, download confirmations, update
@@ -91,7 +164,18 @@ validators, file identity and concurrent writes during Pause and Cancel.
 Packaging coverage includes local model fixtures, update archive verification,
 selected release tests, runtime verifier contracts, licence hashes and disposable
 launcher and uninstall checks. The suite does not start the app or a PXE
-service. The installer publication cleanup suite reports `PARTIAL` when
+service. The installer and migration tests run zsh checks with substitute
+process, permission and journal results. Reproduce them independently with
+`python3 -B Scripts/test-installer-upgrade.py` and
+`python3 -B Scripts/test-product-migration-trap-scope.py`.
+
+`python3 -B Scripts/test-operator-entrypoints.py -v InstalledBundleScans`
+exercises the installed app lookup against a disposable bundle. It
+substitutes the system tools and tests incomplete scans, partial metadata,
+a writable ACL and the root-owned, admin-group-writable Applications
+folder. Run `InstalledProductLookupTests` on macOS to check native tools.
+A lookup failure must leave the selected path empty.
+The installer publication cleanup suite reports `PARTIAL` when
 Darwin cases are skipped. For a separate receipt, run
 `python3 -B Scripts/test-package-publication-exit-cleanup.py --result-json "$evidence/cleanup.json"`
 with `evidence` set to an existing private directory and a new filename.
@@ -323,6 +407,13 @@ proved. Ordinary Local Test Boot must not substitute for Qualification Capture.
 
 ### Protected SMB readiness and worker recovery
 
+`StudioProtectedWindowsSMBTests` run without a server. They exercise the
+same service rows as the app. The transfer metric and service details
+require fresh, consistent observations. A supplied menu must agree with
+the generation. A legacy response can omit the menu. A duplicate role
+cannot establish readiness or prove cleanup. Keep explicit cleanup
+failures visible. These checks affect presentation only.
+
 The readiness follow-on verifies immediately after exact account, ACL and share
 admission. Only defined raw authentication/refused/timeout native outcomes may
 retry with the same freshly provisioned, unchanged and unissued credential.
@@ -438,6 +529,17 @@ The public publisher requires a universal Release build. Regenerate and
 review the project and dependency lockfiles before selecting the release
 commit. A change to these inputs stops publication.
 
+The direct builders and publication scripts share a positive decimal
+`UInt64` build limit. Before signing, compare the archived marketing
+version, build, both release-channel keys, feed and public key with the
+requested strings. A failed read or changed value blocks the archive.
+Test missing, malformed and conflicting release channels independently.
+Only absent or blank current text can fall back to a legacy value.
+The app validates the channel alphabet before lowercase conversion.
+A raw space in a feed URL is invalid. Use an encoded path if needed.
+A custom channel in the app is a client preference. Check the actual
+appcast and Sparkle selection separately before relying on channel isolation.
+
 For the private no-team helper lane, use `Scripts/build-local-helper-installer.sh`.
 It is intentionally separate from the Developer ID scripts, builds a universal
 `arm64 x86_64` app/helper set with the selected supported toolchain, pins the
@@ -448,7 +550,23 @@ quiesces its exact launchd runner before replacement and uses an explicit
 non-relocatable, strict-identifier, atomic component policy so audited rollback
 packages are not skipped merely because their bundle version is lower. The
 private lane uses the exact root-owned legacy LaunchDaemon package contract; the
-Developer ID lane retains `SMAppService`.
+Developer ID lane retains `SMAppService`. The paired builder explicitly
+clears the update feed and checks that the archived `SUFeedURL` is an
+empty string before signing. Updates to a paired app must keep the
+matching helper and pairing record together.
+
+Before signing, the private builder checks the archived qualification
+bundle against the selected Git commit. Its checksum list must contain
+the 16 tracked inputs and the generated `SOURCE_IDENTITY` in the same
+order as the Xcode project. The builder verifies their bytes, directories,
+file types and permissions. Owner-writable staging copies are allowed.
+Missing, extra or linked entries stop the build. Review any changes to
+the listed sources and rebuild from the intended commit. Regenerating
+the checksum list alone cannot repair stale source bytes.
+
+Run `python3 -B Scripts/test-installer-upgrade.py -v QualificationBundle`
+to exercise only disposable fixtures. This compares a defined source
+subset. A complete source review and a Mac archive check are still required.
 
 ## Product name upgrade and rollback
 
@@ -467,7 +585,11 @@ The public installer binds the incoming build into its preinstall script.
 It checks the authenticated app on the current or previous path and the
 public component receipt before mutating state. Same-build repairs still
 need the native catalog check. The private lane retains its separately
-reviewed rollback procedure.
+reviewed rollback procedure. A retained private pairing record or global
+runner plist blocks a public replacement, including dangling links.
+A stale private receipt by itself does not establish current ownership.
+Repair with the matching installer. Review any switch with an administrator
+and preserve the catalog and protected migration journal.
 
 For a private paired upgrade, stop services, quit the app, build the reviewed
 local-helper package, then install it explicitly with macOS Installer. Preinstall

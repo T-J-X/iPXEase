@@ -1,4 +1,5 @@
 import Foundation
+import PXECore
 import Testing
 @testable import PXEStudioApp
 
@@ -37,7 +38,7 @@ struct ImageLibraryPresentationTests {
         #expect(results(images, search: "Win11_Recovery").map(\.id) == [windows.id])
         #expect(results(images, search: "enterprise ltsc").map(\.id) == [windows.id])
         #expect(results(images, search: "professional").map(\.id) == [windows.id])
-        #expect(windows.metadataSummary.hasPrefix("2 editions · "))
+        #expect(windows.metadataSummary.hasPrefix("Edition details · "))
         #expect(!windows.metadataSummary.contains("Professional"))
         #expect(windows.metadataSummary.contains("arm64"))
         #expect(windows.metadataSummary.contains("26100.1742"))
@@ -50,6 +51,26 @@ struct ImageLibraryPresentationTests {
         #expect(results([duplicatedRelease], search: "professional").map(\.id) == [windows.id])
         #expect(results(images, search: "26100.1742").map(\.id) == [windows.id])
         #expect(results(images, search: "   ").count == 2)
+    }
+
+    @Test("Only inspected boundaries distinguish one Windows name with a comma from multiple editions")
+    func windowsEditionSummary() {
+        let name = "Windows 11 Pro, Education"
+        var windows = image(id: UUID(), name: "Installer", family: .windows, edition: name)
+        WindowsSetupEditions.record([name], in: &windows.metadata)
+        #expect(windows.metadataSummary.hasPrefix(name + " · "))
+        #expect(windows.metadataStateSummary == "1 observed metadata fact")
+
+        WindowsSetupEditions.record([name, "Windows 11 Home"], in: &windows.metadata)
+        windows.edition = windows.metadata["windows.editions"]
+        windows.release = windows.edition ?? ""
+        #expect(windows.metadataSummary == "2 editions · x86_64")
+        #expect(results([windows], search: "Education").map(\.id) == [windows.id])
+
+        windows.edition = nil
+        #expect(windows.metadataSummary == "2 editions · x86_64")
+        windows.metadata["windows.editionUTF8Lengths"] = "invalid"
+        #expect(windows.metadataSummary == "Edition details · x86_64")
     }
 
     @Test("unknown ISO presentation stays useful without inventing operating-system metadata")

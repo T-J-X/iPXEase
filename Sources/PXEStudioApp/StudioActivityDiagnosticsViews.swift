@@ -250,17 +250,13 @@ struct StudioActivityView: View {
     }
 
     private func copy(_ event: StudioActivityEvent) {
-        if !StudioReportClipboard.copy(reportLine(event), confirming: .event) {
+        if !StudioReportClipboard.copy(event.reportLine, confirming: .event) {
             model.presentedError = StudioReportClipboard.failureMessage
         }
     }
 
-    private func reportLine(_ event: StudioActivityEvent) -> String {
-        "[\(event.date.formatted(date: .numeric, time: .standard))] [\(event.level.rawValue)] \(event.title) — \(event.detail)"
-    }
-
     private func copyReport() {
-        let report = sourceEvents.map { reportLine($0) }.joined(separator: "\n")
+        let report = sourceEvents.map(\.reportLine).joined(separator: "\n")
         if !StudioReportClipboard.copy(report, confirming: .activity) {
             model.presentedError = StudioReportClipboard.failureMessage
         }
@@ -376,6 +372,17 @@ struct StudioDiagnosticsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.xLarge) {
                 diagnosticsHeader
+
+                if model.shellStatus == .attention, let recovery = model.snapshot.windowsRecoveryGuidance {
+                    VStack(alignment: .leading, spacing: StudioSpacing.small) {
+                        Label("Windows cleanup needs attention", systemImage: "exclamationmark.triangle")
+                            .font(StudioTypography.groupTitle)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(recovery)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
 
                 if model.snapshot.diagnostics.isEmpty {
                     StudioDiagnosticPreparationView(
@@ -572,7 +579,7 @@ struct StudioDiagnosticsView: View {
         if failed > 0 { return "\(failed) blocking check\(failed == 1 ? "" : "s")" }
         let warnings = model.snapshot.diagnostics.filter { $0.status == .warning }.count
         if warnings > 0 { return "\(warnings) advisory item\(warnings == 1 ? "" : "s")" }
-        return "Everything reported is ready"
+        return "Preflight checks passed"
     }
 
     private var summaryDetail: String {
@@ -599,7 +606,7 @@ struct StudioDiagnosticsView: View {
         case .stale: return "Stale"
         case .notRun: return "Not checked"
         case .running: return "Checking"
-        case .passed: return "Ready"
+        case .passed: return "Passed"
         case .needsAttention: break
         }
         return model.snapshot.diagnostics.contains(where: { $0.status == .failed }) ? "Blocked" : "Review"

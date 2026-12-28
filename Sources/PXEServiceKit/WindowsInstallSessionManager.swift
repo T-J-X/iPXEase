@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import PXECore
 
@@ -78,6 +79,7 @@ public actor WindowsInstallSessionManager {
     private enum SessionLifecycle: Sendable, Equatable {
         case active
         case tearingDown
+        case cleanupFailed
     }
 
     private struct ActiveSession: Sendable {
@@ -112,6 +114,10 @@ public actor WindowsInstallSessionManager {
     private var inFlightGenerations: [UUID: UInt64] = [:]
     private var lifecycleGeneration: UInt64 = 0
     private var durableAdmissions: [UUID: WindowsSMBSessionAdmission] = [:]
+    private var preparationRollbacks: [UUID: (admission: WindowsSMBSessionAdmission, inFlight: Bool)] = [:]
+    // No session UUID alone can establish cleanup authority. An explicit
+    // provider failure without a matching proof needs provider-side recovery.
+    private var providerRecoveryRequired = false
     private var batchPreparationInFlight = false
     private let admissionTimeout: Duration
     private let sourcePreparationTimeout: Duration
@@ -182,6 +188,7 @@ public actor WindowsInstallSessionManager {
         serverAddress: String,
         clientBinding: String
     ) async throws -> [UUID: WindowsBootPublicationContext] {
+        try requireProviderRecoveryComplete()
         guard sessions.isEmpty, !batchPreparationInFlight else {
             throw ServiceError.serviceAlreadyRunning
         }
@@ -220,6 +227,16 @@ public actor WindowsInstallSessionManager {
             .sorted { $0.imageID.uuidString < $1.imageID.uuidString }
     }
 
+    /// Observe publication and cleanup together. Unpublishing a session
+    /// precedes teardown and does not prove that its resources are gone.
+    func serviceObservation() -> (
+        contexts: [WindowsBootPublicationContext], cleanupUnconfirmed: Bool, cleanupInProgress: Bool
+    ) {
+        let failedCleanup = providerRecoveryRequired || !preparationRollbacks.isEmpty
+            || sessions.values.contains { $0.lifecycle == .cleanupFailed }
+        return (activeContexts(), failedCleanup, !teardownInFlight.isEmpty)
+    }
+
     public func prepareAdditional(
         image: ManagedBootImage,
         serverAddress _: String
@@ -232,6 +249,7 @@ public actor WindowsInstallSessionManager {
         serverAddress: String,
         clientBinding: String
     ) async throws -> WindowsInstallSessionPreparationReceipt {
+        try requireProviderRecoveryComplete()
         if let retained = sessions[image.id] {
             guard retained.lifecycle == .active else {
                 throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
@@ -315,7 +333,16 @@ public actor WindowsInstallSessionManager {
                 failures.append("\(imageID.uuidString): \(error.localizedDescription)")
             }
         }
-        guard failures.isEmpty else {
+        // A failed preparation has no active image session. Retry only the
+        // exact admissions whose rollback this manager already owns.
+        for rollback in Array(preparationRollbacks.values) {
+            do { try await revokePreparation(rollback.admission) }
+            catch { failures.append("admission-rollback") }
+        }
+        // Failed startup reconciliation can retain a proof without an
+        // active image session or an in-memory preparation rollback.
+        guard failures.isEmpty, preparationRollbacks.isEmpty, durableAdmissions.isEmpty,
+              !providerRecoveryRequired else {
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
     }
@@ -324,11 +351,9 @@ public actor WindowsInstallSessionManager {
     /// instance. The provider owns durable credential expiry and makes this
     /// operation idempotent; PXEase retains failures for the next retry.
     public func reconcileOrphanedAdmissions() async throws {
-        guard FileManager.default.fileExists(atPath: admissionLedgerURL.path) else { return }
-        let data = try Data(contentsOf: admissionLedgerURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let records = try decoder.decode([WindowsSMBSessionAdmission].self, from: data)
+        try requireProviderRecoveryComplete()
+        guard let evidence = try WindowsAdmissionRecoveryEvidence.read(in: stateRoot) else { return }
+        let records = evidence.admissions
         durableAdmissions = Dictionary(uniqueKeysWithValues: records.map { ($0.sessionID, $0) })
         var remaining: [UUID: WindowsSMBSessionAdmission] = [:]
         for admission in records {
@@ -338,8 +363,13 @@ public actor WindowsInstallSessionManager {
                 remaining[admission.sessionID] = admission
             }
         }
+        try evidence.requireCurrent()
         durableAdmissions = remaining
         try persistAdmissions()
+        for admission in records where remaining[admission.sessionID] == nil
+            && preparationRollbacks[admission.sessionID]?.admission == admission {
+            preparationRollbacks.removeValue(forKey: admission.sessionID)
+        }
         guard remaining.isEmpty else {
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
@@ -486,7 +516,11 @@ public actor WindowsInstallSessionManager {
         }
 
         let createdAt = now()
-        let requestedExpiry = createdAt.addingTimeInterval(timeToLive)
+        // The recovery ledger writes ISO 8601 whole seconds. Request that
+        // exact expiry from the helper without extending the configured TTL.
+        let requestedExpiry = Date(timeIntervalSince1970:
+            createdAt.addingTimeInterval(timeToLive).timeIntervalSince1970.rounded(.down)
+        )
         let sessionID = UUID()
         let admission: WindowsSMBSessionAdmission
         var providerPreparation: WindowsSMBSessionProviderPreparation?
@@ -499,32 +533,23 @@ public actor WindowsInstallSessionManager {
                 clientBinding: clientBinding,
                 expiresAt: requestedExpiry
             )
-            if let preparationProvider = admissionProvider as? any WindowsSMBSessionPreparationProviding {
-                // The helper-backed provider owns the real share lifecycle.
-                // It stages its own immutable view and returns only the
-                // validated non-secret admission plus the in-memory handoff.
-                providerPreparation = try await prepareWithinBound(
-                    preparationProvider,
-                    request,
-                    sourceDirectory: mounted.mountPoint
-                )
-                admission = providerPreparation!.admission
-            } else {
-                providerPreparation = nil
-                admission = try await admitWithinBound(
-                    request,
-                    sourceDirectory: mounted.mountPoint
-                )
+            let resolved = try await resolveAdmission(request, sourceDirectory: mounted.mountPoint)
+            admission = resolved.admission
+            providerPreparation = resolved.preparation
+            // A provider cannot transfer rollback authority for another session.
+            guard admission.sessionID == request.sessionID,
+                  durableAdmissions[admission.sessionID] == nil else {
+                providerRecoveryRequired = true
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
             }
             admittedCandidate = admission
-            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
-            // Retain the non-secret candidate before checking its binding so a
-            // mismatched response can still be revoked/reconciled after a
-            // crash or provider failure.
+            // Even a timed-out or invalidated operation can return an issued
+            // admission. Retain its non-secret proof until exact rollback succeeds.
             durableAdmissions[admission.sessionID] = admission
             try persistAdmissions()
-            guard admission.sessionID == sessionID,
-                  admission.shareName == share.name,
+            try checkPreparationIsCurrent(imageID: image.id, generation: preparationGeneration)
+            if let failure = resolved.failure { throw failure }
+            guard admission.shareName == share.name,
                   admission.clientBinding == clientBinding,
                   admission.requirements == request.requirements,
                   admission.expiresAt > createdAt,
@@ -597,7 +622,7 @@ public actor WindowsInstallSessionManager {
                 mountDetached: false,
                 mediaBindingRemoved: false
             )
-            scheduleExpiry(imageID: image.id, expiresAt: admission.expiresAt)
+            scheduleExpiry(WindowsInstallSessionOwnershipIdentity(context: context))
         } catch {
             let cleanupErrors = await rollbackPreparation(
                 mounted: mounted,
@@ -613,8 +638,13 @@ public actor WindowsInstallSessionManager {
         }
     }
 
+    private func requireProviderRecoveryComplete() throws {
+        guard !providerRecoveryRequired else { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+    }
+
     private func checkPreparationIsCurrent(imageID: UUID, generation: UInt64) throws {
         try Task.checkCancellation()
+        try requireProviderRecoveryComplete()
         guard lifecycleGeneration == generation,
               inFlightGenerations[imageID] == generation else {
             throw PreparationInvalidated()
@@ -634,39 +664,68 @@ public actor WindowsInstallSessionManager {
         }
     }
 
-    private func admitWithinBound(
+    private func resolveAdmission(
         _ request: WindowsSMBSessionAdmissionRequest,
         sourceDirectory: URL
-    ) async throws -> WindowsSMBSessionAdmission {
-        let timeout = admissionTimeout
+    ) async throws -> (
+        admission: WindowsSMBSessionAdmission,
+        preparation: WindowsSMBSessionProviderPreparation?,
+        failure: WindowsSMBSessionAdmissionFailure?
+    ) {
+        typealias Candidate = (
+            admission: WindowsSMBSessionAdmission,
+            preparation: WindowsSMBSessionProviderPreparation?
+        )
+        let preparer = admissionProvider as? any WindowsSMBSessionPreparationProviding
+        let timeout = preparer == nil ? admissionTimeout : sourcePreparationTimeout
+        try Task.checkCancellation()
+        guard timeout > .zero else { throw WindowsSMBSessionAdmissionFailure.providerUnavailable }
+        let started = ContinuousClock.now
         do {
-            return try await withThrowingTaskGroup(of: WindowsSMBSessionAdmission.self) { group in
+            return try await withThrowingTaskGroup(of: Candidate?.self) { group in
                 group.addTask { [admissionProvider] in
-                    if let sourceProvider = admissionProvider as? any WindowsSMBSourceSessionAdmissionProviding {
-                        return try await sourceProvider.admit(
-                            request,
-                            sourceDirectory: sourceDirectory
-                        )
+                    try Task.checkCancellation()
+                    guard started.duration(to: .now) < timeout else {
+                        throw WindowsSMBSessionAdmissionFailure.providerUnavailable
                     }
-                    return try await admissionProvider.admit(request)
+                    if let preparer {
+                        let result = try await preparer.prepare(request, sourceDirectory: sourceDirectory)
+                        return (result.admission, result)
+                    }
+                    if let source = admissionProvider as? any WindowsSMBSourceSessionAdmissionProviding {
+                        return (try await source.admit(request, sourceDirectory: sourceDirectory), nil)
+                    }
+                    return (try await admissionProvider.admit(request), nil)
                 }
                 group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                    // Signal the deadline without throwing away the other child's
+                    // result. Cancellation also requires the same cleanup path.
+                    try? await Task.sleep(for: timeout)
+                    return nil
                 }
-                guard let result = try await group.next() else {
+                guard let first = try await group.next() else {
                     throw WindowsSMBSessionAdmissionFailure.providerUnavailable
                 }
                 group.cancelAll()
-                return result
+                if let first {
+                    let timedOut = started.duration(to: .now) >= timeout
+                    return (first.admission, timedOut ? nil : first.preparation, timedOut ? .providerUnavailable : nil)
+                }
+                // Structured concurrency already waits for this child. Consume
+                // its result so a racing success can be revoked, and a provider's
+                // cleanup failure remains visible to the operator.
+                guard let remaining = try await group.next(), let late = remaining else {
+                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+                }
+                return (late.admission, nil, .providerUnavailable)
             }
+        } catch let pending as WindowsSMBPendingSessionCleanup {
+            // Treat an already issued proof as rollback-only, even on timeout.
+            return (pending.admission, nil, .cleanupIncomplete)
         } catch let failure as WindowsSMBSessionAdmissionFailure {
+            if failure == .cleanupIncomplete { providerRecoveryRequired = true }
             throw failure
         } catch let failure as WindowsSMBPreparationFailure {
-            // This type contains only a fixed non-secret stage identifier.
-            // Preserve it so live evidence can distinguish account, ACL,
-            // share, verification, and handoff failures without exposing a
-            // path or credential from a provider implementation.
             throw failure
         } catch {
             // Provider-specific diagnostics never cross the XPC boundary.
@@ -674,36 +733,25 @@ public actor WindowsInstallSessionManager {
         }
     }
 
-    private func prepareWithinBound(
-        _ provider: any WindowsSMBSessionPreparationProviding,
-        _ request: WindowsSMBSessionAdmissionRequest,
-        sourceDirectory: URL
-    ) async throws -> WindowsSMBSessionProviderPreparation {
-        let timeout = sourcePreparationTimeout
-        do {
-            return try await withThrowingTaskGroup(
-                of: WindowsSMBSessionProviderPreparation.self
-            ) { group in
-                group.addTask {
-                    try await provider.prepare(request, sourceDirectory: sourceDirectory)
-                }
-                group.addTask {
-                    try await Task.sleep(for: timeout)
-                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
-                }
-                guard let result = try await group.next() else {
-                    throw WindowsSMBSessionAdmissionFailure.providerUnavailable
-                }
-                group.cancelAll()
-                return result
-            }
-        } catch let failure as WindowsSMBSessionAdmissionFailure {
-            throw failure
-        } catch let failure as WindowsSMBPreparationFailure {
-            throw failure
-        } catch {
-            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+    private func revokePreparation(_ admission: WindowsSMBSessionAdmission) async throws {
+        let id = admission.sessionID
+        guard durableAdmissions[id] == admission, preparationRollbacks[id]?.inFlight != true else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
+        preparationRollbacks[id] = (admission, true)
+        defer { preparationRollbacks[id]?.inFlight = false }
+        try await admissionProvider.revoke(admission)
+        guard durableAdmissions[id] == admission else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+        durableAdmissions.removeValue(forKey: id)
+        do {
+            try persistAdmissions()
+        } catch {
+            durableAdmissions[id] = admission
+            throw error
+        }
+        preparationRollbacks.removeValue(forKey: id)
     }
 
     private func rollbackPreparation(
@@ -715,21 +763,8 @@ public actor WindowsInstallSessionManager {
     ) async -> [String] {
         var errors: [String] = []
         if let admission {
-            do {
-                try await admissionProvider.revoke(admission)
-                let previousAdmission = durableAdmissions[admission.sessionID]
-                durableAdmissions.removeValue(forKey: admission.sessionID)
-                do {
-                    try persistAdmissions()
-                } catch {
-                    if let previousAdmission {
-                        durableAdmissions[admission.sessionID] = previousAdmission
-                    }
-                    errors.append("admission-ledger")
-                }
-            } catch {
-                errors.append("revoke")
-            }
+            do { try await revokePreparation(admission) }
+            catch { errors.append("revoke") }
         }
         var shareRemoved = false
         do {
@@ -754,10 +789,14 @@ public actor WindowsInstallSessionManager {
     private func persistAdmissions() throws {
         let directory = admissionLedgerURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Self.writeAdmissions(Array(durableAdmissions.values), to: admissionLedgerURL)
+    }
+
+    fileprivate static func writeAdmissions(_ records: [WindowsSMBSessionAdmission], to admissionLedgerURL: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(Array(durableAdmissions.values).sorted { $0.sessionID.uuidString < $1.sessionID.uuidString })
+        try encoder.encode(records.sorted { $0.sessionID.uuidString < $1.sessionID.uuidString })
             .write(to: admissionLedgerURL, options: [.atomic, .completeFileProtectionUnlessOpen])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: admissionLedgerURL.path)
     }
@@ -788,10 +827,12 @@ public actor WindowsInstallSessionManager {
                     }
                     failures.append("admission-ledger")
                 }
-                sessions[imageID] = session
             } catch {
                 failures.append("revoke")
             }
+            // Preserve failure across retry awaits until this exact session retires.
+            if !session.admissionRevoked { session.lifecycle = .cleanupFailed }
+            sessions[imageID] = session
         }
         if !session.shareRemoved {
             do {
@@ -841,28 +882,37 @@ public actor WindowsInstallSessionManager {
             failures.append("ledger-preserved")
         }
         guard failures.isEmpty else {
+            sessions[imageID]?.lifecycle = .cleanupFailed
             throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
     }
 
-    private func scheduleExpiry(imageID: UUID, expiresAt: Date) {
-        let delay = max(0, expiresAt.timeIntervalSince(now()))
-        expiryTasks[imageID] = Task { [weak self] in
+    private func scheduleExpiry(_ ownership: WindowsInstallSessionOwnershipIdentity) {
+        let delay = max(0, ownership.admission.expiresAt.timeIntervalSince(now()))
+        expiryTasks[ownership.imageID] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            await self?.expireOrRetry(imageID: imageID)
+            await self?.expireOrRetry(ownership)
         }
     }
 
-    private func expireOrRetry(imageID: UUID) async {
+    // A wake-up may already be queued on this actor when rollback cancels it.
+    // The same image can now belong to a different admission.
+    func acceptsExpiryCallback(for ownership: WindowsInstallSessionOwnershipIdentity) -> Bool {
+        guard !Task.isCancelled, let session = sessions[ownership.imageID] else { return false }
+        return WindowsInstallSessionOwnershipIdentity(context: session.context) == ownership
+    }
+
+    private func expireOrRetry(_ ownership: WindowsInstallSessionOwnershipIdentity) async {
+        guard acceptsExpiryCallback(for: ownership) else { return }
         do {
-            try await stop(imageID: imageID, cancelExpiryTask: false)
+            try await stop(imageID: ownership.imageID, cancelExpiryTask: false)
         } catch {
-            guard sessions[imageID] != nil else { return }
-            expiryTasks[imageID] = Task { [weak self] in
+            guard acceptsExpiryCallback(for: ownership) else { return }
+            expiryTasks[ownership.imageID] = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { return }
-                await self?.expireOrRetry(imageID: imageID)
+                await self?.expireOrRetry(ownership)
             }
         }
     }
@@ -988,3 +1038,59 @@ public actor WindowsInstallSessionManager {
 }
 
 private struct PreparationInvalidated: Error, Sendable {}
+
+/// A persisted admission is evidence for the provider to check. Only that
+/// provider may decide whether this authenticated connection can revoke it.
+struct WindowsAdmissionRecoveryEvidence: Sendable, Equatable {
+    let admissions: [WindowsSMBSessionAdmission]
+    private let stateRoot: URL
+    private let device: dev_t
+    private let inode: ino_t
+    private let contents: Data
+
+    /// Reading status must never create State, rewrite a ledger or contact a
+    /// provider. An absent ledger and the manager's empty array are healthy.
+    static func read(in stateRoot: URL) throws -> Self? {
+        let failure = WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        let directory = open(stateRoot.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        if directory < 0, errno == ENOENT { return nil }
+        guard directory >= 0 else { throw failure }
+        defer { close(directory) }
+        let fd = openat(directory, "windows-admissions.json", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+        if fd < 0, errno == ENOENT { return nil }
+        guard fd >= 0 else { throw failure }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_uid == geteuid(), info.st_nlink == 1, info.st_mode & 0o022 == 0,
+              info.st_size > 0, info.st_size <= 1_048_576,
+              let data = try? file.read(upToCount: Int(info.st_size) + 1),
+              data.count == Int(info.st_size) else { throw failure }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let records = try? decoder.decode([WindowsSMBSessionAdmission].self, from: data),
+              Set(records.map(\.sessionID)).count == records.count else { throw failure }
+        guard !records.isEmpty else { return nil }
+        return Self(admissions: records, stateRoot: stateRoot, device: info.st_dev, inode: info.st_ino, contents: data)
+    }
+
+    func requireCurrent() throws {
+        guard try Self.read(in: stateRoot) == self else {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+
+    /// The caller revalidates both the Stop and its authorization after the
+    /// last suspension. A delayed reply cannot retire replacement evidence.
+    func retireAfterConfirmation() throws {
+        try requireCurrent()
+        do {
+            try WindowsInstallSessionManager.writeAdmissions(
+                [], to: stateRoot.appendingPathComponent("windows-admissions.json")
+            )
+        } catch {
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
+    }
+}

@@ -147,7 +147,7 @@ struct StudioLibraryOrganizationSettings: View {
         if model.isLibraryMetadataOperationRunning {
             return .disabled("Wait for the current library-metadata operation to finish.")
         }
-        if !model.canManageImages { return .disabled(model.imageManagementHelp) }
+        if !model.canManageLibraryTaxonomy { return .disabled(model.libraryTaxonomyManagementHelp) }
         if !model.libraryTaxonomyHasUsableSnapshot {
             return .disabled("Refresh library metadata before making a change.")
         }

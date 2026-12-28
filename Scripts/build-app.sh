@@ -17,11 +17,18 @@ configuration="${CONFIGURATION:-Release}"
 architectures="${ARCHS:-arm64 x86_64}"
 marketing_version="${MARKETING_VERSION:-0.1.0}"
 build_number="${BUILD_NUMBER:-1}"
+source "$project_root/Scripts/distribution-config.zsh"
+ipxease_require_build_number "$build_number"
 release_channel="${RELEASE_CHANNEL:-Stable}"
 sign_identity="${SIGN_IDENTITY:-}"
 team_id="${TEAM_ID:-}"
 sparkle_feed_url="${SPARKLE_FEED_URL:-}"
 sparkle_public_key="${SPARKLE_PUBLIC_ED_KEY:-}"
+# Reject incomplete signing inputs before discovering tools or loading model assets.
+if [[ -n "$sign_identity" && (-z "$sparkle_feed_url" || -z "$sparkle_public_key") ]]; then
+  echo "Signed release builds require SPARKLE_FEED_URL and SPARKLE_PUBLIC_ED_KEY." >&2
+  exit 64
+fi
 timestamp="$(/bin/date -u +%Y%m%dT%H%M%SZ)"
 
 toolchain_root="${DEVELOPER_DIR:-}"
@@ -112,10 +119,16 @@ verify_embedded_runtime_hashes() {
 
 validate_update_configuration() {
   local decoded_size
-  if [[ "$sparkle_feed_url" != https://* ||
+  if [[ ! "$release_channel" =~ '^[A-Za-z0-9._-]+$' ]]; then
+    echo "RELEASE_CHANNEL must match a supported update channel. Use letters, digits, dots, hyphens or underscores." >&2
+    exit 64
+  fi
+  if [[ "$sparkle_feed_url" != https://?* ||
+        "$sparkle_feed_url" == https://[:/]* ||
+        "$sparkle_feed_url" == https://\[\]* ||
         "$sparkle_feed_url" == *[\@\?\#]* ||
         "$sparkle_feed_url" == *[[:space:]]* ]]; then
-    echo "SPARKLE_FEED_URL must be an HTTPS URL without credentials, query parameters, a fragment, or whitespace." >&2
+    echo "SPARKLE_FEED_URL must be an HTTPS URL with a host and no credentials, query parameters, fragment or whitespace." >&2
     exit 64
   fi
   if ! decoded_size="$(printf '%s' "$sparkle_public_key" | /usr/bin/base64 -D 2>/dev/null | /usr/bin/wc -c | /usr/bin/tr -d ' ')"; then
@@ -144,14 +157,6 @@ require_file "$project_root/Scripts/verify-local-model.py"
 "$project_root/Scripts/verify-third-party-licenses.sh" \
   "$project_root/Resources/App/ThirdParty"
 
-if [[ ! "$build_number" =~ '^[1-9][0-9]*$' ]]; then
-  echo "BUILD_NUMBER must be a positive monotonic integer." >&2
-  exit 64
-fi
-if [[ -n "$sign_identity" && (-z "$sparkle_feed_url" || -z "$sparkle_public_key") ]]; then
-  echo "Signed release builds require SPARKLE_FEED_URL and SPARKLE_PUBLIC_ED_KEY." >&2
-  exit 64
-fi
 if [[ -n "$sign_identity" ]]; then
   pxe_require_team_id "$team_id"
 fi
@@ -300,12 +305,23 @@ verify_architectures "$archived_app/Contents/Frameworks/PXEServiceKit.framework/
 verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEStudioDaemon"
 verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"
 
-archived_feed_url="$(/usr/bin/plutil -extract SUFeedURL raw -o - "$archived_app/Contents/Info.plist")"
-archived_public_key="$(/usr/bin/plutil -extract SUPublicEDKey raw -o - "$archived_app/Contents/Info.plist")"
-if [[ "$archived_feed_url" != "$sparkle_feed_url" || "$archived_public_key" != "$sparkle_public_key" ]]; then
-  echo "The archived update configuration does not match the requested release settings." >&2
-  exit 65
-fi
+# Bind the archived strings to the names used for the app, source offer and updates.
+# The final marker keeps command substitution from stripping a trailing newline.
+require_archived_string() {
+  local key="$1" expected="$2" actual
+  if ! actual="$(/usr/bin/plutil -extract "$key" raw -expect string -n -o - \
+      "$archived_app/Contents/Info.plist" && print -rn -- .)" ||
+      [[ "$actual" != "${expected}." ]]; then
+    echo "The archived $key does not match the requested IPXease build settings." >&2
+    exit 65
+  fi
+}
+require_archived_string CFBundleShortVersionString "$marketing_version"
+require_archived_string CFBundleVersion "$build_number"
+require_archived_string PXEaseReleaseChannel "$release_channel"
+require_archived_string PXEStudioReleaseChannel "$release_channel"
+require_archived_string SUFeedURL "$sparkle_feed_url"
+require_archived_string SUPublicEDKey "$sparkle_public_key"
 
 if [[ -n "$sign_identity" ]]; then
   required_licenses=(

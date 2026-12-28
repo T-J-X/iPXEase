@@ -104,8 +104,12 @@ the installed app/helper, or the same desktop session. Independent source edits
 and read-only review can continue during a build. After integrating source
 changes, the build owner verifies the resulting candidate.
 
-For cloud handoff, recheck the signed recovery and review heads. Supply the
-exact parent, candidate tree, source-only diff, SHA-256 and executed checks.
+For cloud handoff, preserve unpublished edits first. Fetch the current
+signed `master` and any active review head. Compare trees before replaying
+a patch. Qualification 14 is already integrated. Keep historical Pass 09
+and retired website branches separate. Use the current native queue above
+as the task board. Supply the exact parent, candidate tree, changed paths,
+source-only diff, SHA-256 and executed checks in the private Library.
 The owner signs locally with GPG after verifying the tree. Never push a cloud
 checkpoint as the owner. Reconcile concurrent changes before advancing a
 review branch. Keep independent work moving while a signature is pending.

@@ -61,12 +61,23 @@ DISTRIBUTION_TESTS = (
 REQUIRED_CASES = {
     "core": {
         ("PXECoreTests.DownloadProviderTests", "fractionalUserTrustTime()"),
+        ("PXECoreTests.DownloadProviderTests", "downloadPathOwnership()"),
         ("PXECoreTests", "wholeTransferRates()"),
         ("PXECoreTests", "legacyTelemetryIsNotTrustedAsZero()"),
         ("PXECoreTests.ServiceEventPageBoundsTests", "cursorBoundaries()"),
         ("PXECoreTests.ServiceEventPageBoundsTests", "discontinuity()"),
+        ("PXECoreTests.IPXERendererTests", "chainedScriptReturn()"),
+        ("PXECoreTests.IPXERendererTests", "legacyCaptureRequiresCompatibleDefault()"),
+        ("PXECoreTests.LocalRecipeAuthoringTests", "exactRecipePaths()"),
+        ("PXECoreTests.RecipeTests", "pathCaseRules()"),
+        ("PXECoreTests.AutomatedInstallModelTests", "windowsSetupEditionNames()"),
+        ("PXECoreTests.AutomatedInstallModelTests", "windowsSetupEditionBounds()"),
+        ("PXECoreTests.AutomatedInstallModelTests", "windowsSetupEditionCorruption()"),
+        ("PXECoreTests.QualificationEvidenceTests", "legacyClientArchitecture(_:)"),
     },
     "service": {
+        ("PXEServiceKitTests.SupervisorObservationTests", "committedLease()"),
+        ("PXEServiceKitTests.SupervisorObservationTests", "smbReporting()"),
         ("PXEServiceKitTests.BundledRuntimeManifestTests", "recordedBindings()"),
         ("PXEServiceKitTests.BundledRuntimeManifestTests", "ambiguousWireInput()"),
         ("PXEServiceKitTests.BundledRuntimeManifestTests", "provenanceChanges()"),
@@ -79,6 +90,24 @@ REQUIRED_CASES = {
         ("PXEServiceKitTests.CatalogMigrationTests", "unverifiedProvider()"),
         ("PXEServiceKitTests.CatalogMigrationTests", "unendedSessionInWAL()"),
         ("PXEServiceKitTests.CatalogMigrationTests", "sessionCatalogPaths()"),
+        ("PXEServiceKitTests.CatalogMigrationTests", "strictDownloadPaths()"),
+        ("PXEServiceKitTests.WindowsSetupDriverCapabilityTests", "bootCapabilityHasNoInstallationFallback(bootBuild:expected:)"),
+        ("PXEServiceKitTests.WindowsSetupDriverCapabilityTests", "oldWireShapeDoesNotAcquireBootFacts()"),
+        ("PXEServiceKitTests.WindowsSetupDriverCapabilityTests", "distinctVersionFactsRoundTrip()"),
+        ("PXEServiceKitTests.UnattendedInstallTests", "exactSetupNameAndDisplayLanguage()"),
+        ("PXEServiceKitTests.UnattendedInstallTests", "attendedWindowsSetupPolicyOmitsAutomatedImageSelection()"),
+        ("PXEServiceKitTests.UnattendedInstallTests", "testWindowsUnattendSerialization()"),
+        ("PXEServiceKitTests.UnattendedInstallTests", "testWindowsSessionStorage()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "privateStorage()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "failedRegistration()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "boundedCleanup()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "sessionOwnership()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "invalidLibraryRoot()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "invalidLifetime()"),
+        ("PXEServiceKitTests.UnattendedSessionOwnershipTests", "boundedExpiry()"),
+        ("PXEServiceKitTests.HTTPAnswerCacheTests", "publicationCachePolicy()"),
+        ("PXEServiceKitTests.GenerationTransferResourceTests", "routeIdentities()"),
+        ("PXEServiceKitTests.GenerationTransferResourceTests", "invalidRoutes()"),
         ("PXEServiceKitTests.DownloadCheckpointTests", "transferHeaders()"),
         ("PXEServiceKitTests.DownloadCheckpointTests", "directIdentity()"),
         ("PXEServiceKitTests.DownloadCheckpointTests", "partialCheckpoint()"),
@@ -110,36 +139,102 @@ REQUIRED_CASES = {
         ("PXEServiceKitTests", "actorLeaseReleaseAndClear()"),
         ("PXEServiceKitTests.ServiceSessionInventoryTests", "freshStop()"),
         ("PXEServiceKitTests.ServiceSessionInventoryTests", "retainedHistory()"),
+        ("PXEServiceKitTests.ServiceSessionInventoryTests", "restoredHistory()"),
         ("PXEServiceKitTests.ServiceSessionInventoryTests", "hiddenSession()"),
         ("PXEServiceKitTests.ServiceSessionInventoryTests", "interruptedHistory()"),
         ("PXEServiceKitTests.ServiceSessionInventoryTests", "incompleteStop()"),
         ("PXEServiceKitTests.ServiceSessionInventoryTests", "recoveryGuidance()"),
         ("PXEServiceKitTests.ServiceEventJournalTests", "monotonicReplayAndRetentionGap()"),
         ("PXEServiceKitTests.TransferRateEvidenceTests", "rateWindow()"),
+        ("PXEServiceKitTests.TransferRateEvidenceTests", "completionTime()"),
+        ("PXEServiceKitTests.WindowsDriverInventoryTests", "verifiesCopySources(listFirst:)"),
+        ("PXEServiceKitTests.WindowsDriverInventoryTests", "quotedCopyNames()"),
+        ("PXEServiceKitTests.WindowsDriverInventoryTests", "malformedCopyReference(_:)"),
+        ("PXEServiceKitTests.WindowsDriverInventoryTests", "rejectsSymlinkSource()"),
+        ("PXEServiceKitTests.WindowsDriverInventoryTests", "rejectsMalformedAndIncompleteINF()"),
+        ("PXEServiceKitTests.QualificationEvidenceAuthorityTests", "incompatibleHistoricalClient()"),
+        ("PXEServiceKitTests.QualificationEvidenceAuthorityTests", "acceptancePersistsExactTuple()"),
+        ("PXEServiceKitTests.QualificationEvidenceAuthorityTests", "persistenceFailureRollsBackMemory()"),
         ("PXEServiceKitTests.RuntimeOutputTests", "lossIsAppliedInStreamOrder(eviction:)"),
         ("PXEServiceKitTests.RuntimeOutputTests", "reservedWirePrefix(suffix:)"),
     },
     "studio": {
         ("PXEStudioAppTests.StudioBrandTests", "downloadNotes()"),
+        ("PXEStudioAppTests.ActiveMenuPresentationTests", "immutableEntriesRemainSeparateFromDesiredPlan()"),
+        ("PXEStudioAppTests.ActiveMenuPresentationTests", "unavailableDoesNotFallbackToDesiredProfiles()"),
+        ("PXEStudioAppTests.ActiveMenuPresentationTests", "publicationAge()"),
+        ("PXEStudioAppTests.ActiveMenuPresentationTests", "inactiveMenu(_:)"),
+        ("PXEStudioAppTests.ActiveMenuPresentationTests", "emptyCountRequiresEvidence(_:)"),
+        ("PXEStudioAppTests.ActiveMenuPresentationTests", "menuFailureReason()"),
+        ("PXEStudioAppTests.StudioUpdatePolicyTests", "missingOrBlankFeed()"),
+        ("PXEStudioAppTests.StudioUpdatePolicyTests", "malformedFeedSetting()"),
+        ("PXEStudioAppTests.StudioUpdatePolicyTests", "malformedFeedIdentity()"),
+        ("PXEStudioAppTests.StudioUpdatePolicyTests", "malformedChannelType()"),
+        ("PXEStudioAppTests.StudioUpdatePolicyTests", "invalidEffectiveChannel()"),
         ("PXEStudioAppTests.StudioUpdatePolicyTests", "legacyChannelMatchesDisplay()"),
         ("PXEStudioAppTests.StudioUpdatePolicyTests", "callbackLifetime()"),
         ("PXEStudioAppTests.StudioEvidenceTimeTests", "evidenceWindow()"),
         ("PXEStudioAppTests.StudioEvidenceTimeTests", "rollbackRecovery()"),
+        ("PXEStudioAppTests.StudioThroughputPresentationTests", "smallRates()"),
         ("PXEStudioAppTests.StudioSupportSummaryTests", "metadata()"),
+        ("PXEStudioAppTests.StudioSupportSummaryTests", "captureEvidence()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "roundTripsPresentationCatalog()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "coalescesUnchangedCatalogAndRenewsTimestamp()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "changedAndEmptyCatalogsPersistImmediately()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "backwardsTimestampIsNotCoalesced()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "rejectsSymbolicCachePath()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "savesDisplayFieldsOnly()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "savesImageDisplayFieldsOnly()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "rejectsDuplicateIdentities()"),
+        ("PXEStudioAppTests.StudioCatalogPresentationCacheTests", "legacyRowsAreDisplayOnly()"),
+        ("PXEStudioAppTests.StudioAppInstanceLockTests", "privateLaunchDiagnostics()"),
+        ("PXEStudioAppTests.StudioAppInstanceLockTests", "hardLinkedLock()"),
+        ("PXEStudioAppTests.StudioAppInstanceLockTests", "symlinkedLock()"),
+        ("PXEStudioAppTests.StudioAppInstanceLockTests", "sharedDirectory()"),
+        ("PXEStudioAppTests.StudioAppInstanceLockTests", "lockOwnership()"),
+        ("PXEStudioAppTests.StudioAppInstanceLockTests", "rejectsSecondInstance()"),
+        ("PXEStudioAppTests.StudioSupportSummaryTests", "activityReportTime()"),
         ("PXEStudioAppTests.StudioSupportSummaryTests", "staleChecks()"),
         ("PXEStudioAppTests.StudioSupportSummaryTests", "retainedDiagnosticReport()"),
         ("PXEStudioAppTests.StudioSupportSummaryTests", "completedDiagnosticReport()"),
+        ("PXEStudioAppTests.StudioLoadableStateTests", "unconfirmedServerHistory()"),
         ("PXEStudioAppTests.StudioOperationHistoryPresentationTests", "waitsForDownloadHistory()"),
         ("PXEStudioAppTests.StudioDownloadConfirmationTests", "changedJob()"),
         ("PXEStudioAppTests.StudioDownloadConfirmationTests", "activeTransfer()"),
         ("PXEStudioAppTests.StudioDownloadConfirmationTests", "verificationEvidence()"),
         ("PXEStudioAppTests.StudioDownloadConfirmationTests", "progressAnnouncement()"),
+        ("PXEStudioAppTests.StudioDownloadConfirmationTests", "stagingRecovery()"),
         ("PXEStudioAppTests.StudioDownloadFreshnessTests", "regressedRevision()"),
         ("PXEStudioAppTests.StudioEventReplayTests", "lateReply()"),
         ("PXEStudioAppTests.StudioEventReplayTests", "lateFailure()"),
+        ("PXEStudioAppTests.StudioEventReplayTests", "retiredCursorFailure()"),
         ("PXEStudioAppTests.StudioEventReplayTests", "movingTail()"),
+        ("PXEStudioAppTests.StudioEventReplayTests", "replacementDuringReplay(oldPages:)"),
+        ("PXEStudioAppTests.StudioEventReplayTests", "oversizedWindow()"),
         ("PXEStudioAppTests.StudioEventReplayTests", "progressWhileWaiting()"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "retiredStatusRead(interrupted:)"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "overlappingStatusReads()"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "retiredRetryFailure()"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "currentStatusRetry()"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "failedNewestRead(lateFailure:)"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "commandRetiresPending()"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "cancelledCaller()"),
+        ("PXEStudioAppTests.StudioStatusReadOrderTests", "retryLimit()"),
+        ("PXEStudioAppTests.StudioProtectedWindowsSMBTests", "serverPhase()"),
+        ("PXEStudioAppTests.StudioProtectedWindowsSMBTests", "duplicateServices()"),
+        ("PXEStudioAppTests.StudioProtectedWindowsSMBTests", "menuObservation()"),
+        ("PXEStudioAppTests.StudioProtectedWindowsSMBTests", "typedEvidence()"),
+        ("PXEStudioAppTests.StudioProtectedWindowsSMBTests", "protectedEndpoints()"),
+        ("PXEStudioAppTests.StudioProtectedWindowsSMBTests", "serviceHealth()"),
+        ("PXEStudioAppTests.StudioWindowsSetupSelectionTests", "preservesOtherFields()"),
+        ("PXEStudioAppTests.StudioWindowsSetupSelectionTests", "manualLanguage()"),
+        ("PXEStudioAppTests.StudioWindowsSetupSelectionTests", "rejectsStaleImage()"),
+        ("PXEStudioAppTests.StudioWindowsSetupSelectionTests", "rejectsNewerDraft()"),
+        ("PXEStudioAppTests.StudioWindowsSetupSelectionTests", "exactNameBytes()"),
+        ("PXEStudioAppTests.StudioWindowsSetupSelectionTests", "independentEvidence()"),
         ("PXEStudioAppTests.StudioActivityUpdatesTests", "pauseSnapshot()"),
+        ("PXEStudioAppTests.StudioActivityUpdatesTests", "removalNoticeScope()"),
+        ("PXEStudioAppTests.StudioActivityUpdatesTests", "removalNoticeLimit()"),
         ("PXEStudioAppTests.StudioActivityUpdatesTests", "followTarget()"),
         ("PXEStudioAppTests.StudioActivityUpdatesTests", "updateStatus()"),
     },
@@ -162,10 +257,14 @@ def stage(directory):
             "LocalRecipeArchiveReader", "LocalRecipeTrustValidation", "ServiceError",
             "HelperMaintenanceWindow", "ServiceEventJournal", "ServiceLeaseManager", "ServiceModels",
             "ServiceSessionInventory", "ServiceTelemetryModels",
+            "QualificationEvidenceAuthority", "WindowsDriverInventory",
+            "UnattendedPayloadSerializer", "UnattendedSessionManager",
         )),
         ("PXEStudioApp", (
             "StudioBuildInfo", "StudioUpdateConfiguration", "StudioServiceStatus", "StudioEventReplay",
-            "StudioFeatureState", "StudioOperationState",
+            "StudioFeatureState", "StudioOperationState", "StudioAppInstanceLock",
+            "StudioWindowsSetupSelection",
+            "StudioModels", "StudioCatalogPresentationCache",
             "StudioGuidedSetupProgress", "StudioOperationHistoryPresentation",
         )),
     ):
@@ -179,11 +278,16 @@ def stage(directory):
             "DownloadTransferContractTests", "HelperMaintenanceWindowTests",
             "ServiceEventJournalTests", "ServiceLeaseManagerTests", "ServiceSessionInventoryTests",
             "RuntimeObservationParserTests", "LocalHelperPackagingTests",
+            "QualificationEvidenceAuthorityTests", "WindowsDriverInventoryTests",
+            "WindowsSetupDriverCapabilityTests",
+            "UnattendedInstallTests",
         )),
         ("PXEStudioAppTests", (
-            "StudioBrandTests", "StudioBuildInfoTests", "StudioUpdatePolicyTests", "StudioSupportSummaryTests",
-            "SparkleUpdateConfigurationE2ETests", "StudioEventReplayTests",
+            "ActiveMenuPresentationTests", "StudioBrandTests", "StudioBuildInfoTests", "StudioUpdatePolicyTests", "StudioSupportSummaryTests",
+            "SparkleUpdateConfigurationE2ETests", "StudioEventReplayTests", "StudioAppInstanceLockTests",
             "StudioLoadableStateTests", "StudioSettingsFlowPresentationTests",
+            "StudioWindowsSetupSelectionTests",
+            "StudioCatalogPresentationCacheTests",
         )),
     ):
         tests = Path("Tests") / target
@@ -218,6 +322,7 @@ def check_suite(swift, directory, label, selection):
     subprocess.run([*swift, "--no-parallel", "--filter", selection,
                     "--xunit-output", report], cwd=directory, check=True)
     cases = set()
+    skipped = set()
     for path in reports.glob(f"{label}*.xml"):
         if path.is_symlink() or not path.is_file():
             sys.exit(f"Expected a regular {label} report: {path.name}")
@@ -231,14 +336,18 @@ def check_suite(swift, directory, label, selection):
                 and any(node.get(field, "0") != "0" for field in ("errors", "failures"))
             ):
                 sys.exit(f"Reported failure or error in {label} tests: {path.name}")
-            if node.tag == "testcase" and node.find("skipped") is None:
-                cases.add((node.get("classname"), node.get("name")))
+            if node.tag == "testcase":
+                results = cases if node.find("skipped") is None else skipped
+                results.add((node.get("classname"), node.get("name")))
     if not cases:
         sys.exit(f"No {label} tests executed.")
-    missing = REQUIRED_CASES.get(label, set()) - cases
+    # Swift Testing omits parameter types from xUnit names. A passing
+    # overload cannot cover a skipped sibling. Integration selections
+    # require every reported method and check the full selection below.
+    missing = REQUIRED_CASES.get(label, cases) - (cases - skipped)
     if missing:
         names = ", ".join(f"{suite}.{method}" for suite, method in sorted(missing))
-        sys.exit(f"Required {label} tests did not run: {names}")
+        sys.exit(f"Required {label} tests missing or skipped: {names}")
     return cases
 
 

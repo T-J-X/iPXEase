@@ -1657,8 +1657,14 @@ struct ReleaseToolingTests {
         let buildApp = try scriptSource("Scripts/build-app.sh")
         let releaseSecurity = try scriptSource("Scripts/release-security.sh")
 
-        #expect(buildApp.contains(#""$build_number" =~ '^[1-9][0-9]*$'"#))
-        #expect(buildApp.contains("BUILD_NUMBER must be a positive monotonic integer."))
+        let localBuild = try scriptSource("Scripts/build-local-helper-installer.sh")
+        let distribution = try scriptSource("Scripts/distribution-config.zsh")
+        for entry in [buildApp, localBuild] {
+            #expect(entry.contains(#"source "$project_root/Scripts/distribution-config.zsh""#))
+            #expect(entry.contains(#"ipxease_require_build_number "$build_number""#))
+        }
+        #expect(distribution.contains(#""$build" =~ '^[1-9][0-9]*$'"#))
+        #expect(distribution.contains("18446744073709551615"))
         #expect(releaseSecurity.contains(#""$payload_build" =~ '^[1-9][0-9]*$'"#))
     }
 
@@ -1710,6 +1716,9 @@ struct ReleaseToolingTests {
         #expect(result.output.contains("never creates or exports"))
     }
 
+    // The fixture payload already contains the application bundle.
+    private static let componentInstallLocation = "/Applications"
+
     @Test("release promotion binds every artifact to the exact product and team")
     func releaseIdentityContract() throws {
         let helper = try scriptSource("Scripts/release-security.sh")
@@ -1732,6 +1741,8 @@ struct ReleaseToolingTests {
         #expect(buildInstaller.contains("pre-notarization.sha256"))
         #expect(buildInstaller.contains("staged_app=\"$work_root/IPXease.app\""))
         #expect(buildInstaller.contains("--component \"$staged_app\""))
+        #expect(buildInstaller.contains("--install-location \(Self.componentInstallLocation) "))
+        #expect(postinstall.contains("app_path=\"\(Self.componentInstallLocation)/IPXease.app\""))
         #expect(!buildInstaller.contains("--component \"$app_bundle\""))
         #expect(postinstall.contains("expected_team_identifier=\"__PXE_STUDIO_TEAM_ID__\""))
         #expect(postinstall.contains("-R=\"$designated_requirement\""))
@@ -2343,7 +2354,7 @@ struct ReleaseToolingTests {
             executable: URL(fileURLWithPath: "/usr/bin/pkgbuild"),
             arguments: [
                 "--root", payload.path,
-                "--install-location", "/Applications/PXE Studio.app",
+                "--install-location", Self.componentInstallLocation,
                 "--identifier", "dev.pxestudio.test.component",
                 "--version", "1",
                 "--scripts", scripts.path,

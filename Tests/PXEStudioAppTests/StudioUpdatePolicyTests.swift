@@ -32,8 +32,48 @@ struct StudioUpdatePolicyTests {
             let configuration = StudioUpdateConfiguration(infoDictionary: info)
             #expect(!configuration.isConfigured)
             #expect(configuration.feedURL == nil)
-            #expect(configuration.issue != nil)
+            #expect(configuration.issue?.contains("No signed update channel") == true)
+            #expect(configuration.issue?.contains("matching installer") == true)
             #expect(!configuration.permitsUpgrade(to: "126"))
+        }
+    }
+
+    @Test("A malformed feed is distinct from an intentionally unconfigured build")
+    func malformedFeedSetting() {
+        var info = settings()
+        for value in [false, 125, ["URL": "https://updates.example.test/feed"]] as [Any] {
+            info[StudioUpdateConfiguration.feedURLKey] = value
+            let configuration = StudioUpdateConfiguration(infoDictionary: info)
+            #expect(!configuration.isConfigured)
+            #expect(configuration.issue?.contains("URL string") == true)
+            #expect(configuration.feedURL == nil)
+            #expect(!configuration.permitsUpgrade(to: "126"))
+        }
+        info[StudioUpdateConfiguration.feedURLKey] = "http://updates.example.test/feed"
+        let insecure = StudioUpdateConfiguration(infoDictionary: info)
+        #expect(!insecure.isConfigured)
+        #expect(insecure.issue?.contains("HTTPS URL") == true)
+    }
+
+    @Test("Malformed feed authorities and raw whitespace cannot select an update")
+    func malformedFeedIdentity() {
+        var info = settings()
+        for feed in [
+            "https://[]/feed", "https://%00/feed", "https://%20/feed", "https://%2F/feed",
+            "https://updates.example.test:65536/feed", "https://updates.example.test:184467440737095516160/feed",
+            " https://updates.example.test/feed",
+            "https://updates.example.test/ leading", "https://updates.example.test/app\ncast.xml",
+        ] {
+            info[StudioUpdateConfiguration.feedURLKey] = feed
+            let configuration = StudioUpdateConfiguration(infoDictionary: info)
+            #expect(!configuration.isConfigured)
+            #expect(configuration.feedURL == nil)
+            #expect(configuration.issue?.contains("HTTPS URL") == true)
+            #expect(!configuration.permitsUpgrade(to: "126"))
+        }
+        for feed in ["https://updates.example.test:8443/a%20b.xml", "https://[2001:db8::1]/feed"] {
+            info[StudioUpdateConfiguration.feedURLKey] = feed
+            #expect(StudioUpdateConfiguration(infoDictionary: info).feedURL?.absoluteString == feed)
         }
     }
 
@@ -66,7 +106,7 @@ struct StudioUpdatePolicyTests {
 
     @Test("Invalid channel metadata cannot fall back to an eligible update")
     func invalidEffectiveChannel() {
-        for current in [nil, "bad channel"] as [String?] {
+        for current in [nil, "bad channel", "Kind"] as [String?] {
             var info = settings()
             info[StudioBuildInfo.releaseChannelKey] = current
             info[StudioBuildInfo.legacyReleaseChannelKey] = current == nil ? "bad channel" : "Stable"
@@ -78,10 +118,35 @@ struct StudioUpdatePolicyTests {
         }
     }
 
+    @Test("A non-text effective channel cannot select legacy or default updates")
+    func malformedChannelType() {
+        for malformed in [false, 125, ["Preview"], ["name": "Preview"]] as [Any] {
+            var info = settings()
+            info[StudioBuildInfo.legacyReleaseChannelKey] = malformed
+            let stable = StudioUpdateConfiguration(infoDictionary: info)
+            #expect(stable.isConfigured)
+            #expect(stable.channel == nil)
+
+            for (current, legacy) in [(malformed, "Preview"), (nil, malformed), ("  ", malformed)] as [(Any?, Any)] {
+                info[StudioBuildInfo.releaseChannelKey] = current
+                info[StudioBuildInfo.legacyReleaseChannelKey] = legacy
+                let configuration = StudioUpdateConfiguration(infoDictionary: info)
+                let buildInfo = StudioBuildInfo(infoDictionary: info)
+                #expect(buildInfo.releaseChannel == "Invalid")
+                #expect(buildInfo.updateChannelLabel == "Invalid")
+                #expect(!configuration.isConfigured)
+                #expect(configuration.issue?.contains("channel") == true)
+                #expect(configuration.feedURL == nil)
+                #expect(!configuration.permitsUpgrade(to: "126"))
+            }
+        }
+    }
+
     @Test("Missing metadata is distinct from a custom channel named Unspecified")
     func missingAndLiteralChannel() {
         var info = settings()
         info[StudioBuildInfo.releaseChannelKey] = nil
+        #expect(StudioBuildInfo(infoDictionary: info).updateChannelLabel == "Stable")
         let absent = StudioUpdateConfiguration(infoDictionary: info)
         #expect(StudioBuildInfo(infoDictionary: info).releaseChannel == "Unspecified")
         #expect(absent.isConfigured)

@@ -150,6 +150,46 @@ struct ServiceTelemetryTests {
         }
     }
 
+    @Test("A queued completion ages from the worker observation and cannot rewind a newer rate")
+    func queuedHTTPRate() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("service-rate-\(UUID().uuidString)", isDirectory: true)
+        let tftpRoot = root.appendingPathComponent("TFTP", isDirectory: true)
+        try FileManager.default.createDirectory(at: tftpRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let runtime = DaemonServiceRuntime(baseRoot: root)
+        _ = try await runtime.beginDataPlaneObservationCaptureForTesting(tftpRoot: tftpRoot)
+        do {
+            let now = Date()
+            func complete(_ bytes: Int64, at time: Date) async {
+                await runtime.consumeDataPlaneObservationForTesting(.http(.init(
+                    phase: .completed, resource: .init(kind: .menu), bytesTransferred: bytes,
+                    elapsedNanoseconds: 1_000_000_000, observedAt: time
+                )))
+            }
+            await complete(10, at: now.addingTimeInterval(3_600))
+            let future = try await runtime.telemetrySnapshotForTesting()
+            #expect(future.throughput.availability == .unavailable)
+            let delayed = now.addingTimeInterval(-120)
+            await complete(20, at: delayed)
+            let stale = try await runtime.telemetrySnapshotForTesting()
+            #expect(stale.throughput.availability == .stale)
+            #expect(stale.throughput.observedAt == delayed)
+            #expect(stale.throughput.value?.bytesPerSecond == 20)
+            await complete(30, at: now)
+            await complete(40, at: now.addingTimeInterval(-2))
+            let current = try await runtime.telemetrySnapshotForTesting()
+            #expect(current.throughput.availability == .available)
+            #expect(current.throughput.observedAt == now)
+            #expect(current.throughput.value?.bytesPerSecond == 30)
+            #expect(current.throughput.value?.totalBytesServed == 100)
+        } catch {
+            await runtime.finishDataPlaneObservationCaptureForTesting()
+            throw error
+        }
+        await runtime.finishDataPlaneObservationCaptureForTesting()
+    }
+
     @Test("normalized observations persist one bounded session and exact completed bytes")
     func authoritativeSessionAccumulator() async throws {
         let root = FileManager.default.temporaryDirectory

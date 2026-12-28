@@ -903,7 +903,7 @@ struct StudioSettingsView: View {
         Form {
             Section("Secure updates") {
                 LabeledContent("Update status", value: model.updateState.title)
-                LabeledContent("Release channel", value: buildInfo.declaredReleaseChannel ?? "Stable")
+                LabeledContent("Release channel", value: buildInfo.updateChannelLabel)
                 LabeledContent("Current version", value: buildInfo.version)
                 LabeledContent("Build", value: buildInfo.build)
                 LabeledContent("HTTPS feed", value: model.updateConfiguration.feedHost ?? "Not configured")
@@ -1155,10 +1155,10 @@ struct StudioSettingsView: View {
     }
 
     private func copyDetailedReport() {
-        let checks = model.snapshot.diagnostics.map { "[\($0.status.rawValue)] \($0.title): \($0.detail)" }
-        let activity = model.snapshot.activity.map { "[Activity] \($0.title): \($0.detail)" }
-        let report = StudioDetailedReport.text(
-            preflight: model.preflightState, diagnostics: checks, activity: activity
+        let report = StudioDetailedReport.combined(
+            preflight: model.preflightState,
+            diagnostics: model.snapshot.diagnostics,
+            activity: model.snapshot.activity
         )
         copyReport(report, confirming: .detailed)
     }
@@ -1271,6 +1271,24 @@ struct StudioSettingsView: View {
             guard response == .OK, let url = panel.url else { return }
             model.installRecipePack(from: url)
         }
+    }
+}
+
+extension StudioDetailedReport {
+    /// Only the explicit detailed action includes recovery instructions and event text.
+    static func combined(
+        preflight: StudioPreflightState,
+        diagnostics: [StudioDiagnosticCheck],
+        activity: [StudioActivityEvent]
+    ) -> String {
+        let checks = diagnostics.map { check in
+            "[\(check.status.rawValue)] \(check.title): \(check.detail)"
+                + (check.remediation.map { "\nRemediation: \($0)" } ?? "")
+        }
+        let events = activity.map { event in
+            "[Activity] [\(event.reportTimestamp)] [\(event.level.rawValue)] \(event.title): \(event.detail)"
+        }
+        return text(preflight: preflight, diagnostics: checks, activity: events)
     }
 }
 

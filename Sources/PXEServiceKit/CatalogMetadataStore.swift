@@ -662,6 +662,41 @@ extension CatalogStore {
                 "An enabled boot profile cannot advertise firmware its image has not validated."
             )
         }
+        // A package reviewed in the editor may outlive the image facts it
+        // was reviewed against. Check the current row inside this write.
+        guard let reference = profile.customization?.windowsDriverPayload else { return }
+        if let sourceID = profile.customization?.driverSourceID, sourceID != reference.sourceID {
+            throw ServiceError.invalidConfiguration(
+                "The driver package and inventory selection differ. Remove the package, then choose its folder again."
+            )
+        }
+        guard profile.windowsSMBMode == .authenticatedSession else {
+            throw ServiceError.invalidConfiguration(
+                "Driver delivery requires the protected network installer. Change Windows source access or remove this package."
+            )
+        }
+        try withBoundStatement(
+            "SELECT os_family, windows_media_json FROM canonical_image WHERE id = ?",
+            value: profile.imageID.uuidString,
+            database: database,
+            context: "read Windows Setup driver capability"
+        ) { statement in
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  let rawFamily = text(at: 0, from: statement),
+                  let family = OperatingSystemFamily(rawValue: rawFamily) else {
+                throw corrupt("The boot profile image family is invalid.")
+            }
+            let media = try decodeWindowsMediaMetadata(data(at: 1, from: statement), family: family)
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw corrupt("The boot profile image is ambiguous.") }
+            let unsupported = ServiceError.invalidConfiguration(
+                "Driver delivery requires Windows 11 and inspected Windows PE 24H2 or later. Review Windows Setup information or remove the package before enabling this profile."
+            )
+            guard family == .windows11, let media,
+                  (22_000...Int(UInt32.max)).contains(media.build),
+                  media.supportsSetupDriverDelivery else {
+                throw unsupported
+            }
+        }
     }
 
     private func validateAutomatedInstallConfiguration(

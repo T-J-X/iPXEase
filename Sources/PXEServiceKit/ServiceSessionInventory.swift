@@ -10,21 +10,33 @@ struct ServiceSessionInventory: Sendable {
     let lastObservedAt: Date?
     let discontinuity: String?
 
-    private var recent: [PXECore.ClientSession] {
-        order.prefix(32).compactMap { id in
+    private var recent: (rows: [PXECore.ClientSession], observedAt: Date?) {
+        var ids = order
+        var latest = lastObservedAt ?? monitoringStartedAt
+        if latest == nil {
+            // After relaunch the catalog supplies start order. A longer
+            // session may have the newest evidence outside the first 32.
+            let history = order.compactMap { id -> (id: UUID, time: Date)? in
+                guard let session = sessions[id] else { return nil }
+                let time = session.endedAt
+                    ?? session.events.max(by: { $0.sequence < $1.sequence })?.timestamp
+                    ?? session.startedAt
+                return (id, time)
+            }.sorted { $0.time > $1.time }
+            ids = history.map(\.id)
+            latest = history.first?.time
+        }
+        let rows = ids.prefix(32).compactMap { id -> PXECore.ClientSession? in
             guard var session = sessions[id] else { return nil }
             session.events = []
             return session
         }
+        return (rows, latest)
     }
 
     func observation(at observedAt: Date) -> PXECore.TelemetryValue<[PXECore.ClientSession]> {
-        let value = recent
-        let lastObservation = lastObservedAt
-            ?? monitoringStartedAt
-            ?? value.first?.endedAt
-            ?? value.first?.startedAt
-            ?? observedAt
+        let (value, recordedAt) = recent
+        let lastObservation = recordedAt ?? observedAt
         if let discontinuity {
             return .unavailable(observedAt: lastObservation, reason: discontinuity)
         }
@@ -79,6 +91,6 @@ struct ServiceSessionInventory: Sendable {
                   guard let session = sessions[id], session.id == id, let endedAt = session.endedAt else { return false }
                   return session.startedAt <= endedAt && endedAt <= stopped.updatedAt
               }) else { throw busy }
-        return .available(value: recent, observedAt: stopped.updatedAt)
+        return .available(value: recent.rows, observedAt: stopped.updatedAt)
     }
 }

@@ -23,6 +23,93 @@ struct ProfileDriverAdmissionTests {
         #expect(!fixture.model.snapshot.profiles[0].isEnabled)
     }
 
+    @Test("Save cannot enable a package the current image or submitted settings cannot deliver",
+          arguments: InvalidSelection.allCases, [false, true])
+    func enabledSaveChecksSubmittedPackage(_ invalid: InvalidSelection, editor: Bool) async throws {
+        let fixture = try makeFixture(invalid)
+        let saved = fixture.model.snapshot.profiles[0]
+        let image = fixture.model.snapshot.images[0]
+        let draft = BootProfile(
+            id: saved.id, name: saved.name, imageID: image.id, isEnabled: true,
+            allowedFirmware: [.uefiX64], windowsSMBMode: saved.windowsSMBMode, customization: saved.customization
+        )
+        let expected = try #require(StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: image, sourceMode: draft.windowsSMBMode, customization: draft.customization
+        ))
+        var results: [Bool] = []
+        var detail: String?
+        if editor {
+            fixture.model.saveProfileFromEditor(draft) { success, reason in
+                results.append(success)
+                detail = reason
+            }
+        } else {
+            fixture.model.saveProfile(draft) { results.append($0) }
+        }
+        try await waitForProfileOperation(fixture)
+        #expect(results == [false])
+        #expect(fixture.model.presentedError == expected)
+        if editor { #expect(detail == expected) }
+        #expect(fixture.service.upsertProfileCalls.isEmpty)
+        #expect(fixture.model.snapshot.profiles[0] == saved)
+    }
+
+    @Test("the editor resolves the submitted image again before enabling its package", arguments: [false, true])
+    func staleMediaAtSave(removed: Bool) async throws {
+        let fixture = try makeFixture(.olderWinPE)
+        let saved = fixture.model.snapshot.profiles[0]
+        var image = fixture.model.snapshot.images[0]
+        image.metadata["windows.bootBuild"] = "26100"
+        fixture.model.snapshot.images = [image]
+        let draft = BootProfile(
+            id: saved.id, name: saved.name, imageID: image.id, isEnabled: true,
+            allowedFirmware: [.uefiX64], windowsSMBMode: .authenticatedSession, customization: saved.customization
+        )
+        #expect(fixture.model.profileDriverSaveBlockReason(for: draft) == nil)
+        image.readiness = .actionRequired
+        fixture.model.snapshot.images = removed ? [] : [image]
+        var result: Bool?
+        var detail: String?
+        fixture.model.saveProfileFromEditor(draft) { result = $0; detail = $1 }
+        try await waitForProfileOperation(fixture)
+        #expect(result == false)
+        #expect(detail == (removed ? "Select an imported boot image before saving." : image.readinessDetail))
+        #expect(fixture.service.upsertProfileCalls.isEmpty)
+    }
+
+    enum Repair: CaseIterable, Sendable { case disable, removePackage, matchInventory }
+
+    @Test("Save accepts disabled drafts and corrected driver selections", arguments: Repair.allCases)
+    func saveAfterRepair(_ repair: Repair) async throws {
+        let fixture = try makeFixture(repair == .matchInventory ? .mismatchedInventory : .missingWinPEFacts)
+        var response = fixture.service.initialSnapshot
+        response.revision += 1
+        response.profiles[0].isEnabled = repair != .disable
+        switch repair {
+        case .disable: break
+        case .removePackage: response.profiles[0].customization?.windowsDriverPayload = nil
+        case .matchInventory:
+            let source = try #require(response.profiles[0].customization?.windowsDriverPayload?.sourceID)
+            response.profiles[0].customization?.driverSourceID = source
+        }
+        let repaired = response.profiles[0]
+        let draft = BootProfile(
+            id: repaired.id, name: repaired.name, imageID: response.images[0].id, isEnabled: repaired.isEnabled,
+            allowedFirmware: [.uefiX64], windowsSMBMode: .authenticatedSession, customization: repaired.customization
+        )
+        fixture.service.upsertProfileResults = [.success(response)]
+        var result: Bool?
+        fixture.model.saveProfileFromEditor(draft) { success, reason in
+            result = success
+            #expect(reason == nil)
+        }
+        try await waitForProfileOperation(fixture)
+        #expect(result == true)
+        #expect(fixture.service.upsertProfileCalls == [draft])
+        #expect(fixture.model.snapshot.profiles[0] == repaired)
+        #expect(fixture.service.startCalls == 0)
+    }
+
     @Test("an enabled unsupported package cannot start a PC test",
           arguments: InvalidSelection.allCases)
     func directStartCannotBypassDriverRequirements(_ invalid: InvalidSelection) throws {

@@ -381,7 +381,11 @@ public enum RecipeMatcher {
             return nil
         }
 
-        let pathPairs = inspection.relativePaths.map { ($0, $0.rawValue.lowercased()) }
+        func matchingPath(_ pattern: String) -> ManagedRelativePath? {
+            inspection.relativePaths.first {
+                Glob.matches(pattern, value: $0.rawValue, caseSensitive: recipe.pathCasePolicy == .exact)
+            }
+        }
         var evidence: [String] = []
         var score = recipe.priority
 
@@ -395,9 +399,7 @@ public enum RecipeMatcher {
         }
 
         for pattern in recipe.detection.requiredPathPatterns {
-            guard let path = pathPairs.first(where: {
-                Glob.matches(pattern, value: $0.1)
-            })?.0 else { return nil }
+            guard let path = matchingPath(pattern) else { return nil }
             evidence.append("path:\(path.rawValue)")
             score += 10
         }
@@ -413,17 +415,13 @@ public enum RecipeMatcher {
             score += 25
         }
 
-        for pattern in recipe.detection.optionalPathPatterns where pathPairs.contains(where: {
-            Glob.matches(pattern, value: $0.1)
-        }) {
+        for pattern in recipe.detection.optionalPathPatterns where matchingPath(pattern) != nil {
             score += 2
         }
 
         var assets: [String: ManagedRelativePath] = [:]
         for rule in recipe.assets {
-            let match = rule.candidatePaths.lazy.compactMap { candidate in
-                pathPairs.first(where: { Glob.matches(candidate, value: $0.1) })?.0
-            }.first
+            let match = rule.candidatePaths.lazy.compactMap(matchingPath).first
             if rule.required && match == nil { return nil }
             if let match { assets[rule.role] = match }
         }
@@ -433,9 +431,9 @@ public enum RecipeMatcher {
 }
 
 private enum Glob {
-    static func matches(_ pattern: String, value: String) -> Bool {
-        let pattern = Array(pattern.lowercased())
-        let value = Array(value.lowercased())
+    static func matches(_ pattern: String, value: String, caseSensitive: Bool = false) -> Bool {
+        let pattern = Array(caseSensitive ? pattern : pattern.lowercased())
+        let value = Array(caseSensitive ? value : value.lowercased())
         var patternIndex = 0
         var valueIndex = 0
         var starIndex: Int?

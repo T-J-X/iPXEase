@@ -9,6 +9,17 @@ struct ProfileWorkflowPresentationTests {
     enum InvalidChoice: CaseIterable, Sendable {
         case unsupportedFirmware, localSource, customScript
     }
+    @Test("profile deletion names the target and distinguishes the published menu", arguments: [false, true])
+    func deletionConfirmation(isDefault: Bool) {
+        let name = "Lab 2 · 50% [manual]"
+        let message = StudioProfileWorkflowPresentation.deletionMessage(name: name, isDefault: isDefault)
+        #expect(message.contains("“\(name)”"))
+        #expect(message.contains("Imported media is retained."))
+        #expect(message.contains("first remaining enabled profile, if any, becomes the saved default") == isDefault)
+        #expect(message.contains("until the server publishes a new one"))
+        #expect(!message.contains("immediately"))
+    }
+
     @Test("current Ready state supersedes earlier draft warnings without changing saved metadata")
     func currentReadinessAndSavedNotesRemainSeparate() throws {
         let image = makeImage()
@@ -121,6 +132,32 @@ struct ProfileWorkflowPresentationTests {
         ) != nil)
     }
 
+    @Test("Setup refresh guidance respects the installed Windows version")
+    func refreshOnlyForEligibleWindowsImage() throws {
+        var image = makeImage()
+        let customization = try makeDriverCustomization()
+        func reason() -> String? {
+            StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+                image: image, sourceMode: .authenticatedSession, customization: customization
+            )
+        }
+        image.metadata["windows.build"] = "19045"
+        image.metadata["windows.bootBuild"] = nil
+        let older = try #require(reason())
+        #expect(older.contains("Windows 11"))
+        #expect(!older.contains("Refresh Windows Setup Information"))
+        image.metadata["windows.bootBuild"] = "26100"
+        #expect(reason() != nil)
+
+        image.metadata["windows.build"] = "22000"
+        image.metadata["windows.bootBuild"] = nil
+        #expect(reason()?.contains("Refresh Windows Setup Information") == true)
+        image.metadata["windows.bootBuild"] = "22621"
+        #expect(reason()?.contains("Refresh Windows Setup Information") == false)
+        image.metadata["windows.bootBuild"] = "26100"
+        #expect(reason() == nil)
+    }
+
     @Test("unsupported selected packages remain removable and retainable as disabled drafts")
     func unsupportedPackageCanBeRemovedOrSavedAsDraft() throws {
         var image = makeImage()
@@ -179,6 +216,57 @@ struct ProfileWorkflowPresentationTests {
         #expect(service.startCalls == 0)
         #expect(service.startQualificationCaptureCalls == 0)
         #expect(service.stopCalls == 0)
+    }
+
+    @Test("An unattended draft uses the current inspected editions, independently of its display title")
+    func currentWindowsAnswerFacts() {
+        var image = makeImage()
+        image.name = "Windows 11 Home (2 editions)"
+        WindowsSetupEditions.record(["Windows 11 Home", "Windows 11 Pro"], in: &image.metadata)
+        image.metadata["windows.language"] = "en-US"
+        var settings = StudioProfileEditorPolicy.windowsDefaultUnattendConfiguration(imageName: image.presentationTitle)
+        func review(_ mode: BootInstallMode = .automated) -> String? {
+            StudioProfileWorkflowPresentation.windowsUnattendedReview(
+                image: image, mode: mode, payload: .windowsUnattend(settings)
+            )
+        }
+        #expect(review()?.contains("edition list") == true)
+        #expect(review(.manual) == nil)
+        settings.imageName = "Windows 11 Pro"
+        #expect(review() == nil)
+        let saved = settings
+        settings.imageName = "windows 11 pro"
+        #expect(review()?.contains("edition list") == true)
+        settings.imageName = "Windows 11 Home, Windows 11 Pro"
+        #expect(review()?.contains("edition list") == true)
+        WindowsSetupEditions.record([settings.imageName], in: &image.metadata)
+        #expect(review() == nil)
+        image.metadata["windows.editionUTF8Lengths"] = nil
+        #expect(review()?.contains("unavailable") == true)
+        settings = saved
+        WindowsSetupEditions.record(["Windows 11 Pro N"], in: &image.metadata)
+        #expect(review()?.contains("edition list") == true)
+        WindowsSetupEditions.record(["Windows 11 Pro"], in: &image.metadata)
+        image.metadata["windows.language"] = "fr-FR"
+        #expect(review()?.contains("display language") == true)
+        #expect(review()?.contains("Manual") == false)
+        image.metadata["windows.language"] = "en-us"
+        #expect(review() == nil)
+        #expect(settings == saved)
+    }
+
+    @Test("Windows setup guidance preserves unprepared and legacy drafts without claiming verification")
+    func incompleteWindowsAnswerFacts() {
+        var image = makeImage()
+        image.readiness = .actionRequired
+        func review() -> String? {
+            StudioProfileWorkflowPresentation.windowsUnattendedReview(image: image, mode: .automated, payload: nil)
+        }
+        #expect(review()?.contains("disabled draft") == true)
+        image.readiness = .ready
+        #expect(review()?.contains("answer settings") == true)
+        image.family = .ubuntu
+        #expect(review() == nil)
     }
 
     private func makeImage() -> StudioBootImage {

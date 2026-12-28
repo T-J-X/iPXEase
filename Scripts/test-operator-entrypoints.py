@@ -174,5 +174,118 @@ class OperatorEntrypoints(unittest.TestCase):
         self.assertNotRegex(refused.stdout, "INSTALL_CALLED|RUNNER:")
 
 
+class InstalledBundleScans(unittest.TestCase):
+    """Exercise the full selector with an inert bundle and simulated Developer ID metadata."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="IPXease lookup ")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.app = self.root / "Applications/IPXease.app"
+        contents = self.app / "Contents"
+        for path in ("MacOS/IPXease", "Library/LaunchServices/PXEStudioDaemon"):
+            target = contents / path
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"inert fixture")
+            target.chmod(0o700)
+        (contents / "Info.plist").touch()
+        (contents / "Current").symlink_to("MacOS")
+
+        source = (SCRIPTS / "installed-product.zsh").read_text()
+        source = source.replace("/Applications", "$HOME/Applications")
+        source = source.replace('"/Library/', '"$HOME/Library/')
+        source = source.replace(" /Library ||", ' "$HOME/Library" ||')
+        source = source.replace("'/Library/Application Support'", '"$HOME/Library/Application Support"')
+        self.assertNotRegex(source, r"""(?:^|[\s"'])/(?:Library|Applications)\b""")
+        for utility in ("bin/launchctl", "bin/ls", "usr/bin/stat", "usr/bin/find",
+                        "usr/bin/plutil", "usr/bin/codesign"):
+            source = source.replace("/" + utility, "fixture_" + Path(utility).name)
+        self.assertNotRegex(source, r"/(?:usr/)?s?bin/(?!awk\b|grep\b|printf\b|zsh\b)")
+        stubs = r"""
+fixture_launchctl() { print -r -- "program = $APP/Contents/Library/LaunchServices/PXEStudioDaemon"; }
+fixture_stat() {
+  case "$SCENARIO:$2:$3" in
+    stat-directory:%Lp:"$APP") return 74 ;;
+    stat-file:%Lp:"$APP/Contents/Info.plist") return 74 ;;
+    partial-mode:%Lp:"$APP") print 755; return 74 ;;
+    partial-owner:%Su:"$APP") print root; return 74 ;;
+    partial-count:%l:*) print 1; return 74 ;;
+    empty-mode:%Lp:"$APP") return 0 ;;
+    writable-file:%Lp:"$APP/Contents/Info.plist") print 664; return ;;
+    admin-parent:%Lp:"$HOME/Applications") print 775; return ;;
+    admin-parent:%g:"$HOME/Applications") print 80; return ;;
+  esac
+  case "$2" in
+    %Su) print root ;; %u) print 0 ;; %l) print 1 ;; %Lp) print 755 ;; *) return 97 ;;
+  esac
+}
+fixture_ls() {
+  print 'root wheel protected'
+  if [[ "$SCENARIO" == entry-acl ]]; then
+    /usr/bin/awk 'BEGIN {for (i=0; i<8192; i++) print "root wheel protected"}'
+    print ' 0: user:operator allow write,delete'
+  fi
+  [[ "$SCENARIO" != entry-scan ]] || return 74
+}
+fixture_find() {
+  local scan
+  case " $* " in
+    *' -user root '*) scan=owner ;;
+    *' -perm -020 '*) scan=mode ;;
+    *' -type l -print0 '*)
+      scan=links
+      print -rN -- "$APP/Contents/Current"
+      [[ "$SCENARIO" != dangling ]] || print -rN -- "$APP/Contents/Missing"
+      ;;
+    *' -exec '*)
+      scan=acl
+      print 'root wheel protected'
+      # A long ACL listing must not be passed to printf as one argument.
+      if [[ "$SCENARIO" == mutable || "$SCENARIO" == large ]]; then
+        /usr/bin/awk 'BEGIN {for (i=0; i<8192; i++) print "root wheel protected"}'
+        [[ "$SCENARIO" != mutable ]] || print ' 0: user:operator allow write,delete'
+      fi
+      ;;
+    *) return 97 ;;
+  esac
+  [[ "$SCENARIO" != "$scan" ]] || return 74
+  [[ "$SCENARIO" != "${scan}-hit" ]] || print -r -- "$APP/Contents/Info.plist"
+}
+fixture_plutil() {
+  if [[ "$SCENARIO" == partial-id && "$2" == CFBundleIdentifier ]]; then
+    print dev.pxestudio.app
+    return 74
+  fi
+  case "$2" in
+    CFBundleExecutable) print IPXease ;; CFBundleIdentifier) print dev.pxestudio.app ;; *) return 97 ;;
+  esac
+}
+fixture_codesign() {
+  [[ "$1" != --verify ]] || return 0
+  if [[ "$3" == */PXEStudioDaemon ]]; then print Identifier=dev.pxestudio.daemon
+  else print Identifier=dev.pxestudio.app; fi
+  print 'Authority=Developer ID Application: Fixture'
+  print TeamIdentifier=ABCDE12345
+}
+"""
+        self.selector = self.root / "selector.zsh"
+        self.selector.write_text("set -eu\nunsetopt pipefail\n" + stubs + source +
+                                 '\nif ipxease_select_installed_app; then print -r -- "$REPLY"; else exit $?; fi\n')
+
+    def test_complete_scans_required_before_selecting_bundle(self):
+        allowed = ("complete", "large", "admin-parent")
+        for scenario in (
+            *allowed, "owner", "mode", "links", "acl", "owner-hit", "mode-hit", "dangling", "mutable",
+            "stat-directory", "stat-file", "partial-mode", "partial-owner", "partial-count", "empty-mode",
+            "writable-file", "entry-scan", "entry-acl", "partial-id",
+        ):
+            with self.subTest(scenario=scenario):
+                env = dict(PATH="/usr/bin:/bin", HOME=str(self.root), APP=str(self.app), SCENARIO=scenario)
+                result = subprocess.run(["/bin/zsh", "-f", self.selector], cwd=self.root, env=env,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0 if scenario in allowed else 65, result)
+                self.assertEqual(result.stdout.strip(), str(self.app) if scenario in allowed else "")
+
+
 if __name__ == "__main__":
     unittest.main()

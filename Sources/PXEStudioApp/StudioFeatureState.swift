@@ -139,6 +139,13 @@ enum StudioDownloadEvidence: String, Sendable {
 }
 
 extension DownloadJob {
+    /// Offer an operator a location to inspect, never a command to open
+    /// an unrecognized file or a path supplied by an unrelated job.
+    var stagingRecoveryPath: String? {
+        guard state == .failed, failureCode == "stagingChanged", hasExpectedStagingPath else { return nil }
+        return "Support/Downloads/" + stagingRelativePath
+    }
+
     var progressAccessibilityValue: String {
         guard expectedByteCount > 0, (0...expectedByteCount).contains(receivedByteCount) else {
             return "Progress unavailable"

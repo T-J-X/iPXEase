@@ -366,11 +366,15 @@ struct StudioOnboardingView: View {
 
             GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
-                    evidenceRow(
-                        title: "Ready image",
-                        detail: firstReadyImage?.name ?? "No verified Ready image",
-                        passed: firstReadyImage != nil
-                    )
+                    if model.isPresentingCachedCatalog {
+                        StudioCachedCatalogNotice(controlID: "onboarding.images.refreshCatalog")
+                    } else {
+                        evidenceRow(
+                            title: "Ready image",
+                            detail: firstReadyImage?.name ?? "No verified Ready image",
+                            passed: firstReadyImage != nil
+                        )
+                    }
                     if model.isImporting {
                         ProgressView()
                             .accessibilityLabel("Image import and verification in progress")
@@ -411,11 +415,15 @@ struct StudioOnboardingView: View {
 
             GroupBox {
                 VStack(spacing: StudioSpacing.medium) {
-                    evidenceRow(
-                        title: "Enabled profile with Ready media",
-                        detail: firstReadyProfile?.name ?? "No qualifying boot profile",
-                        passed: firstReadyProfile != nil
-                    )
+                    if model.isPresentingCachedCatalog {
+                        StudioCachedCatalogNotice(controlID: "onboarding.profiles.refreshCatalog")
+                    } else {
+                        evidenceRow(
+                            title: "Enabled profile with Ready media",
+                            detail: firstReadyProfile?.name ?? "No qualifying boot profile",
+                            passed: firstReadyProfile != nil
+                        )
+                    }
                     if let image = firstReadyImage, firstReadyProfile == nil {
                         Button("Create \(image.name) Profile", systemImage: "plus") {
                             createFirstProfile(from: image)
@@ -576,11 +584,13 @@ struct StudioOnboardingView: View {
     }
 
     private var firstReadyImage: StudioBootImage? {
-        model.snapshot.images.first { $0.readiness == .ready }
+        guard !model.isPresentingCachedCatalog else { return nil }
+        return model.snapshot.images.first { $0.readiness == .ready }
     }
 
     private var firstReadyProfile: StudioBootProfile? {
-        model.snapshot.profiles.first { profile in
+        guard !model.isPresentingCachedCatalog else { return nil }
+        return model.snapshot.profiles.first { profile in
             guard profile.isEnabled, let imageID = profile.imageID else { return false }
             return model.snapshot.images.contains { $0.id == imageID && $0.readiness == .ready }
         }
@@ -613,6 +623,9 @@ struct StudioOnboardingView: View {
     private var continueAvailability: StudioControlAvailability {
         guard !canAdvance else {
             return .enabled(step == steps.count - 1 ? "Finish guided setup and enter the workspace. Starting the server is optional." : "Continue to the next setup step.")
+        }
+        if model.isPresentingCachedCatalog, step == 5 || step == 6 {
+            return .disabled(model.cachedCatalogHelp)
         }
         let reason = switch step {
         case 1: "Enable or approve the privileged data-plane runner before continuing."

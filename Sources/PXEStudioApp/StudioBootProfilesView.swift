@@ -14,7 +14,7 @@ private typealias MenuPanel = StudioBootMenuPanel
 struct StudioBootProfilesView: View {
     @Environment(StudioAppModel.self) private var model
     @State private var editorContext: StudioProfileEditorContext?
-    @State private var profilePendingDeletion: StudioBootProfile?
+    @State private var profilePendingDeletion: StudioDialogReview<StudioBootProfile>?
     @State private var hoveredProfileID: UUID?
     @State private var searchText = ""
     @State private var profileFilter: ProfileFilter = .all
@@ -43,10 +43,7 @@ struct StudioBootProfilesView: View {
 
     var body: some View {
         @Bindable var model = model
-        let menuProjection = StudioBootMenuPresentation.projection(
-            profiles: model.snapshot.profiles,
-            images: model.snapshot.images
-        )
+        let menuProjection = model.bootProfilePlan
 
         return GeometryReader { geometry in
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -82,7 +79,7 @@ struct StudioBootProfilesView: View {
                     showsPreviewButton: !model.isInspectorVisibleInWorkspace || model.snapshot.profiles.isEmpty
                 )
 
-                if model.snapshot.connectionState != .available,
+                if !model.isPresentingCachedCatalog, model.snapshot.connectionState != .available,
                    !model.snapshot.profiles.isEmpty {
                     Label("Showing saved profiles while server status refreshes", systemImage: "arrow.trianglehead.2.clockwise.rotate.90")
                         .font(.caption)
@@ -105,11 +102,12 @@ struct StudioBootProfilesView: View {
                                 }
                                 .help("Approve the helper in General, then authorize management access in Security.")
                                 .accessibilityIdentifier("profiles.openSettings")
-                            } else if model.usesPrivilegedService {
-                                Button("Refresh Connection", systemImage: "arrow.clockwise") {
+                            } else if model.usesPrivilegedService || menuProjection == nil {
+                                Button(model.usesPrivilegedService ? "Refresh Connection" : "Refresh Catalog", systemImage: "arrow.clockwise") {
                                     model.reconcileServiceState()
                                 }
                                 .accessibilityIdentifier("profiles.refreshConnection")
+                                .disabled(model.isRefreshingCachedCatalog)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,7 +141,7 @@ struct StudioBootProfilesView: View {
                     }
                 } else {
                     VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                        selectedProfileNextStep(projection: menuProjection)
+                        if let menuProjection { selectedProfileNextStep(projection: menuProjection) }
                         profileList(selection: $model.selectedProfileID, projection: menuProjection)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -200,23 +198,20 @@ struct StudioBootProfilesView: View {
         }
         .confirmationDialog(
             "Delete this boot profile?",
-            isPresented: Binding(
-                get: { profilePendingDeletion != nil },
-                set: { if !$0 { profilePendingDeletion = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
+            isPresented: StudioDialogReview.isPresented($profilePendingDeletion),
+            titleVisibility: .visible,
+            presenting: profilePendingDeletion?.presentation
+        ) { review in
             Button("Delete Profile", role: .destructive) {
-                if let profilePendingDeletion {
-                    model.deleteProfile(profilePendingDeletion)
-                }
-                profilePendingDeletion = nil
+                review.finish($profilePendingDeletion) { model.deleteProfile($0) }
             }
             .accessibilityIdentifier(StudioControlID.Profiles.confirmDelete)
-            Button("Cancel", role: .cancel) { profilePendingDeletion = nil }
+            Button("Cancel", role: .cancel) { review.finish($profilePendingDeletion) }
                 .accessibilityIdentifier(StudioControlID.Profiles.cancelDelete)
-        } message: {
-            Text("The profile leaves the client menu immediately. Imported media is retained.")
+        } message: { review in
+            Text(verbatim: StudioProfileWorkflowPresentation.deletionMessage(
+                name: review.value.name, isDefault: review.value.isDefault
+            ))
         }
         .task(id: model.pendingProfileRevealID) {
             guard let profileID = model.pendingProfileRevealID else { return }
@@ -433,7 +428,7 @@ struct StudioBootProfilesView: View {
 
     private func profileList(
         selection: Binding<UUID?>,
-        projection: StudioBootMenuProjection
+        projection: StudioBootMenuProjection?
     ) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             HStack {
@@ -488,7 +483,7 @@ struct StudioBootProfilesView: View {
     private func profileRow(
         _ profile: StudioBootProfile,
         selection: Binding<UUID?>,
-        projection: StudioBootMenuProjection
+        projection: StudioBootMenuProjection?
     ) -> some View {
         let isSelected = selection.wrappedValue == profile.id
         let visualState: StudioSidebarRowVisualState = isSelected
@@ -504,7 +499,7 @@ struct StudioBootProfilesView: View {
                     profileDetails(profile, projection: projection)
                     Spacer(minLength: StudioSpacing.small)
                     if profile.imageID != nil,
-                       let reason = projection.configurationUnavailableReason(for: profile.id) {
+                       let reason = projection?.configurationUnavailableReason(for: profile.id) {
                         Image(systemName: "exclamationmark.triangle")
                             .foregroundStyle(StudioPalette.amber)
                             .help(reason)
@@ -550,7 +545,7 @@ struct StudioBootProfilesView: View {
 
     private func profileDetails(
         _ profile: StudioBootProfile,
-        projection: StudioBootMenuProjection
+        projection: StudioBootMenuProjection?
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: StudioSpacing.small) {
@@ -576,11 +571,11 @@ struct StudioBootProfilesView: View {
 
     private func profileControls(
         _ profile: StudioBootProfile,
-        projection: StudioBootMenuProjection
+        projection: StudioBootMenuProjection?
     ) -> some View {
         let enablingFailure = profile.isEnabled
             ? nil
-            : (projection.configurationUnavailableReason(for: profile.id)
+            : (projection?.configurationUnavailableReason(for: profile.id)
                ?? StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
                    image: model.snapshot.images.first { $0.id == profile.imageID },
                    sourceMode: profile.windowsSMBMode, customization: profile.customization
@@ -622,9 +617,9 @@ struct StudioBootProfilesView: View {
     @ViewBuilder
     private func profileCommands(
         _ profile: StudioBootProfile,
-        projection: StudioBootMenuProjection
+        projection: StudioBootMenuProjection?
     ) -> some View {
-        let configurationFailure = projection.configurationUnavailableReason(for: profile.id)
+        let configurationFailure = projection?.configurationUnavailableReason(for: profile.id)
             ?? StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
                 image: model.snapshot.images.first { $0.id == profile.imageID },
                 sourceMode: profile.windowsSMBMode, customization: profile.customization
@@ -707,7 +702,7 @@ struct StudioBootProfilesView: View {
         .accessibilityIdentifier(StudioControlID.Profiles.control("duplicate", id: profile.id))
         Divider()
         Button("Delete…", systemImage: "trash", role: .destructive) {
-            profilePendingDeletion = profile
+            profilePendingDeletion = .init(profile)
         }
         .studioControlAvailability(profileContentOperationAvailability(profile, operation: "delete"))
         .accessibilityIdentifier(StudioControlID.Profiles.control("delete", id: profile.id))
@@ -881,10 +876,6 @@ struct StudioBootMenuPreviewView: View {
     @State private var menuPanel: StudioBootMenuPanel = .published
 
     var body: some View {
-        let projection = StudioBootMenuPresentation.projection(
-            profiles: model.snapshot.profiles,
-            images: model.snapshot.images
-        )
         ScrollView {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 Picker("Client menu view", selection: $menuPanel) {
@@ -897,33 +888,39 @@ struct StudioBootMenuPreviewView: View {
 
                 switch menuPanel {
                 case .published:
-                    activeClientMenuCard
-                    if let catalogue = StudioBootCatalogueStatusSource.resolve(model.snapshot.activeBootMenu) {
+                    let presentation = model.presentedBootMenu
+                    activeClientMenuCard(presentation)
+                    if let catalogue = StudioBootCatalogueStatusSource.resolve(presentation.currentPublication) {
                         DisclosureGroup("Media cache status") {
                             StudioBootCatalogueStatusView(catalogue: catalogue)
                         }
                         .font(.caption)
                     }
                 case .preview:
-                    nextEligiblePlanCard(projection)
+                    if let projection = model.bootProfilePlan {
+                        nextEligiblePlanCard(projection)
+                    } else {
+                        Label("Refresh the catalog to preview the planned menu.", systemImage: "arrow.clockwise")
+                    }
                 }
             }
             .padding(StudioSpacing.large)
         }
     }
 
-    private var activeClientMenuCard: some View {
-        let presentation = StudioActiveBootMenuPresentation.resolve(model.snapshot.activeBootMenu)
-        return StudioSectionContainer {
+    private func activeClientMenuCard(_ presentation: StudioActiveBootMenuPresentation) -> some View {
+        StudioSectionContainer {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(presentation.title)
                             .font(StudioTypography.groupTitle)
                             .accessibilityIdentifier("profiles.activeClientMenu.title")
-                        Text("Reported by the server")
-                            .font(StudioTypography.caption)
-                            .foregroundStyle(.secondary)
+                        if presentation.currentPublication != nil {
+                            Text("Reported by the server")
+                                .font(StudioTypography.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Image(systemName: presentation.state == .active ? "antenna.radiowaves.left.and.right" : "questionmark.circle")
@@ -931,12 +928,18 @@ struct StudioBootMenuPreviewView: View {
                         .accessibilityHidden(true)
                 }
 
-                Text(presentation.state == .active
-                     ? "\(presentation.entries.count) entries in the server's published menu"
-                     : "The server has not reported a published menu. Run Preflight before starting a deployment.")
-                    .font(StudioTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if presentation.state == .unavailable {
+                        Text(presentation.detail)
+                    } else if presentation.state == .active {
+                        Text("\(presentation.entries.count) published boot choice\(presentation.entries.count == 1 ? "" : "s")")
+                    } else {
+                        Text("The server has not reported a published menu. Run Preflight before starting a deployment.")
+                    }
+                }
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
                 if presentation.entries.isEmpty {
                     Button("Open Network", systemImage: "network") { model.navigate(to: .network) }
@@ -1325,8 +1328,16 @@ enum StudioProfileEditorPolicy {
         } else {
             architecture = assessment?.suggestedArchitecture ?? resolvedArchitecture ?? .unknown
         }
+        // Only seed defaults that fit the customization contract. Keep the
+        // complete inspected list on the image for search and Setup choices.
+        var edition = image.edition ?? assessment?.suggestedEdition
+        if deterministicFamily == .windows, (edition?.utf8.count ?? 0) > 255 { edition = nil }
         let facts = image.metadata.keys.sorted().compactMap { key -> PXECore.BootMetadataFact? in
             guard let value = image.metadata[key], !value.isEmpty else { return nil }
+            if deterministicFamily == .windows {
+                if key == "windows.editionUTF8Lengths" { return nil }
+                if key == "windows.editions", value.utf8.count > 4_096 { return nil }
+            }
             return PXECore.BootMetadataFact(
                 key: key,
                 value: value,
@@ -1340,7 +1351,7 @@ enum StudioProfileEditorPolicy {
             family: family,
             baseFamily: image.metadata["os.baseFamily"].flatMap(PXECore.OperatingSystemFamily.init(rawValue:)),
             release: image.release,
-            edition: image.edition ?? assessment?.suggestedEdition,
+            edition: edition,
             language: image.metadata["windows.language"],
             architecture: architecture,
             hardwareTarget: image.metadata["hardware.target"].flatMap(PXECore.BootHardwareTarget.init(rawValue:))
@@ -1864,6 +1875,7 @@ struct StudioProfileEditor: View {
     @State private var assetPathsText: String
     @State private var driverSourceText: String
     @State private var windowsPasswordEnabled: Bool
+    @State private var windowsSetupNotice: String?
     @State private var isSaving = false
     @State private var persistenceError: String?
     @State private var isShowingDriverPicker = false
@@ -2132,11 +2144,93 @@ struct StudioProfileEditor: View {
         )
     }
 
+    private var windowsSetupEditInProgress: Bool {
+        isSaving || driverImportTask != nil || isShowingDriverPicker
+            || model.isAddingWindowsDriverSource || model.isImporting || model.isPreparingReferencedImage
+    }
+
+    private func chooseWindowsSetup(
+        _ choice: StudioWindowsSetupSelection.Choice, from selection: StudioWindowsSetupSelection
+    ) {
+        var draft = profile
+        guard !windowsSetupEditInProgress, selection.apply(
+            choice, to: &draft,
+            current: model.windowsSetupSource(for: profile.imageID),
+            defaults: { windowsConfiguration() }
+        ) else {
+            windowsSetupNotice = "The image or draft changed. Check the current settings and choose again."
+            return
+        }
+        profile.unattendedPayload = draft.unattendedPayload
+        windowsSetupNotice = nil
+    }
+
+    @ViewBuilder
+    private var windowsSourceOptions: some View {
+        let settings = windowsConfiguration()
+        let selection = StudioWindowsSetupSelection(
+            source: model.windowsSetupSource(for: profile.imageID), profile: profile
+        )
+        VStack(alignment: .leading, spacing: 8) {
+            if profile.installMode == .automated {
+                Text("Windows edition").font(.headline)
+                Text(verbatim: settings.imageName.isEmpty ? "No edition selected" : settings.imageName)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let selection, !selection.source.editions.isEmpty {
+                    let editions = selection.source.editions
+                    Menu("Choose Edition") {
+                        ForEach(editions.indices, id: \.self) { index in
+                            Button {
+                                chooseWindowsSetup(.edition(index), from: selection)
+                            } label: {
+                                Text(verbatim: editions[index])
+                            }
+                            .disabled(editions[index].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                    }
+                    .disabled(windowsSetupEditInProgress)
+                    .accessibilityValue(Text(verbatim: settings.imageName))
+                    .accessibilityIdentifier(StudioControlID.Profiles.Editor.Windows.edition)
+                }
+            }
+
+            Text("Setup display language").font(.headline)
+            Text(verbatim: settings.uiLanguage.isEmpty ? "No language selected" : settings.uiLanguage)
+                .fixedSize(horizontal: false, vertical: true)
+            if let selection, let language = selection.source.language {
+                if language.caseInsensitiveCompare(settings.uiLanguage) != .orderedSame {
+                    Button("Use \(language) from the ISO") {
+                        chooseWindowsSetup(.displayLanguage, from: selection)
+                    }
+                    .disabled(windowsSetupEditInProgress)
+                    .accessibilityIdentifier(StudioControlID.Profiles.Editor.Windows.useImageLanguage)
+                }
+            } else {
+                Text("Refresh status and check that the prepared Windows ISO has an inspected language.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Both Manual and Unattended use this language. Changing it keeps the keyboard and regional settings.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let windowsSetupNotice {
+                Label(windowsSetupNotice, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(StudioPalette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     @ViewBuilder
     private var windowsSetupOptionsSection: some View {
         if selectedImageFamily == .windows {
             GroupBox {
                 VStack(alignment: .leading, spacing: 14) {
+                    windowsSourceOptions
+                    Divider()
+
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
                         Text("Local account")
                             .frame(width: 150, alignment: .trailing)
@@ -2418,7 +2512,7 @@ struct StudioProfileEditor: View {
 
                     Text(
                         profile.installMode == .automated
-                            ? "Unattended — the client installs without interactive prompts using the selected verified configuration."
+                            ? "Unattended uses this profile’s settings. The server verifies publication separately."
                             : (selectedImageFamily == .windows
                                 ? "Manual — the client opens Windows WinPE/Setup for operator-driven installation."
                                 : "Manual — the client opens the interactive installer or live environment.")
@@ -2436,6 +2530,13 @@ struct StudioProfileEditor: View {
                             systemImage: "person.crop.circle"
                         )
                         .foregroundStyle(.secondary)
+                    } else if let review = StudioProfileWorkflowPresentation.windowsUnattendedReview(
+                        image: model.snapshot.images.first(where: { $0.id == profile.imageID }),
+                        mode: profile.installMode, payload: profile.unattendedPayload
+                    ) {
+                        Label(review, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(StudioPalette.amber)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if automatedAvailability != nil {
                         Label(
                             automatedAvailabilityHelp,
@@ -2700,7 +2801,9 @@ struct StudioProfileEditor: View {
                     .accessibilityIdentifier(StudioControlID.Profiles.Editor.save)
                 }
             }
+            .onChange(of: profile.installMode) { _, _ in windowsSetupNotice = nil }
             .onChange(of: profile.imageID) { _, imageID in
+                windowsSetupNotice = nil
                 guard let image = images.first(where: { $0.id == imageID }) else { return }
                 StudioProfileDraftRules.selectImage(
                     image,
@@ -3026,10 +3129,19 @@ struct StudioProfileInspector: View {
     }
 
     var body: some View {
-        let projection = StudioBootMenuPresentation.projection(
-            profiles: model.snapshot.profiles,
-            images: model.snapshot.images
-        )
+        if let projection = model.bootProfilePlan {
+            profileDetails(projection)
+        } else {
+            StudioNotice(
+                title: profile.name,
+                detail: "Refresh the catalog to review the saved installation settings.",
+                symbol: "arrow.clockwise", tint: StudioPalette.indigo
+            )
+            .padding(StudioSpacing.xLarge)
+        }
+    }
+
+    private func profileDetails(_ projection: StudioBootMenuProjection) -> some View {
         let publicationFailure = projection.unavailableReason(for: profile.id)
 
         return ScrollView {
@@ -3055,7 +3167,15 @@ struct StudioProfileInspector: View {
                     title: "Installation",
                     value: profile.installMode == .manual ? "Manual" : "Automated"
                 )
-                if profile.installMode == .automated {
+                if profile.automatedInstall != nil,
+                   let review = StudioProfileWorkflowPresentation.windowsUnattendedReview(
+                       image: image, mode: profile.installMode, payload: profile.unattendedPayload
+                   ) {
+                    StudioNotice(
+                        title: "Review unattended Windows Setup", detail: review,
+                        symbol: "exclamationmark.triangle.fill", tint: StudioPalette.amber
+                    )
+                } else if profile.installMode == .automated {
                     StudioNotice(
                         title: profile.automatedInstall == nil ? "Automation manifest needed" : "Automation manifest",
                         detail: profile.automatedInstall.map {

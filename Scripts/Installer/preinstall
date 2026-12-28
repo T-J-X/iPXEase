@@ -80,6 +80,16 @@ require_release_upgrade() {
     echo "The release installer has no valid pinned team and build." >&2
     return 65
   }
+  # This package replaces the app only. The launcher still checks retained
+  # private hashes and a global LaunchDaemon can still own registration.
+  local private_pair="/Library/Application Support/PXEase/peer-pair.plist"
+  if [[ -e "$private_pair" || -L "$private_pair" ||
+        -e "$legacy_daemon_plist" || -L "$legacy_daemon_plist" ]]; then
+    echo "The Developer ID package cannot replace an installer-managed helper or its pairing record." >&2
+    echo "For repair, use the matching private installer. Before switching, ask an administrator to review helper registration and the protected migration journal." >&2
+    echo "See README.txt on the verified disk image for the default uninstall that retains managed data." >&2
+    return 65
+  fi
   receipts="$(/usr/sbin/pkgutil --pkgs)" || {
     echo "Cannot verify IPXease package receipts before replacement." >&2
     return 65
@@ -103,10 +113,23 @@ require_release_upgrade() {
   require_current_or_newer_build "$installed_build"
 }
 
+run_product_migration() {
+  if [[ ! -f "$migration_script" || -L "$migration_script" ]]; then
+    echo "The installer has no trusted product-migration companion." >&2
+    return 65
+  fi
+  if [[ "$migration_team_identifier" =~ '^[A-Z0-9]{10}$' ]]; then
+    /bin/zsh "$migration_script" "$1" --team-id "$migration_team_identifier"
+  else
+    /bin/zsh "$migration_script" "$1"
+  fi
+}
+
 # These checks precede service-account creation, runner quiesce, journal preparation,
 # and installer payload replacement. Refusal leaves the usable pair intact.
 require_release_upgrade
 require_catalog_compatible_install
+run_product_migration preflight
 
 record_exists() {
   /usr/bin/dscl . -read "$1" >/dev/null 2>&1
@@ -124,10 +147,13 @@ matching_record_names() {
 
 require_offline_and_quiesce_runner() {
   local active_program active_ledger share_ledger mount_ledger_root launch_output query_status actual_program current_app
-  local escaped_helper_identifier mach_service
+  local escaped_helper_identifier mach_service shares pending
 
   if /usr/bin/pgrep -f '^/Applications/(IPXease[.]app/Contents/MacOS/IPXease|PXE Studio[.]app/Contents/MacOS/PXE Studio)($| )' >/dev/null 2>&1; then
     echo "Quit IPXease before installing or replacing its application bundle." >&2
+    return 65
+  elif (( $? != 1 )); then
+    echo "Could not verify that IPXease has quit; refusing replacement." >&2
     return 65
   fi
   for active_program in \
@@ -136,6 +162,9 @@ require_offline_and_quiesce_runner() {
     '^/Applications/(IPXease|PXE Studio)[.]app/Contents/Resources/ThirdParty/dnsmasq($| )'; do
     if /usr/bin/pgrep -f "$active_program" >/dev/null 2>&1; then
       echo "Stop IPXease services and finish local media recognition before replacing its application bundle." >&2
+      return 65
+    elif (( $? != 1 )); then
+      echo "Could not verify that IPXease services are offline; refusing replacement." >&2
       return 65
     fi
   done
@@ -147,33 +176,34 @@ require_offline_and_quiesce_runner() {
       echo "The IPXease support root is not a protected root-owned directory; refusing replacement." >&2
       return 65
     fi
+    if [[ -L "$support_root/State" || ( -e "$support_root/State" && ! -d "$support_root/State" ) ]]; then
+      echo "Cannot verify IPXease recovery state through an unexpected path; refusing replacement." >&2
+      return 65
+    fi
     for active_ledger in \
       "$support_root/State/dnsmasq-process.json" \
       "$support_root/State/http-process.json"; do
-      if [[ -e "$active_ledger" ]]; then
+      if [[ -e "$active_ledger" || -L "$active_ledger" ]]; then
         echo "Stop or repair IPXease before installation; an owned-process ledger remains: $active_ledger" >&2
         return 65
       fi
     done
     share_ledger="$support_root/State/smb-shares.json"
-    if [[ -e "$share_ledger" && (! -f "$share_ledger" || -L "$share_ledger") ]]; then
-      echo "The IPXease SMB share ledger is not a regular protected file; refusing replacement." >&2
-      return 65
-    fi
-    if [[ -f "$share_ledger" &&
-          "$(/bin/cat "$share_ledger" | /usr/bin/tr -d '[:space:]')" != "[]" ]]; then
-      echo "Stop or repair IPXease before installation; an owned SMB share remains." >&2
-      return 65
+    if [[ -e "$share_ledger" || -L "$share_ledger" ]]; then
+      if [[ -L "$share_ledger" || ! -f "$share_ledger" ]] ||
+          ! shares="$(/usr/bin/tr -d '[:space:]' < "$share_ledger")" || [[ "$shares" != "[]" ]]; then
+        echo "Cannot confirm an empty SMB share ledger. Run Stop or repair before installing." >&2
+        return 65
+      fi
     fi
     mount_ledger_root="$support_root/State/windows-mounts"
-    if [[ -e "$mount_ledger_root" && (! -d "$mount_ledger_root" || -L "$mount_ledger_root") ]]; then
-      echo "The IPXease Windows mount ledger root is not a protected directory; refusing replacement." >&2
-      return 65
-    fi
-    if [[ -d "$mount_ledger_root" &&
-          -n "$(/usr/bin/find "$mount_ledger_root" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
-      echo "Stop or repair IPXease before installation; a Windows mount recovery ledger remains." >&2
-      return 65
+    if [[ -e "$mount_ledger_root" || -L "$mount_ledger_root" ]]; then
+      if [[ -L "$mount_ledger_root" || ! -d "$mount_ledger_root" ]] ||
+          ! pending="$(/usr/bin/find -P "$mount_ledger_root" -mindepth 1 -maxdepth 1 -print -quit)" ||
+          [[ -n "$pending" ]]; then
+        echo "Cannot confirm an empty Windows mount ledger. Run Stop or repair before installing." >&2
+        return 65
+      fi
     fi
   fi
 
@@ -191,7 +221,13 @@ require_offline_and_quiesce_runner() {
         "$(/usr/bin/stat -f '%Su' "$legacy_daemon_plist")" != "root" ||
         "$(/usr/bin/stat -f '%l' "$legacy_daemon_plist")" != "1" ||
         $(( 8#$(/usr/bin/stat -f '%Lp' "$legacy_daemon_plist") & 8#022 )) != 0 ]]; then
-    echo "The registered IPXease runner has no protected launchd manifest; refusing replacement." >&2
+    if [[ -n "$incoming_release_build" ]]; then
+      echo "A privileged runner is still registered. Installation stopped before replacing the app." >&2
+      echo "For the expected app-managed runner, use Stop and wait for cleanup. In Settings → Security choose Remove Privileged Runner if offered, then quit and retry." >&2
+      echo "For an unexpected registration or a missing removal option, contact your administrator." >&2
+    else
+      echo "The registered IPXease runner has no protected launchd manifest. Cannot replace it safely." >&2
+    fi
     return 65
   fi
   local registered_program
@@ -233,18 +269,6 @@ require_offline_and_quiesce_runner() {
     fi
   fi
   echo "IPXease local runner was quiesced before application replacement."
-}
-
-prepare_product_migration() {
-  if [[ ! -f "$migration_script" || -L "$migration_script" ]]; then
-    echo "The installer has no trusted product-migration companion." >&2
-    return 65
-  fi
-  if [[ "$migration_team_identifier" =~ '^[A-Z0-9]{10}$' ]]; then
-    /bin/zsh "$migration_script" prepare --team-id "$migration_team_identifier"
-  else
-    /bin/zsh "$migration_script" prepare
-  fi
 }
 
 verify_identity() {
@@ -321,7 +345,7 @@ if [[ "$user_exists" == true || "$group_exists" == true ]]; then
   fi
   verify_identity
   require_offline_and_quiesce_runner
-  prepare_product_migration
+  run_product_migration prepare
   exit 0
 fi
 
@@ -366,7 +390,7 @@ created_user=true
 /usr/bin/dscacheutil -flushcache
 verify_identity
 require_offline_and_quiesce_runner
-prepare_product_migration
+run_product_migration prepare
 created_user=false
 created_group=false
 

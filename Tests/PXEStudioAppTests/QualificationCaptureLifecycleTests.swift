@@ -138,6 +138,9 @@ struct QualificationCaptureLifecycleTests {
         }
 
         #expect(service.startQualificationCaptureCalls == 1)
+        let expectedMode: StudioQualificationEvidence = automaticClientDiscovery ? .silent : .record
+        #expect(service.qualificationEvidenceModes == [expectedMode])
+        #expect(StudioQualificationEvidence.current == .silent)
         let request = try #require(service.qualificationCaptureRequests.first)
         let expectedBinding: String? = automaticClientDiscovery ? nil : "001122334455"
         #expect(request.clientBinding == expectedBinding)
@@ -160,6 +163,13 @@ struct QualificationCaptureLifecycleTests {
         #expect(service.stopCalls == 1)
         #expect(service.prepareForTerminationCalls == 1)
         #expect(model.snapshot.phase == .offline)
+        #expect(!model.isQualificationCaptureRunning)
+
+        // A later ordinary run cannot inherit the old capture or its Stop marker.
+        var subsequent = online
+        subsequent.revision = stopped.revision + 1
+        subsequent.generatedAt = Date()
+        #expect(model.applySnapshot(subsequent))
         #expect(!model.isQualificationCaptureRunning)
     }
 

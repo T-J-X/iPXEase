@@ -346,6 +346,67 @@ struct DownloadManagerTests {
         #expect(await transport.maximumActiveTransfers() == 1)
     }
 
+    @Test("unconfirmed queue history holds maintenance until a fresh operator control", arguments: [false, true])
+    func unconfirmedQueueHistory(missing: Bool) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: nil)])
+        let initial = try await fixture.manager(transport: transport).listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        var job = fixture.job(state: .queued, at: Date())
+        _ = try await store.insertDownloadJob(job, expectedRevision: initial.revision)
+        // Only this disposable catalog is missing its original queue evidence.
+        if missing { job.events.removeAll() } else { job.events[0].kind = .cancelled }
+        _ = try await store.updateDownloadJob(job, advanceRevision: true)
+
+        let manager = try fixture.manager(transport: transport)
+        let observed = try await manager.listing()
+        #expect(await manager.hasUnsettledWork)
+        #expect(await transport.requests().isEmpty)
+        let paused = try await manager.controlJob(.init(
+            jobID: job.id, action: .pause, expectedRevision: observed.revision
+        ))
+        #expect(paused.jobs.first?.state == .paused)
+        #expect(!(await manager.hasUnsettledWork))
+        #expect(await transport.requests().isEmpty)
+
+        let resumed = try await manager.controlJob(.init(
+            jobID: job.id, action: .resume, expectedRevision: paused.revision
+        ))
+        let resumedJob = try #require(resumed.jobs.first)
+        #expect(resumedJob.events.suffix(2).map(\.kind) == [.restarted, .queued])
+        _ = try await waitForDownload(manager, id: job.id, state: .completed)
+        #expect(await transport.requests().count == 1)
+    }
+
+    @Test("maintenance waits for a retired writer even after the job is paused")
+    func maintenanceDuringRetirement() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.delayedReply(.failure)])
+        let manager = try fixture.manager(transport: transport)
+        #expect(!(await manager.hasUnsettledWork))
+        let active = try await resumePrefix(fixture, manager: manager, count: 7)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while await transport.requests().isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        try #require(await transport.requests().count == 1)
+        #expect(await manager.hasUnsettledWork)
+        let paused = try await manager.controlJob(.init(
+            jobID: fixture.jobID, action: .pause, expectedRevision: active.revision
+        ))
+        #expect(paused.jobs.first?.state == .paused)
+        #expect(await manager.hasUnsettledWork)
+        await transport.releaseWaitingTransfer()
+
+        let retired = ContinuousClock.now.advanced(by: .seconds(10))
+        while await manager.hasUnsettledWork, ContinuousClock.now < retired {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!(await manager.hasUnsettledWork))
+        #expect(await transport.requests().count == 1)
+        #expect(try await manager.listing().jobs.first?.state == .paused)
+    }
+
     @Test("a validator restart cannot remove a different file at the same path")
     func restartRefusesReplacedPartial() async throws {
         let fixture = try DownloadFixture()
@@ -376,6 +437,83 @@ struct DownloadManagerTests {
         return try await manager.controlJob(.init(
             jobID: job.id, action: .resume, expectedRevision: paused.revision
         ))
+    }
+
+    enum DuplicateState: String, CaseIterable, Sendable {
+        case unchanged, rewritten, missing, hardLink, symbolicLink, failedIntegrity
+    }
+
+    @Test("reusing a verified download requires a matching managed file", arguments: DuplicateState.allCases)
+    func existingManagedCopy(_ state: DuplicateState) async throws {
+        let fixture = try DownloadFixture(includeMirror: true)
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [
+            .success(etag: "\"fixture-v1\""), .success(etag: "\"fixture-v2\""),
+        ])
+        let manager = try DownloadManager(
+            libraryRoot: fixture.libraryRoot, library: fixture.library, transport: transport,
+            seedProvider: fixture.provider, minimumFreeSpaceReserve: 0, availableCapacity: { _ in .max },
+            verifiedImporter: { _, _, _ in
+                Issue.record("Unexpected native import for a catalog duplicate")
+                throw ServiceError.importFailed("The test refuses to import duplicate content.")
+            }
+        )
+        let storedID = UUID()
+        let filename = storedID.uuidString + ".iso"
+        let images = fixture.libraryRoot.appendingPathComponent("Images", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: images, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let url = images.appendingPathComponent(filename)
+        let other = fixture.root.appendingPathComponent("preserve.iso")
+        var stored = fixture.bytes
+        if state == .rewritten { stored[stored.startIndex] ^= 1 }
+        try stored.write(to: other, options: [.withoutOverwriting])
+        switch state {
+        case .missing:
+            break
+        case .symbolicLink:
+            try FileManager.default.createSymbolicLink(at: url, withDestinationURL: other)
+        case .hardLink:
+            try FileManager.default.linkItem(at: other, to: url)
+        default:
+            try stored.write(to: url, options: [.withoutOverwriting])
+        }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let count = Int64(stored.count)
+        let sha = fixture.artifact.sha256
+        let existing = ManagedBootImage(
+            id: storedID, originalFilename: "fixture.iso", storedFilename: filename,
+            byteCount: count, sha256: sha, importedAt: date, classification: .unknown, state: .unsupported,
+            sourceIntegrityState: state == .failedIntegrity ? .failed : .verified,
+            sourceIntegrity: .init(byteCount: count, sha256: sha, verifiedAt: date)
+        )
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        try await store.save(ImageCatalog(revision: 1, images: [existing]))
+        let initial = try await manager.listing()
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID,
+            providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id, destinationMode: .managedLibrary,
+            automaticallyImport: true, expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+
+        let shouldReuse = state == .unchanged
+        let result = try await waitForDownload(manager, id: fixture.jobID, state: shouldReuse ? .completed : .failed)
+        #expect(await transport.requests().count == 1)
+        #expect(result.imageID == (shouldReuse ? storedID : nil))
+        #expect(result.verificationState == .verified)
+        #expect(result.events.contains { $0.kind == .importCompleted } == shouldReuse)
+        #expect(!result.events.contains { $0.kind == .mirrorFailed })
+        if shouldReuse {
+            #expect(!FileManager.default.fileExists(atPath: fixture.partialURL.path))
+        } else {
+            #expect(try Data(contentsOf: fixture.partialURL) == fixture.bytes)
+            #expect(result.failureMessage?.contains("Image Library") == true)
+        }
+        #expect(try Data(contentsOf: other) == stored)
+        let retained = try await store.load()
+        #expect(retained.images.map(\.id) == [storedID])
     }
 
     @Test("changed validator restarts from zero instead of mixing representations")
@@ -870,8 +1008,72 @@ struct DownloadManagerTests {
         #expect(stored.events.map(\.id) == completedJob.events.map(\.id))
     }
 
-    @Test("a committed resume is scheduled even when its first cleanup attempt fails")
-    func cleanupFailureDoesNotStrandResumedWork() async throws {
+    enum BeforeTransfer: CaseIterable, Sendable {
+        case beforePause, afterPause, repeatedPause, interruptedPreflight, failedPreflight
+    }
+
+    @Test("pausing or failing before transfer cannot claim an unexpected partial",
+          arguments: BeforeTransfer.allCases)
+    func preserveBeforeTransfer(_ scenario: BeforeTransfer) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [])
+        let first = try fixture.manager(transport: transport)
+        let initial = try await first.listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        var job = fixture.job(state: .queued, at: Date())
+        var listing = try await store.insertDownloadJob(job, expectedRevision: initial.revision)
+        let other = Data(repeating: 0xA5, count: scenario == .afterPause ? 0 : 7)
+        let manager: DownloadManager
+        switch scenario {
+        case .interruptedPreflight:
+            job.state = .preflighting
+            job.events.append(.init(sequence: 1, kind: .preflightPassed, message: "Checking capacity."))
+            _ = try await store.updateDownloadJob(job, advanceRevision: false)
+            manager = try fixture.manager(transport: transport)
+            listing = try await manager.listing()
+            #expect(listing.jobs.first?.state == .interrupted)
+        case .failedPreflight:
+            manager = try DownloadManager(
+                libraryRoot: fixture.libraryRoot, library: fixture.library, transport: transport,
+                seedProvider: fixture.provider, minimumFreeSpaceReserve: 0, availableCapacity: { _ in 0 }
+            )
+            let failed = try await waitForDownload(manager, id: job.id, state: .failed)
+            #expect(failed.failureCode == "insufficientCapacity")
+            listing = try await manager.listing()
+        case .beforePause, .afterPause, .repeatedPause:
+            manager = first
+            if scenario == .beforePause { try other.write(to: fixture.partialURL, options: .withoutOverwriting) }
+            if scenario == .repeatedPause {
+                // Keep the scheduler out while cycling far enough to trim the original queue event.
+                for _ in 0..<6 {
+                    for action in [DownloadJobControlAction.pause, .resume] {
+                        listing = try await store.commitDownloadJobControl(
+                            .init(jobID: job.id, action: action, expectedRevision: listing.revision),
+                            partial: .init(stagingRelativePath: job.stagingRelativePath, state: .missing),
+                            proposedAt: Date()
+                        ).listing
+                    }
+                }
+                #expect(listing.jobs.first?.events.count == DownloadJob.maximumEvents)
+            }
+            listing = try await manager.controlJob(.init(jobID: job.id, action: .pause, expectedRevision: listing.revision))
+            #expect(listing.jobs.first?.state == .paused)
+        }
+        if scenario != .beforePause { try other.write(to: fixture.partialURL, options: .withoutOverwriting) }
+        let actions: [DownloadJobControlAction] = scenario == .failedPreflight ? [.retry, .removeHistory] : [.resume, .cancel]
+        for action in actions {
+            await #expect(throws: ServiceError.self) {
+                try await manager.controlJob(.init(jobID: job.id, action: action, expectedRevision: listing.revision))
+            }
+            #expect(try await manager.listing().revision == listing.revision)
+            #expect(try Data(contentsOf: fixture.partialURL) == other)
+        }
+        #expect(await transport.requests().isEmpty)
+    }
+
+    @Test("a committed resume retries cleanup only for the original partial", arguments: [false, true])
+    func cleanupFailureDoesNotStrandResumedWork(replaced: Bool) async throws {
         let fixture = try DownloadFixture()
         defer { fixture.cleanup() }
         let remover = OneShotFailingFileRemover()
@@ -879,21 +1081,30 @@ struct DownloadManagerTests {
             bytes: fixture.bytes,
             steps: [.success(etag: "\"fixture-v1\"")]
         )
-        let manager = try fixture.manager(
-            transport: transport,
-            managedFileRemover: { try remover.remove($0) }
-        )
-        var listing = try await manager.listing()
         let prefix = fixture.bytes.prefix(fixture.bytes.count / 8)
+        let replacement = Data(repeating: 0xA5, count: prefix.count)
+        let manager = try fixture.manager(transport: transport, managedFileRemover: { url in
+            do { try remover.remove(url) }
+            catch {
+                if replaced { try replacement.write(to: url, options: .atomic) }
+                throw error
+            }
+        })
+        var listing = try await manager.listing()
         try Data(prefix).write(to: fixture.partialURL)
         let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
         let startedAt = Date()
         var job = fixture.job(state: .queued, at: startedAt)
         listing = try await store.insertDownloadJob(job, expectedRevision: listing.revision)
+        // This job really attempted a transfer, but has no strong validator.
+        job.sourceID = fixture.artifact.sources[0].id
+        job.sourceURL = fixture.artifact.sources[0].url
+        job.receivedByteCount = Int64(prefix.count)
+        job.events.append(.init(sequence: 1, timestamp: startedAt, kind: .sourceSelected, message: "Selected."))
         job.state = .paused
         job.updatedAt = startedAt.addingTimeInterval(1)
         job.events.append(.init(
-            sequence: 1,
+            sequence: 2,
             timestamp: job.updatedAt,
             kind: .paused,
             message: "Paused before cleanup retry."
@@ -906,6 +1117,14 @@ struct DownloadManagerTests {
                 action: .resume,
                 expectedRevision: listing.revision
             ))
+        }
+        if replaced {
+            let failed = try await waitForDownload(manager, id: job.id, state: .failed)
+            #expect(failed.failureCode == "stagingChanged")
+            #expect(try Data(contentsOf: fixture.partialURL) == replacement)
+            #expect(remover.callCount == 1)
+            #expect(await transport.requests().isEmpty)
+            return
         }
         let completed = try await waitForDownload(manager, id: job.id, state: .completed)
         #expect(completed.receivedByteCount == completed.expectedByteCount)
@@ -1008,6 +1227,208 @@ struct DownloadManagerTests {
         #expect(remover.callCount == 2)
     }
 
+    @Test("a new job cannot claim an existing partial", arguments: [0, 7])
+    func freshJobRejectsOccupiedPath(count: Int) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [])
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        let existing = Data(repeating: 0xA5, count: count)
+        try existing.write(to: fixture.partialURL, options: .withoutOverwriting)
+        await #expect(throws: ServiceError.self) {
+            try await manager.createJob(.init(
+                providerID: fixture.provider.manifest.providerID, providerVersion: fixture.provider.manifest.version,
+                artifactID: fixture.artifact.id, destinationMode: .downloadOnly, automaticallyImport: false,
+                expectedRevision: initial.revision
+            ), commandID: fixture.jobID)
+        }
+        #expect(try await manager.listing().revision == initial.revision)
+        #expect(try Data(contentsOf: fixture.partialURL) == existing)
+        #expect(await transport.requests().isEmpty)
+    }
+
+    enum StagingFolder: CaseIterable, Sendable { case original, missing, replaced, nonprivate }
+
+    @Test("both staging layouts require the original private parent or an unused new folder",
+          arguments: [false, true], StagingFolder.allCases)
+    func stagingParent(legacy: Bool, state: StagingFolder) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let files = FileManager.default
+        var job = fixture.job(state: .queued, at: Date())
+        if legacy { job.stagingRelativePath = "downloads/\(job.id.uuidString.lowercased()).partial" }
+        let url = fixture.libraryRoot.appendingPathComponent("Support/Downloads/\(job.stagingRelativePath)")
+        let folder = url.deletingLastPathComponent()
+        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.deletingLastPathComponent().path)
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: "\"fixture-v1\"")])
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        _ = try await store.insertDownloadJob(job, expectedRevision: initial.revision)
+        try Data(fixture.bytes.prefix(7)).write(to: url, options: .withoutOverwriting)
+        job.state = .paused
+        job.receivedByteCount = 7
+        job.etag = "\"fixture-v1\""
+        job.sourceID = fixture.artifact.sources[0].id
+        job.sourceURL = fixture.artifact.sources[0].url
+        job.events.append(.init(sequence: 1, kind: .paused, message: "Paused."))
+        let paused = try await store.updateDownloadJob(job, advanceRevision: true)
+        if state == .missing || state == .replaced {
+            try files.moveItem(at: folder, to: fixture.root.appendingPathComponent("held"))
+        }
+        if state == .replaced {
+            try files.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try Data(repeating: 0xA5, count: 7).write(to: url, options: .withoutOverwriting)
+        }
+        if state == .nonprivate { try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        if state == .replaced || state == .nonprivate {
+            let preserved = try Data(contentsOf: url)
+            await #expect(throws: ServiceError.self) {
+                try await manager.controlJob(.init(jobID: job.id, action: .cancel, expectedRevision: paused.revision))
+            }
+            #expect(try await manager.listing().revision == paused.revision)
+            #expect(try Data(contentsOf: url) == preserved)
+            #expect(await transport.requests().isEmpty)
+        } else {
+            _ = try await manager.controlJob(.init(jobID: job.id, action: .resume, expectedRevision: paused.revision))
+            _ = try await waitForDownload(manager, id: job.id, state: .completed)
+            #expect(await transport.requests().map(\.resumeOffset) == [state == .original ? 7 : 0])
+        }
+    }
+
+    enum CompletedTarget: CaseIterable, Sendable {
+        case replacement, replacedFolder, replacedRoot, missingFolder, missingFile, sibling, newPartial
+    }
+
+    @Test("Remove History verifies the completed file and leaves unrelated content untouched",
+          arguments: CompletedTarget.allCases)
+    func removeOnlyVerifiedCompletion(_ target: CompletedTarget) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let files = FileManager.default
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: nil)])
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID, providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id, destinationMode: .downloadOnly, automaticallyImport: false,
+            expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+        let job = try await waitForDownload(manager, id: fixture.jobID, state: .completed)
+        let relative = try #require(job.completedRelativePath)
+        let url = fixture.libraryRoot.appendingPathComponent("Support/Downloads/\(relative)")
+        let folder = url.deletingLastPathComponent()
+        let held = fixture.root.appendingPathComponent("held")
+        let other = target == .newPartial ? fixture.partialURL : folder.appendingPathComponent("notes")
+        let replacement = Data(repeating: 0xA5, count: fixture.bytes.count)
+        switch target {
+        case .replacement:
+            try replacement.write(to: url, options: .atomic)
+        case .replacedRoot, .replacedFolder:
+            try files.moveItem(at: target == .replacedRoot ? folder.deletingLastPathComponent() : folder, to: held)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try fixture.bytes.write(to: url, options: .withoutOverwriting)
+        case .missingFolder:
+            try files.moveItem(at: folder, to: held)
+        case .missingFile:
+            try files.moveItem(at: url, to: held)
+        case .sibling, .newPartial:
+            try replacement.write(to: other, options: .withoutOverwriting)
+        }
+        let listing = try await manager.listing()
+        let request = DownloadJobControlRequest(jobID: job.id, action: .removeHistory, expectedRevision: listing.revision)
+        if target == .replacement || target == .replacedRoot || target == .replacedFolder {
+            await #expect(throws: ServiceError.self) { try await manager.controlJob(request) }
+            #expect(try await manager.listing().revision == listing.revision)
+            #expect(try Data(contentsOf: url) == (target == .replacement ? replacement : fixture.bytes))
+        } else {
+            let removed = try await manager.controlJob(request)
+            #expect(!removed.jobs.contains(where: { $0.id == job.id }))
+            #expect(!files.fileExists(atPath: url.path))
+            if target == .missingFile { #expect(files.fileExists(atPath: folder.path)) }
+            if target == .sibling || target == .newPartial { #expect(try Data(contentsOf: other) == replacement) }
+        }
+    }
+
+    @Test("a cancelled job cannot reacquire a same-name file", arguments: [false, true])
+    func cancellationPreservesNewPartial(failFirstRemoval: Bool) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let remover = OneShotFailingFileRemover()
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [])
+        let manager = try fixture.manager(transport: transport, managedFileRemover: { url in
+            if failFirstRemoval { try remover.remove(url) } else { try FileManager.default.removeItem(at: url) }
+        })
+        let listing = try await manager.listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        var job = fixture.job(state: .queued, at: Date())
+        _ = try await store.insertDownloadJob(job, expectedRevision: listing.revision)
+        try Data(fixture.bytes.prefix(7)).write(to: fixture.partialURL, options: .withoutOverwriting)
+        job.state = .paused
+        job.receivedByteCount = 7
+        job.events.append(.init(sequence: 1, kind: .paused, message: "Paused."))
+        let paused = try await store.updateDownloadJob(job, advanceRevision: true)
+        let cancel = DownloadJobControlRequest(jobID: job.id, action: .cancel, expectedRevision: paused.revision)
+        if failFirstRemoval {
+            await #expect(throws: InjectedDownloadCleanupFailure.self) { try await manager.controlJob(cancel) }
+        } else {
+            _ = try await manager.controlJob(cancel)
+        }
+        let replacement = Data(repeating: 0xA5, count: 7)
+        try replacement.write(to: fixture.partialURL, options: .atomic)
+        let cancelled = try await manager.listing()
+        #expect(cancelled.jobs.first?.state == .cancelled)
+        #expect(try Data(contentsOf: fixture.partialURL) == replacement)
+        for action in [DownloadJobControlAction.retry, .removeHistory] {
+            await #expect(throws: ServiceError.self) {
+                try await manager.controlJob(.init(jobID: job.id, action: action, expectedRevision: cancelled.revision))
+            }
+        }
+        #expect(try Data(contentsOf: fixture.partialURL) == replacement)
+        #expect(await transport.requests().isEmpty)
+    }
+
+    @Test("restart preserves a cancelled path without a file identity even when the file is older",
+          arguments: [false, true])
+    func unconfirmedCancellationAfterRestart(olderFile: Bool) async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [])
+        let first = try fixture.manager(transport: transport)
+        let initial = try await first.listing()
+        let store = CatalogStore(catalogURL: fixture.libraryRoot.appendingPathComponent("catalog.sqlite3"))
+        let now = Date()
+        var job = fixture.job(state: .queued, at: now.addingTimeInterval(-600))
+        _ = try await store.insertDownloadJob(job, expectedRevision: initial.revision)
+        let preserved = Data(repeating: 0xA5, count: 7)
+        if olderFile { try preserved.write(to: fixture.partialURL, options: .withoutOverwriting) }
+        job.state = .cancelled
+        job.completedAt = now.addingTimeInterval(olderFile ? 120 : -120)
+        job.updatedAt = try #require(job.completedAt)
+        job.events.append(.init(sequence: 1, timestamp: job.updatedAt, kind: .cancelled, message: "Cleanup requested."))
+        let cancelled = try await store.updateDownloadJob(job, advanceRevision: true)
+        if !olderFile { try preserved.write(to: fixture.partialURL, options: .withoutOverwriting) }
+
+        let reopened = try fixture.manager(transport: transport)
+        #expect(try await reopened.listing().revision == cancelled.revision)
+        #expect(try Data(contentsOf: fixture.partialURL) == preserved)
+        for action in [DownloadJobControlAction.retry, .removeHistory] {
+            await #expect(throws: ServiceError.self) {
+                try await reopened.controlJob(.init(jobID: job.id, action: action, expectedRevision: cancelled.revision))
+            }
+        }
+        let held = fixture.root.appendingPathComponent("held")
+        try FileManager.default.moveItem(at: fixture.partialURL, to: held)
+        let removed = try await reopened.controlJob(.init(
+            jobID: job.id, action: .removeHistory, expectedRevision: cancelled.revision
+        ))
+        #expect(removed.jobs.isEmpty)
+        #expect(try Data(contentsOf: held) == preserved)
+        #expect(await transport.requests().isEmpty)
+    }
+
     @Test("one-at-a-time scheduling keeps a second job queued until cancellation releases the lane")
     func boundedConcurrencyAndCancellation() async throws {
         let fixture = try DownloadFixture()
@@ -1048,6 +1469,123 @@ struct DownloadManagerTests {
         #expect(listing.jobs.first(where: { $0.id == fixture.jobID })?.state == .cancelled)
         #expect(second.verificationState == .verified)
         #expect(await transport.maximumActiveTransfers() == 1)
+    }
+
+    @Test("a delayed importer cannot discard a changed staging file", arguments: [false, true])
+    func preserveChangedStaging(replace: Bool) async throws {
+        let fixture = try DownloadFixture(includeMirror: true)
+        defer { fixture.cleanup() }
+        let changed = Data(repeating: 0xA5, count: fixture.bytes.count)
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: nil)])
+        let manager = try DownloadManager(
+            libraryRoot: fixture.libraryRoot, library: fixture.library, transport: transport,
+            seedProvider: fixture.provider, minimumFreeSpaceReserve: 0, availableCapacity: { _ in .max },
+            verifiedImporter: { url, artifact, id in
+                await Task.yield()
+                if replace {
+                    try changed.write(to: url, options: .atomic)
+                } else {
+                    let file = try FileHandle(forWritingTo: url)
+                    defer { try? file.close() }
+                    try file.write(contentsOf: changed)
+                    try FileManager.default.setAttributes(
+                        [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: url.path
+                    )
+                }
+                return ManagedBootImage(
+                    id: id, originalFilename: artifact.filename, storedFilename: id.uuidString + ".iso",
+                    byteCount: artifact.byteCount, sha256: artifact.sha256,
+                    importedAt: Date(), classification: .unknown, state: .unsupported
+                )
+            }
+        )
+        let initial = try await manager.listing()
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID, providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id, destinationMode: .managedLibrary,
+            automaticallyImport: true, expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+        let failed = try await waitForDownload(manager, id: fixture.jobID, state: .failed)
+        #expect(failed.failureCode == "stagingChanged")
+        #expect(failed.imageID == nil)
+        #expect(!failed.events.contains { $0.kind == .importCompleted || $0.kind == .mirrorFailed })
+        #expect(failed.verificationState == .failed)
+        #expect(failed.actualSHA256 == nil)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while await manager.hasUnsettledWork, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(!(await manager.hasUnsettledWork))
+        let retryTransport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: nil)])
+        let restarted = try fixture.manager(transport: retryTransport)
+        let listing = try await restarted.listing()
+        for action in [DownloadJobControlAction.retry, .removeHistory] {
+            await #expect(throws: ServiceError.self) {
+                try await restarted.controlJob(.init(
+                    jobID: failed.id, action: action, expectedRevision: listing.revision
+                ))
+            }
+        }
+        #expect(await transport.requests().count == 1)
+        #expect(await retryTransport.requests().isEmpty)
+        let preserved = fixture.root.appendingPathComponent("preserved")
+        try FileManager.default.moveItem(at: fixture.partialURL, to: preserved)
+        _ = try await restarted.controlJob(.init(
+            jobID: failed.id, action: .retry, expectedRevision: listing.revision
+        ))
+        let completed = try await waitForDownload(restarted, id: failed.id, state: .completed)
+        #expect(completed.imageID != nil)
+        #expect(try Data(contentsOf: preserved) == changed)
+        #expect(await retryTransport.requests().count == 1)
+    }
+
+    @Test("an equal-size changed download is rejected before catalog commit")
+    func changedCopyNeverCommits() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let source = fixture.root.appendingPathComponent("changed.iso")
+        try Data(repeating: 0xA5, count: fixture.bytes.count).write(to: source)
+        let file = try FileHandle(forReadingFrom: source)
+        defer { try? file.close() }
+        do {
+            _ = try await fixture.library.importISO(
+                fromReadOnlyFileHandle: file, originalFilename: fixture.artifact.filename,
+                options: ImportOptions(inspectMountedContents: false, minimumFreeSpaceReserve: 0),
+                operationID: UUID(), expectedDownload: fixture.artifact
+            )
+            Issue.record("A different payload entered Image Library.")
+        } catch ServiceError.importFailed(let message) {
+            #expect(message.contains("no longer matches"))
+        }
+        #expect(try await fixture.library.catalogSnapshot().images.isEmpty)
+        let images = fixture.libraryRoot.appendingPathComponent("Images", isDirectory: true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: images.path).isEmpty)
+    }
+
+    @Test("a completed download never overwrites an unrelated destination")
+    func preserveCompletedDestination() async throws {
+        let fixture = try DownloadFixture()
+        defer { fixture.cleanup() }
+        let transport = ScriptedDownloadTransport(bytes: fixture.bytes, steps: [.success(etag: nil)])
+        let manager = try fixture.manager(transport: transport)
+        let initial = try await manager.listing()
+        let directory = fixture.libraryRoot.appendingPathComponent(
+            "Support/Downloads/completed/\(fixture.jobID.uuidString)", isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+        )
+        let destination = directory.appendingPathComponent(fixture.artifact.filename)
+        let existing = Data("Keep this file.".utf8)
+        try existing.write(to: destination, options: .withoutOverwriting)
+        _ = try await manager.createJob(.init(
+            providerID: fixture.provider.manifest.providerID, providerVersion: fixture.provider.manifest.version,
+            artifactID: fixture.artifact.id, destinationMode: .downloadOnly,
+            automaticallyImport: false, expectedRevision: initial.revision
+        ), commandID: fixture.jobID)
+        let failed = try await waitForDownload(manager, id: fixture.jobID, state: .failed)
+        #expect(failed.completedRelativePath == nil)
+        #expect(try Data(contentsOf: destination) == existing)
+        #expect(try Data(contentsOf: fixture.partialURL) == fixture.bytes)
+        #expect(await transport.requests().count == 1)
     }
 
     @Test("automatic import runs only after verification and reuses duplicate canonical bytes")
@@ -1401,7 +1939,7 @@ private struct DownloadFixture {
             seedProvider: provider,
             minimumFreeSpaceReserve: 0,
             availableCapacity: { _ in .max },
-            managedFileRemover: managedFileRemover ?? { try FileManager.default.removeItem(at: $0) }
+            managedFileRemover: managedFileRemover
         )
     }
 

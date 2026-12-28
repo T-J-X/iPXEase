@@ -5,6 +5,97 @@ import Testing
 
 @Suite("IPXease shell and menu-bar status")
 struct StudioShellStatusTests {
+    enum MenuObservation: CaseIterable, Sendable {
+        case interrupted, expired, future, disconnected, oldMenu, futureMenu
+    }
+
+    @Test("A retained menu cannot confirm the current generation, default or cache",
+          arguments: MenuObservation.allCases)
+    @MainActor
+    func retainedMenuIsHistory(_ observation: MenuObservation) {
+        let now = Date(timeIntervalSince1970: 20_000)
+        let entry = PXECore.BootMenuPublicationEntry(
+            id: "observed", title: "Last observed entry", allowedFirmware: [.uefiX64], scriptPath: "fixture.txt"
+        )
+        let publication = PXECore.BootMenuPublicationSnapshot(
+            state: .active, generationID: UUID(), entries: [entry],
+            defaultEntryID: entry.id, desiredMatchesActive: true, observedAt: now
+        )
+        let service = StudioServiceStub()
+        var snapshot = StudioSnapshot.empty
+        snapshot.connectionState = .available
+        snapshot.phase = .online
+        snapshot.generatedAt = now
+        snapshot.staleAfter = 15
+        snapshot.activeBootMenu = publication
+        service.initialSnapshot = snapshot
+        let model = StudioAppModel(service: service, currentDate: { now })
+        let confirmed = model.presentedBootMenu
+        #expect(confirmed.currentPublication == publication)
+        #expect(model.presentedBootMenu.currentGenerationID == publication.generationID)
+        switch observation {
+        case .interrupted: model.snapshot.markConnectionStale(at: now)
+        case .expired: model.snapshot.generatedAt = now.addingTimeInterval(-16)
+        case .future: model.snapshot.generatedAt = now.addingTimeInterval(1)
+        case .oldMenu: model.snapshot.activeBootMenu?.observedAt = now.addingTimeInterval(-16)
+        case .futureMenu: model.snapshot.activeBootMenu?.observedAt = now.addingTimeInterval(1)
+        case .disconnected: model.snapshot.connectionState = .unavailable
+        }
+        let retained = model.snapshot.activeBootMenu
+        let presentation = model.presentedBootMenu
+        #expect(confirmed.hasPublishedMenu)
+        #expect(confirmed.overviewTitle == "Menu published")
+        #expect(confirmed.observedEntryCount == 1)
+        #expect(!presentation.hasPublishedMenu)
+        #expect(presentation.overviewDetail.contains("Refresh"))
+        #expect(model.snapshot.activeBootMenu == retained)
+        #expect(presentation.state == .unavailable)
+        #expect(presentation.currentPublication == nil)
+        #expect(presentation.currentGenerationID == nil)
+        #expect(presentation.defaultEntryID == nil)
+        #expect(presentation.desiredMatchesActive == nil)
+        #expect(presentation.detail.contains("Refresh"))
+        if observation == .disconnected {
+            #expect(presentation.entries.isEmpty)
+            #expect(presentation.observedEntryCount == nil)
+            #expect(presentation.overviewTitle == "Menu status unavailable")
+        } else {
+            #expect(presentation.hasHistoricalEntries)
+            #expect(presentation.observedEntryCount == 1)
+            #expect(presentation.overviewTitle == "Last published menu")
+            #expect(presentation.title == "Last published menu")
+            #expect(presentation.entries == [entry])
+        }
+
+        model.snapshot = snapshot
+        model.snapshot.phase = .offline
+        #expect(model.presentedBootMenu.state == .active)
+        #expect(model.presentedBootMenu.defaultEntryID == entry.id)
+        #expect(model.presentedBootMenu.currentGenerationID == publication.generationID)
+    }
+
+    @Test("A stale or missing transfer count cannot turn a slow rate into idle status")
+    @MainActor
+    func transferCountEvidence() {
+        var snapshot = StudioServiceStub().initialSnapshot
+        snapshot.connectionState = .available
+        snapshot.throughputTelemetryAvailability = .available
+        snapshot.throughput = [.init(date: .now, megabytesPerSecond: 0.01)]
+        snapshot.authoritativeActiveWorkCount = 0
+        for availability: StudioObservationAvailability in [.unavailable, .stale] {
+            snapshot.activeTransferTelemetryAvailability = availability
+            #expect(snapshot.currentThroughputText == "Under 0.1 MB/s")
+        }
+        snapshot.activeTransferTelemetryAvailability = .available
+        #expect(snapshot.currentThroughputText == "No active transfer")
+        snapshot.authoritativeActiveWorkCount = 1
+        #expect(snapshot.currentThroughputText == "Under 0.1 MB/s")
+        snapshot.throughput = [.init(date: .now, megabytesPerSecond: 0)]
+        #expect(snapshot.currentThroughputText == "0 MB/s")
+        snapshot.throughputTelemetryAvailability = .stale
+        #expect(snapshot.currentThroughputText == "Unavailable")
+    }
+
     @Test("connection freshness takes precedence over lifecycle phase")
     func freshnessPrecedence() {
         #expect(StudioShellStatus.resolve(

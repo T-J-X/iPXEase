@@ -32,6 +32,41 @@ struct StudioControlAvailability: Equatable, Sendable {
     }
 }
 
+/// A dismissal can arrive before or after the button callback. Hide the
+/// payload immediately but keep its ID until Confirm, Cancel or a new review.
+struct StudioDialogReview<Value: Sendable>: Sendable {
+    struct Presentation: Sendable {
+        let value: Value
+        fileprivate let id = UUID()
+
+        func finish(_ pending: Binding<StudioDialogReview?>, action: (Value) -> Void = { _ in }) {
+            guard pending.wrappedValue?.id == id else { return }
+            pending.wrappedValue = nil
+            action(value)
+        }
+    }
+
+    private let id: UUID
+    private(set) var presentation: Presentation?
+
+    init(_ value: Value) {
+        let review = Presentation(value: value)
+        id = review.id
+        presentation = review
+    }
+
+    static func isPresented(_ pending: Binding<Self?>) -> Binding<Bool> {
+        let owner = pending.wrappedValue?.id
+        return Binding(
+            get: { owner != nil && pending.wrappedValue?.presentation?.id == owner },
+            set: { visible in
+                guard !visible, let owner, pending.wrappedValue?.presentation?.id == owner else { return }
+                pending.wrappedValue?.presentation = nil
+            }
+        )
+    }
+}
+
 enum StudioControlID {
     enum Sidebar {
         static let navigation = "sidebar.navigation"
@@ -155,6 +190,8 @@ enum StudioControlID {
         static let onboarding = "settings.onboarding.show"
         static let advancedMode = "settings.advancedMode"
         static let openDownloads = "settings.openDownloads"
+        static let downloadStatus = "settings.downloads.status"
+        static let retryDownloads = "settings.downloads.retry"
         static let aboutGitHub = "settings.about.github"
 
         static func section(_ id: String) -> String {
@@ -342,6 +379,8 @@ enum StudioControlID {
             }
 
             enum Windows {
+                static let edition = "profiles.editor.windows.setup.edition"
+                static let useImageLanguage = "profiles.editor.windows.setup.useImageLanguage"
                 static let chooseDrivers = "profiles.editor.windows.drivers.choose"
                 static let removeDrivers = "profiles.editor.windows.drivers.remove"
                 static let accountUsername = "profiles.editor.windows.account.username"
@@ -635,16 +674,30 @@ extension StudioAppModel {
         return persistenceAvailability
     }
 
+    // The edited profile can differ from the saved row, and media facts can
+    // change while its editor is open. Resolve the submitted image at Save.
+    func profileDriverSaveBlockReason(for profile: PXECore.BootProfile) -> String? {
+        guard profile.isEnabled, profile.customization?.windowsDriverPayload != nil else { return nil }
+        guard let image = snapshot.images.first(where: { $0.id == profile.imageID }) else {
+            return "Select an imported boot image before saving."
+        }
+        guard image.readiness == .ready else { return image.readinessDetail }
+        return StudioProfileWorkflowPresentation.driverDeliveryBlockReason(
+            image: image, sourceMode: profile.windowsSMBMode, customization: profile.customization
+        )
+    }
+
     func saveProfileFromEditor(
         _ profile: PXECore.BootProfile,
         completion: @escaping (Bool, String?) -> Void
     ) {
         let wasAlreadyUpdating = isProfileOperationRunning(profile.id)
+        let driverBlock = profileDriverSaveBlockReason(for: profile)
         saveProfile(profile) { succeeded in
             let availability = wasAlreadyUpdating
                 ? self.profileSaveControlAvailability(for: profile.id)
                 : self.profilePersistenceControlAvailability
-            completion(succeeded, succeeded ? nil : availability.disabledReason)
+            completion(succeeded, succeeded ? nil : (availability.disabledReason ?? driverBlock))
         }
     }
 

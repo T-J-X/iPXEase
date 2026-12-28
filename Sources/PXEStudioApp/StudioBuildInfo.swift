@@ -25,7 +25,13 @@ struct StudioBuildInfo: Equatable, Sendable {
     let version: String
     let build: String
     let declaredReleaseChannel: String?
-    var releaseChannel: String { declaredReleaseChannel ?? "Unspecified" }
+    let hasInvalidReleaseChannelType: Bool
+    var releaseChannel: String {
+        hasInvalidReleaseChannelType ? "Invalid" : (declaredReleaseChannel ?? "Unspecified")
+    }
+    var updateChannelLabel: String {
+        hasInvalidReleaseChannelType ? "Invalid" : (declaredReleaseChannel ?? "Stable")
+    }
 
     init(bundle: Bundle = .main) {
         self.init(infoDictionary: bundle.infoDictionary ?? [:])
@@ -38,11 +44,13 @@ struct StudioBuildInfo: Equatable, Sendable {
         build = Self.nonemptyString(
             infoDictionary[Self.buildNumberKey]
         ) ?? "Unknown"
-        declaredReleaseChannel = Self.nonemptyString(
-            infoDictionary[Self.releaseChannelKey]
-        ) ?? Self.nonemptyString(
-            infoDictionary[Self.legacyReleaseChannelKey]
-        )
+        // Only absent or blank text may fall back. A malformed current key
+        // must not silently switch the updater to a legacy channel.
+        let current = infoDictionary[Self.releaseChannelKey]
+        let useLegacy = current == nil || (current is String && Self.nonemptyString(current) == nil)
+        let selected = useLegacy ? infoDictionary[Self.legacyReleaseChannelKey] : current
+        hasInvalidReleaseChannelType = selected != nil && !(selected is String)
+        declaredReleaseChannel = Self.nonemptyString(selected)
     }
 
     var versionAndBuild: String {

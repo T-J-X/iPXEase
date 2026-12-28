@@ -6,6 +6,31 @@ import Testing
 
 @Suite("SQLite catalog migration boundaries")
 struct CatalogMigrationTests {
+    @Test("Download path text preserves NULL but rejects ambiguous SQLite values")
+    func strictDownloadPaths() throws {
+        var database: OpaquePointer?
+        let opened = sqlite3_open_v2(":memory:", &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+        defer { sqlite3_close_v2(database) }
+        try #require(opened == SQLITE_OK)
+        let sql = """
+            SELECT NULL, 'Résumé.iso', 'image.iso' || char(0) || 'suffix',
+                   CAST('image.iso' AS BLOB), CAST(X'80' AS TEXT)
+            """
+        var result: OpaquePointer?
+        let prepared = sqlite3_prepare_v2(database, sql, -1, &result, nil)
+        defer { sqlite3_finalize(result) }
+        try #require(prepared == SQLITE_OK)
+        let row = try #require(result)
+        try #require(sqlite3_step(row) == SQLITE_ROW)
+        #expect(try CatalogStore.downloadPathText(at: 0, from: row) == nil)
+        #expect(try CatalogStore.downloadPathText(at: 1, from: row) == "Résumé.iso")
+        for index in Int32(2)...4 {
+            #expect(throws: ServiceError.self) {
+                _ = try CatalogStore.downloadPathText(at: index, from: row)
+            }
+        }
+    }
+
     @Test("schema 19 preserves attached observations through rollback, retry and parent deletion")
     func attachmentRollbackAndRetry() async throws {
         let directory = try makeDirectory()
@@ -41,17 +66,30 @@ struct CatalogMigrationTests {
         let url = directory.appendingPathComponent("catalog.sqlite3")
         let store = CatalogStore(catalogURL: url, failMigrationToVersion: 24)
         try await store.stopMigration(after: 23)
-        try await store.addUnexpectedIndex()
-        for _ in 0..<2 {
-            let reopened = CatalogStore(catalogURL: url)
-            do {
-                _ = try await reopened.load()
-                Issue.record("An unreviewed schema was accepted")
-            } catch ServiceError.catalogCorrupt(let message) {
-                #expect(message.hasPrefix("SQLite catalog schema v24 inventory digest is invalid"))
+        // Some SQLite builds already refuse the unmodified inventory. Each
+        // unreviewed variant must fail consistently with its own fingerprint.
+        let refusal = #/SQLite catalog schema v24 inventory digest is invalid \(observed ([a-f0-9]{64})\)\./#
+        var fingerprints = Set<String>()
+        for collation in ["BINARY", "NOCASE"] {
+            try await store.setUnexpectedIndex(collation: collation)
+            var attempts = Set<String>()
+            for _ in 0..<2 {
+                let reopened = CatalogStore(catalogURL: url)
+                do {
+                    _ = try await reopened.load()
+                    Issue.record("An unreviewed schema was accepted")
+                    return
+                } catch ServiceError.catalogCorrupt(let message) {
+                    let digest = try #require(message.wholeMatch(of: refusal)?.1, "\(message)")
+                    attempts.insert(String(digest))
+                }
+                try await reopened.checkRefusedInventory(collation: collation)
             }
-            try await reopened.checkRefusedInventory()
+            #expect(attempts.count == 1)
+            fingerprints.formUnion(attempts)
         }
+        try await store.recordTagCollations()
+        #expect(fingerprints.count == 2)
         let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         #expect(files.contains { $0.hasPrefix("catalog.sqlite3.pre-migration-v23-to-") })
         #expect(!files.contains { $0.hasPrefix("catalog.sqlite3.pre-migration-v24-to-") })
@@ -204,13 +242,16 @@ private extension CatalogStore {
         }
     }
 
-    func addUnexpectedIndex() throws {
+    func setUnexpectedIndex(collation: String) throws {
         try withDatabase(allowCreate: false) { db in
-            try execute("CREATE INDEX unexpected_fixture ON canonical_image(sort_order)", on: db, operation: .write)
+            try execute("""
+                DROP INDEX IF EXISTS unexpected_fixture;
+                CREATE INDEX unexpected_fixture ON canonical_image(sort_order, display_name COLLATE \(collation))
+                """, on: db, operation: .write)
         }
     }
 
-    func checkRefusedInventory() throws {
+    func checkRefusedInventory(collation: String) throws {
         try withDatabase(allowCreate: false) { db in
             let version = try scalarInt64("PRAGMA user_version", on: db, operation: .read)
             try #require(version == 24)
@@ -218,8 +259,42 @@ private extension CatalogStore {
                 SELECT count(*) FROM sqlite_schema WHERE type='index' AND name='unexpected_fixture'
                 """, on: db, operation: .read) == 1)
             #expect(try scalarInt64("""
+                SELECT count(*) FROM pragma_index_xinfo('unexpected_fixture')
+                WHERE name='display_name' AND key=1 AND coll='\(collation)'
+                """, on: db, operation: .read) == 1)
+            #expect(try scalarInt64("""
                 SELECT count(*) FROM sqlite_schema WHERE name='library_source_reconciler'
                 """, on: db, operation: .read) == 0)
+        }
+    }
+
+    // Record the SQLite build linked into the test process.
+    // Report auxiliary collations without treating them as an admission rule.
+    func recordTagCollations() throws {
+        try withDatabase(allowCreate: false) { db in
+            let sql = """
+                SELECT sqlite_version(), sqlite_source_id(), i.name, i.origin,
+                       x.seqno, x.cid, x.name, x."desc", x.coll, x.key
+                FROM pragma_index_list('image_tag') AS i, pragma_index_xinfo(i.name) AS x
+                WHERE x.name = 'name' ORDER BY i.name, x.seqno
+                """
+            var statement: OpaquePointer?
+            let prepared = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+            defer { sqlite3_finalize(statement) }
+            try #require(prepared == SQLITE_OK)
+            let row = try #require(statement)
+            var report = ["version\tsource_id\tindex\torigin\tseqno\tcid\tname\tdesc\tcoll\tkey"]
+            try readRows(from: row, database: db, context: "inspect image_tag collations") {
+                let fields = (0..<sqlite3_column_count(row)).map { text(at: $0, from: row) ?? "NULL" }
+                report.append(fields.joined(separator: "\t"))
+            }
+            let evidence = report.joined(separator: "\n")
+            print("SQLite schema 24 image_tag\n\(evidence)")
+            Attachment.record(evidence, named: "schema-24-image-tag.tsv")
+            #expect(try scalarInt64("""
+                SELECT count(*) FROM pragma_index_list('image_tag') AS i, pragma_index_xinfo(i.name) AS x
+                WHERE i.origin='u' AND i."unique"=1 AND x.name='name' AND x.key=1 AND x.coll='NOCASE'
+                """, on: db, operation: .read) == 1)
         }
     }
 

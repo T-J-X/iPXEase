@@ -43,22 +43,22 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
         sourceDirectory: URL
     ) async throws -> WindowsSMBSessionProviderPreparation {
         try await connectIfNeeded()
+        let payload = DaemonWindowsSMBSessionPreparePayload(
+            request: request, sourceDirectory: sourceDirectory
+        )
+        try payload.validate()
+        try Task.checkCancellation()
         let initialResponse: DaemonXPCResponsePayload
         do {
             initialResponse = try await client.send(
-                payload: .prepareWindowsSMBSession(
-                    DaemonWindowsSMBSessionPreparePayload(
-                        request: request,
-                        sourceDirectory: sourceDirectory
-                    )
-                ),
+                payload: .prepareWindowsSMBSession(payload),
                 deadline: Date().addingTimeInterval(600)
             )
-        } catch let service as ServiceErrorDTO {
-            throw Self.mapped(service)
+        } catch {
+            throw Self.initialChallengeFailure(error)
         }
         guard case .windowsSMBSessionVerificationRequired(let challenge) = initialResponse else {
-            throw DaemonXPCContractError.kindMismatch
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
         }
 
         let challengeBelongsToRequest = challenge.admission.sessionID == request.sessionID
@@ -74,9 +74,10 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
             proof = try await WindowsSMBAppAttributedVerification
                 .proveAndDetach(challenge)
         } catch {
-            guard challengeBelongsToRequest else { throw error }
-            do { try await revokeExact(challenge.admission) }
-            catch { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+            guard challengeBelongsToRequest else {
+                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            try await rollbackChallenge(challenge.admission)
             throw error
         }
 
@@ -92,30 +93,21 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
                 deadline: Date().addingTimeInterval(120)
             )
         } catch let service as ServiceErrorDTO {
-            do { try await revokeExact(challenge.admission) }
-            catch { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+            try await rollbackChallenge(challenge.admission)
             throw Self.mapped(service)
         } catch {
-            do { try await revokeExact(challenge.admission) }
-            catch { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+            try await rollbackChallenge(challenge.admission)
             throw error
         }
         guard case .windowsSMBSessionPrepared(let preparation) = finalResponse else {
-            do { try await revokeExact(challenge.admission) }
-            catch { throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete }
+            try await rollbackChallenge(challenge.admission)
             throw DaemonXPCContractError.kindMismatch
         }
 
-        // A prepared response represents a real helper-owned share. Validate
-        // it before caching it, but do not strand that share if the response
-        // is malformed or the publication contract has drifted. The session
-        // UUID is the only safe cleanup selector available from an untrusted
-        // response; the helper still requires the exact admission it issued.
-        let belongsToRequest = preparation.admission.sessionID == request.sessionID
+        // The helper promotes the same admission it challenged. A different
+        // final response cannot replace that exact cleanup authority.
         do {
-            guard belongsToRequest,
-                  preparation.admission.shareName == request.shareName,
-                  preparation.admission.clientBinding == request.clientBinding else {
+            guard preparation.admission == challenge.admission else {
                 throw DaemonXPCContractError.kindMismatch
             }
             let result = try WindowsSMBSessionProviderPreparation(
@@ -125,12 +117,7 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
             preparations[request.sessionID] = preparation
             return result
         } catch {
-            guard belongsToRequest else { throw error }
-            do {
-                try await revokeExact(preparation.admission)
-            } catch {
-                throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
-            }
+            try await rollbackChallenge(challenge.admission)
             throw error
         }
     }
@@ -162,6 +149,11 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
         try await revokeExact(admission)
     }
 
+    private func rollbackChallenge(_ admission: WindowsSMBSessionAdmission) async throws {
+        do { try await revokeExact(admission) }
+        catch { throw WindowsSMBPendingSessionCleanup(admission: admission) }
+    }
+
     private func revokeExact(_ admission: WindowsSMBSessionAdmission) async throws {
         try await connectIfNeeded()
         let response = try await client.send(
@@ -181,6 +173,26 @@ actor PrivilegedWindowsSMBSessionAdmissionProvider:
         client.resume()
         _ = try await client.negotiateVersion()
         connected = true
+    }
+
+    // ServiceXPCClient validates the envelope and challenge before handing
+    // either back. A lost or invalid reply can follow a successful helper
+    // preparation. There is no validated admission to revoke in that case.
+    static func initialChallengeFailure(_ error: any Error) -> any Error {
+        if let service = error as? ServiceErrorDTO {
+            if service.code == "windowsSMBCleanupIncomplete" {
+                return WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+            }
+            return mapped(service)
+        }
+        // The client checks cancellation and encodes before submission.
+        // Preserve explicit provider errors and any exact retry proof.
+        if error is CancellationError || error is EncodingError
+            || error is WindowsSMBSessionAdmissionFailure || error is WindowsSMBPreparationFailure
+            || error is WindowsSMBPendingSessionCleanup {
+            return error
+        }
+        return WindowsSMBSessionAdmissionFailure.cleanupIncomplete
     }
 
     private static func mapped(_ service: ServiceErrorDTO) -> Error {

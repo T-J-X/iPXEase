@@ -86,6 +86,11 @@ struct BootCatalogueRendererTests {
         #expect(first.contains("item local \"Boot from local disk\""))
         #expect(first.contains("--default \(windows.id) selected"))
         #expect(first.contains("chain http://192.168.50.10:8080/boot/catalogue/select/\(rendererToken(1)).ipxe"))
+        for entry in [windows, linux, unattended] {
+            let path = try #require(entry.selectionPath)
+            let route = try rendererEndpoint().url(for: path)
+            #expect(first.contains(":\(entry.id)\nchain \(route) || goto selection_failed\nexit 0\n"))
+        }
 
         for profile in [windows.profile!, linux.profile!, unattended.profile!] {
             #expect(!first.contains(profile.profileID.uuidString))
@@ -167,7 +172,7 @@ struct BootCatalogueRendererTests {
         )
         #expect(preparing.contains("Preparing Ubuntu on demand"))
         #expect(preparing.contains("sleep 2"))
-        #expect(preparing.contains("http://192.168.50.10:8080/\(selectionURL)"))
+        #expect(preparing.contains("chain \(endpoint.origin)/\(selectionURL) || goto return_to_catalogue\nexit 0\n"))
         #expect(preparing.contains("chain \(returnURL) || exit 1"))
 
         let identity = try BootCataloguePayloadIdentity(
@@ -181,7 +186,8 @@ struct BootCatalogueRendererTests {
             outcome: .loaded(identity: identity, bootScriptPath: bootPath)
         )
         #expect(loaded.contains("Loaded Ubuntu on demand"))
-        #expect(loaded.contains("chain http://192.168.50.10:8080/boot/prepared/cache-hit.ipxe || goto return_to_catalogue"))
+        let preparedURL = "http://192.168.50.10:8080/boot/prepared/cache-hit.ipxe"
+        #expect(loaded.contains("chain \(preparedURL) || goto return_to_catalogue\nexit 0\n"))
         #expect(!loaded.contains(identity.preparedPayloadSHA256))
 
         let failed = try BootCatalogueIPXERenderer.renderSelection(

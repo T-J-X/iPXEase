@@ -549,6 +549,14 @@ public struct DownloadJobEvent: Codable, Hashable, Sendable, Identifiable {
 public struct DownloadJob: Codable, Hashable, Sendable, Identifiable {
     public static let maximumEvents = 16
 
+    /// The schema-9 migration fixture records an older directory, suffix
+    /// and UUID casing. Both layouts name one job. This checks the stored
+    /// path only, without claiming that a file is present or safe to use.
+    public var hasExpectedStagingPath: Bool {
+        stagingRelativePath == "jobs/\(id.uuidString).part"
+            || stagingRelativePath == "downloads/\(id.uuidString.lowercased()).partial"
+    }
+
     public var id: UUID
     public var providerID: String
     public var providerVersion: SemanticVersion
@@ -655,18 +663,23 @@ public struct DownloadJob: Codable, Hashable, Sendable, Identifiable {
         try DownloadProviderValidation.optionalText(failureMessage, field: "download failure message", maximumBytes: 2_048)
         try DownloadProviderValidation.httpsURL(sourceURL, field: "download source URL")
         try DownloadProviderValidation.httpsURL(resolvedURL, field: "download resolved URL")
+        // History removal consumes these paths. A relative path inside
+        // Downloads can still identify a different job or a different ISO.
         guard DownloadProviderValidation.validDigest(providerManifestSHA256),
               DownloadProviderValidation.validDigest(expectedSHA256),
               actualSHA256.map(DownloadProviderValidation.validDigest) ?? true,
-              filename.utf8.count <= 255,
+              filename.utf8.count <= 255, !filename.utf8.contains(0),
               URL(fileURLWithPath: filename).lastPathComponent == filename,
               filename.lowercased().hasSuffix(".iso"),
               expectedByteCount > 0,
               receivedByteCount >= 0,
               receivedByteCount <= expectedByteCount,
               (0...16).contains(retryCount),
-              DownloadProviderValidation.validRelativePath(stagingRelativePath),
-              completedRelativePath.map(DownloadProviderValidation.validRelativePath) ?? true,
+              hasExpectedStagingPath,
+              completedRelativePath.map({
+                  DownloadProviderValidation.validRelativePath($0)
+                      && $0.utf8.elementsEqual("completed/\(id.uuidString)/\(filename)".utf8)
+              }) ?? true,
               createdAt.timeIntervalSince1970.isFinite,
               updatedAt.timeIntervalSince1970.isFinite,
               updatedAt >= createdAt,

@@ -266,6 +266,94 @@ struct ProfileMutationTests {
         #expect(model.presentedError?.contains("rejected") == true)
     }
 
+    enum ProfileChange: CaseIterable, Sendable { case renamed, madeDefault, replaced, removed }
+
+    @Test("a profile changed during delete confirmation must be reviewed again", arguments: ProfileChange.allCases)
+    func staleDeletion(_ change: ProfileChange) async {
+        let reviewed = deletionTarget("Reviewed")
+        var current = reviewed
+        switch change {
+        case .renamed:
+            current.name = "Renamed"
+            current.revision += 1
+        case .madeDefault:
+            current.isEnabled = true
+            current.isDefault = true
+            current.revision += 1
+        case .replaced:
+            current.imageID = UUID()
+            current.createdAt = reviewed.createdAt.addingTimeInterval(1)
+        case .removed:
+            break
+        }
+        let service = StudioServiceStub()
+        configureFreshProfileAuthority(&service.initialSnapshot)
+        service.initialSnapshot.profiles = change == .removed ? [] : [current]
+        service.supportsProfileEditing = true
+        let model = authorizedProfileModel(service: service)
+        model.deleteProfile(reviewed)
+        await waitForProfileCommand(model)
+        #expect(service.removeProfileCalls.isEmpty)
+        #expect(model.presentedError?.contains("Review") == true)
+        #expect(model.snapshot.profiles == service.initialSnapshot.profiles)
+    }
+
+    @Test("an unconfirmed deletion cannot report success", arguments: [false, true])
+    func unconfirmedDeletion(olderReply: Bool) async {
+        let reviewed = deletionTarget("Reviewed")
+        let service = StudioServiceStub()
+        configureFreshProfileAuthority(&service.initialSnapshot)
+        service.initialSnapshot.profiles = [reviewed]
+        service.initialSnapshot.revision = 5
+        service.supportsProfileEditing = true
+        var reply = service.initialSnapshot
+        reply.revision = olderReply ? 4 : 6
+        if olderReply { reply.profiles = [] }
+        service.removeProfileResults = [.success(reply)]
+        let model = authorizedProfileModel(service: service)
+        model.deleteProfile(reviewed)
+        await waitForProfileCommand(model)
+        #expect(service.removeProfileCalls == [.init(id: reviewed.id, expectedRevision: reviewed.revision)])
+        #expect(model.snapshot.profiles == [reviewed])
+        #expect(model.presentedError?.contains("confirm") == true)
+        #expect(model.operations.history.first?.outcome == .failed(model.presentedError ?? ""))
+    }
+
+    @Test("deleting a saved profile preserves other selection and independently published entries")
+    func confirmedDeletionKeepsPublishedMenuSeparate() async {
+        let first = deletionTarget("First")
+        let selected = deletionTarget("Selected")
+        let reviewed = deletionTarget("Reviewed")
+        let service = StudioServiceStub()
+        configureFreshProfileAuthority(&service.initialSnapshot)
+        service.initialSnapshot.profiles = [first, selected, reviewed]
+        service.supportsProfileEditing = true
+        var reply = service.initialSnapshot
+        reply.revision += 1
+        reply.profiles.removeLast()
+        reply.activeBootMenu = .init(
+            state: .active, generationID: UUID(),
+            entries: [.init(id: "old", profileID: reviewed.id, imageID: reviewed.imageID,
+                            title: reviewed.name, allowedFirmware: [.uefiX64], scriptPath: "boot/old.ipxe")],
+            desiredMatchesActive: false
+        )
+        service.removeProfileResults = [.success(reply)]
+        let model = authorizedProfileModel(service: service)
+        model.selectedProfileID = selected.id
+        model.deleteProfile(reviewed)
+        await waitForProfileCommand(model)
+        #expect(model.operations.history.first?.outcome == .succeeded)
+        #expect(model.selectedProfileID == selected.id)
+        #expect(model.snapshot.profiles == [first, selected])
+        #expect(model.snapshot.activeBootMenu?.entries.first?.profileID == reviewed.id)
+        #expect(model.snapshot.activeBootMenu?.desiredMatchesActive == false)
+    }
+
+    private func deletionTarget(_ name: String) -> StudioBootProfile {
+        StudioBootProfile(id: UUID(), name: name, subtitle: "Test", imageID: UUID(),
+                          isEnabled: false, isDefault: false, timeoutSeconds: 8, firmware: "UEFI x64")
+    }
+
     @Test("profile CRUD and reorder use revision-bound daemon mutations")
     func profileCRUDAndOrderingUseDaemon() async throws {
         let imageID = UUID()

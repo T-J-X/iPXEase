@@ -5,6 +5,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import sys
@@ -183,17 +184,77 @@ class LocalModelVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symbolic-link parent"):
             verifier.regular_file(linked_root / target.name, self.root)
 
-    def test_old_coreml_and_duplicate_framework_inventory_refused(self):
-        app = self.root / "PXEase.app"
+    def app_fixture(self):
+        app = self.root / "IPXease.app"
         contents = app / "Contents"
         model_root = contents / "Resources/ThirdParty/local-model"
         self.write_model(model_root)
+        self.write_manifest().rename(model_root / "model-manifest.json")
         runner = contents / "Library/LaunchServices/PXELocalModelRunner"
         runner.parent.mkdir(parents=True)
         runner.write_bytes(b"tiny fixture")
+        runner.chmod(0o755)
         framework_binary = contents / "Frameworks/llama.framework/Versions/A/llama"
         framework_binary.parent.mkdir(parents=True)
         framework_binary.write_bytes(b"tiny fixture")
+        return app, model_root, runner
+
+    def check_app_layout(self, app):
+        # Exercise --app with inert otool responses. No signing or smoke launch.
+        with mock.patch.object(sys, "argv", ["verify-local-model.py", "--app", str(app)]), \
+                mock.patch("builtins.print"), mock.patch.object(verifier, "run", side_effect=[
+                    "path @executable_path/../../Frameworks", "@rpath/llama.framework/Versions/A/llama", "", "",
+                ]):
+            verifier.main()
+
+    def test_native_inputs_with_multiple_hard_links_are_refused(self):
+        app, model_root, runner = self.app_fixture()
+        for path in (model_root / "model-manifest.json", model_root / self.manifest["model"]["path"], runner):
+            with self.subTest(name=path.name):
+                alias = self.root / path.name
+                os.link(path, alias)
+                try:
+                    with self.assertRaisesRegex(ValueError, "single link"):
+                        self.check_app_layout(app)
+                    self.assertTrue(path.samefile(alias))
+                finally:
+                    alias.unlink()
+                self.check_app_layout(app)
+
+    def test_linked_app_or_contents_refused_before_manifest_read(self):
+        app, _, _ = self.app_fixture()
+        for path in (app, app / "Contents"):
+            with self.subTest(name=path.name):
+                saved = path.rename(self.root / "retained-directory")
+                path.symlink_to(saved, target_is_directory=True)
+                try:
+                    with mock.patch.object(verifier, "load_manifest", wraps=verifier.load_manifest) as read:
+                        with self.assertRaisesRegex(ValueError, "symbolic[- ]link|escapes its root"):
+                            self.check_app_layout(app)
+                        read.assert_not_called()
+                finally:
+                    path.unlink()
+                    saved.rename(path)
+                self.check_app_layout(app)
+
+    def test_runner_layout_matches_native_executable_and_size_limits(self):
+        app, _, runner = self.app_fixture()
+        maximum = 128 * 1024**2
+        for size, mode in ((1, 0o644), (0, 0o755), (maximum + 1, 0o755)):
+            with self.subTest(size=size, mode=oct(mode)):
+                with runner.open("wb") as stream:
+                    stream.truncate(size)
+                runner.chmod(mode)
+                with self.assertRaisesRegex(ValueError, "runner"):
+                    self.check_app_layout(app)
+        for size in (1, maximum):
+            with runner.open("wb") as stream:
+                stream.truncate(size)
+            self.check_app_layout(app)
+
+    def test_old_coreml_and_duplicate_framework_inventory_refused(self):
+        app, _, _ = self.app_fixture()
+        contents = app / "Contents"
         old = contents / "Resources/ThirdParty/gemma-classifier"
         old.mkdir()
         with self.assertRaisesRegex(ValueError, "legacy Core ML"):

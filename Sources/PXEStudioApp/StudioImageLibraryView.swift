@@ -20,6 +20,35 @@ enum StudioImageLibraryImportSelection {
     }
 }
 
+/// A connection can open before it has supplied a current catalog.
+/// The saved names remain useful while the operator retries the read.
+struct StudioCachedCatalogNotice: View {
+    @Environment(StudioAppModel.self) private var model
+    let controlID: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpacing.small) {
+            Label(model.cachedCatalogHelp, systemImage: "clock.arrow.circlepath")
+                .font(StudioTypography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if model.usesPrivilegedService, model.helperStatus != .enabled {
+                SettingsLink {
+                    Label("Open Settings", systemImage: "gearshape")
+                }
+                .accessibilityIdentifier(controlID + ".settings")
+            } else {
+                Button("Refresh Catalog", systemImage: "arrow.clockwise") {
+                    model.reconcileServiceState()
+                }
+                .disabled(model.isRefreshingCachedCatalog)
+                .accessibilityIdentifier(controlID)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct StudioImageLibraryView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -64,6 +93,12 @@ struct StudioImageLibraryView: View {
                     .padding(.bottom, StudioSpacing.large)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                if model.isPresentingCachedCatalog {
+                    StudioCachedCatalogNotice(controlID: "images.refreshCatalog")
+                        .padding(.horizontal, StudioSpacing.xLarge)
+                        .padding(.bottom, StudioSpacing.medium)
+                }
 
                 GeometryReader { collectionGeometry in
                     content(
@@ -113,15 +148,14 @@ struct StudioImageLibraryView: View {
         .accessibilityElement(children: .contain)
         .sheet(isPresented: Binding(
             get: { model.imageRemovalPreflight != nil },
-            set: { isPresented in
-                if !isPresented,
-                   let preflight = model.imageRemovalPreflight,
-                   !model.isImageRemovalRunning(preflight.imageID) {
-                    model.cancelImageRemoval()
+            set: { [preflight = model.imageRemovalPreflight] isPresented in
+                if !isPresented, let preflight {
+                    model.cancelImageRemoval(preflight)
                 }
             }
         )) {
             if let preflight = model.imageRemovalPreflight {
+                let selectedRemovalImageName = model.pendingRemovalImage?.name ?? "Not reported"
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     ScrollView {
                             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -225,9 +259,7 @@ struct StudioImageLibraryView: View {
 
                             HStack(spacing: StudioSpacing.small) {
                                 Button("Cancel", role: .cancel) {
-                                    if !model.isImageRemovalRunning(preflight.imageID) {
-                                        model.cancelImageRemoval()
-                                    }
+                                    model.cancelImageRemoval(preflight)
                                 }
                                 .buttonStyle(.bordered)
                                 .studioControlAvailability(
@@ -238,7 +270,7 @@ struct StudioImageLibraryView: View {
                                 .accessibilityIdentifier(StudioControlID.Images.cancelRemoval)
 
                                 Button("Remove Image", role: .destructive) {
-                                    model.executeImageRemoval()
+                                    model.executeImageRemoval(preflight)
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .studioControlAvailability(
@@ -729,10 +761,6 @@ struct StudioImageLibraryView: View {
 
     private var reclaimedStorageText: String {
         "Exact size isn’t included in this preflight"
-    }
-
-    private var selectedRemovalImageName: String {
-        model.pendingRemovalImage?.name ?? "Not reported"
     }
 
     private func removalScopeText(for targets: [StudioResolvedImageRemovalTarget]) -> String {
@@ -1293,7 +1321,7 @@ struct StudioImageInspector: View {
 
                 }
 
-                if StudioImagePreparationPresentation.offersWindowsRecheck(for: image)
+                if (!model.isPresentingCachedCatalog && StudioImagePreparationPresentation.offersWindowsRecheck(for: image))
                     || model.managedWindowsRecheckProgress(for: image.id) != nil {
                     if let progress = model.managedWindowsRecheckProgress(for: image.id) {
                         VStack(alignment: .leading, spacing: StudioSpacing.small) {

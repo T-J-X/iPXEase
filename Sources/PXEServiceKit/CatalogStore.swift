@@ -8868,19 +8868,7 @@ public actor CatalogStore {
             ) else {
                 throw ServiceError.catalogCorrupt("A normalized recipe-pack image binding is invalid.")
             }
-            let windowsMedia: WindowsMediaMetadata?
-            if let data = data(at: 24, from: statement) {
-                do {
-                    windowsMedia = try decoder.decode(WindowsMediaMetadata.self, from: data)
-                } catch {
-                    throw ServiceError.catalogCorrupt("Normalized Windows-media metadata cannot be decoded.")
-                }
-            } else {
-                windowsMedia = nil
-            }
-            guard validWindowsMediaMetadata(windowsMedia, family: family) else {
-                throw ServiceError.catalogCorrupt("Normalized Windows-media metadata is invalid.")
-            }
+            let windowsMedia = try decodeWindowsMediaMetadata(data(at: 24, from: statement), family: family)
             let partitionLayout: ISOPartitionLayout?
             if let partitionLayoutText = text(at: 25, from: statement) {
                 guard let decoded = ISOPartitionLayout(rawValue: partitionLayoutText) else {
@@ -9213,6 +9201,24 @@ public actor CatalogStore {
             return false
         }
         return true
+    }
+
+    // Profile saves and image reads must agree on the current inspection
+    // record. A plausible boot build alone cannot validate the rest of it.
+    func decodeWindowsMediaMetadata(
+        _ data: Data?, family: OperatingSystemFamily
+    ) throws -> WindowsMediaMetadata? {
+        guard let data else { return nil }
+        let media: WindowsMediaMetadata
+        do {
+            media = try decoder.decode(WindowsMediaMetadata.self, from: data)
+        } catch {
+            throw ServiceError.catalogCorrupt("Normalized Windows-media metadata cannot be decoded.")
+        }
+        guard validWindowsMediaMetadata(media, family: family) else {
+            throw ServiceError.catalogCorrupt("Normalized Windows-media metadata is invalid.")
+        }
+        return media
     }
 
     private func validWindowsMediaMetadata(

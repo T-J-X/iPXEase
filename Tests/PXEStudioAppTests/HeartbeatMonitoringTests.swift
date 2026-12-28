@@ -117,6 +117,71 @@ struct HeartbeatMonitoringTests {
         model.prepareForApplicationTermination()
     }
 
+    @Test("A retired heartbeat leaves fresh status intact and keeps monitoring")
+    func retiredHeartbeatIsNotAnOutage() async {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var online = StudioSnapshot.empty
+        online.connectionState = .available
+        online.phase = .online
+        online.generatedAt = Date()
+        online.selectedInterface = "en0"
+        online.serverAddress = "192.0.2.1"
+        service.initialSnapshot = online
+        service.heartbeatResults = [.failure(CancellationError()), .success(online)]
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: {
+                [StudioNetworkInterface(name: "en0", displayName: "Fixture", address: "192.0.2.1")]
+            },
+            heartbeatInterval: .milliseconds(50)
+        )
+        defer { model.prepareForApplicationTermination() }
+        model.interfaceName = online.selectedInterface
+        model.serverAddress = online.serverAddress
+        model.startHeartbeatLoop()
+        await waitUntil { service.heartbeatCalls >= 2 }
+        #expect(service.refreshSnapshotCalls == 0)
+        #expect(model.snapshot.phase == .online)
+        #expect(model.snapshot.connectionState == .available)
+        #expect(model.serviceObservationNotice == nil)
+    }
+
+    @Test("Only current, accepted idle evidence resolves a failed heartbeat", arguments: [false, true])
+    func heartbeatFallbackIdle(current: Bool) async {
+        let service = StudioServiceStub()
+        service.requiresEnabledHelper = false
+        var online = StudioSnapshot.empty
+        online.connectionState = .available
+        online.phase = .online
+        online.generatedAt = Date()
+        online.revision = 2
+        online.selectedInterface = "en0"
+        online.serverAddress = "192.0.2.1"
+        service.initialSnapshot = online
+        var idle = online
+        idle.phase = .offline
+        idle.revision = current ? 3 : 1
+        service.heartbeatResults = [.failure(HeartbeatFailure())]
+        service.refreshSnapshotResults = [.success(idle)]
+        let model = StudioAppModel(
+            service: service,
+            interfaceDiscovery: {
+                [StudioNetworkInterface(name: "en0", displayName: "Fixture", address: "192.0.2.1")]
+            },
+            heartbeatInterval: .seconds(60)
+        )
+        defer { model.prepareForApplicationTermination() }
+        model.interfaceName = online.selectedInterface
+        model.serverAddress = online.serverAddress
+        model.startHeartbeatLoop()
+        await waitUntil { model.snapshot.phase != .online }
+        #expect(service.refreshSnapshotCalls == 1)
+        #expect(model.snapshot.phase == (current ? .offline : .degraded))
+        #expect(model.snapshot.connectionState == (current ? .available : .stale))
+        #expect((model.serviceObservationNotice == nil) == current)
+    }
+
     @Test("heartbeat accepts restarted daemon snapshots after crash")
     func heartbeatAcceptsRestartedDaemonInstance() async {
         let oldInstance = UUID()

@@ -57,21 +57,25 @@ struct StudioUpdateConfiguration: Equatable, Sendable {
     }
 
     init(infoDictionary: [String: Any]) {
-        let rawFeed = Self.nonemptyString(infoDictionary[Self.feedURLKey])
+        let rawFeed = infoDictionary[Self.feedURLKey] as? String
         let rawKey = Self.nonemptyString(infoDictionary[Self.publicKeyKey])
         let rawBuild = Self.nonemptyString(infoDictionary[StudioBuildInfo.buildNumberKey])
         // Read the same current or legacy channel as About. A missing key
         // still selects the default channel, never the UI's fallback label.
-        let rawChannel = StudioBuildInfo(infoDictionary: infoDictionary).declaredReleaseChannel
+        let buildInfo = StudioBuildInfo(infoDictionary: infoDictionary)
 
-        guard rawFeed != nil || rawKey != nil else {
-            validation = .invalid("No signed update channel is configured for this build.")
+        guard let rawFeed, !rawFeed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if let value = infoDictionary[Self.feedURLKey], !(value is String) {
+                validation = .invalid("The update feed setting must be a URL string. Check the installed build.")
+            } else {
+                validation = .invalid("No signed update channel is configured for this build. Use the matching installer to update.")
+            }
             return
         }
 
-        guard let rawFeed, let parsedFeed = Self.secureFeedURL(rawFeed) else {
+        guard let parsedFeed = Self.secureFeedURL(rawFeed) else {
             validation = .invalid(
-                "The update feed must be an HTTPS URL without credentials, query parameters, or a fragment."
+                "The update feed must be a valid HTTPS URL without whitespace, credentials, query parameters, or a fragment."
             )
             return
         }
@@ -88,19 +92,24 @@ struct StudioUpdateConfiguration: Equatable, Sendable {
             return
         }
 
-        let normalizedChannel = Self.normalizedChannel(rawChannel)
-        if let rawChannel,
-           rawChannel.localizedCaseInsensitiveCompare("Stable") != .orderedSame,
-           normalizedChannel == nil {
+        guard !buildInfo.hasInvalidReleaseChannelType else {
+            validation = .invalid("The update channel must be a string. Check the installed build.")
+            return
+        }
+        // Match the builder's ASCII alphabet before lowercasing can change it.
+        let rawChannel = buildInfo.declaredReleaseChannel
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
+        if let rawChannel, !rawChannel.unicodeScalars.allSatisfy(allowed.contains) {
             validation = .invalid("The update channel contains unsupported characters.")
             return
         }
 
+        let normalizedChannel = rawChannel?.lowercased()
         validation = .configured(
             feedURL: parsedFeed,
             publicKey: decodedKey,
             currentBuild: parsedBuild,
-            channel: normalizedChannel
+            channel: normalizedChannel == "stable" ? nil : normalizedChannel
         )
     }
 
@@ -135,9 +144,15 @@ struct StudioUpdateConfiguration: Equatable, Sendable {
     }
 
     private static func secureFeedURL(_ value: String) -> URL? {
-        guard let components = URLComponents(string: value),
+        // URLComponents may silently escape whitespace in a malformed feed.
+        let whitespaceOrControl = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+        let invalidHost = whitespaceOrControl.union(CharacterSet(charactersIn: "/\\@?#"))
+        guard value.rangeOfCharacter(from: whitespaceOrControl) == nil,
+              let components = URLComponents(string: value),
               components.scheme?.lowercased() == "https",
-              components.host?.isEmpty == false,
+              let host = components.host, !host.isEmpty, host != "[]",
+              host.rangeOfCharacter(from: invalidHost) == nil,
+              components.rangeOfPort == nil || (1...65535).contains(components.port ?? 0),
               components.user == nil,
               components.password == nil,
               components.query == nil,
@@ -146,18 +161,6 @@ struct StudioUpdateConfiguration: Equatable, Sendable {
             return nil
         }
         return url
-    }
-
-    private static func normalizedChannel(_ value: String?) -> String? {
-        guard let value else { return nil }
-        if value.localizedCaseInsensitiveCompare("Stable") == .orderedSame { return nil }
-        let channel = value.lowercased()
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_.")
-        guard !channel.isEmpty,
-              channel.unicodeScalars.allSatisfy(allowed.contains) else {
-            return nil
-        }
-        return channel
     }
 
     private static func nonemptyString(_ value: Any?) -> String? {

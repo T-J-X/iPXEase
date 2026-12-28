@@ -116,6 +116,11 @@ public actor QualificationEvidenceAuthority {
                 "New qualification acceptance requires a fully bound schema-2 record."
             )
         }
+        guard record.dimensions.hasCompatibleClientFirmware else {
+            throw QualificationEvidenceAuthorityError.invalidStore(
+                "The qualification client architecture is unknown or incompatible with the selected firmware."
+            )
+        }
         try record.validate(now: now)
         if let existing = records[record.id] {
             guard existing == record else {
@@ -518,11 +523,13 @@ public actor QualificationEvidenceAuthority {
     }
 
     private static func synchronize(descriptor: Int32) throws {
+        #if os(macOS)
         if fcntl(descriptor, F_FULLFSYNC) == 0 { return }
         let fullSyncError = errno
         guard fullSyncError == EINVAL || fullSyncError == ENOTSUP || fullSyncError == ENOTTY else {
             throw posixFailure("fully synchronize the qualification evidence store", code: fullSyncError)
         }
+        #endif
         guard fsync(descriptor) == 0 else {
             throw posixFailure("synchronize the qualification evidence store")
         }
@@ -549,10 +556,11 @@ public actor QualificationEvidenceAuthority {
                   record.dimensions.campaignID == campaign.id,
                   !requireCurrentEvidence || (
                     record.status == .passed
+                        && record.dimensions.hasCompatibleClientFirmware
                         && (record.expiresAt.map({ $0 > now }) ?? true)
                   ) else {
                 throw QualificationEvidenceAuthorityError.invalidStore(
-                    "A qualification campaign references legacy, mismatched, expired, or non-passed evidence."
+                    "A qualification campaign references legacy, mismatched, incompatible, expired, or non-passed evidence."
                 )
             }
             try record.validate(now: now)

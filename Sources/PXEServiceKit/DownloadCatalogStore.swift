@@ -638,6 +638,7 @@ extension CatalogStore {
                   stored.providerVersion == job.providerVersion,
                   stored.providerManifestSHA256 == job.providerManifestSHA256,
                   stored.artifactID == job.artifactID,
+                  stored.filename.utf8.elementsEqual(job.filename.utf8),
                   stored.expectedByteCount == job.expectedByteCount,
                   stored.expectedSHA256 == job.expectedSHA256,
                   stored.stagingRelativePath == job.stagingRelativePath else {
@@ -789,6 +790,21 @@ extension CatalogStore {
         return result
     }
 
+    // These columns become cleanup targets. Reading as C strings can
+    // truncate an embedded NUL or repair malformed bytes before validation.
+    static func downloadPathText(at index: Int32, from statement: OpaquePointer) throws -> String? {
+        let type = sqlite3_column_type(statement, index)
+        guard type != SQLITE_NULL else { return nil }
+        let count = Int(sqlite3_column_bytes(statement, index))
+        guard type == SQLITE_TEXT, (1...1_024).contains(count),
+              let bytes = sqlite3_column_text(statement, index),
+              let value = String(validating: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self),
+              !value.utf8.contains(0) else {
+            throw ServiceError.catalogCorrupt("A stored download path is invalid.")
+        }
+        return value
+    }
+
     private func readDownloadJob(id: UUID, from database: OpaquePointer) throws -> DownloadJob? {
         let sql = """
             SELECT provider_id, provider_version, provider_manifest_sha256, artifact_id,
@@ -814,7 +830,7 @@ extension CatalogStore {
                       let providerDigest = text(at: 2, from: statement),
                       let artifactID = text(at: 3, from: statement),
                       let artifactName = text(at: 4, from: statement),
-                      let filename = text(at: 5, from: statement),
+                      let filename = try Self.downloadPathText(at: 5, from: statement),
                       let destinationText = text(at: 6, from: statement),
                       let destination = DownloadDestinationMode(rawValue: destinationText),
                       let stateText = text(at: 8, from: statement),
@@ -822,7 +838,7 @@ extension CatalogStore {
                       let verificationText = text(at: 9, from: statement),
                       let verification = DownloadVerificationState(rawValue: verificationText),
                       let expectedSHA256 = text(at: 12, from: statement),
-                      let stagingPath = text(at: 20, from: statement) else {
+                      let stagingPath = try Self.downloadPathText(at: 20, from: statement) else {
                     throw ServiceError.catalogCorrupt("A download-job row is invalid.")
                 }
                 let sourceURL = try decodedHTTPSURL(text(at: 15, from: statement), field: "download source")
@@ -858,7 +874,7 @@ extension CatalogStore {
                     lastModified: text(at: 18, from: statement),
                     retryCount: Int(sqlite3_column_int64(statement, 19)),
                     stagingRelativePath: stagingPath,
-                    completedRelativePath: text(at: 21, from: statement),
+                    completedRelativePath: try Self.downloadPathText(at: 21, from: statement),
                     imageID: imageID,
                     createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 23)),
                     updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 24)),

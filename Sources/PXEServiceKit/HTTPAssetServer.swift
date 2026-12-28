@@ -111,7 +111,6 @@ public struct HTTPAssetRouter: Sendable {
 
     private let publicationStore: BootPublicationStore
     private let verificationCache = BootPublicationVerificationCache()
-    private let contentRoot: URL
     private let lazyPublicationControlClient: LazyPublicationControlClient?
 
     var manifestValidationCount: Int { verificationCache.manifestValidationCount }
@@ -121,7 +120,6 @@ public struct HTTPAssetRouter: Sendable {
         trustedPublisherUserID: UInt32? = nil,
         lazyPublicationControlSocketURL: URL? = nil
     ) throws {
-        self.contentRoot = contentRoot
         // Retain the existing root validation at this public boundary. Route
         // resolution itself is constrained by the active generation manifest.
         _ = try SafeAssetResolver(root: contentRoot)
@@ -163,11 +161,6 @@ public struct HTTPAssetRouter: Sendable {
                 verificationCache: verificationCache
             )
             return .file(opened.url)
-        case .unattendedRoute(let route, _):
-            if let active = try? publicationStore.resolveActiveRoute("/unattended/\(route)") {
-                return .file(active)
-            }
-            return .file(contentRoot.appendingPathComponent("Unattended").appendingPathComponent(route))
         }
     }
 
@@ -203,33 +196,12 @@ public struct HTTPAssetRouter: Sendable {
                 ),
                 resource
             )
-        case .unattendedRoute(let relativePath, let resource):
-            if let active = try? publicationStore.openActiveRoute(
-                "/unattended/\(relativePath)",
-                verificationCache: verificationCache
-            ) {
-                return .file(active, resource)
-            }
-            let url = contentRoot.appendingPathComponent("Unattended").appendingPathComponent(relativePath)
-            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let fileSize = attributes[.size] as? NSNumber else {
-                throw ServiceError.unsafePath("Unattended payload not found.")
-            }
-            let descriptor = open(url.path, O_RDONLY)
-            guard descriptor >= 0 else {
-                throw ServiceError.unsafePath("Unattended payload not readable.")
-            }
-            return .file(
-                BootPublicationOpenFile(url: url, byteCount: fileSize.int64Value, descriptor: descriptor),
-                resource
-            )
         }
     }
 
     private enum ParsedTarget {
         case health
         case manifestRoute(String, HTTPTransferResource)
-        case unattendedRoute(String, HTTPTransferResource)
         case catalogueSelection(String, HTTPTransferResource)
         case generationRoute(UUID, String, HTTPTransferResource)
     }
@@ -271,14 +243,7 @@ public struct HTTPAssetRouter: Sendable {
                 throw ServiceError.unsafePath("Invalid on-demand generation identity.")
             }
             let inner = "/\(parts[1])"
-            let resource: HTTPTransferResource
-            if inner.hasPrefix("/boot/profile/"), inner.hasSuffix(".ipxe") {
-                resource = .init(kind: .imageScript)
-            } else if inner.hasPrefix("/assets/") {
-                resource = .init(kind: .asset)
-            } else if inner.hasPrefix("/unattended/") {
-                resource = .init(kind: .unattended)
-            } else {
+            guard let resource = HTTPTransferResource.generationResource(for: inner) else {
                 throw ServiceError.unsafePath("Invalid on-demand generation route.")
             }
             return .generationRoute(generationID, inner, resource)
@@ -327,8 +292,9 @@ public struct HTTPAssetRouter: Sendable {
             guard filename == "user-data" || filename == "meta-data" else {
                 throw ServiceError.unsafePath("Invalid unattended payload filename.")
             }
-            return .unattendedRoute(
-                "\(sessionID.uuidString)/\(filename)",
+            // NoCloud answers require the same sealed publication as the boot script.
+            return .manifestRoute(
+                "/unattended/\(sessionID.uuidString)/\(filename)",
                 .init(kind: .unattended)
             )
         }
@@ -862,10 +828,7 @@ private final class HTTPAssetRequestHandler: ChannelInboundHandler, @unchecked S
         headers.add(name: "content-type", value: contentType(for: file.url.pathExtension))
         headers.add(name: "accept-ranges", value: "bytes")
         headers.add(name: "x-content-type-options", value: "nosniff")
-        headers.add(
-            name: "cache-control",
-            value: file.url.pathExtension == "ipxe" ? "no-store" : "public, max-age=3600"
-        )
+        headers.add(name: "cache-control", value: resource.cacheControl(for: file.url))
         if let byteRange { headers.add(name: "content-range", value: "bytes \(byteRange.start)-\(byteRange.end)/\(size)") }
         if keepAlive { headers.add(name: "connection", value: "keep-alive") }
         else { headers.add(name: "connection", value: "close") }

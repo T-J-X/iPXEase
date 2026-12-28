@@ -1,6 +1,5 @@
 import Foundation
 import PXECore
-import SwiftUI
 
 enum StudioImageFamily: String, Codable, CaseIterable, Sendable {
     case ubuntu = "Ubuntu"
@@ -90,16 +89,15 @@ struct StudioBootImage: Identifiable, Hashable, Codable, Sendable {
     var metadataSummary: String {
         var parts: [String] = []
         let rawEdition = meaningfulMetadataValue(edition)
-        if let edition = rawEdition {
-            let editions = Set(edition.split(separator: ",").map {
-                $0.trimmingCharacters(in: .whitespacesAndNewlines)
-            }.filter { !$0.isEmpty })
-            let hasDetailedEditionList = meaningfulMetadataValue(metadata["windows.editions"]) == edition
-            parts.append(family == .windows && hasDetailedEditionList && editions.count > 1
-                ? "\(editions.count) editions"
-                : edition)
+        let windowsList = family == .windows ? meaningfulMetadataValue(metadata["windows.editions"]) : nil
+        if family == .windows, let names = WindowsSetupEditions.names(in: metadata) {
+            parts.append(names.count == 1 ? names[0] : "\(names.count) editions")
+        } else if let edition = rawEdition ?? windowsList {
+            // A legacy separator can also be part of a single edition name.
+            let ambiguous = edition == windowsList && edition.contains(",")
+            parts.append(ambiguous ? "Edition details" : edition)
         }
-        if let release = meaningfulMetadataValue(release), release != rawEdition,
+        if let release = meaningfulMetadataValue(release), release != rawEdition, release != windowsList,
            !parts.contains(release) {
             parts.append(release)
         }
@@ -162,10 +160,11 @@ struct StudioBootImage: Identifiable, Hashable, Codable, Sendable {
     }
 
     var metadataStateSummary: String {
-        if metadata.isEmpty {
+        let count = metadata.count - (family == .windows && metadata["windows.editionUTF8Lengths"] != nil ? 1 : 0)
+        if count == 0 {
             return isReferencedOnly ? "Metadata pending preparation" : "Metadata not reported"
         }
-        return "\(metadata.count) observed metadata fact\(metadata.count == 1 ? "" : "s")"
+        return "\(count) observed metadata fact\(count == 1 ? "" : "s")"
     }
 
     var readinessDetail: String {
@@ -235,12 +234,18 @@ struct StudioImagePreparationCandidate: Identifiable, Equatable, Sendable {
     let observationID: UUID
     let filename: String
     let sourceName: String
+    let sourceRevision: UInt64
+    let sourceBookmarkSHA256: String
+    let observationFingerprintSHA256: String
+    let contentSHA256: String
+    let byteCount: Int64
     let expectedCatalogRevision: UInt64
 }
 
 enum StudioImagePreparationState: Equatable, Sendable {
     case idle
     case running
+    case awaitingRefresh
     case ready
     case blocked(String)
     case cancelled
@@ -277,51 +282,6 @@ struct StudioBootProfile: Identifiable, Hashable, Codable, Sendable {
         case .windows, .unknown, nil:
             return "Firmware pending"
         }
-    }
-}
-
-/// Presentation-only copy of the immutable Active client menu. It never
-/// derives entries from the mutable profile list.
-struct StudioActiveBootMenuPresentation: Hashable, Sendable {
-    let state: PXECore.BootMenuPublicationState
-    let title: String
-    let detail: String
-    let entries: [PXECore.BootMenuPublicationEntry]
-    let defaultEntryID: String?
-    let desiredMatchesActive: Bool?
-
-    static func resolve(_ snapshot: PXECore.BootMenuPublicationSnapshot?) -> Self {
-        guard let snapshot else {
-            return Self(
-                state: .unavailable,
-                title: "Active client menu unavailable",
-                detail: "The helper has not reported an immutable Active generation.",
-                entries: [],
-                defaultEntryID: nil,
-                desiredMatchesActive: nil
-            )
-        }
-        let detail: String
-        switch snapshot.state {
-        case .active:
-            if snapshot.desiredMatchesActive == false {
-                detail = "The Active generation differs from the current desired catalog; retry publication before treating it as current."
-            } else {
-                detail = "\(snapshot.entries.count) immutable entr\(snapshot.entries.count == 1 ? "y" : "ies") currently published."
-            }
-        case .none:
-            detail = "No immutable Active generation is published."
-        case .unavailable:
-            detail = snapshot.reason ?? "The Active menu metadata is unavailable."
-        }
-        return Self(
-            state: snapshot.state,
-            title: snapshot.state == .active ? "Active client menu" : "Active client menu unavailable",
-            detail: detail,
-            entries: snapshot.entries,
-            defaultEntryID: snapshot.defaultEntryID,
-            desiredMatchesActive: snapshot.desiredMatchesActive
-        )
     }
 }
 
@@ -433,168 +393,10 @@ struct StudioSessionEvent: Identifiable, Hashable, Sendable {
     let message: String
 }
 
-enum StudioServiceKind: String, CaseIterable, Sendable {
-    case proxyDHCP = "ProxyDHCP"
-    case tftp = "TFTP"
-    case http = "HTTP"
-    case smb = "Windows SMB"
-
-    func endpoint(httpPort: Int = 8080) -> String {
-        switch self {
-        case .proxyDHCP: "UDP 67 / 4011"
-        case .tftp: "UDP 69"
-        case .http: "TCP \(httpPort)"
-        case .smb: "On demand"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .proxyDHCP: "point.3.connected.trianglepath.dotted"
-        case .tftp: "arrow.down.to.line"
-        case .http: "globe"
-        case .smb: "folder.badge.gearshape"
-        }
-    }
-}
-
-struct StudioServiceState: Identifiable, Hashable, Sendable {
-    var id: StudioServiceKind { kind }
-    let kind: StudioServiceKind
-    var lifecycle: PXECore.ServiceComponentLifecycle
-    var processIdentifier: Int32?
-    var bindEndpoints: [PXECore.ServiceBindEndpoint]
-    var observedAt: Date?
-    var lastTransitionAt: Date?
-    var lastError: String?
-    var activeGeneration: String?
-    var healthEvidence: [PXECore.ServiceHealthEvidence]
-    var observationAvailability: StudioObservationAvailability
-
-    var isHealthy: Bool {
-        observationAvailability == .available && lifecycle == .running
-    }
-
-    var endpointSummary: String {
-        guard !bindEndpoints.isEmpty else { return "Not bound" }
-        let endpoints = bindEndpoints.map { endpoint in
-            let interface = endpoint.interfaceName.map { " on \($0)" } ?? ""
-            return "\(endpoint.transport.rawValue.uppercased()) \(endpoint.address):\(endpoint.port)\(interface)"
-        }.joined(separator: " · ")
-        return "Configured · \(endpoints)"
-    }
-
-    var detail: String {
-        switch observationAvailability {
-        case .unavailable:
-            return lastError ?? "Unavailable — helper disconnected"
-        case .stale:
-            return "Stale — last observed \(observedAt?.formatted(date: .omitted, time: .standard) ?? "at an unknown time")"
-        case .available:
-            if let lastError, !lastError.isEmpty { return lastError }
-            if let evidence = healthEvidence.last?.summary, !evidence.isEmpty { return evidence }
-            switch lifecycle {
-            case .unavailable: return "Unavailable"
-            case .stopped: return "Stopped"
-            case .starting: return "Starting"
-            case .running: return "Process running"
-            case .stopping: return "Stopping"
-            case .failed: return "Failed without additional evidence"
-            }
-        }
-    }
-}
-
-/// Converts a service observation into inspector-safe presentation. The
-/// daemon's raw lifecycle and health evidence are retained for diagnostics,
-/// but an expired/disconnected observation must never be shown as a current
-/// green service.
-struct StudioServiceHealthPresentation: Equatable, Sendable {
-    let value: String
-    let symbol: String
-
-    static func resolve(
-        service: StudioServiceState,
-        availability: StudioObservationAvailability
-    ) -> Self {
-        switch availability {
-        case .available:
-            return Self(
-                value: service.detail,
-                symbol: service.isHealthy ? "checkmark.circle.fill" : "circle"
-            )
-        case .stale:
-            return Self(
-                value: "Stale — refresh before relying on retained evidence",
-                symbol: "clock.badge.exclamationmark"
-            )
-        case .unavailable:
-            return Self(
-                value: "Unavailable — reconnect the privileged helper",
-                symbol: "questionmark.circle"
-            )
-        }
-    }
-}
-
 struct StudioThroughputPoint: Identifiable, Hashable, Sendable {
     let id = UUID()
     let date: Date
     let megabytesPerSecond: Double
-}
-
-enum StudioActivityCategory: String, Sendable {
-    case general
-    case onDeviceAssistance
-}
-
-struct StudioActivityEvent: Identifiable, Hashable, Sendable {
-    let id: UUID
-    let date: Date
-    let level: StudioActivityLevel
-    let title: String
-    let detail: String
-    let symbol: String
-    let category: StudioActivityCategory
-
-    init(
-        id: UUID,
-        date: Date,
-        level: StudioActivityLevel,
-        title: String,
-        detail: String,
-        symbol: String,
-        category: StudioActivityCategory = .general
-    ) {
-        self.id = id
-        self.date = date
-        self.level = level
-        self.title = title
-        self.detail = detail
-        self.symbol = symbol
-        self.category = category
-    }
-
-    var accessibilityLabel: String {
-        "\(title), \(level.rawValue)"
-    }
-
-    var accessibilityValue: String {
-        "\(detail) Recorded \(date.formatted(date: .abbreviated, time: .standard))."
-    }
-
-    var accessibilityHint: String {
-        switch category {
-        case .general:
-            "Durable activity history event."
-        case .onDeviceAssistance:
-            "Advisory history only. No Boot Profile was created, activated, or published."
-        }
-    }
-
-    var accessibilityIdentifier: String {
-        "activity.event.\(id.uuidString.lowercased())"
-    }
 }
 
 struct StudioDiagnosticCheck: Identifiable, Hashable, Sendable {
@@ -641,6 +443,18 @@ struct StudioSnapshot: Sendable {
         sessions.filter(\.isActive)
     }
 
+    var windowsRecoveryMessage: String? {
+        guard connectionState == .available, phase == .degraded,
+              let smb = services.first(where: \.hasUnconfirmedSMBCleanup),
+              smb.observationAvailability == .available else { return nil }
+        return smb.detail
+    }
+
+    var windowsRecoveryGuidance: String? {
+        guard let detail = windowsRecoveryMessage else { return nil }
+        return "Stop Server can interrupt other installations. Check with affected users before retrying.\n\n\(detail)"
+    }
+
     var activeSessionCount: Int? {
         guard connectionState == .available, sessionTelemetryAvailability == .available else { return nil }
         return activeSessions.count
@@ -657,8 +471,10 @@ struct StudioSnapshot: Sendable {
     }
 
     var currentThroughputText: String {
-        guard let value = currentThroughputMegabytesPerSecond else { return "Unavailable" }
-        return value < 0.1 ? "No active transfer" : String(format: "%.1f MB/s", value)
+        StudioThroughputPresentation.text(
+            megabytesPerSecond: currentThroughputMegabytesPerSecond,
+            activeWorkCount: activeTransferTelemetryAvailability == .available ? authoritativeActiveWorkCount : nil
+        )
     }
 
     var shellStatusTitle: String {
@@ -780,15 +596,6 @@ enum StudioLibrarySourceAvailability: String, Sendable {
     case permissionDenied
     case volumeMissing
     case failed
-
-    var toneColor: Color {
-        switch self {
-        case .available: StudioPalette.mint
-        case .staleBookmark: StudioPalette.amber
-        case .permissionDenied, .volumeMissing, .failed, .unavailable: StudioPalette.rose
-        case .unknown: .secondary
-        }
-    }
 
     init(core value: PXECore.LibrarySourceAvailability) {
         self = StudioLibrarySourceAvailability(rawValue: value.rawValue) ?? .unknown
@@ -1050,7 +857,7 @@ struct StudioResolvedImageRemovalTarget: Hashable, Sendable {
     }
 }
 
-struct StudioImageRemovalPreflight: Sendable {
+struct StudioImageRemovalPreflight: Equatable, Sendable {
     let imageID: UUID
     let catalogRevision: UInt64
     let resolvedTargets: [StudioResolvedImageRemovalTarget]

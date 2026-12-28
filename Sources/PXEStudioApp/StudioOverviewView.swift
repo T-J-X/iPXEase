@@ -126,7 +126,7 @@ struct StudioOverviewView: View {
 
             Form {
                 LabeledContent("Active generation") {
-                    Text(model.snapshot.activeBootMenu?.generationID?.uuidString ?? "Unavailable")
+                    Text(model.presentedBootMenu.currentGenerationID?.uuidString ?? "Unavailable")
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                 }
@@ -185,9 +185,9 @@ private struct StudioOverviewHero: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.studioAccessibilityOverrides) private var accessibilityOverrides
 
-    private var nextAction: StudioOverviewNextAction {
+    private func nextAction(for status: StudioShellStatus) -> StudioOverviewNextAction {
         .resolve(
-            status: model.shellStatus,
+            status: status,
             readyImageCount: model.readyImageCount,
             hasSelectedNetwork: !model.interfaceName.isEmpty && !model.serverAddress.isEmpty,
             canImport: model.importImageControlAvailability.isEnabled,
@@ -197,8 +197,8 @@ private struct StudioOverviewHero: View {
         )
     }
 
-    private var headline: String {
-        switch model.shellStatus {
+    private func headline(for status: StudioShellStatus, nextAction: StudioOverviewNextAction) -> String {
+        switch status {
         case .offline:
             switch nextAction {
             case .importMedia: "Your next boot starts here"
@@ -208,7 +208,7 @@ private struct StudioOverviewHero: View {
             case .openOperations: "Work is in progress"
             default: "Prepare your next boot"
             }
-        case .online: "Network boot is online"
+        case .online: "Boot services are online"
         case .starting: "Bringing boot services online"
         case .stopping: "Closing boot services safely"
         case .attention: "Let’s resolve the service issue"
@@ -217,8 +217,8 @@ private struct StudioOverviewHero: View {
         }
     }
 
-    private var detail: String {
-        switch model.shellStatus {
+    private func detail(for status: StudioShellStatus, nextAction: StudioOverviewNextAction) -> String {
+        switch status {
         case .offline:
             switch nextAction {
             case .importMedia: "Add an ISO, create a boot profile, and prepare your wired network."
@@ -228,11 +228,12 @@ private struct StudioOverviewHero: View {
             case .openOperations: model.lastCommandLabel ?? "Work is in progress. Follow it in Operations."
             default: model.serverControlAvailability.help
             }
-        case .online: "Clients can reach the published boot menu. Your router continues to provide DHCP."
+        case .online: "Check the published menu in Boot Profiles before connecting a client. Your router provides DHCP."
         case .starting: model.lastCommandLabel ?? "Checking the network, boot menu, and service dependencies."
         case .stopping: "Keep IPXease open while listeners and temporary shares are closed."
         case .attention:
-            model.snapshot.diagnostics.first(where: { $0.status == .failed || $0.status == .warning })?.remediation
+            model.snapshot.windowsRecoveryGuidance
+                ?? model.snapshot.diagnostics.first(where: { $0.status == .failed || $0.status == .warning })?.remediation
                 ?? "Review current checks to see what needs attention before retrying."
         case .stale: "The last service observation is out of date. Refresh it before relying on client activity."
         case .disconnected: "Service status is unavailable. Review the connection and network helper."
@@ -240,16 +241,18 @@ private struct StudioOverviewHero: View {
     }
 
     var body: some View {
+        let status = model.shellStatus
+        let next = nextAction(for: status)
         VStack(alignment: .leading, spacing: StudioSpacing.large) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: StudioSpacing.page) {
-                    identity
+                    identity(status: status, nextAction: next)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    action
+                    action(next)
                 }
                 VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                    identity
-                    action
+                    identity(status: status, nextAction: next)
+                    action(next)
                 }
             }
             Divider()
@@ -284,17 +287,17 @@ private struct StudioOverviewHero: View {
         accessibilityOverrides.reduceTransparency ?? reduceTransparency
     }
 
-    private var identity: some View {
+    private func identity(status: StudioShellStatus, nextAction: StudioOverviewNextAction) -> some View {
         VStack(alignment: .leading, spacing: StudioSpacing.small) {
             StudioStatusPill(
-                text: model.shellStatus.title,
-                symbol: model.shellStatus.symbol,
-                color: StudioPalette.shellStatusColor(model.shellStatus)
+                text: status.title,
+                symbol: status.symbol,
+                color: StudioPalette.shellStatusColor(status)
             )
-            Text(headline)
+            Text(headline(for: status, nextAction: nextAction))
                 .font(.system(size: 24, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detail)
+            Text(detail(for: status, nextAction: nextAction))
                 .font(StudioTypography.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -302,7 +305,7 @@ private struct StudioOverviewHero: View {
         }
     }
 
-    private var action: some View {
+    private func action(_ nextAction: StudioOverviewNextAction) -> some View {
         Button(nextAction.title, systemImage: nextAction.symbol) {
             switch nextAction {
             case .importMedia: model.presentImporter()
@@ -319,11 +322,11 @@ private struct StudioOverviewHero: View {
         }
         .buttonStyle(.glassProminent)
         .controlSize(.large)
-        .studioControlAvailability(actionAvailability)
+        .studioControlAvailability(actionAvailability(nextAction))
         .accessibilityIdentifier("overview.nextAction")
     }
 
-    private var actionAvailability: StudioControlAvailability {
+    private func actionAvailability(_ nextAction: StudioOverviewNextAction) -> StudioControlAvailability {
         switch nextAction {
         case .importMedia: model.importImageControlAvailability
         case .runChecks: model.diagnosticsControlAvailability
@@ -506,66 +509,31 @@ private struct StudioOverviewSetupStep<Actions: View>: View {
 private struct StudioOverviewBootMenu: View {
     @Environment(StudioAppModel.self) private var model
 
-    private var publication: BootMenuPublicationSnapshot? { model.snapshot.activeBootMenu }
-    private var entries: [BootMenuPublicationEntry] { publication?.entries ?? [] }
-    private var isCurrentObservation: Bool { model.shellStatus != .stale && model.shellStatus != .disconnected }
-    private var hasPublishedMenu: Bool {
-        isCurrentObservation && publication?.state == .active
-            && publication?.desiredMatchesActive != false && !entries.isEmpty
-    }
-
-    private var title: String {
-        guard isCurrentObservation else { return "Last published menu" }
-        return switch publication?.state {
-        case .active where !entries.isEmpty && publication?.desiredMatchesActive != false: "Menu published"
-        case .active where publication?.desiredMatchesActive == false: "Changes waiting to publish"
-        case .active: "No published boot entries"
-        case .some(.none): "Build your boot menu"
-        case .unavailable, nil: "Menu status unavailable"
-        }
-    }
-
-    private var detail: String {
-        guard isCurrentObservation else { return "Refresh service status to confirm the current client menu." }
-        return switch publication?.state {
-        case .active where publication?.desiredMatchesActive == false:
-            "Profile settings have changed. Review profiles and publish again."
-        case .active where entries.isEmpty:
-            "Enabled profiles still need to pass server verification."
-        case .active:
-            "\(entries.count) boot choice\(entries.count == 1 ? "" : "s") in the published menu."
-        case .some(.none):
-            "Enable a profile to add a client boot choice."
-        case .unavailable, nil:
-            "Refresh service status to confirm the published menu."
-        }
-    }
-
     var body: some View {
+        let menu = model.presentedBootMenu
         StudioOverviewCard(
             title: "Client boot menu", symbol: "rectangle.stack.badge.play",
             actionTitle: "Profiles", actionIdentifier: StudioControlID.Overview.publicationProfiles,
             action: { model.navigate(to: .profiles) }
         ) {
             VStack(alignment: .leading, spacing: StudioSpacing.medium) {
-                Label(title, systemImage: hasPublishedMenu ? "checkmark.circle.fill" : "exclamationmark.circle")
+                Label(menu.overviewTitle, systemImage: menu.hasPublishedMenu ? "checkmark.circle.fill" : "exclamationmark.circle")
                     .font(StudioTypography.groupTitle)
-                    .foregroundStyle(hasPublishedMenu ? StudioPalette.mint : StudioPalette.amber)
-                Text(detail)
+                    .foregroundStyle(menu.hasPublishedMenu ? StudioPalette.mint : StudioPalette.amber)
+                Text(menu.overviewDetail)
                     .font(StudioTypography.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Label(isCurrentObservation ? "Published entries" : "Last observed entries", systemImage: "list.bullet.rectangle")
+                    Label(menu.hasHistoricalEntries ? "Last observed entries" : "Published entries", systemImage: "list.bullet.rectangle")
                     Spacer()
-                    Text(publication == nil || publication?.state == .unavailable
-                        ? "Not observed" : "\(entries.count)")
+                    Text(menu.observedEntryCount.map(String.init) ?? "Not observed")
                         .monospacedDigit()
                 }
                 .font(StudioTypography.caption)
-                if !entries.isEmpty {
-                    ForEach(Array(entries.prefix(3)), id: \.id) { entry in
-                        Label(entry.title, systemImage: entry.id == publication?.defaultEntryID
+                if !menu.entries.isEmpty {
+                    ForEach(Array(menu.entries.prefix(3)), id: \.id) { entry in
+                        Label(entry.title, systemImage: entry.id == menu.defaultEntryID
                             ? "star.fill" : "opticaldisc")
                             .font(StudioTypography.caption)
                             .lineLimit(1)
@@ -573,9 +541,9 @@ private struct StudioOverviewBootMenu: View {
                 }
                 DisclosureGroup("Publication details") {
                     VStack(alignment: .leading, spacing: StudioSpacing.small) {
-                        StudioPropertyRow(title: "Generation", value: publication?.generationID?.uuidString ?? "Not reported", symbol: "number", monospaced: true)
-                        StudioPropertyRow(title: "Catalog revision", value: publication?.catalogRevision.map(String.init) ?? "Not reported", symbol: "arrow.trianglehead.2.clockwise.rotate.90", monospaced: true)
-                        if let reason = publication?.reason { Text(reason).font(StudioTypography.caption) }
+                        StudioPropertyRow(title: "Generation", value: menu.currentGenerationID?.uuidString ?? "Not reported", symbol: "number", monospaced: true)
+                        StudioPropertyRow(title: "Catalog revision", value: menu.currentPublication?.catalogRevision.map(String.init) ?? "Not reported", symbol: "arrow.trianglehead.2.clockwise.rotate.90", monospaced: true)
+                        if let reason = menu.currentPublication?.reason { Text(reason).font(StudioTypography.caption) }
                     }
                     .padding(.top, StudioSpacing.small)
                 }
@@ -878,19 +846,20 @@ enum StudioOverviewNextAction: Equatable, Sendable {
 
 struct StudioOverviewOperationSummary: Identifiable, Equatable, Sendable {
     enum State: Equatable, Sendable {
-        case running, complete, attention, failed, cancelled
+        case running, complete, attention, failed, unconfirmed, cancelled
 
         var priority: Int {
             switch self {
             case .running: 0
             case .attention, .failed: 1
-            case .complete, .cancelled: 2
+            case .complete, .unconfirmed, .cancelled: 2
             }
         }
         var title: String {
             switch self {
             case .running: "In progress"
             case .complete: "Completed"
+            case .unconfirmed: "Unconfirmed"
             case .attention: "Action required"
             case .failed: "Failed"
             case .cancelled: "Cancelled"
@@ -900,6 +869,7 @@ struct StudioOverviewOperationSummary: Identifiable, Equatable, Sendable {
             switch self {
             case .running: "clock.arrow.circlepath"
             case .complete: "checkmark.circle.fill"
+            case .unconfirmed: "questionmark.circle"
             case .attention: "exclamationmark.triangle.fill"
             case .failed: "xmark.octagon.fill"
             case .cancelled: "minus.circle"
@@ -909,7 +879,7 @@ struct StudioOverviewOperationSummary: Identifiable, Equatable, Sendable {
             switch self {
             case .running: StudioPalette.cyan
             case .complete: StudioPalette.mint
-            case .attention: StudioPalette.amber
+            case .attention, .unconfirmed: StudioPalette.amber
             case .failed: StudioPalette.rose
             case .cancelled: .secondary
             }
@@ -951,11 +921,12 @@ struct StudioOverviewOperationSummary: Identifiable, Equatable, Sendable {
             let state: State = switch operation.outcome {
             case .running: .running
             case .succeeded: .complete
+            case .unconfirmed: .unconfirmed
             case .cancelled: .cancelled
             case .failed: .failed
             }
             let detail: String
-            if case let .failed(message) = operation.outcome {
+            if let message = operation.outcome.detail {
                 detail = "This launch · \(message)"
             } else {
                 detail = "Request from this launch"
@@ -992,7 +963,7 @@ struct StudioOverviewServerStepPresentation: Equatable, Sendable {
         case .online:
             Self(
                 title: "Manage running services",
-                detail: "Boot services are running. Connect a client to begin.",
+                detail: "Boot services are running. Confirm the published menu before connecting a client.",
                 state: .ready
             )
         case .starting:

@@ -348,6 +348,30 @@ struct QualificationEvidenceTests {
         }
     }
 
+    @Test("Legacy BIOS admission requires a known x86 client even when the campaign matches",
+          arguments: MachineArchitecture.allCases)
+    func legacyClientArchitecture(_ architecture: MachineArchitecture) throws {
+        var dimensions = try makeDimensions()
+        dimensions.firmware = .legacyBIOS
+        dimensions.clientArchitecture = architecture
+        let campaignID = try #require(dimensions.campaignID)
+        let q0 = try makePassedRecord(gate: .q0, dimensions: dimensions)
+        let q1 = try makePassedRecord(gate: .q1, dimensions: dimensions)
+        let now = q1.capturedAt
+        let campaign = QualificationCampaignRecord(
+            id: campaignID, displayName: "BIOS fixture", evidenceRecordIDs: [q0.id, q1.id],
+            authorityID: q0.authorityID, acceptedAt: now
+        )
+        let supported = architecture == .x86_64 || architecture == .i386
+        #expect(q0.admits(dimensions, now: now) == supported)
+        #expect(q1.admitsRoute(dimensions.routeIdentity, campaignID: campaignID, now: now) == supported)
+        let admission = QualificationCampaignAdmissionPolicy.admission(
+            for: dimensions.routeIdentity, publicationGenerationID: UUID(),
+            records: [q0, q1], campaigns: [campaign], now: now
+        )
+        #expect((admission != nil) == supported)
+    }
+
     @Test("passed record binds its boot manifest to retained artifacts and capture time")
     func recordBindsBootManifest() throws {
         let dimensions = try makeDimensions()

@@ -514,6 +514,21 @@ public struct BackendServiceSnapshot: Codable, Sendable, Equatable {
     public var services: [PXECore.ServiceComponentSnapshot]
     public var activeGeneration: String?
 
+    /// Preserve ownership of a running supervisor while reporting uncertain
+    /// SMB health. Only an explicit cleanup failure warrants cleanup advice.
+    var reportedState: PXECore.ServiceState {
+        switch state {
+        case .idle: .stopped
+        case .starting: .starting
+        case .running:
+            services.contains {
+                $0.kind == .smb && ($0.lifecycle == .failed || $0.lifecycle == .unavailable)
+            } ? .degraded : .running
+        case .stopping: .stopping
+        case .failed: .failed
+        }
+    }
+
     public init(
         state: ServiceRunState = .idle,
         lease: ServiceLease? = nil,

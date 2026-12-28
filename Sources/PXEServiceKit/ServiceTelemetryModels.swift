@@ -139,6 +139,25 @@ public struct HTTPTransferResource: Codable, Sendable, Equatable {
         self.profileID = profileID
     }
 
+    /// Classify the decoded inner route without rewriting it. The generation
+    /// manifest still authorizes the exact route before any transfer starts.
+    static func generationResource(for route: String) -> Self? {
+        if route.hasPrefix("/boot/profile/"), route.hasSuffix(".ipxe") {
+            let id = route.dropFirst("/boot/profile/".count).dropLast(".ipxe".count)
+            guard let profileID = UUID(uuidString: String(id)) else { return nil }
+            return Self(kind: .imageScript, profileID: profileID)
+        }
+        if route.hasPrefix("/assets/") {
+            let parts = route.dropFirst("/assets/".count)
+                .split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[1].isEmpty,
+                  let imageID = UUID(uuidString: String(parts[0])) else { return nil }
+            return Self(kind: .asset, imageID: imageID)
+        }
+        if route.hasPrefix("/unattended/") { return Self(kind: .unattended) }
+        return nil
+    }
+
     public func validate() throws {
         let isValid = switch kind {
         case .menu:
@@ -153,6 +172,18 @@ public struct HTTPTransferResource: Codable, Sendable, Equatable {
         guard isValid else {
             throw HTTPTransferTelemetryContractError.invalid
         }
+    }
+}
+
+extension HTTPTransferResource {
+    func cacheControl(for fileURL: URL) -> String {
+        guard kind == .asset, fileURL.pathExtension.lowercased() != "ipxe" else { return "no-store" }
+        // Windows answers and launchers use the normal asset route. Both Active and
+        // on-demand generations resolve them beneath the same sealed session directory.
+        if fileURL.pathComponents.dropLast().suffix(2).elementsEqual(["assets", "session"]) {
+            return "no-store"
+        }
+        return "public, max-age=3600"
     }
 }
 
@@ -226,6 +257,23 @@ public struct HTTPTransferTelemetryRecord: Codable, Sendable, Equatable {
         guard try JSONEncoder().encode(self).count <= Self.maximumEncodedBytes else {
             throw HTTPTransferTelemetryContractError.invalid
         }
+    }
+
+    /// A queued completion retains the worker's timestamp. A future report
+    /// cannot become a live rate later, and a late reply must not replace a
+    /// newer measurement. Recover if a clock rollback put the old rate ahead.
+    func completedRate(
+        receivedAt: Date, replacing previous: Date?
+    ) -> (bytesPerSecond: Int64, observedAt: Date)? {
+        guard phase == .completed, elapsedNanoseconds > 0, bytesTransferred >= 0,
+              observedAt.timeIntervalSince1970.isFinite, observedAt <= receivedAt else { return nil }
+        if let previous, previous <= receivedAt, observedAt < previous { return nil }
+        return (
+            ServiceTransferObservation.wholeBytesPerSecond(
+                byteCount: bytesTransferred, elapsedNanoseconds: elapsedNanoseconds
+            ),
+            observedAt
+        )
     }
 
     public static func decodeTelemetryLine(_ line: String) throws -> Self? {

@@ -134,6 +134,36 @@ struct WindowsDriverPayloadImporterTests {
         #expect(!FileManager.default.fileExists(atPath: destination.path))
     }
 
+    @Test("A renamed driver stays under its original source filename in the managed package")
+    func preservesRenamedCopySource() throws {
+        let fixture = try DriverPayloadFixture(vmd: false)
+        defer { fixture.remove() }
+        let inf = fixture.source.appendingPathComponent("example.inf")
+        let text = try String(contentsOf: inf, encoding: .utf8)
+            .replacingOccurrences(of: "example.sys", with: "installed.sys,example.sys,,2")
+        try text.write(to: inf, atomically: false, encoding: .utf8)
+        let original = try fixture.sourceBytes()
+        let reference = try fixture.importPackage()
+        let manifest = try WindowsDriverPayloadImporter.resolveAndValidate(reference, libraryRoot: fixture.library)
+        #expect(Set(manifest.files.map(\.filename)) == Set(original.keys))
+        let after = try fixture.sourceBytes()
+        #expect(after == original)
+    }
+
+    @Test("Flat delivery rejects incomplete copy rows and never substitutes a truncated filename",
+          arguments: ["\"example.sys;variant\",example.sys,,2", "installed.sys,\"example.sys,other\",,2",
+                      "installed.sys,\"example.sys"])
+    func rejectsTruncatedCopyNames(_ row: String) throws {
+        let fixture = try DriverPayloadFixture(vmd: false)
+        defer { fixture.remove() }
+        let inf = fixture.source.appendingPathComponent("example.inf")
+        let text = try String(contentsOf: inf, encoding: .utf8)
+            .replacingOccurrences(of: "example.sys", with: row)
+        try text.write(to: inf, atomically: false, encoding: .utf8)
+        #expect(throws: ServiceError.self) { try fixture.importPackage() }
+        #expect(try fixture.payloadDirectoryNames().isEmpty)
+    }
+
     @Test("missing direct CopyFiles payloads cannot pass generic inventory alone")
     func rejectsMissingDirectCopyPayload() throws {
         let fixture = try DriverPayloadFixture(vmd: false)

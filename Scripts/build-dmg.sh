@@ -159,9 +159,10 @@ Open the installer package and approve the paired app and privileged helper
 when macOS asks. Launching IPXease leaves PXE stopped. Use Start in the app
 only on a network you manage. The existing router still assigns addresses.
 
-Before uninstalling, use Stop and wait for cleanup. If Settings offers Remove
-Helper, use it. An installer-managed helper requires administrator assistance
-to verify that its registered job has been removed. Quit IPXease.
+Before uninstalling, use Stop and wait for cleanup. In Settings → Security
+choose Remove Privileged Runner if offered. For an installer-managed helper,
+ask an administrator to verify that its registered job has been removed.
+Quit IPXease before continuing.
 
 The uninstaller refuses to proceed while the job is registered or cleanup
 is incomplete. Resolve any reported issue first. From a verified disk image,

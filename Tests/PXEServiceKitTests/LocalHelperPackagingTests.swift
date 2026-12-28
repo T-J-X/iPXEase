@@ -81,7 +81,7 @@ struct LocalHelperPackagingTests {
         #expect(!releaseInstaller.contains("local-helper"))
 
         let payloadWritableStep = try #require(
-            localBuild.range(of: "/usr/bin/find -P \"$payload_root\" -exec /bin/chmod u+rwX {} +")
+            localBuild.range(of: "/usr/bin/find -P \"$payload_root\" ! -type l -exec /bin/chmod u+rwX {} +")
         )
         let packageBuildStep = try #require(localBuild.range(of: "/usr/bin/pkgbuild --root \"$payload_root\""))
         #expect(payloadWritableStep.lowerBound < packageBuildStep.lowerBound)

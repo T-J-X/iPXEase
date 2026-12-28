@@ -28,13 +28,14 @@ struct HealthTelemetryPresentationTests {
         #expect(model.isConfirmedOnline)
     }
 
-    @Test("protected SMB readiness replaces misleading stale HTTP throughput copy")
-    func protectedSMBReadinessExplainsHTTPTelemetryBoundary() {
-        let observedAt = Date(timeIntervalSince1970: 10_000)
+    private func protectedSMBModel(at observedAt: Date) -> StudioAppModel {
         let service = StudioServiceStub()
         var initial = StudioSnapshot.empty
         initial.phase = .online
         initial.connectionState = .available
+        initial.generatedAt = observedAt
+        initial.serverAddress = "192.0.2.10"
+        initial.selectedInterface = "en7"
         initial.throughputTelemetryAvailability = .stale
         initial.activeTransferTelemetryAvailability = .stale
         initial.services = [
@@ -71,7 +72,15 @@ struct HealthTelemetryPresentationTests {
             ),
         ]
         service.initialSnapshot = initial
-        let model = StudioAppModel(service: service)
+        return StudioAppModel(
+            service: service, preferencesStore: VolatileStudioPreferencesStore(StudioPreferences()),
+            interfaceDiscovery: { [] }, currentDate: { observedAt }, launchArguments: []
+        )
+    }
+
+    @Test("protected SMB readiness replaces misleading stale HTTP throughput copy")
+    func protectedSMBReadinessExplainsHTTPTelemetryBoundary() {
+        let model = protectedSMBModel(at: Date(timeIntervalSince1970: 10_000))
 
         #expect(model.protectedWindowsSMBIsReady)
         #expect(model.presentedTransferMetricTitle == "Windows source")
@@ -117,6 +126,113 @@ struct HealthTelemetryPresentationTests {
         #expect(model.presentedTransferMetricTitle == "Throughput")
         #expect(model.presentedTransferMetricValue == "Stale")
         #expect(model.presentedThroughputChartStatusMessage == nil)
+    }
+
+    @Test("protected SMB proof must belong to the current publication and observation")
+    func protectedSMBTracksPublication() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let model = protectedSMBModel(at: now)
+        let generation = UUID()
+        model.snapshot.services[0].activeGeneration = nil
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].activeGeneration = generation.uuidString.lowercased()
+        model.snapshot.services[0].healthEvidence[0].summary = "Typed evidence, independent of wording."
+        #expect(model.protectedWindowsSMBIsReady) // Older snapshots can omit the menu.
+        model.snapshot.activeBootMenu = .init(state: .active, generationID: generation, observedAt: now)
+        #expect(model.protectedWindowsSMBIsReady)
+
+        model.snapshot.activeBootMenu?.generationID = UUID()
+        #expect(!model.protectedWindowsSMBIsReady)
+        #expect(model.presentedTransferMetricValue == "Stale")
+        model.snapshot.activeBootMenu?.generationID = nil
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.activeBootMenu?.generationID = generation
+        model.snapshot.activeBootMenu?.state = .unavailable
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.activeBootMenu?.state = .none
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.activeBootMenu?.state = .active
+        let expired = now.addingTimeInterval(-model.snapshot.staleAfter - 1)
+        model.snapshot.activeBootMenu?.observedAt = expired
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.activeBootMenu?.observedAt = now
+        model.snapshot.services[0].healthEvidence[0].observedAt = now.addingTimeInterval(-1)
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].observedAt = expired
+        model.snapshot.services[0].healthEvidence[0].observedAt = expired
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].observedAt = now
+        model.snapshot.services[0].healthEvidence[0].observedAt = now
+        #expect(model.protectedWindowsSMBIsReady)
+        model.snapshot.generatedAt = expired
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.generatedAt = now
+        model.snapshot.connectionState = .stale
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.connectionState = .available
+        model.snapshot.activeBootMenu = nil
+        model.snapshot.services[0].activeGeneration = PXECoreContractIdentifiers.zeroUUID.uuidString
+        #expect(!model.protectedWindowsSMBIsReady)
+    }
+
+    @Test("The header and service rows agree after a republish and across server transitions")
+    func protectedSMBHealthTracksStatus() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let model = protectedSMBModel(at: now)
+        let generation = UUID()
+        model.snapshot.services[0].activeGeneration = generation.uuidString
+        model.snapshot.activeBootMenu = .init(state: .active, generationID: UUID(), observedAt: now)
+        func health() -> StudioServiceHealthPresentation {
+            model.presentedServiceHealth(for: model.snapshot.services[0])
+        }
+
+        #expect(health().needsSMBRefresh)
+        #expect(health().symbol != "checkmark.circle.fill")
+        #expect(!health().value.contains("SMB ready"))
+        #expect(model.presentedTransferMetricTitle == "Throughput")
+        model.snapshot.activeBootMenu?.generationID = generation
+        for phase in [StudioServerPhase.online, .degraded] {
+            model.snapshot.phase = phase
+            #expect(model.protectedWindowsSMBIsReady)
+            #expect(!health().needsSMBRefresh)
+            #expect(health().symbol == "checkmark.circle.fill")
+        }
+        for phase in [StudioServerPhase.starting, .stopping, .offline] {
+            model.snapshot.phase = phase
+            #expect(!model.protectedWindowsSMBIsReady)
+            #expect(health().needsSMBRefresh)
+        }
+        model.snapshot.phase = .degraded
+        model.snapshot.services[0].lifecycle = .failed
+        model.snapshot.services[0].healthEvidence[0].kind = .notObserved
+        model.snapshot.services[0].lastError = "Share cleanup needs another Stop"
+        #expect(!health().needsSMBRefresh)
+        #expect(health().value == "Share cleanup needs another Stop")
+        #expect(!model.protectedWindowsSMBIsReady)
+    }
+
+    @Test("SMB and a supported custom broker must share the configured TCP binding")
+    func protectedSMBTracksEndpoints() {
+        let model = protectedSMBModel(at: Date(timeIntervalSince1970: 10_000))
+        for port in [0, 80, 445, 1_023] {
+            model.snapshot.services[0].bindEndpoints[1].port = port
+            #expect(!model.protectedWindowsSMBIsReady)
+        }
+        for port in [1_024, 9_091, 65_535] {
+            model.snapshot.services[0].bindEndpoints[1].port = port
+            #expect(model.protectedWindowsSMBIsReady)
+        }
+        model.snapshot.services[0].bindEndpoints[1].transport = .udp
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].bindEndpoints[1].transport = .tcp
+        model.snapshot.services[0].bindEndpoints[1].interfaceName = "en8"
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.services[0].bindEndpoints[0].interfaceName = "en8"
+        #expect(!model.protectedWindowsSMBIsReady)
+        model.snapshot.selectedInterface = "en8"
+        #expect(model.protectedWindowsSMBIsReady)
+        model.snapshot.serverAddress = "192.0.2.11"
+        #expect(!model.protectedWindowsSMBIsReady)
     }
 
     @Test("an unused missing helper does not disconnect a non-privileged composition")
@@ -203,6 +319,39 @@ struct HealthTelemetryPresentationTests {
         }
         let report = replacement.report(in: [replacement], preflight: .needsAttention)
         #expect(report == "[Failed] Privileged helper: Approval required\nRemediation: Review System Settings")
+    }
+
+    @Test("Detailed Settings reports retain recovery steps and distinguish repeated activity")
+    func detailedSettingsReport() {
+        let checks = [
+            StudioDiagnosticCheck(
+                id: "private-check-id", title: "Helper", detail: "Approval required",
+                remediation: "Open Settings.\nReview approval.", symbol: "private-symbol", status: .failed
+            ),
+            StudioDiagnosticCheck(
+                id: "ports", title: "Ports", detail: "Available", remediation: nil, symbol: "network", status: .passed
+            )
+        ]
+        let events = [
+            StudioActivityEvent(
+                id: UUID(), date: Date(timeIntervalSince1970: 1_700_000_000.125), level: .info,
+                title: "Refresh", detail: "Fixture", symbol: "private-symbol"
+            ),
+            StudioActivityEvent(
+                id: UUID(), date: Date(timeIntervalSince1970: 1_700_000_000.375), level: .error,
+                title: "Refresh", detail: "Fixture", symbol: "private-symbol"
+            )
+        ]
+        let report = StudioDetailedReport.combined(preflight: .stale, diagnostics: checks, activity: events)
+        #expect(report == """
+            [Preflight] These results are stale. Run checks again before relying on them.
+            [Failed] Helper: Approval required
+            Remediation: Open Settings.
+            Review approval.
+            [Passed] Ports: Available
+            [Activity] [2023-11-14T22:13:20.125Z] [Info] Refresh: Fixture
+            [Activity] [2023-11-14T22:13:20.375Z] [Error] Refresh: Fixture
+            """)
     }
 
     @Test("Settings support summaries exclude operator, device and event text")
@@ -557,6 +706,94 @@ struct HealthTelemetryPresentationTests {
             #expect(model.shouldOfferServerStop)
             #expect(model.canToggleServer)
         }
+    }
+
+    enum StartInterruption: CaseIterable, Sendable {
+        case asleep, shutdown, failedWake, currentWake, pendingWake
+    }
+
+    @Test("an issued Start cannot replace sleep, shutdown or wake evidence",
+          arguments: StartInterruption.allCases, [false, true])
+    func interruptedServerReply(interruption: StartInterruption, lateFailure: Bool) async throws {
+        let (service, model, initial) = preflightFixture()
+        defer { model.prepareForApplicationTermination() }
+        model.helperStatus = .enabled
+        model.hasManagementOwner = true
+        var current = initial
+        current.services = [StudioServiceKind.proxyDHCP, .tftp].map { kind in
+            StudioServiceState(
+                kind: kind, lifecycle: .stopped, processIdentifier: nil, bindEndpoints: [],
+                observedAt: initial.generatedAt, lastTransitionAt: nil, lastError: nil,
+                activeGeneration: nil, healthEvidence: [], observationAvailability: .available
+            )
+        }
+        service.requiresEnabledRunner = true
+        service.initialSnapshot = current
+        model.runDiagnostics()
+        await waitUntil { service.diagnosticCalls == 1 && !model.isDiagnosticsRunning }
+        try #require(model.canToggleServer)
+
+        let command = HealthDiagnosticGate()
+        var delayed = current
+        delayed.phase = .online
+        delayed.revision += 2
+        service.startHandler = {
+            await command.wait()
+            if lateFailure { throw StudioServiceError.helperUnavailable }
+            return delayed
+        }
+        model.toggleServer()
+        await waitUntil { service.startCalls == 1 }
+        let wake = HealthDiagnosticGate()
+        var observed = current
+        observed.revision += 1
+        if interruption == .shutdown {
+            model.prepareForApplicationTermination()
+        } else {
+            model.handleSystemSleep()
+            if interruption != .asleep {
+                service.heartbeatResults = [.failure(CancellationError())]
+                service.refreshSnapshotHandler = {
+                    if interruption == .failedWake { throw StudioServiceError.helperUnavailable }
+                    if interruption == .pendingWake { await wake.wait() }
+                    return observed
+                }
+                model.handleSystemWake()
+                await waitUntil {
+                    interruption == .currentWake
+                        ? model.snapshot.revision == observed.revision : service.refreshSnapshotCalls > 0
+                }
+            }
+        }
+        let notice = model.serviceObservationNotice
+        await command.open()
+        await waitUntil { !model.isServerCommandRunning }
+
+        #expect(!model.isConfirmedOnline)
+        #expect(model.serviceObservationNotice == notice)
+        #expect(model.presentedError == nil)
+        if interruption == .currentWake {
+            #expect(model.snapshot.revision == observed.revision)
+            #expect(model.snapshot.connectionState == .available)
+            #expect(model.snapshot.phase == .offline)
+            #expect(!model.canToggleServer)
+        } else {
+            #expect(model.snapshot.connectionState == .unavailable)
+            #expect(model.shouldOfferServerStop && model.serverControlAvailability.isEnabled)
+        }
+        await wake.open()
+        if interruption == .pendingWake {
+            await waitUntil { model.snapshot.revision >= observed.revision }
+            #expect(model.snapshot.revision == observed.revision)
+            #expect(model.snapshot.connectionState == .available)
+            #expect(model.snapshot.phase == .offline)
+        }
+        #expect(service.startCalls == 1 && service.stopCalls == 0)
+        let record = try #require(model.operations.history.first { $0.key == .server })
+        #expect(record.outcome == .unconfirmed)
+        let row = try #require(StudioOverviewOperationSummary.resolve(catalog: [], appRequests: [record]).first)
+        #expect(row.state.title == "Unconfirmed")
+        #expect(row.detail.contains("Refresh server status"))
     }
 
     @Test("a service replacement cannot inherit preflight approval", arguments: [false, true])

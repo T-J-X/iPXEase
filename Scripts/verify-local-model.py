@@ -31,6 +31,15 @@ def regular_file(path, root):
                     for i in range(1, len(relative.parts))), f"symbolic-link parent: {path}")
 
 
+def bundled_model_file(path, app):
+    # LocalModelBundleAccess.openRegularFile checks the installed files.
+    # Keep this single-link constraint local to the final app layout.
+    regular_file(path, app)
+    metadata = path.stat()
+    require(metadata.st_nlink == 1, f"bundled model input requires a single link: {path}")
+    return metadata
+
+
 def rooted_path(path, root):
     """Validate complete checkout ancestry before any read or publication."""
     path = path.absolute()
@@ -212,9 +221,12 @@ def verify_signature(path, expected_identifier=None):
 def verify_app(app, manifest, signed, smoke):
     contents = app / "Contents"
     model_root = contents / "Resources/ThirdParty/local-model"
+    bundled_model_file(model_root / manifest["model"]["path"], app)
     verify_model(model_root, manifest)
     runner = contents / "Library/LaunchServices" / manifest["runtime"]["runnerFilename"]
-    regular_file(runner, contents)
+    metadata = bundled_model_file(runner, app)
+    require(0 < metadata.st_size <= 128 * 1024**2, "local model runner must be 1 byte to 128 MiB")
+    require(metadata.st_mode & 0o111, "local model runner has no execute permission")
     framework = contents / "Frameworks/llama.framework"
     binary = framework / "Versions/A/llama"
     regular_file(binary, contents)
@@ -287,9 +299,10 @@ def main():
         verify_source(root, manifest, model_root)
         print("Pinned local model and unsigned universal runtime verified.")
     else:
-        regular_file(args.app / "Contents/Resources/ThirdParty/local-model/model-manifest.json",
-                     args.app / "Contents")
-        manifest = load_manifest(args.app / "Contents/Resources/ThirdParty/local-model/model-manifest.json")
+        require(not args.app.is_symlink(), "application bundle is a symbolic link")
+        manifest_path = args.app / "Contents/Resources/ThirdParty/local-model/model-manifest.json"
+        bundled_model_file(manifest_path, args.app)
+        manifest = load_manifest(manifest_path)
         verify_app(args.app, manifest, args.signed, args.smoke)
         print("Production local-model layout verified; inference was not run.")
 

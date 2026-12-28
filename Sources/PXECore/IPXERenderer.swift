@@ -188,7 +188,8 @@ public enum IPXEScriptRenderer {
         defaultEntryID: String?
     ) throws -> String {
         guard let defaultEntryID,
-              let entry = entries.first(where: { $0.id == defaultEntryID }) else {
+              let entry = entries.first(where: { $0.id == defaultEntryID }),
+              entry.allowedFirmware.contains(.legacyBIOS) else {
             let noProfileMessage = quote("IPXease: no compatible capture profile")
             return [
                 "#!ipxe",
@@ -204,6 +205,7 @@ public enum IPXEScriptRenderer {
             "",
             "echo \(bootMessage)",
             "chain \(endpoint.url(for: entry.scriptPath)) || goto failed",
+            "exit 0",
             "",
             ":failed",
             "echo Boot failed: ${errno}",
@@ -268,6 +270,8 @@ public enum IPXEScriptRenderer {
             lines.append("")
             lines.append(":\(entry.id)")
             lines.append("chain \(endpoint.url(for: entry.scriptPath)) || goto failed")
+            // A returned selection must never enter the next profile.
+            lines.append("exit 0")
         }
         lines.append(contentsOf: [
             "",
@@ -357,6 +361,7 @@ public enum IPXEScriptRenderer {
             lines.append("chain \(endpoint.url(for: script)) || goto failed")
         }
         lines.append(contentsOf: [
+            "exit 0",
             "",
             ":failed",
             "echo Boot failed: ${errno}",

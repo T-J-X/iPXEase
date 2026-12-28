@@ -95,6 +95,15 @@ struct TestBootOperationTests {
         #expect(model.testBootLaunchAvailability.help.contains("immutable Active"))
 
         model.snapshot.activeBootMenu = readySnapshot().activeBootMenu
+        let observed = model.snapshot.generatedAt
+        for offset in [-60.0, 60.0] {
+            model.snapshot.activeBootMenu?.observedAt = observed.addingTimeInterval(offset)
+            #expect(!model.testBootLaunchAvailability(for: .uefiX64).isEnabled)
+            #expect(model.testBootLaunchAvailability.help.contains("Refresh service status"))
+            await model.launchTestBoot(firmware: .uefiX64)
+            #expect(service.testClientLaunchCalls == 0)
+        }
+        model.snapshot.activeBootMenu?.observedAt = observed
         model.snapshot.activeBootMenu?.desiredMatchesActive = nil
         #expect(!model.testBootLaunchAvailability.isEnabled)
         #expect(model.testBootLaunchAvailability.help.contains("did not report"))

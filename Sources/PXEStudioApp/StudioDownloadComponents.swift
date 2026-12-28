@@ -5,16 +5,20 @@ import SwiftUI
 struct StudioDownloadsSettingsView: View {
     @Environment(StudioAppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var requestID = UUID()
 
     var body: some View {
         Form {
             Section("Download workspace") {
-                LabeledContent("Installed providers", value: "\(model.downloadListing.providers.count)")
-                LabeledContent(
-                    "Catalog images",
-                    value: "\(StudioDownloadCatalogPresentation.itemCount(in: model.downloadListing.providers))"
-                )
-                LabeledContent("Download history", value: "\(model.downloadListing.jobs.count)")
+                downloadStatus
+                if let listing = model.downloadSettingsListing {
+                    LabeledContent("Installed providers", value: "\(listing.providers.count)")
+                    LabeledContent(
+                        "Catalog images",
+                        value: "\(StudioDownloadCatalogPresentation.itemCount(in: listing.providers))"
+                    )
+                    LabeledContent("Download history", value: "\(listing.jobs.count)")
+                }
 
                 Button("Open Downloads", systemImage: "arrow.down.circle", action: openDownloads)
                     .accessibilityIdentifier(StudioControlID.Settings.openDownloads)
@@ -37,7 +41,36 @@ struct StudioDownloadsSettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .task { await model.refreshDownloads() }
+        .task(id: requestID) { await model.refreshDownloadsForSettings() }
+    }
+
+    @ViewBuilder
+    private var downloadStatus: some View {
+        let hasCounts = model.downloadsHaveUsableSnapshot
+        let availability = model.downloadSettingsRefreshAvailability
+        if model.isRefreshingDownloads {
+            ProgressView(hasCounts ? "Refreshing last-known download counts…" : "Loading download catalog…")
+                .controlSize(.small)
+                .accessibilityIdentifier(StudioControlID.Settings.downloadStatus)
+        } else if let failure = model.downloadFailure {
+            StudioNotice(
+                title: hasCounts ? "Showing last-known download counts" : "Download catalog unavailable",
+                detail: failure,
+                symbol: "exclamationmark.triangle",
+                tint: StudioPalette.amber,
+                actionTitle: "Retry",
+                action: {
+                    if model.downloadSettingsRefreshAvailability.isEnabled { requestID = UUID() }
+                },
+                actionAccessibilityIdentifier: StudioControlID.Settings.retryDownloads,
+                actionAvailability: availability
+            )
+        } else if !hasCounts {
+            Text(availability.disabledReason ?? "Waiting for the download catalog…")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(StudioControlID.Settings.downloadStatus)
+        }
     }
 
     private func openDownloads() {

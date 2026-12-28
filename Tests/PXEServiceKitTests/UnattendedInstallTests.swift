@@ -58,6 +58,37 @@ struct UnattendedInstallTests {
         #expect(!FileManager.default.fileExists(atPath: sessionDir.path))
     }
 
+    @Test("An inspected Windows name survives XML escaping and Manual still omits edition and disk selection")
+    func exactSetupNameAndDisplayLanguage() throws {
+        let names = ["Windows 11 Home", "Windows 11 Pro, Éducation & Lab"]
+        var metadata = [String: String]()
+        WindowsSetupEditions.record(names, in: &metadata)
+        let inspected = try #require(WindowsSetupEditions.names(in: metadata))
+        let settings = WindowsUnattendConfiguration(
+            inputLocale: "0809:00000809", systemLocale: "en-GB", userLocale: "en-GB", uiLanguage: "fr-FR",
+            imageName: inspected[1], localAccountPassword: "", autoLogon: false, firstLogonCommands: []
+        )
+        let payload = UnattendedInstallPayload.windowsUnattend(settings)
+        let automated = try #require(UnattendedPayloadSerializer.serialize(payload: payload, file: "unattend.xml"))
+        let manual = try #require(UnattendedPayloadSerializer.serializeAttendedWindowsSetup(
+            payload: payload, file: "unattend.xml"
+        ))
+        let selected = String(decoding: automated, as: UTF8.self)
+        let interactive = String(decoding: manual, as: UTF8.self)
+        for xml in [selected, interactive] {
+            #expect(xml.components(separatedBy: "<UILanguage>fr-FR</UILanguage>").count == 4)
+            #expect(xml.contains("<InputLocale>0809:00000809</InputLocale>"))
+            #expect(xml.contains("<SystemLocale>en-GB</SystemLocale>"))
+            #expect(xml.contains("<UserLocale>en-GB</UserLocale>"))
+        }
+        #expect(selected.contains("<Key>/IMAGE/NAME</Key>"))
+        #expect(selected.contains("<Value>Windows 11 Pro, Éducation &amp; Lab</Value>"))
+        #expect(!selected.contains("Windows 11 Home"))
+        #expect(!interactive.contains("/IMAGE/NAME"))
+        #expect(!interactive.contains("<DiskConfiguration>"))
+        #expect(!interactive.contains("<ImageInstall>"))
+    }
+
     @Test("Test Windows Unattended Answer File Serialization")
     func testWindowsUnattendSerialization() throws {
         let overrides = WindowsCompatibilityOverrides(
@@ -273,5 +304,166 @@ struct UnattendedInstallTests {
 
         manager.revokeSession(id: bundle.id, libraryRoot: root)
         #expect(!FileManager.default.fileExists(atPath: sessionDir.path))
+    }
+}
+
+@Suite("Temporary unattended session ownership")
+struct UnattendedSessionOwnershipTests {
+    private func temporaryLibrary() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        return root
+    }
+
+    private func directory(for bundle: UnattendedInstallBundle, in root: URL) -> URL {
+        root.appendingPathComponent("Unattended").appendingPathComponent(bundle.id.uuidString)
+    }
+
+    @Test("Both payload layouts are private and a rejected duplicate preserves the first registration")
+    func privateStorage() throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = UnattendedSessionManager()
+        let ubuntu = UnattendedInstallPayload.ubuntuNoCloud(.init())
+        let windows = UnattendedInstallPayload.windowsUnattend(.init())
+        for (payload, names) in [(ubuntu, ["meta-data", "user-data"]), (windows, ["unattend.xml"])] {
+            let bundle = UnattendedInstallBundle(payload: payload)
+            let folder = directory(for: bundle, in: root)
+            try manager.registerSession(bundle, libraryRoot: root)
+            var duplicate = bundle
+            duplicate.payload = payload == ubuntu ? windows : ubuntu
+            #expect(throws: (any Error).self) { try manager.registerSession(duplicate, libraryRoot: root) }
+            #expect(manager.retrievePayload(id: bundle.id) == payload)
+            let contents = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            #expect(Set(contents) == Set(names))
+            for url in [folder] + names.map({ folder.appendingPathComponent($0) }) {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                let mode = try #require(attributes[.posixPermissions] as? NSNumber)
+                #expect(mode.intValue == (url == folder ? 0o700 : 0o600))
+            }
+            manager.revokeSession(id: bundle.id, libraryRoot: root)
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        }
+    }
+
+    @Test("Registration failures and unknown revocations never claim a pre-existing directory")
+    func failedRegistration() throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = UnattendedSessionManager()
+        let bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()))
+        let folder = directory(for: bundle, in: root)
+        let collision = folder.appendingPathComponent("user-data")
+        try FileManager.default.createDirectory(at: collision, withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) { try manager.registerSession(bundle, libraryRoot: root) }
+        #expect(manager.retrievePayload(id: bundle.id) == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("meta-data").path))
+        manager.revokeSession(id: bundle.id, libraryRoot: root)
+        #expect(FileManager.default.fileExists(atPath: collision.path))
+    }
+
+    @Test("Revocation requires the registered root and preserves replaced or unrelated files")
+    func boundedCleanup() throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = UnattendedSessionManager()
+        let bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()))
+        let folder = directory(for: bundle, in: root)
+        let other = root.appendingPathComponent("Other")
+        let foreign = directory(for: bundle, in: other)
+        try FileManager.default.createDirectory(at: foreign, withIntermediateDirectories: true)
+        try manager.registerSession(bundle, libraryRoot: root)
+        manager.revokeSession(id: bundle.id, libraryRoot: other)
+        #expect(FileManager.default.fileExists(atPath: foreign.path))
+        #expect(manager.retrievePayload(id: bundle.id) == bundle.payload)
+        let replaced = folder.appendingPathComponent("user-data")
+        let unrelated = folder.appendingPathComponent("note")
+        try FileManager.default.moveItem(at: replaced, to: root.appendingPathComponent("original"))
+        try Data("replacement".utf8).write(to: replaced)
+        try Data("retained".utf8).write(to: unrelated)
+        manager.revokeSession(id: bundle.id, libraryRoot: root)
+        #expect(manager.retrievePayload(id: bundle.id) == nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("meta-data").path))
+        #expect(try Data(contentsOf: replaced) == Data("replacement".utf8))
+        #expect(try Data(contentsOf: unrelated) == Data("retained".utf8))
+    }
+
+    @Test("An aliased parent is refused and releasing the manager removes its own private session")
+    func sessionOwnership() throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let other = root.appendingPathComponent("Other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Unattended"), withDestinationURL: other)
+        let bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()))
+        var manager: UnattendedSessionManager? = UnattendedSessionManager()
+        #expect(throws: (any Error).self) { try manager?.registerSession(bundle, libraryRoot: root) }
+        #expect(manager?.retrievePayload(id: bundle.id) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.path).isEmpty)
+
+        let library = root.appendingPathComponent("Fresh")
+        let folder = directory(for: bundle, in: library)
+        try manager?.registerSession(bundle, libraryRoot: library)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        manager = nil
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test("A nonlocal or truncated root cannot register or revoke an answer")
+    func invalidLibraryRoot() throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = UnattendedSessionManager()
+        let bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()))
+        var components = try #require(URLComponents(url: root, resolvingAgainstBaseURL: false))
+        components.host = "fixture.invalid"
+        let nonlocal = try #require(components.url)
+        let truncated = try #require(URL(string: root.absoluteString + "%00suffix"))
+        for rejected in [nonlocal, truncated] {
+            #expect(throws: (any Error).self) { try manager.registerSession(bundle, libraryRoot: rejected) }
+            #expect(manager.retrievePayload(id: bundle.id) == nil)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        try manager.registerSession(bundle, libraryRoot: root)
+        manager.revokeSession(id: bundle.id, libraryRoot: nonlocal)
+        #expect(manager.retrievePayload(id: bundle.id) == bundle.payload)
+        manager.revokeSession(id: bundle.id, libraryRoot: root)
+    }
+
+    @Test("Invalid lifetimes never publish files or schedule a timer")
+    func invalidLifetime() throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = UnattendedSessionManager()
+        for duration in [0, -1, TimeInterval.nan, .infinity, .greatestFiniteMagnitude] {
+            let bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()), expirySeconds: duration)
+            #expect(throws: (any Error).self) { try manager.registerSession(bundle, libraryRoot: root) }
+            #expect(manager.retrievePayload(id: bundle.id) == nil)
+            #expect(!FileManager.default.fileExists(atPath: directory(for: bundle, in: root).path))
+        }
+    }
+
+    @Test("Expiry removes the registered files and cannot revoke a replacement with the same ID")
+    func boundedExpiry() async throws {
+        let root = try temporaryLibrary()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = UnattendedSessionManager()
+        var bundle = UnattendedInstallBundle(payload: .ubuntuNoCloud(.init()), expirySeconds: 0.05)
+        let folder = directory(for: bundle, in: root)
+        try manager.registerSession(bundle, libraryRoot: root)
+        let cutoff = ContinuousClock.now.advanced(by: .seconds(2))
+        while FileManager.default.fileExists(atPath: folder.path), ContinuousClock.now < cutoff {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(manager.retrievePayload(id: bundle.id) == nil)
+        try manager.registerSession(bundle, libraryRoot: root)
+        manager.revokeSession(id: bundle.id, libraryRoot: root)
+        bundle.expirySeconds = 3_600
+        try manager.registerSession(bundle, libraryRoot: root)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(manager.retrievePayload(id: bundle.id) == bundle.payload)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        manager.revokeSession(id: bundle.id, libraryRoot: root)
     }
 }

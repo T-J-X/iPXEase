@@ -18,6 +18,21 @@ struct LocalRecipeAuthoringTests {
         try RecipePackVerifier.lintContents(value.manifest, assets: value.assets, context: context())
     }
 
+    @Test("Local recipes keep exact ISO paths when differently cased files appear first")
+    func exactRecipePaths() throws {
+        let draft = try fixtureDraft()
+        let recipe = LocalRecipeAuthoringCompiler.makeRecipe(draft)
+        #expect(recipe.pathCasePolicy == .exact)
+        var inspection = LocalRecipeAuthoringCompiler.makeFixture(draft, recipe: recipe).inspection
+        let otherKernel = try ManagedRelativePath("LOCAL/Vmlinuz")
+        inspection.relativePaths.insert(otherKernel, at: 0)
+        let match = try #require(RecipeMatcher.match(recipe: recipe, inspection: inspection))
+        #expect(match.resolvedAssets["kernel"] == draft.kernelPath)
+        #expect(match.matchedEvidence.contains("path:\(draft.kernelPath.rawValue)"))
+        inspection.relativePaths = [otherKernel] + draft.initrdPaths
+        #expect(RecipeMatcher.match(recipe: recipe, inspection: inspection) == nil)
+    }
+
     @Test("deterministic preview and canonical bytes bind the same materialized draft")
     func deterministicPreparation() throws {
         let first = try candidate()

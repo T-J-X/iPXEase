@@ -9,12 +9,36 @@ Combined validation and Build 125 installation/interaction checks remain pending
 as do native Windows and physical results. An older installed app may not contain
 these controls.
 
+## When the catalog opens
+
+IPXease may show saved image and profile names while it checks the current
+catalog. Choose **Refresh Catalog** in Image Library or Boot Profiles if
+those details stay pending. If asked, open Settings and approve the helper.
+Wait for the current settings before editing a profile, reviewing a draft,
+removing a linked driver source or continuing Guided Setup. A saved Ready
+label alone cannot confirm that an image is ready now.
+
+Keep the local cache private. Display names can come from filenames. An
+older copy may also contain installation settings until the app successfully
+saves a current catalog. Leave cache files out of support requests.
+
 ## Add an installer
 
 Drop an ISO into **Image Library**, or choose it with the import control.
 IPXease checks the contents and prepares supported boot files. The original ISO
 is read-only source material. A filename or AI suggestion cannot make an
 unsupported image ready for network boot.
+
+For a referenced ISO, open **Image Locations** and choose **Prepare for PXE**
+when available. Check the filename and folder in the confirmation. IPXease
+verifies the ISO in place and creates temporary PXE files. Keep the original
+available. If the file, folder access or location list changed, refresh
+**Image Locations** and **ISO Folders** and review the source again.
+
+If preparation completed but readiness is unconfirmed, choose
+**Refresh Status**. Wait for **Ready** and confirm that the published menu includes
+the intended entry before booting a client. Check **Operations** for any
+pending publication retry.
 
 For an older managed Windows image, open its details:
 
@@ -47,6 +71,50 @@ A separately imported library image stays in place. If the job changed while
 you were reviewing it, refresh the catalog and check the current file before
 confirming again.
 
+If the staged file changes during import, the job stops. Review the path
+shown under the warning, relative to your library. If an unexpected item
+remains there, preserve it outside the library without opening it. Then
+choose **Retry** or **Remove History**. Check Image Library first. An
+import of the original verified bytes may already have finished.
+
+Pausing a new job does not give IPXease permission to discard an existing
+file at its staging path. After a restart, a cancelled job can also leave
+a file that IPXease cannot identify. Keep the file for review. If the
+Downloads folder itself has moved or changed, stop and check its location
+before retrying. Avoid changing permissions or deleting the folder.
+
+**Delete ISO & Remove History** can take time. IPXease checks the
+file size and checksum before removing the managed download. If that check
+fails, keep the file and review the warning before trying again.
+
+If an existing library copy cannot be verified, the download stays in
+staging. Review the affected image and preserve the staged file before
+retrying. A matching catalog checksum alone cannot prove that the stored
+file is present and intact.
+
+If Downloads reports invalid history, keep the library and its files in
+place. Contact support before trying to repair the catalog. IPXease stops
+when a saved location belongs to another job or the filename is ambiguous.
+
+### Review changes to your library
+
+Before you remove an image, check its name and every item in the removal
+list. In **Image Locations**, **Detach Reference** leaves the original ISO
+in place. Deleting a managed copy removes that copy. Check the remaining
+locations first. Removing a saved ISO folder does not delete its contents.
+
+If the image, folder or permission changed while a dialog was open, cancel
+and refresh the list. Review the current selection again before confirming.
+If a change cannot be confirmed, check the latest library and Operations
+before repeating it.
+
+A removal can update the catalog before the boot menu or disk cleanup
+finishes. **Activity** keeps up to 16 of these warnings during the current
+app session. Each describes what was pending when you removed the item.
+Check **Operations → Refresh** and the remaining files before relying on
+reclaimed space. A warning can disappear when you quit or when newer
+warnings take its place.
+
 ## Configure a profile
 
 Open **Boot Profiles** and create or edit the profile for the selected image.
@@ -59,10 +127,30 @@ For attended Windows installation over the network, choose **Manual** and
 creates temporary access credentials for the connecting PC. **Local source**
 requires the ISO to be attached directly to that PC or VM.
 
+For **Unattended**, use **Choose Edition** to select the exact name
+inspected on the prepared ISO. One name can include a comma. If the list
+is unavailable, refresh status and reopen the prepared image. With
+**Manual**, the operator chooses the edition and target disk in Setup.
+
+Check **Setup display language** in both modes. If the inspected ISO
+language differs, choose **Use … from the ISO** to update that field.
+Your keyboard and regional settings stay as they were. A choice changes
+only the draft. If the image or draft changes while the menu is open,
+check the latest values and choose again.
+
 Save the reviewed profile, then enable it. If a requirement is missing, the
 editor explains it. You can disable a profile or remove an invalid option to
 repair it. Earlier review notes remain available without overriding the
 image's current readiness.
+
+Deleting a saved profile keeps its imported media. If you delete the default,
+the first remaining enabled profile becomes the saved default if one exists.
+Check the **Published** menu separately. Clients may still see the older menu.
+
+**Last published menu** shows an earlier observation. Its entries can help
+you identify the previous menu. Refresh status to confirm the current
+generation and default. **Not observed** means the current count is
+unknown. A fresh server reply can still contain an older menu.
 
 ## Add drivers when needed
 
@@ -71,11 +159,26 @@ Folder…** and select an extracted x64 package. For Intel VMD, select the folde
 containing `iaStorVD.inf` and its companion files. Save the profile to attach
 the prepared package.
 
+Keep the vendor filenames and directory structure intact. For a renamed
+file, the INF lists the installed name first and the source name second.
+Choose the folder containing the original source file. Inventory can list
+a package that needs additional files or external sections. To attach it
+to a profile, select a complete flat package with one INF and its catalog.
+
 Driver delivery requires Windows 11, an inspected Windows Setup/WinPE version
 from Windows 11 24H2 or later, and the protected network source. The version of
 `install.wim` alone does not establish that capability. If an older library
-entry needs refreshed Setup information, refresh it in Image Library and reopen
-the profile.
+entry lacks Setup information, open the prepared image in Image Library,
+choose **Refresh Windows Setup Information** and reopen the profile. A
+successful refresh can still report an older Setup version. In that case,
+choose a supported installer or remove the driver package.
+
+When you save an enabled profile, IPXease checks the selected package
+against the current image and source settings. If the image changed while
+the editor was open, refresh the library and check the selection again.
+You can save the profile disabled, remove the package or correct the
+selection. An unsupported package cannot replace your current default.
+Check the actual published menu after any change.
 
 The **Drivers** page distinguishes an inventory record from a package attached
 to a profile and shows linked profiles. **Remove from Inventory** preserves the
@@ -167,11 +270,29 @@ network details and choose **Start Network Installation**. Wait for a current
 the **Published** menu before selecting IPv4 network boot on the wired PC.
 Windows Setup keeps target-disk selection interactive.
 
+Keep unattended installation on an isolated, trusted network. Answer
+files can contain sensitive settings. The server asks caches to discard
+session responses, but HTTP can still expose their contents in transit.
+Earlier copies can persist. Exclude answer files and traffic captures
+from support attachments.
+
 If status is stale or disconnected, check **Overview** and **Diagnostics**.
 Use **Refresh Status** when offered. A previous Online observation cannot
 confirm the current server or menu. To change profiles, choose **Stop Server**
 and wait for shutdown confirmation. If cleanup is uncertain, keep the Mac
 and the current installation intact while you review the reported issue.
+
+After waking the Mac, wait for a new status reading. If **Operations** or
+**Overview** labels a Start or Stop request **Unconfirmed**, the command
+may already have taken effect. In **Network & Services**, choose **Refresh**
+and check the result before retrying. The history entry describes the
+original request and may remain unconfirmed after status recovers.
+
+If a heartbeat is interrupted during shutdown, a fresh **Offline**
+reading can confirm the stopped state. A reconnecting notice or a missing service row
+cannot confirm shutdown. Resolve any separate cleanup warning before
+changing or removing the installation.
+
 Opening IPXease alone never starts the server.
 
 Normal menu eligibility and a trial are separate from a saved profile's Enabled
@@ -189,14 +310,48 @@ Settings also contains the six app icons and optional AI choices.
 Operations does not cancel work. Cancellation of AI may briefly show that it is
 finishing; another inference request waits for the previous worker to exit.
 
-Protected Windows source setup now has bounded readiness retries; it never
-falls back to guest access or weaker verification. If diagnostics report unknown
-worker ownership, restart the Mac and reopen IPXease to complete cleanup.
-Restarting only the helper is insufficient. Automatic presentation of that
-startup detail in the app remains an open follow-on; do not assume every generic
-helper-unavailable message has this cause.
+### Confirm Windows share cleanup
+
+Windows source setup uses a protected share with bounded readiness retries.
+It never falls back to guest access or weaker verification.
+
+**SMB ready** confirms the protected source reported by the service.
+The throughput chart covers HTTP transfers only. If Network shows
+**Check status**, refresh the service observations and check the
+published menu before relying on the share. A running process alone
+cannot confirm access for the current menu.
+
+If SMB shows **Cleanup in progress**, wait and refresh status. When
+**Binding unconfirmed** or a Windows cleanup warning appears, check
+Overview and Diagnostics. Another installation may still own a working
+share. Its address and a successful Preflight cannot confirm cleanup.
+
+**Stop Server** can interrupt other installations. Coordinate with
+affected users before an authorized retry. Follow the recovery message
+and wait for confirmation before starting again, changing profiles or
+updating. Keep the same app and helper installed. If IPXease quits before
+cleanup is confirmed, reopen it and check service status. Quitting alone
+cannot establish that a share has closed.
+
+If the app cannot verify its saved cleanup record, leave that record in
+place and contact support. An empty history or a missing file cannot
+establish that a share or verification process has stopped. If diagnostics
+specifically identify unknown worker ownership, follow the protected
+startup recovery procedure, including restarting the Mac. Confirm the
+recovery result before continuing. Restarting the helper alone is
+insufficient. A generic helper connection error can have other causes.
 
 ### Check for an update
+
+If Settings reports no signed update channel, use the matching installer.
+If the channel or feed is invalid, leave the signed app intact. Record
+the version, build and displayed issue for your administrator.
+Keep a privately paired app and helper together. If the installer reports an
+existing registration, stop the server and wait for cleanup. For a known
+app-managed runner, choose **Settings → Security → Remove Privileged Runner**
+if offered, then quit and retry. For an unexpected registration or an
+installer-managed helper, ask your administrator to review it. Leave the
+pairing record and managed data in place.
 
 Use **Settings → Updates** to review the installed version and build. If
 the build has a configured feed, stop the server and let active work finish
@@ -213,6 +368,14 @@ that a retained client session has no recorded end needs separate review.
 Keep the server stopped and send a private support summary. Leave the catalog
 and session history intact.
 
+### If IPXease will not reopen
+
+Look for the running app before opening another copy. If it has quit and
+the issue persists, record the launch error code for support. An unsafe
+link or a shared writable lock folder can prevent startup. Keep the
+Application Support folder intact. Do not delete the lock or change
+permissions while another instance may be running.
+
 ### Prepare a support request
 
 1. In **Settings → Advanced**, choose **Copy Support Summary**. Paste it into
@@ -223,10 +386,14 @@ and session history intact.
    whether the problem repeats. Note the macOS version and whether you were
    working offline or with a client. Include only what the recipient needs.
 3. If more detail is needed, **Copy Diagnostics and Activity** in Settings
-   uses the latest available snapshot, even when Activity is paused.
+   uses the latest available snapshot, even when Activity is paused. It
+   includes suggested fixes when available and the time in UTC and severity
+   of each activity event. A missing time is marked as unavailable.
    **Activity → Copy Report** includes the entire live or paused snapshot,
    even when search or filters hide every row. On a visible row, **Copy Full
    Report** uses the same snapshot. **Copy Event** copies only that row.
+   Copied activity uses UTC with milliseconds. Two events in the same
+   millisecond can share a timestamp. Keep the original report order.
    **Diagnostics → Copy Report** includes recovery steps. Review all copied
    text for device names, addresses, file paths and identifiers before sharing
    it through an approved private channel.
@@ -234,6 +401,10 @@ and session history intact.
 
 These actions use the system clipboard. IPXease does not send a support
 request. If a copy fails, retry and check what you pasted before sending it.
+
+A normal start or **Try on a PC** does not request a detailed qualification
+log. Explicit engineering captures can include local paths, addresses and
+profile identifiers. Keep those logs private.
 
 Core local deployment does not require a cloud account. Live sign-in and licence/
 entitlement services remain external dependencies. The workboard records the

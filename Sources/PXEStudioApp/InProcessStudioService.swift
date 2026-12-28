@@ -382,10 +382,12 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     private let runtime: DaemonServiceRuntime
     private let runner: any PrivilegedRunnerServicing
     private let gemmaAssistanceController: GemmaAssistanceController
+    private let statusReads = StudioStatusReadOrder()
     private var snapshot = StudioSnapshot.empty
     private var throughputHistory: [StudioThroughputPoint] = []
     private let advisoryEventReplay = StudioEventReplay()
     private var gemmaAdvisoryHistoryReplay = StudioGemmaAdvisoryHistoryReplay()
+    private var removalHistory = StudioRemovalWarningHistory()
     private var initializationState: InitializationState = .idle
     private var folderReconciler: LibrarySourceReconciler?
     private let captureExpiry = InProcessCaptureExpiry()
@@ -438,7 +440,8 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             failureInsightSource: assistanceController,
             gemmaClassifier: assistanceController,
             windowsSMBAdmissionProvider: windowsSMBAdmissionProvider,
-            localTestClientLauncher: launcher
+            localTestClientLauncher: launcher,
+            includesWindowsEditionBoundaries: true
         )
     }
 
@@ -664,7 +667,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
         case .unavailable:
             throughput = []
         }
-        let componentByKind = Dictionary(uniqueKeysWithValues: backend.services.map { ($0.kind, $0) })
+        let componentByKind = StudioServiceRows.components(backend.services)
         let presentation: (serverAddress: String, selectedInterface: String, interfaceLabel: String)
         if let configuration = backend.configuration {
             presentation = (
@@ -727,7 +730,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             sessionTelemetryObservedAt: backend.sessions.observedAt,
             throughputTelemetryMessage: backend.throughput.unavailableReason,
             activeTransferTelemetryMessage: backend.activeTransferCount.unavailableReason,
-            activity: gemmaAdvisoryHistoryReplay.activityEvents,
+            activity: activityEvents,
             diagnostics: StudioSnapshotPresentation.adaptDiagnostics(backend.diagnostics),
             importJobs: backend.importJobs,
             authoritativeActiveWorkCount: backend.activeTransferCount.value,
@@ -741,7 +744,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             adapted.markConnectionStale(at: now)
         }
         if case .unavailable(let reason) = runnerObservation {
-            adapted.statusMessage = reason
+            adapted.statusMessage = adapted.windowsRecoveryMessage.map { "\($0) \(reason)" } ?? reason
         }
         throughputHistory = throughput
         snapshot = adapted
@@ -800,9 +803,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     }
 
     private func refresh() async throws -> StudioSnapshot {
-        let runnerObservation = await observeRunner {
-            try await runner.refreshSnapshot()
-        }
+        let runnerObservation = await runnerAfterCommand()
         let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
         return await adaptWithGemmaAdvisoryHistory(
             try snapshotPayload(payload),
@@ -815,6 +816,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
         runnerObservation: PrivilegedRunnerObservation
     ) async -> StudioSnapshot {
         await refreshGemmaAdvisoryHistory()
+        statusReads.retirePending()
         return adapt(backend, runnerObservation: runnerObservation)
     }
 
@@ -838,7 +840,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
         try? await synchronizeGemmaAdvisoryHistory(
             resetOnFailure: { [self] in
                 gemmaAdvisoryHistoryReplay.reset()
-                snapshot.activity = []
+                snapshot.activity = activityEvents
             },
             fetchPage: fetchPage
         )
@@ -854,15 +856,24 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     ) async throws {
         try await advisoryEventReplay.synchronize(fetchPage: fetchPage, resetOnFailure: resetOnFailure) { page, request in
             try gemmaAdvisoryHistoryReplay.ingest(page, for: request)
-            snapshot.activity = gemmaAdvisoryHistoryReplay.activityEvents
+            snapshot.activity = activityEvents
         }
+    }
+
+    // A committed command still owns its local result if the runner read
+    // was interrupted. Only a passive observation may be discarded.
+    private func runnerAfterCommand() async -> PrivilegedRunnerObservation {
+        (try? await observeRunner { try await runner.refreshAfterCommand() })
+            ?? .unavailable("Runner status changed. Refresh status before continuing.")
     }
 
     private func observeRunner(
         _ operation: () async throws -> StudioSnapshot
-    ) async -> PrivilegedRunnerObservation {
+    ) async throws -> PrivilegedRunnerObservation {
         do {
             return .available(try await operation())
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             return .unavailable(
                 "Privileged runner observation is unavailable: \(error.localizedDescription)"
@@ -1068,13 +1079,13 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
                     try Task.checkCancellation()
                     guard ContinuousClock().now < captureDeadline else { throw WindowsServicingError.invalidWorkerEvidence }
                 }
-                try await self.installMiniTFTPPayload()
+                try await self.installMiniTFTPPayload(for: payload)
                 if payload.qualificationCapture?.windowsServicingDerivative != nil,
                    let captureDeadline {
                     try Task.checkCancellation()
                     guard ContinuousClock().now < captureDeadline else { throw WindowsServicingError.invalidWorkerEvidence }
                 }
-                let runnerSnapshot = try await self.runner.refreshSnapshot()
+                let runnerSnapshot = try await self.runner.refreshAfterCommand()
                 let started = await self.adaptWithGemmaAdvisoryHistory(
                     localSnapshot,
                     runnerObservation: .available(runnerSnapshot)
@@ -1193,6 +1204,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             if holdForMaintenance {
                 // Event replay is unavailable during the reservation. Keep
                 // the previous activity and return both Stop results promptly.
+                statusReads.retirePending()
                 return adapt(stopped.local, runnerObservation: .available(stopped.runner))
             }
             return await adaptWithGemmaAdvisoryHistory(
@@ -1268,6 +1280,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     }
 
     private func markCleanupUnconfirmed(_ detail: String) {
+        statusReads.retirePending()
         let now = Date()
         let reason = "Cleanup is unconfirmed. \(detail)"
         snapshot.phase = .degraded
@@ -1291,7 +1304,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
 
     /// Stages the bootstraps the runtime already placed in the TFTP root
     /// into a hash-bound manifest and hands it to the privileged runner.
-    private func installMiniTFTPPayload() async throws {
+    private func installMiniTFTPPayload(for request: DaemonStartPayload) async throws {
         let tftpRoot = baseRoot.appendingPathComponent("TFTP", isDirectory: true)
         var entries: [MiniTFTPPayloadManifest.Entry] = []
         for name in BundledComponentLocator.stagedBootstrapNames.sorted() {
@@ -1312,6 +1325,19 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
             manifest: manifest,
             payloadRoot: tftpRoot
         )
+        if let line = try Self.validatedMiniTFTPEvidence(
+            for: request, tftpRoot: tftpRoot, manifest: manifest, receipt: receipt
+        ) {
+            FileHandle.standardError.write(line)
+        }
+    }
+
+    static func validatedMiniTFTPEvidence(
+        for request: DaemonStartPayload,
+        tftpRoot: URL,
+        manifest: MiniTFTPPayloadManifest,
+        receipt: MiniTFTPPayloadInstallResult
+    ) throws -> Data? {
         guard receipt.boundPort == 69,
               receipt.entryCount == manifest.entries.count,
               receipt.totalPayloadBytes == manifest.totalPayloadBytes else {
@@ -1319,6 +1345,11 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
                 "The privileged mini-TFTP install receipt did not match the sealed payload manifest."
             )
         }
+
+        // Validate every install. Ordinary starts and bounded GUI actions
+        // (including Try on a PC) must not log the local payload path.
+        guard StudioQualificationEvidence.current == .record,
+              request.qualificationCapture != nil else { return nil }
 
         // Qualification capture retains stdout/stderr verbatim. Emit the exact
         // manifest handed over XPC and the runner's post-bind receipt so a
@@ -1340,9 +1371,7 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
                 "The mini-TFTP evidence receipt could not be encoded."
             )
         }
-        FileHandle.standardError.write(
-            Data("qualification-capture: mini-tftp-installed=\(line)\n".utf8)
-        )
+        return Data("qualification-capture: mini-tftp-installed=\(line)\n".utf8)
     }
 
     private static func sha256Hex(of url: URL) throws -> String {
@@ -1363,8 +1392,12 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
         )
     }
 
+    func hasUnsettledHostedDownloads() async -> Bool {
+        await runtime.hasUnsettledHostedDownloads()
+    }
+
     func refreshSnapshot() async throws -> StudioSnapshot {
-        try await refresh()
+        try await readStatus(renewingLease: false)
     }
 
     func importImage(from url: URL) async throws -> StudioSnapshot {
@@ -1999,8 +2032,30 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
         guard preflight.confirmationToken != nil else {
             throw StudioServiceError.invalidImage
         }
-        _ = try await execute(.removeImage(preflight.asCore()))
-        return try await refresh()
+        guard case .imageRemoved(let response) = try await execute(.removeImage(preflight.asCore())),
+              response.auditResult.imageID == preflight.imageID else {
+            throw DaemonXPCContractError.kindMismatch
+        }
+        return try await applyImageRemovalResponse(response) { try await refresh() }
+    }
+
+    // The catalog commit precedes the snapshot refresh. Keep its warning in
+    // this session even if refresh fails, without storing paths or audit text.
+    func applyImageRemovalResponse(
+        _ response: PXECore.ImageRemovalResponse,
+        refreshSnapshot: @MainActor () async throws -> StudioSnapshot
+    ) async throws -> StudioSnapshot {
+        if removalHistory.record(response) {
+            snapshot.activity = activityEvents
+        }
+        return try await refreshSnapshot()
+    }
+
+    private var activityEvents: [StudioActivityEvent] {
+        removalHistory.merging(
+            gemmaAdvisoryHistoryReplay.activityEvents,
+            limit: StudioGemmaAdvisoryHistoryReplay.maximumActivityEvents
+        )
     }
 
     private func ensureFolderReconciler() async throws -> LibrarySourceReconciler {
@@ -2429,34 +2484,46 @@ final class InProcessStudioService: StudioServiceFacade, StudioFolderReconciliat
     // Local diagnostics can describe the control plane, but their placeholder
     // rows cannot establish the privileged runner's state.
     func presentCompletedDiagnostics(_ local: PXECore.ServiceSnapshot) async -> StudioSnapshot {
-        let runnerObservation = await observeRunner {
-            try await runner.refreshSnapshot()
-        }
+        let runnerObservation = await runnerAfterCommand()
         return await adaptWithGemmaAdvisoryHistory(local, runnerObservation: runnerObservation)
     }
 
     func heartbeat() async throws -> StudioSnapshot {
-        var confirmStopped = false
-        var runnerObservation = await observeRunner {
-            do {
-                return try await runner.heartbeat()
-            } catch let error as PXECore.ServiceErrorDTO
-                where error.code == "leaseRejected" || error.code == "cancelled" {
-                confirmStopped = true
-                throw error
+        try await readStatus(renewingLease: true)
+    }
+
+    // The local clock and revision cannot order replies from the runner.
+    // A delayed read must not acquire a fresh timestamp from the local lane.
+    private func readStatus(renewingLease: Bool) async throws -> StudioSnapshot {
+        try await statusReads.perform { ticket in
+            var confirmStopped = false
+            var runnerObservation = try await observeRunner {
+                guard renewingLease else { return try await runner.refreshSnapshot() }
+                do {
+                    return try await runner.heartbeat()
+                } catch let error as PXECore.ServiceErrorDTO
+                    where error.code == "leaseRejected" || error.code == "cancelled" {
+                    confirmStopped = true
+                    throw error
+                }
             }
-        }
-        let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
-        let local = try snapshotPayload(payload)
-        // A heartbeat crossing Stop can be retired. A stopped runner rejects
-        // renewals, so confirm idle with one authorized read before reporting it.
-        if confirmStopped, local.state == .stopped, !Task.isCancelled {
-            runnerObservation = await observeRunner {
-                let refreshed = try await runner.refreshSnapshot()
-                return try requireStoppedRunner(refreshed)
+            try statusReads.check(ticket)
+            let payload = try await execute(.snapshot(PXECore.SnapshotRequest()))
+            let local = try snapshotPayload(payload)
+            try statusReads.check(ticket)
+            // A heartbeat crossing Stop can be retired. A stopped runner rejects
+            // renewals, so confirm idle with one authorized read before reporting it.
+            if confirmStopped, local.state == .stopped, !Task.isCancelled {
+                runnerObservation = try await observeRunner {
+                    let refreshed = try await runner.refreshSnapshot()
+                    return try requireStoppedRunner(refreshed)
+                }
             }
+            try statusReads.check(ticket)
+            await refreshGemmaAdvisoryHistory()
+            try statusReads.check(ticket)
+            return adapt(local, runnerObservation: runnerObservation)
         }
-        return await adaptWithGemmaAdvisoryHistory(local, runnerObservation: runnerObservation)
     }
 
     func prepareForApplicationTermination() {

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 
 public struct ServiceLeaseStateMachine: Sendable, Equatable {
     public private(set) var current: ServiceLease?
@@ -110,7 +111,14 @@ public actor ServiceLeaseManager {
     private let timeToLive: TimeInterval
     private let timeToLiveNanoseconds: UInt64
     private let monotonicNow: @Sendable () -> UInt64
-    private var currentLease: ServiceLease?
+    // Keep a single value. Only the lease actor mutates it. The coordinator
+    // can read the committed identity without suspending its snapshot assembly.
+    private let leaseValue = Mutex<ServiceLease?>(nil)
+    nonisolated var observedLease: ServiceLease? { leaseValue.withLock { $0 } }
+    private var currentLease: ServiceLease? {
+        get { observedLease }
+        set { leaseValue.withLock { $0 = newValue } }
+    }
     private var monotonicDeadline: UInt64?
 
     public init(

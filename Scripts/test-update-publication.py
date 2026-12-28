@@ -145,6 +145,140 @@ class UpdateArchiveTests(unittest.TestCase):
                 saved.rename(original)
 
 
+class ReleaseBuildTests(unittest.TestCase):
+    def test_missing_signed_settings_fail_before_toolchain_and_asset_checks(self):
+        # Execute only the entrypoint prefix with inert values. If the guard
+        # moves behind tool discovery, the sentinel exits before discovery.
+        app = (SCRIPTS / "build-app.sh").read_text()
+        prefix, boundary, _ = app.partition('toolchain_root=')
+        self.assertTrue(boundary)
+        self.assertNotIn("xcode-select", prefix)
+        self.assertNotIn("verify-local-model", prefix)
+        with tempfile.TemporaryDirectory(prefix="Signed inputs ") as root:
+            scripts = Path(root) / "Scripts"
+            scripts.mkdir()
+            for name in ("release-security.sh", "installer-rendering.zsh", "distribution-config.zsh"):
+                shutil.copyfile(SCRIPTS / name, scripts / name)
+            probe = scripts / "build-app.sh"
+            probe.write_text(prefix + "\nexit 97\n")
+            for signed, feed, key in [(True, "", ""), (True, URL, ""), (True, "", PIN), (False, "", "")]:
+                with self.subTest(signed=signed, missing_feed=not feed, missing_key=not key):
+                    result = subprocess.run(
+                        ["/bin/zsh", "-f", probe], cwd=root,
+                        env=dict(HOME=root, PATH=root, SIGN_IDENTITY="fixture" if signed else "",
+                                 SPARKLE_FEED_URL=feed, SPARKLE_PUBLIC_ED_KEY=key),
+                        text=True, capture_output=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 64 if signed else 97, result)
+                    if signed:
+                        self.assertIn("require SPARKLE_FEED_URL", result.stderr)
+
+    def test_direct_feed_requires_a_host(self):
+        app = (SCRIPTS / "build-app.sh").read_text()
+        guard = app.split("validate_update_configuration() {", 1)[1].split("  if ! decoded_size=", 1)[0]
+        self.assertNotRegex(guard, r"/(?:usr/)?s?bin/")
+        script = 'set -euo pipefail\nrelease_channel=Stable\nsparkle_feed_url="$1"\ncheck_feed() {\n'
+        script += guard + '\n}\ncheck_feed\n'
+        good = [URL, "https://updates.example.test:8443/appcast.xml", "https://[2001:db8::1]/feed"]
+        bad = ["https://", "https:///feed", "https://:8443/feed", "https://[]/feed", "http://example.test",
+               URL + "?q", URL + "#fragment", URL + "\n", "https://name@example.test/"]
+        with tempfile.TemporaryDirectory() as root:
+            for feed in good + bad:
+                with self.subTest(feed=feed):
+                    result = subprocess.run(
+                        ["/bin/zsh", "-f", "-c", script, "fixture", feed], cwd=root,
+                        env=dict(HOME=root, PATH=root), text=True, capture_output=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 0 if feed in good else 64, result)
+
+    def test_archive_must_match_requested_version_build_and_channels(self):
+        # Exercise only the archive read-back, never Xcode, signing or publication.
+        builder = (SCRIPTS / "build-app.sh").read_text()
+        start = 'verify_helper_linkage "$archived_app/Contents/Library/LaunchServices/PXEHTTPServer"'
+        checks = builder.split(start, 1)[1].split('if [[ -n "$sign_identity" ]]', 1)[0]
+        checks = checks.replace("/usr/bin/plutil", "fixture_plutil")
+        self.assertNotRegex(checks, r"/(?:usr/)?s?bin/")
+        fixture = r"""
+set -euo pipefail
+archived_app="fixture app"
+marketing_version=1.2.3 build_number=125 release_channel=Preview
+sparkle_feed_url="https://updates.example.test/appcast.xml" sparkle_public_key="fixture-key"
+fixture_plutil() {
+  [[ "$1" == -extract && "$3" == raw && "$@[-1]" == "$archived_app/Contents/Info.plist" ]] || return 97
+  case "$2" in
+    SUFeedURL) local value="$sparkle_feed_url" ;;
+    SUPublicEDKey) local value="$sparkle_public_key" ;;
+    CFBundleShortVersionString) local value=1.2.3 ;;
+    CFBundleVersion) local value=125 ;;
+    PXEaseReleaseChannel|PXEStudioReleaseChannel) local value=Preview ;;
+    *) return 97 ;;
+  esac
+  [[ "$4 $5 $6 $7 $8" == "-expect string -n -o -" ]] || return 97
+  if [[ "$2" == "$FIELD" ]]; then
+    print -rn -- "$OBSERVED"
+    return "$STATUS"
+  fi
+  print -rn -- "$value"
+}
+""" + checks + '\nprint -r -- accepted\n'
+        cases = [("", "", 0), ("CFBundleShortVersionString", "1.2.2", 0),
+                 ("CFBundleVersion", "124", 0), ("CFBundleVersion", "125\n", 0),
+                 ("PXEaseReleaseChannel", "Stable", 0), ("PXEStudioReleaseChannel", "Stable", 0),
+                 ("CFBundleVersion", "125", 1), ("PXEaseReleaseChannel", "", 1),
+                 ("SUFeedURL", "https://updates.example.test/appcast.xml\n", 0),
+                 ("SUPublicEDKey", "fixture-key\n", 0), ("SUPublicEDKey", "fixture-key", 1)]
+        with tempfile.TemporaryDirectory(prefix="Archive check ") as root:
+            for field, observed, status in cases:
+                with self.subTest(field=field, observed=observed, status=status):
+                    result = subprocess.run(
+                        ["/bin/zsh", "-f", "-c", fixture], cwd=root, text=True, capture_output=True, timeout=5,
+                        env=dict(HOME=root, PATH=root, FIELD=field, OBSERVED=observed, STATUS=str(status)),
+                    )
+                    self.assertEqual(result.returncode, 65 if field else 0, result)
+                    self.assertEqual(result.stdout, "" if field else "accepted\n")
+                    if field:
+                        self.assertIn(field, result.stderr)
+                        self.assertNotIn("fixture-key", result.stderr)
+                        self.assertNotIn("updates.example.test", result.stderr)
+
+    def test_direct_archive_inputs_match_the_native_reader(self):
+        # Exercise only the shared number validator and the channel check.
+        app = (SCRIPTS / "build-app.sh").read_text()
+        channel = app.split("validate_update_configuration() {", 1)[1].split('  if [[ "$sparkle_feed_url"', 1)[0]
+        self.assertNotRegex(channel, r"/(?:usr/)?s?bin/")
+        script = 'set -euo pipefail\nsource "$1"\nipxease_require_build_number "$2"\nrelease_channel="$3"\n'
+        script += 'check_channel() {\n' + channel + '\n}\ncheck_channel\n'
+        valid = [("1", "Stable"), (str(2**63), "preview-2"), (str(2**64 - 1), "rc.3_A")]
+        invalid = [(n, "Stable") for n in ("0", "01", "-1", "1.2", str(2**64), "9" * 80)]
+        invalid += [("125", channel) for channel in ("Pre release", "Beta/2", "Stable\n", " ")]
+        with tempfile.TemporaryDirectory(prefix="Archive inputs ") as root:
+            for build, value in valid + invalid:
+                with self.subTest(build=build, channel=value):
+                    result = subprocess.run(
+                        ["/bin/zsh", "-f", "-c", script, "check", SCRIPTS / "distribution-config.zsh", build, value],
+                        cwd=root, env=dict(HOME=root, PATH=root), text=True, capture_output=True, timeout=5,
+                    )
+                    self.assertEqual(result.returncode, 0 if (build, value) in valid else 64, result)
+
+    def test_distribution_build_fits_native_update_reader(self):
+        # StudioBuildNumber parses each component as UInt64. Do not compare
+        # the 20-digit boundary using signed shell arithmetic.
+        with tempfile.TemporaryDirectory(prefix="Build check ") as root:
+            env = dict(HOME=root, PATH=root, SPARKLE_FEED_URL="https://example.test/appcast.xml",
+                       DOWNLOAD_URL_PREFIX="https://example.test/files/", CASK_HOMEPAGE_URL="https://example.test/")
+            for build in ("1", "125", str(2**63), str(2**64 - 1), str(2**64), "9" * 20, "1" + "0" * 20):
+                with self.subTest(build=build):
+                    result = subprocess.run(
+                        ["/bin/zsh", "-f", SCRIPTS / "publish-update.sh", "--mode", "release", "--dry-run",
+                         "--version", VERSION, "--build", build],
+                        env=env, cwd=root, capture_output=True, text=True, timeout=5,
+                    )
+                    accepted = int(build) < 2**64
+                    self.assertEqual(result.returncode, 0 if accepted else 64, result)
+                    self.assertEqual("[dry-run]" in result.stdout, accepted)
+            self.assertEqual(list(Path(root).iterdir()), [])
+
+
 class ReleaseSourceTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="Source check ")

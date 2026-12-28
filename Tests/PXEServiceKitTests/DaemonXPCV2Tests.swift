@@ -388,8 +388,9 @@ struct DaemonXPCV2Tests {
             )
         }
         let jobs = (0..<DownloadListing.maximumJobs).map { index in
-            DownloadJob(
-                id: UUID(),
+            let jobID = UUID()
+            return DownloadJob(
+                id: jobID,
                 providerID: provider.providerID,
                 providerVersion: provider.version,
                 providerManifestSHA256: verified.manifestSHA256,
@@ -403,7 +404,7 @@ struct DaemonXPCV2Tests {
                 expectedSHA256: artifact.sha256,
                 sourceID: "source-\(index)",
                 sourceURL: URL(string: "https://releases.ubuntu.com/\(String(repeating: "p", count: 1_800))/image.iso"),
-                stagingRelativePath: "jobs/\(index).part",
+                stagingRelativePath: "jobs/\(jobID.uuidString).part",
                 createdAt: now,
                 updatedAt: now.addingTimeInterval(20),
                 completedAt: now.addingTimeInterval(20),

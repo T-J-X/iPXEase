@@ -2,6 +2,17 @@ import Foundation
 import SwiftUI
 import PXECore
 
+extension StudioLibrarySourceAvailability {
+    var toneColor: Color {
+        switch self {
+        case .available: StudioPalette.mint
+        case .staleBookmark: StudioPalette.amber
+        case .permissionDenied, .volumeMissing, .failed, .unavailable: StudioPalette.rose
+        case .unknown: .secondary
+        }
+    }
+}
+
 enum StudioLibrarySourcesPresentation {
     case library
     case settings
@@ -15,8 +26,8 @@ struct StudioLibrarySourcesManager: View {
     @Environment(StudioAppModel.self) private var model
     let presentation: StudioLibrarySourcesPresentation
 
-    @State private var sourcePendingRemoval: StudioLibrarySource?
-    @State private var sourcePendingRelease: StudioLibrarySource?
+    @State private var sourcePendingRemoval: StudioDialogReview<StudioLibrarySource>?
+    @State private var sourcePendingRelease: StudioDialogReview<StudioLibrarySource>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: StudioSpacing.medium) {
@@ -72,34 +83,34 @@ struct StudioLibrarySourcesManager: View {
         .accessibilityIdentifier(managerIdentifier)
         .confirmationDialog(
             "Remove this ISO folder?",
-            isPresented: Binding(
-                get: { sourcePendingRemoval != nil },
-                set: { if !$0 { sourcePendingRemoval = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Remove ISO Folder", role: .destructive, action: removePendingSource)
-                .studioControlAvailability(sourceConfirmationAvailability(sourcePendingRemoval))
-                .accessibilityIdentifier(StudioControlID.LibrarySources.removalConfirm)
-            Button("Cancel", role: .cancel) { sourcePendingRemoval = nil }
+            isPresented: StudioDialogReview.isPresented($sourcePendingRemoval),
+            titleVisibility: .visible,
+            presenting: sourcePendingRemoval?.presentation
+        ) { review in
+            Button("Remove ISO Folder", role: .destructive) {
+                review.finish($sourcePendingRemoval) { model.removeLibrarySource($0) }
+            }
+            .studioControlAvailability(sourceConfirmationAvailability(review.value))
+            .accessibilityIdentifier(StudioControlID.LibrarySources.removalConfirm)
+            Button("Cancel", role: .cancel) { review.finish($sourcePendingRemoval) }
                 .accessibilityIdentifier(StudioControlID.LibrarySources.removalCancel)
-        } message: {
+        } message: { _ in
             Text("IPXease removes the saved folder grant and its discovery records. Files in the folder are never deleted.")
         }
         .confirmationDialog(
             "Release access to this folder?",
-            isPresented: Binding(
-                get: { sourcePendingRelease != nil },
-                set: { if !$0 { sourcePendingRelease = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Release Folder Access", role: .destructive, action: releasePendingSource)
-                .studioControlAvailability(sourceConfirmationAvailability(sourcePendingRelease))
-                .accessibilityIdentifier(StudioControlID.LibrarySources.releaseConfirm)
-            Button("Cancel", role: .cancel) { sourcePendingRelease = nil }
+            isPresented: StudioDialogReview.isPresented($sourcePendingRelease),
+            titleVisibility: .visible,
+            presenting: sourcePendingRelease?.presentation
+        ) { review in
+            Button("Release Folder Access", role: .destructive) {
+                review.finish($sourcePendingRelease) { model.releaseLibrarySource($0) }
+            }
+            .studioControlAvailability(sourceConfirmationAvailability(review.value))
+            .accessibilityIdentifier(StudioControlID.LibrarySources.releaseConfirm)
+            Button("Cancel", role: .cancel) { review.finish($sourcePendingRelease) }
                 .accessibilityIdentifier(StudioControlID.LibrarySources.releaseCancel)
-        } message: {
+        } message: { _ in
             Text("IPXease stops using this folder and keeps its catalog history. The source is not deleted; choose it again to relink.")
         }
         .onAppear(perform: refreshSourcesIfNeeded)
@@ -219,8 +230,8 @@ struct StudioLibrarySourcesManager: View {
             ForEach(Array(model.librarySources.enumerated()), id: \.element.id) { index, source in
                 StudioLibrarySourceRow(source: source, index: index,
                     sourceCount: model.librarySources.count,
-                    release: { sourcePendingRelease = source },
-                    remove: { sourcePendingRemoval = source })
+                    release: { sourcePendingRelease = .init(source) },
+                    remove: { sourcePendingRemoval = .init(source) })
                 if source.id != model.librarySources.last?.id {
                     Divider()
                 }
@@ -252,20 +263,6 @@ struct StudioLibrarySourcesManager: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func removePendingSource() {
-        if let sourcePendingRemoval {
-            model.removeLibrarySource(sourcePendingRemoval.id)
-        }
-        sourcePendingRemoval = nil
-    }
-
-    private func releasePendingSource() {
-        if let sourcePendingRelease {
-            model.releaseLibrarySource(sourcePendingRelease.id)
-        }
-        sourcePendingRelease = nil
-    }
-
     private func refreshSourcesIfNeeded() {
         guard !model.isRefreshingLibrarySources,
               !model.isLibrarySourceDomainBusy else { return }
@@ -276,6 +273,7 @@ struct StudioLibrarySourcesManager: View {
         _ source: StudioLibrarySource?
     ) -> StudioControlAvailability {
         guard let source else { return .disabled("The selected source is no longer available.") }
+        if let reason = model.librarySourceReviewFailure(source) { return .disabled(reason) }
         if model.isLibrarySourceOperationRunning(source.id) {
             return .disabled("Wait for the current operation on this source folder to finish.")
         }

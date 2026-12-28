@@ -181,6 +181,27 @@ struct RecipeTests {
         #expect(RecipeMatcher.bestMatch(in: .builtIn, inspection: inspection) == nil)
     }
 
+    @Test("Recipe path policy controls required files, optional evidence and wildcard assets")
+    func pathCaseRules() throws {
+        var recipe = try #require(BootRecipeManifest.builtIn.recipes.first { $0.family == .ubuntu })
+        recipe.pathCasePolicy = .exact
+        recipe.detection.requiredPathPatterns = ["casper/vmlinuz"]
+        recipe.detection.optionalPathPatterns = ["Extras/*.cfg"]
+        recipe.assets = [.init(role: "initrd", kind: .initrd, candidatePaths: ["casper/initrd*"])]
+        var inspection = try ISOInspection(
+            volumeLabel: "UBUNTU", architecture: .x86_64,
+            rawRelativePaths: ["casper/vmlinuz", "casper/INITRD.img", "extras/boot.cfg"]
+        )
+        #expect(RecipeMatcher.match(recipe: recipe, inspection: inspection) == nil)
+        inspection.relativePaths.append(try ManagedRelativePath("casper/initrd.img"))
+        let exact = try #require(RecipeMatcher.match(recipe: recipe, inspection: inspection))
+        #expect(exact.resolvedAssets["initrd"]?.rawValue == "casper/initrd.img")
+        recipe.pathCasePolicy = .insensitive
+        let folded = try #require(RecipeMatcher.match(recipe: recipe, inspection: inspection))
+        #expect(folded.resolvedAssets["initrd"]?.rawValue == "casper/INITRD.img")
+        #expect(folded.score == exact.score + 2)
+    }
+
     @Test("Manifest validation rejects duplicate IDs and unsafe path rules")
     func validatesManifest() throws {
         let recipe = try #require(BootRecipeManifest.builtIn.recipes.first)

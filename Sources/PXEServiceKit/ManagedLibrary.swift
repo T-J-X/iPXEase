@@ -2675,12 +2675,45 @@ public actor ManagedLibrary {
         )
     }
 
+    /// A catalog digest alone cannot show that a managed copy still exists.
+    /// Keep the verified download if the primary file or its identity changed.
+    func requireDownloadDuplicate(_ image: ManagedBootImage) async throws {
+        let unavailable = ServiceError.importFailed(
+            "The matching ISO could not be verified in Image Library. Review its managed copy before retrying."
+        )
+        guard !catalogMutationInProgress, let digest = image.sha256,
+              image.sourceIntegrityState != .failed, let filename = image.storedFilename,
+              let path = try? ManagedRelativePath(filename, allowHiddenComponents: true),
+              path.components.count == 1 else { throw unavailable }
+        let url = imagesDirectory.appendingPathComponent(filename)
+        do {
+            try validateManagedRemovalTarget(url, root: imagesDirectory, expectedType: S_IFREG)
+            let seal = try await verifyManagedPrimaryCandidate(
+                filename,
+                matches: CanonicalImageContentIdentity(id: image.id, byteCount: image.byteCount, sha256: digest)
+            )
+            let current = try await catalogStore.load()
+            try Task.checkCancellation()
+            guard !catalogMutationInProgress,
+                  seal.linkCount == 1, seal.mode & 0o022 == 0,
+                  seal.ownerUserID == expectedOwnerUID || seal.ownerUserID == alternateOwnerUID,
+                  let retained = current.images.first(where: { $0.id == image.id }),
+                  retained.storedFilename == filename, retained.byteCount == image.byteCount,
+                  retained.sha256 == digest, retained.sourceIntegrityState != .failed else { throw unavailable }
+            try verifyRetainedManagedPrimary(.init(id: image.id, storedFilename: filename, seal: seal))
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw unavailable
+        }
+    }
+
     private func verifyManagedPrimaryCandidate(
         _ storedFilename: String,
         matches image: CanonicalImageContentIdentity
     ) async throws -> DescriptorSeal {
         let candidateURL = imagesDirectory.appendingPathComponent(storedFilename)
-        let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else {
             throw ServiceError.invalidConfiguration(
                 "The selected managed copy is missing or cannot be opened safely."
@@ -2711,7 +2744,7 @@ public actor ManagedLibrary {
             .appendingPathComponent(retained.storedFilename)
             .standardizedFileURL
         try validateManagedRemovalTarget(candidateURL, root: imagesDirectory, expectedType: S_IFREG)
-        let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        let descriptor = open(candidateURL.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else {
             throw ServiceError.invalidConfiguration(
                 "The retained managed primary disappeared after removal preflight."
@@ -4139,6 +4172,22 @@ public actor ManagedLibrary {
         publicationRequired: Bool = false,
         progress: ProgressHandler? = nil
     ) async throws -> ManagedBootImage {
+        try await importISO(
+            fromReadOnlyFileHandle: input, originalFilename: originalFilename, options: options,
+            operationID: operationID, publicationRequired: publicationRequired, progress: progress,
+            expectedDownload: nil
+        )
+    }
+
+    func importISO(
+        fromReadOnlyFileHandle input: FileHandle,
+        originalFilename: String,
+        options: ImportOptions,
+        operationID: UUID,
+        publicationRequired: Bool = false,
+        progress: ProgressHandler? = nil,
+        expectedDownload: DownloadProviderArtifact?
+    ) async throws -> ManagedBootImage {
         try await reconcileLocalOperationsIfNeeded()
         guard !catalogMutationInProgress else {
             throw ServiceError.importFailed("Another library change is already in progress.")
@@ -4163,10 +4212,17 @@ public actor ManagedLibrary {
         }
         let totalBytes = Int64(sourceStat.st_size)
         guard totalBytes > 0 else { throw ServiceError.importFailed("The selected ISO is empty.") }
+        if let expectedDownload, totalBytes != expectedDownload.byteCount {
+            throw ServiceError.importFailed("The download size changed before import.")
+        }
         if let replayed = try await replayedImportResult(
             operationID: operationID,
             sourceFilename: safeFilename
         ) {
+            if let expectedDownload,
+               replayed.sha256 != expectedDownload.sha256 || replayed.byteCount != expectedDownload.byteCount {
+                throw ServiceError.importFailed("The prior import does not match the verified download.")
+            }
             await progress?(ImportProgress(phase: .complete, bytesCopied: totalBytes, totalBytes: totalBytes))
             return replayed
         }
@@ -4204,6 +4260,11 @@ public actor ManagedLibrary {
                 totalBytes: totalBytes,
                 progress: progress
             )
+            // Reject changed bytes before preparing a target, mounting,
+            // publishing or committing anything to the catalog.
+            if let expectedDownload, digest != expectedDownload.sha256 {
+                throw ServiceError.importFailed("The copied ISO no longer matches the verified download.")
+            }
             try synchronizeDirectory(at: imagesDirectory)
             try faultInjector(.importCopySynchronized)
             try Task.checkCancellation()

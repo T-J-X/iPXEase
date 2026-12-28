@@ -281,7 +281,7 @@ struct StudioOperationsView: View {
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.tertiary)
 
-                if case .failed(let message) = operation.outcome {
+                if let message = operation.outcome.detail {
                     Text(message)
                         .font(.caption)
                         .foregroundStyle(StudioPalette.amber)
@@ -582,6 +582,7 @@ private extension StudioOperationOutcome {
         switch self {
         case .running: "Running"
         case .succeeded: "Completed"
+        case .unconfirmed: "Unconfirmed"
         case .cancelled: "Cancelled"
         case .failed: "Failed"
         }
@@ -591,6 +592,7 @@ private extension StudioOperationOutcome {
         switch self {
         case .running: "clock.arrow.circlepath"
         case .succeeded: "checkmark.circle.fill"
+        case .unconfirmed: "questionmark.circle"
         case .cancelled: "xmark.circle"
         case .failed: "exclamationmark.triangle.fill"
         }
@@ -601,7 +603,7 @@ private extension StudioOperationOutcome {
         case .running: StudioPalette.cyan
         case .succeeded: StudioPalette.mint
         case .cancelled: .secondary
-        case .failed: StudioPalette.amber
+        case .unconfirmed, .failed: StudioPalette.amber
         }
     }
 }

@@ -256,7 +256,14 @@ public enum WindowsDriverPayloadImporter {
     }
 
     private static func validatePackage(at url: URL, filenames: [String]) throws -> String {
-        let inspection = try WindowsDriverInventory.inspect(url: url)
+        let inspection: WindowsDriverSourceInspection
+        do {
+            inspection = try WindowsDriverInventory.inspect(url: url)
+        } catch WindowsDriverInventoryError.malformedINF {
+            throw invalid("The driver INF is malformed or lacks a usable hardware declaration.")
+        } catch WindowsDriverInventoryError.missingPayload {
+            throw invalid("The driver INF references a missing source file.")
+        }
         guard inspection.disposition == .inventoryReady, inspection.records.count == 1,
               let record = inspection.records.first, record.architectures.contains(.x86_64),
               let catalog = record.catalogRelativePath, safeFilename(catalog),
@@ -298,25 +305,27 @@ public enum WindowsDriverPayloadImporter {
         var copySections = Set<String>()
         var requiredNames = Set<String>()
         for raw in decoded.replacingOccurrences(of: "\u{FEFF}", with: "").components(separatedBy: .newlines) {
-            let line = String(raw.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let line = WindowsDriverINFFields.content(raw)
             if line.isEmpty { continue }
             if line.first == "[", line.last == "]" {
                 section = String(line.dropFirst().dropLast()).lowercased()
                 continue
             }
             sections[section, default: []].append(line)
-            let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let parts = WindowsDriverINFFields.split(line[...], on: "=", limit: 1)
             if section == "sourcedisksfiles" || section.hasPrefix("sourcedisksfiles.") {
-                guard parts.count == 2 else { throw invalid("A source-file declaration is not a bounded flat filename.") }
-                requiredNames.insert(unquote(String(parts[0])))
+                guard parts.count == 2, let source = WindowsDriverINFFields.name(parts[0]) else {
+                    throw invalid("A source-file declaration is not a bounded flat filename.")
+                }
+                requiredNames.insert(source)
             }
             if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "copyfiles" {
-                for token in parts[1].split(separator: ",", omittingEmptySubsequences: false) {
-                    let value = unquote(String(token))
-                    guard !value.isEmpty else { throw invalid("A driver copy declaration is empty.") }
-                    if value.hasPrefix("@") { requiredNames.insert(unquote(String(value.dropFirst()))) }
-                    else { copySections.insert(value.lowercased()) }
+                for token in WindowsDriverINFFields.split(parts[1], on: ",") {
+                    guard let entry = WindowsDriverINFFields.reference(token) else {
+                        throw invalid("A driver copy declaration is empty or malformed.")
+                    }
+                    if entry.direct { requiredNames.insert(entry.name) }
+                    else { copySections.insert(entry.name.lowercased()) }
                 }
             }
         }
@@ -326,24 +335,16 @@ public enum WindowsDriverPayloadImporter {
             }
             for line in lines {
                 guard !line.contains("=") else { throw invalid("Driver filename expansion is unsupported by the flat delivery route.") }
-                let fields = line.split(separator: ",", omittingEmptySubsequences: false).map { unquote(String($0)) }
-                guard let destination = fields.first, safeFilename(destination) else {
+                guard let copy = WindowsDriverINFFields.copyRow(line), safeFilename(copy.destination) else {
                     throw invalid("The driver copy section contains an unsafe filename.")
                 }
-                // INF copy rows may name an alternative source in field two.
-                let source = fields.count > 1 && !fields[1].isEmpty ? fields[1] : destination
-                requiredNames.insert(source)
+                requiredNames.insert(copy.source)
             }
         }
         let available = Set(filenames.map { $0.lowercased() })
         guard requiredNames.allSatisfy({ safeFilename($0) && available.contains($0.lowercased()) }) else {
             throw invalid("The driver INF references a missing file, unresolved token, or unsupported nested path.")
         }
-    }
-
-    private static func unquote(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
     }
 
     private static func validateNames(_ names: [String]) throws {

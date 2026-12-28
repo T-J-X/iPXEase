@@ -638,6 +638,80 @@ struct ManagementAuthorizationTests {
         }))
     }
 
+    @Test("a managed download can be cancelled after it blocks a maintenance reservation")
+    func maintenanceWaitsForDownloads() async throws {
+        let root = try temporaryPolicyDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            verifier: FixedManagementVerifier(expectedProof: approvedManagementAuthorizationProof),
+            accountResolver: FixedLocalAccountResolver.standard
+        )
+        let transport = HeldMaintenanceTransport()
+        let runtime = DaemonServiceRuntime(baseRoot: root, downloadTransport: transport, managementPolicy: policy)
+        let owner = DaemonXPCClientIdentity(processIdentifier: 612, effectiveUserIdentifier: 501)
+        let claim = await runtime.handle(DaemonXPCRequest(payload: .claimManagementOwner(.init(
+            authorizationExternalForm: approvedManagementAuthorizationProof
+        ))), client: owner)
+        try #require(claim.failure == nil)
+        let initial = await runtime.handle(DaemonXPCRequest(payload: .listDownloads(.init())), client: owner)
+        guard case .success(.downloadsListed(let listing)) = initial.result else {
+            Issue.record("Expected the initial download listing")
+            return
+        }
+        let source = UserTrustedDownloadSourceInstallRequest(
+            displayName: "Maintenance fixture", sourceURL: try #require(URL(string: "https://downloads.example/test.iso")),
+            provenanceURL: try #require(URL(string: "https://downloads.example/releases")),
+            exactByteCount: 2_048, sha256: String(repeating: "a", count: 64),
+            allowedRedirectHosts: ["downloads.example"], architecture: .x86_64, family: .custom,
+            trustedAt: Date(timeIntervalSince1970: 1_800_000_000), confirmsLocalUserTrust: true,
+            expectedRevision: listing.revision
+        )
+        let install = DaemonXPCRequest(payload: .installUserTrustedDownloadSource(source))
+        let installed = await runtime.handle(install, client: owner)
+        guard case .success(.userTrustedDownloadSourceInstalled(let accepted)) = installed.result,
+              let provider = accepted.listing.providers.first(where: { $0.providerID == source.providerID }),
+              let artifact = provider.artifacts.first else {
+            Issue.record("Expected the installed synthetic source")
+            return
+        }
+        let request = DaemonXPCRequest(payload: .createDownloadJob(.init(
+            providerID: provider.providerID, providerVersion: provider.version, artifactID: artifact.id,
+            destinationMode: .downloadOnly, automaticallyImport: false, expectedRevision: accepted.listing.revision
+        )))
+        let result = await runtime.handle(request, client: owner)
+        guard case .success(.downloadJobCreated(let job)) = result.result else {
+            Issue.record("Expected a queued download")
+            return
+        }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !(await transport.entered), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(await transport.entered)
+        func maintenanceRequest() -> DaemonXPCRequest {
+            DaemonXPCRequest(payload: .stop(.init(reason: "helperMaintenance", gracePeriod: 1, holdForMaintenance: true)))
+        }
+        let denied = await runtime.handle(maintenanceRequest(), client: owner)
+        #expect(denied.failure?.code == "busy")
+        let cancel = DaemonXPCRequest(payload: .controlDownloadJob(.init(
+            jobID: request.commandID, action: .cancel, expectedRevision: job.listing.revision
+        )))
+        let cancelled = await runtime.handle(cancel, client: owner)
+        try #require(cancelled.failure == nil)
+        let drained = ContinuousClock.now.advanced(by: .seconds(10))
+        while ContinuousClock.now < drained {
+            let attempt = await runtime.handle(maintenanceRequest(), client: owner)
+            if case .success(.serverStopped) = attempt.result {
+                #expect(await transport.finished)
+                return
+            }
+            try #require(attempt.failure?.code == "busy")
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        Issue.record("A drained download still blocked maintenance")
+    }
+
     @Test("helper maintenance stop atomically blocks later privileged work")
     func helperMaintenanceReservationBlocksNewWork() async throws {
         let root = try temporaryPolicyDirectory()
@@ -1433,6 +1507,21 @@ struct ManagementAuthorizationTests {
             $0.operationID == revokeCampaignRequest.commandID
                 && $0.operation == .manageQualificationEvidence
         }))
+    }
+}
+
+private actor HeldMaintenanceTransport: DownloadTransport {
+    private(set) var entered = false
+    private(set) var finished = false
+
+    func transfer(
+        _: DownloadTransferRequest,
+        progress _: @escaping @Sendable (Int64) -> Void
+    ) async throws -> DownloadTransferResult {
+        entered = true
+        defer { finished = true }
+        try await Task.sleep(for: .seconds(20))
+        throw DownloadTransportError.cancelled
     }
 }
 

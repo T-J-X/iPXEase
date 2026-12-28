@@ -157,6 +157,14 @@ class PortableCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "No service tests"):
             self.run_report("service", [], runner=wrapper)
 
+    def test_passing_overloads_cannot_hide_a_skipped_required_method(self):
+        expected = self.gate["REQUIRED_CASES"]["service"]
+        method = ("PXEServiceKitTests.RuntimeOutputTests", "reservedWirePrefix(suffix:)")
+        self.assertIn(method, expected)
+        self.assertEqual(self.run_report("service", [*expected, method]), expected)
+        with self.assertRaisesRegex(SystemExit, "reservedWirePrefix"):
+            self.run_report("service", expected, [method])
+
     def test_unsuccessful_reports_override_zero_runner_status(self):
         expected = self.gate["REQUIRED_CASES"]["service"]
         for runner in (

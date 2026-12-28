@@ -173,12 +173,11 @@ struct StudioDriverSourcesView: View {
                 } else {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(filteredSources) { source in
+                            let links = model.driverProfileLinks(for: source.id)
                             StudioDriverSourceCard(
                                 source: source,
-                                linkedProfiles: StudioWindowsDriverSourcePresentation.linkedProfiles(
-                                    sourceID: source.id, profiles: model.snapshot.profiles
-                                ),
-                                removalAvailability: removalAvailability(for: source),
+                                linkedProfiles: links,
+                                removalAvailability: removalAvailability(for: links),
                                 openProfile: { profileID in
                                     model.destination = .profiles
                                     model.selectedProfileID = profileID
@@ -220,10 +219,11 @@ struct StudioDriverSourcesView: View {
             : sourceAvailability
     }
 
-    private func removalAvailability(for source: WindowsDriverSourceRecord) -> StudioControlAvailability {
-        guard StudioWindowsDriverSourcePresentation.linkedProfiles(
-            sourceID: source.id, profiles: model.snapshot.profiles
-        ).isEmpty else {
+    private func removalAvailability(
+        for links: [StudioWindowsDriverSourcePresentation.ProfileLink]?
+    ) -> StudioControlAvailability {
+        guard let links else { return .disabled(StudioAppModel.driverProfileLinksPending) }
+        guard links.isEmpty else {
             return .disabled("Remove this source's driver selection or reference from its linked boot profiles first.")
         }
         let availability = model.windowsDriverSourceControlAvailability
@@ -246,7 +246,7 @@ struct StudioDriverSourcesView: View {
 
 private struct StudioDriverSourceCard: View {
     let source: WindowsDriverSourceRecord
-    let linkedProfiles: [StudioWindowsDriverSourcePresentation.ProfileLink]
+    let linkedProfiles: [StudioWindowsDriverSourcePresentation.ProfileLink]?
     let removalAvailability: StudioControlAvailability
     let openProfile: (UUID) -> Void
     let openProfiles: () -> Void
@@ -285,10 +285,19 @@ private struct StudioDriverSourceCard: View {
             StudioPropertyRow(title: "Source", value: source.displayHint, symbol: "folder")
             StudioPropertyRow(title: "Digest", value: String(source.sourceSHA256.prefix(20)) + "…", symbol: "number")
 
-            StudioDriverSourceProfileLinks(
-                sourceID: source.id, links: linkedProfiles,
-                openProfile: openProfile, openProfiles: openProfiles
-            )
+            if let linkedProfiles {
+                StudioDriverSourceProfileLinks(
+                    sourceID: source.id, links: linkedProfiles,
+                    openProfile: openProfile, openProfiles: openProfiles
+                )
+            } else {
+                Text(StudioAppModel.driverProfileLinksPending)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Open Boot Profiles", systemImage: "rectangle.stack", action: openProfiles)
+                    .help("Use the refresh or connection options in Boot Profiles to check driver usage.")
+                    .accessibilityIdentifier("drivers.source.\(source.id.uuidString).openProfiles")
+            }
 
             HStack(spacing: StudioSpacing.medium) {
                 Button(showsDetails ? "Hide Details" : "Show Details", systemImage: showsDetails ? "chevron.up" : "chevron.down") {

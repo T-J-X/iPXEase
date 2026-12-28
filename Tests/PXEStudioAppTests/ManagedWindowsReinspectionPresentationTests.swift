@@ -49,6 +49,95 @@ struct ManagedWindowsReinspectionPresentationTests {
         #expect(fixture.model.imagePreparationState(for: fixture.imageID) == .ready)
     }
 
+    @Test("Setup suggestions require the current managed Windows record")
+    func currentSetupSource() throws {
+        let fixture = makeFixture()
+        let model = fixture.model
+        let id = fixture.imageID
+        #expect(model.windowsSetupSource(for: id) == nil)
+        model.snapshot.images[0].readiness = .ready
+        model.snapshot.images[0].metadata["windows.language"] = "fr-FR"
+        WindowsSetupEditions.record(["Pro, Education", "Home"], in: &model.snapshot.images[0].metadata)
+        model.snapshot.generatedAt = Date()
+        let original = model.snapshot
+        let source = try #require(model.windowsSetupSource(for: id))
+        #expect(source.editions == ["Pro, Education", "Home"])
+        #expect(source.language == "fr-FR")
+        #expect(model.windowsSetupSource(for: UUID()) == nil)
+        model.snapshot.images[0].isReferencedOnly = true
+        #expect(model.windowsSetupSource(for: id) == nil)
+        model.snapshot = original
+        model.snapshot.images[0].family = .ubuntu
+        #expect(model.windowsSetupSource(for: id) == nil)
+        model.snapshot = original
+        model.snapshot.connectionState = .stale
+        #expect(model.windowsSetupSource(for: id) == nil)
+        model.snapshot = original
+        model.snapshot.generatedAt = .distantPast
+        #expect(model.windowsSetupSource(for: id) == nil)
+        #expect(fixture.service.startCalls == 0)
+    }
+
+    enum RefreshReply: CaseIterable, Sendable {
+        case oldReply, missingVersion, expired, malformed, referenced, olderSetup, newerConfirmation
+    }
+
+    @Test("Refreshing a Ready ISO needs current Setup evidence, including after a later catalog update",
+          arguments: RefreshReply.allCases)
+    func refreshConfirmsSetupVersion(_ reply: RefreshReply) async throws {
+        let fixture = makeFixture()
+        let model = fixture.model
+        model.snapshot.images[0].readiness = .ready
+        let original = model.snapshot
+        var result = original
+        result.revision += 1
+        result.images[0].metadata["windows.bootBuild"] = "26100"
+        switch reply {
+        case .oldReply: result.revision = original.revision - 1
+        case .missingVersion: result.images[0].metadata["windows.bootBuild"] = nil
+        case .expired: result.generatedAt = .distantPast
+        case .malformed: result.images[0].metadata["windows.bootBuild"] = "unknown"
+        case .referenced: result.images[0].isReferencedOnly = true
+        case .olderSetup: result.images[0].metadata["windows.bootBuild"] = "22621"
+        case .newerConfirmation: result.images[0].metadata["windows.bootBuild"] = nil
+        }
+        fixture.service.managedWindowsReinspectionHandler = { _, _, _ in
+            if reply == .newerConfirmation {
+                var latest = original
+                latest.revision = result.revision + 1
+                latest.images[0].metadata["windows.bootBuild"] = "26100"
+                #expect(model.applySnapshot(latest))
+            }
+            return result
+        }
+        model.reinspectManagedWindowsImage(fixture.imageID)
+        try await waitUntil { !model.isPreparingReferencedImage }
+        #expect(model.snapshot.profiles == original.profiles)
+        #expect(fixture.service.startCalls == 0)
+        if reply == .olderSetup || reply == .newerConfirmation {
+            #expect(model.imagePreparationState(for: fixture.imageID) == .ready)
+            return
+        }
+        guard case .failed(let message) = model.imagePreparationState(for: fixture.imageID) else {
+            Issue.record("The old Ready row cannot confirm this Setup refresh.")
+            return
+        }
+        #expect(message.contains("Windows Setup"))
+        var next = original
+        next.revision = model.snapshot.revision + 1
+        #expect(model.applySnapshot(next))
+        #expect(model.imagePreparationState(for: fixture.imageID) == .failed(message))
+        next.revision += 1
+        next.images[0].metadata["windows.bootBuild"] = "26100"
+        next.images[0].sizeBytes += 1
+        #expect(model.applySnapshot(next))
+        #expect(model.imagePreparationState(for: fixture.imageID) == .failed(message))
+        next.revision += 1
+        next.images[0].sizeBytes = original.images[0].sizeBytes
+        #expect(model.applySnapshot(next))
+        #expect(model.imagePreparationState(for: fixture.imageID) == .ready)
+    }
+
     @Test("cancel retains admission until the physical service operation returns")
     func cancelledRecheckRetainsAdmission() async throws {
         let fixture = makeFixture()

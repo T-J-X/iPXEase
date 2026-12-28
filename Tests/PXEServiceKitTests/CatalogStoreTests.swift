@@ -2397,6 +2397,96 @@ func normalizedMetadataMutationContractsAreTransactional() async throws {
     #expect(afterFailures.categories.first(where: { $0.id == rootCategory.id })?.parentID == nil)
 }
 
+@Suite("Windows driver delivery at profile save")
+struct WindowsDriverProfileSaveTests {
+    enum ProfileSelection: CaseIterable, Sendable {
+        case supported, disabled, inventoryOnly, missingBootBuild, olderWinPE, windows10
+        case localSource, mismatchedInventory, changedAfterReview, invalidMedia
+    }
+
+    @Test("the catalog rechecks enabled package delivery before replacing a default",
+          arguments: ProfileSelection.allCases)
+    func selectedPackageAtSave(_ selection: ProfileSelection) async throws {
+        let root = try makeCatalogTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("catalog.sqlite3")
+        let store = CatalogStore(catalogURL: url)
+        var facts = WindowsMediaMetadata(
+            qualificationID: "driver-save-fixture", build: 26_300, servicingBuild: 9_457,
+            language: "en-US", bootIndex: 2, editions: ["Windows 11 Enterprise"], bootBuild: 26_100
+        )
+        switch selection {
+        case .disabled, .inventoryOnly, .missingBootBuild: facts.bootBuild = nil
+        case .olderWinPE: facts.bootBuild = 22_621
+        case .windows10: facts.build = 19_045
+        default: break
+        }
+        let imageID = UUID()
+        let image = ManagedBootImage(
+            id: imageID, originalFilename: "fixture.iso", storedFilename: "\(imageID.uuidString).iso",
+            byteCount: 1_024, sha256: String(repeating: "a", count: 64), importedAt: Date(),
+            classification: ISOClassification(
+                family: selection == .windows10 ? .windows10 : .windows11, displayName: "Fixture Windows",
+                architecture: .x86_64, supportedFirmware: [.uefiX64], windowsMedia: facts
+            ), state: .ready
+        )
+        try await store.save(ImageCatalog(revision: 1, images: [image]))
+        let original = BootProfile(
+            name: "Existing default", imageID: imageID, isDefault: true, allowedFirmware: [.uefiX64]
+        )
+        _ = try await store.applyCatalogMetadataMutation(.upsertProfile(original))
+        let source = UUID()
+        let payload = WindowsDriverDeliveryReference(sourceID: source, manifest: .init(
+            kind: .metadata, relativePath: try ManagedRelativePath("DriverPayloads/\(source.uuidString)/manifest.json"),
+            byteCount: 128, sha256: String(repeating: "d", count: 64)
+        ))
+        let enabled = selection != .disabled
+        let profile = BootProfile(
+            name: "Review package", imageID: imageID, isEnabled: enabled, isDefault: enabled,
+            allowedFirmware: [.uefiX64], windowsSMBMode: selection == .localSource ? .notRequired : .authenticatedSession,
+            customization: .init(
+                driverSourceID: selection == .mismatchedInventory ? UUID() : source,
+                windowsDriverPayload: selection == .inventoryOnly ? nil : payload
+            )
+        )
+        if selection == .changedAfterReview {
+            var changed = try await store.load()
+            changed.revision += 1
+            changed.images[0].classification.windowsMedia?.bootBuild = nil
+            try await store.save(changed)
+        }
+        let before = try await store.catalogMetadataSnapshot().profiles
+        let revision = try await store.load().revision
+        if selection == .invalidMedia {
+            // The executing version still looks suitable, but the catalog
+            // reader rejects an empty edition list. A write must agree.
+            facts.editions = []
+            let bytes = try JSONEncoder().encode(facts).map { String(format: "%02x", $0) }.joined()
+            try SQLiteCatalogProbe.execute(
+                at: url, sql: "UPDATE canonical_image SET windows_media_json = X'\(bytes)' WHERE id = '\(imageID.uuidString)'"
+            )
+            await #expect(throws: ServiceError.self) { _ = try await store.load() }
+        }
+        switch selection {
+        case .supported, .disabled, .inventoryOnly:
+            _ = try await store.applyCatalogMetadataMutation(.upsertProfile(profile))
+            let after = try await store.catalogMetadataSnapshot().profiles
+            let saved = try #require(after.first { $0.id == profile.id })
+            #expect(saved.isEnabled == enabled)
+            #expect(saved.isDefault == enabled)
+            #expect(saved.customization == profile.customization)
+        default:
+            await #expect(throws: ServiceError.self) {
+                try await store.applyCatalogMetadataMutation(.upsertProfile(profile))
+            }
+            let reopened = CatalogStore(catalogURL: url)
+            #expect(try await reopened.catalogMetadataSnapshot().profiles == before)
+            let retained = try SQLiteCatalogProbe.int(at: url, sql: "SELECT revision FROM catalog_metadata")
+            #expect(UInt64(retained) == revision)
+        }
+    }
+}
+
 @Test("boot profile CRUD, conflicts, defaults, and order survive reopen")
 func persistentBootProfileContracts() async throws {
     let root = try makeCatalogTestDirectory()

@@ -60,7 +60,18 @@ public actor PXEServiceCoordinator {
     private let smb: TemporarySMBShareManager
     private let windowsSessions: WindowsInstallSessionManager?
     private let leases: ServiceLeaseManager
-    private var state: ServiceRunState = .idle
+    private var lifecycleRevision: UInt64 = 0
+    private var issuedSnapshot: UInt64 = 0
+    private var supersededThrough: UInt64 = 0
+    private var state: ServiceRunState = .idle {
+        didSet {
+            if oldValue != state { lifecycleRevision &+= 1 }
+            supersededThrough = issuedSnapshot
+        }
+    }
+    // A Stop before Start may need to retire shares. It must not claim
+    // ownership of child supervisors that this coordinator never started.
+    private var supervisorCleanupPending = false
     private var startedAt: Date?
     private var lastError: String?
     private var activeGeneration: String?
@@ -68,6 +79,7 @@ public actor PXEServiceCoordinator {
     private var dnsmasqHostsTFTP = false
     private var components: [ServiceComponentKind: ComponentRecord]
     private var expiryTask: Task<Void, Never>?
+    private var startupDrain: CheckedContinuation<Void, Never>?
     private var stopWaiters: [CheckedContinuation<Void, any Error>] = []
 
     public init(
@@ -104,12 +116,16 @@ public actor PXEServiceCoordinator {
 
     @discardableResult
     public func start(_ configuration: BackendStartConfiguration) async throws -> ServiceLease {
-        let existingLease = await leases.current()
+        // Observe the lease and admit the transition in one coordinator turn.
+        let existingLease = leases.observedLease
         guard state == .idle || (state == .failed && existingLease == nil) else {
             throw ServiceError.serviceAlreadyRunning
         }
+        // A Windows admission can fail to retire before a lease was issued.
+        guard expiryTask == nil else { throw ServiceError.busy(retryAfterMilliseconds: 2_000) }
         let startAt = Date()
         state = .starting
+        supervisorCleanupPending = true
         lastError = nil
         activeGeneration = configuration.activeGeneration
         dnsmasqHostsTFTP = !configuration.proxyDHCP.runsWithoutPrivileges
@@ -117,26 +133,33 @@ public actor PXEServiceCoordinator {
         configureComponents(for: configuration, at: startAt)
         var startupFailureKinds = dnsmasqOwnedComponentKinds
         do {
+            try Task.checkCancellation()
             if let dnsmasq {
                 _ = try await dnsmasq.preflight(configuration.proxyDHCP)
+                try requireActiveStartup()
             }
             startupFailureKinds = [.http]
             if let http {
                 try await http.start(configuration.httpProcess)
+                try requireActiveStartup()
                 let httpObservation = await http.observation()
+                try requireActiveStartup()
                 observeRunning(.http, process: httpObservation)
             }
             do {
                 startupFailureKinds = dnsmasqOwnedComponentKinds
                 if let dnsmasq {
                     try await dnsmasq.start(configuration.proxyDHCP)
+                    try requireActiveStartup()
                     let dnsmasqObservation = await dnsmasq.observation()
+                    try requireActiveStartup()
                     observeRunning(.proxyDHCP, process: dnsmasqObservation)
                     if dnsmasqHostsTFTP {
                         observeRunning(.tftp, process: dnsmasqObservation)
                     }
                 }
             } catch {
+                guard state == .starting else { throw error }
                 if let http {
                     do {
                         try await http.stop()
@@ -151,6 +174,7 @@ public actor PXEServiceCoordinator {
                 throw error
             }
             let lease = await leases.acquire(ownerPID: configuration.ownerPID)
+            try requireActiveStartup()
             state = .running
             startedAt = Date()
             // The service lifetime is bound to the owning app's XPC connection
@@ -159,6 +183,12 @@ public actor PXEServiceCoordinator {
             // never silently kill a healthy data plane mid-transaction.
             return lease
         } catch {
+            if let startupDrain {
+                // Stop already owns teardown. Joining it here would wait on ourselves.
+                self.startupDrain = nil
+                startupDrain.resume()
+                throw error
+            }
             let startupError = error
             let failureAt = Date()
             let message = startupError.localizedDescription
@@ -191,6 +221,11 @@ public actor PXEServiceCoordinator {
         }
     }
 
+    private func requireActiveStartup() throws {
+        guard state == .starting else { throw CancellationError() }
+        try Task.checkCancellation()
+    }
+
     @discardableResult
     public func heartbeat(leaseID: UUID, ownerPID: Int32) async throws -> ServiceLease {
         await reconcileChildHealth()
@@ -209,7 +244,7 @@ public actor PXEServiceCoordinator {
 
     public func stop(leaseID: UUID? = nil, force: Bool = false) async throws {
         if !force {
-            guard let leaseID, let currentLease = await leases.current(), currentLease.id == leaseID else {
+            guard let leaseID, leases.observedLease?.id == leaseID else {
                 throw ServiceError.leaseRejected
             }
         }
@@ -238,18 +273,72 @@ public actor PXEServiceCoordinator {
     }
 
     public func snapshot() async -> BackendServiceSnapshot {
+        await snapshot(afterObservation: nil)
+    }
+
+    // The test callback can delay a real observation, never supply its values.
+    func snapshot(afterObservation: (@Sendable () async -> Void)?) async -> BackendServiceSnapshot {
         await reconcileChildHealth()
-        if let windowsSessions {
-            updateHelperOwnedSMBContexts(await windowsSessions.activeContexts())
+        for _ in 0..<3 {
+            issuedSnapshot &+= 1
+            let ticket = issuedSnapshot
+            let localShares = await smb.activeShares().map(\.name)
+            let windows = await windowsSessions?.serviceObservation()
+            if let afterObservation { await afterObservation() }
+            // Never publish a partial sample or overwrite a newer observation.
+            guard ticket > supersededThrough else {
+                if Task.isCancelled { break }
+                continue
+            }
+            supersededThrough = ticket
+            if let windows { installHelperOwnedSMBContexts(windows.contexts) }
+            let shares = Array(Set(localShares).union(helperOwnedWindowsSMB.keys)).sorted()
+            observeShares(
+                shares, cleanupUnconfirmed: windows?.cleanupUnconfirmed == true,
+                cleanupInProgress: windows?.cleanupInProgress == true
+            )
+            return currentSnapshot(shares: shares)
         }
-        let localShares = await smb.activeShares().map(\.name)
-        let shares = Array(Set(localShares).union(helperOwnedWindowsSMB.keys)).sorted()
-        observeSMB(shares: shares, at: Date())
-        return BackendServiceSnapshot(
+        // Do not alter the live components, clear a confirmed failure or
+        // withdraw Stop authority when observations keep being superseded.
+        var result = currentSnapshot(shares: helperOwnedWindowsSMB.keys.sorted())
+        if state == .running, let index = result.services.firstIndex(where: { $0.kind == .smb }),
+           result.services[index].lifecycle != .failed {
+            let now = Date()
+            let reason = "SMB status changed during refresh. Refresh to check the current shares."
+            result.services[index] = ServiceComponentSnapshot(
+                kind: .smb, lifecycle: .unavailable, bindEndpoints: result.services[index].bindEndpoints,
+                observedAt: now, lastTransitionAt: now,
+                lastError: reason, activeGeneration: activeGeneration,
+                healthEvidence: [.init(kind: .notObserved, summary: reason, observedAt: now)]
+            )
+            result.lastError = result.lastError ?? reason
+        }
+        return result
+    }
+
+    private func observeShares(_ shares: [String], cleanupUnconfirmed: Bool, cleanupInProgress: Bool) {
+        if state == .running, cleanupUnconfirmed {
+            markStopFailure([.smb], error: WindowsSMBSessionAdmissionFailure.cleanupIncomplete, at: Date())
+        } else if state == .running, shares.isEmpty, cleanupInProgress {
+            let now = Date()
+            transitionComponent(
+                .smb, to: .stopping, processIdentifier: nil, at: now, error: nil,
+                evidence: ServiceHealthEvidence(
+                    kind: .notObserved, summary: "Windows Setup cleanup is in progress.", observedAt: now
+                )
+            )
+        } else {
+            observeSMB(shares: shares, at: Date())
+        }
+    }
+
+    private func currentSnapshot(shares: [String]) -> BackendServiceSnapshot {
+        BackendServiceSnapshot(
             state: state,
-            lease: await leases.current(),
+            lease: leases.observedLease,
             startedAt: startedAt,
-            lastError: lastError,
+            lastError: lastError ?? components[.smb]?.lastError,
             activeSMBShares: shares,
             services: ServiceComponentKind.allCases.compactMap { components[$0]?.snapshot },
             activeGeneration: activeGeneration
@@ -261,6 +350,11 @@ public actor PXEServiceCoordinator {
     /// session into service health without pretending the user process owns or
     /// may remove the external share.
     public func updateHelperOwnedSMBContexts(_ contexts: [WindowsBootPublicationContext]) {
+        supersededThrough = issuedSnapshot
+        installHelperOwnedSMBContexts(contexts)
+    }
+
+    private func installHelperOwnedSMBContexts(_ contexts: [WindowsBootPublicationContext]) {
         var records: [String: HelperOwnedWindowsSMBHealthRecord] = [:]
         for context in contexts {
             guard (try? context.admission.validate()) != nil,
@@ -299,6 +393,7 @@ public actor PXEServiceCoordinator {
     /// This is observation-only: it does not start, stop, or reconfigure any
     /// supervised process.
     public func updateActiveGeneration(_ generationID: UUID?) {
+        supersededThrough = issuedSnapshot
         activeGeneration = generationID?.uuidString.lowercased()
         for kind in ServiceComponentKind.allCases {
             components[kind]?.activeGeneration = activeGeneration
@@ -376,25 +471,23 @@ public actor PXEServiceCoordinator {
 
     private func stopInternal(
         preservingFailures: Set<ServiceComponentKind> = [],
-        aggregateFailure: String? = nil
+        aggregateFailure: String? = nil,
+        retrying revision: UInt64? = nil
     ) async throws {
+        if let revision {
+            guard !Task.isCancelled, state == .failed, lifecycleRevision == revision else { return }
+            // This is the scheduled retry itself. Never cancel its provider work.
+            expiryTask = nil
+        }
         if state == .stopping {
             try await withCheckedThrowingContinuation { continuation in
                 stopWaiters.append(continuation)
             }
             return
         }
-        if state == .idle {
-            if let windowsSessions {
-                try await windowsSessions.stopAll()
-                helperOwnedWindowsSMB.removeAll()
-                components[.smb]?.bindEndpoints = []
-            }
-            try await smb.removeAllShares()
-            helperOwnedWindowsSMB.removeAll()
-            components[.smb]?.bindEndpoints = []
-            return
-        }
+        // Share cleanup can precede the first lease. Reserve Stop before
+        // any await so a new Start cannot cross that cleanup or its retry.
+        let interruptingStartup = state == .starting
         state = .stopping
         let stoppingAt = Date()
         for kind in ServiceComponentKind.allCases where !preservingFailures.contains(kind) {
@@ -417,8 +510,13 @@ public actor PXEServiceCoordinator {
         }
         expiryTask?.cancel()
         expiryTask = nil
+        if interruptingStartup {
+            // A supervisor can still launch during its own awaited preflight.
+            // Keep Start and other Stop callers out until that step settles.
+            await withCheckedContinuation { startupDrain = $0 }
+        }
         var failures: [String] = []
-        if let dnsmasq {
+        if supervisorCleanupPending, let dnsmasq {
             do {
                 try await dnsmasq.stop(grace: .seconds(3))
             } catch {
@@ -426,7 +524,7 @@ public actor PXEServiceCoordinator {
                 markStopFailure(dnsmasqOwnedComponentKinds, error: error, at: Date())
             }
         }
-        if let http {
+        if supervisorCleanupPending, let http {
             do {
                 try await http.stop(grace: .seconds(10))
             } catch {
@@ -479,6 +577,7 @@ public actor PXEServiceCoordinator {
                     )
                 )
             }
+            supervisorCleanupPending = false
             state = preservingFailures.isEmpty ? .idle : .failed
             lastError = aggregateFailure
             startedAt = nil
@@ -498,22 +597,22 @@ public actor PXEServiceCoordinator {
 
     private func beginCleanupRetryMonitor() {
         expiryTask?.cancel()
+        let revision = lifecycleRevision
         expiryTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, let self else { return }
-                let snapshot = await self.snapshot()
-                guard snapshot.state == .failed else { return }
-                if (try? await self.stopInternal()) != nil { return }
-            }
+            try? await Task.sleep(for: .seconds(2))
+            // A failed retry schedules the next attempt for its own revision.
+            try? await self?.stopInternal(retrying: revision)
         }
     }
 
     private func reconcileChildHealth() async {
         guard state == .running else { return }
         let observedAt = Date()
+        let revision = lifecycleRevision
         let dnsmasqObservation = await dnsmasq?.observation(at: observedAt)
         let httpObservation = await http?.observation(at: observedAt)
+        // Old child health must never revive a stopped PID or stop a new run.
+        guard revision == lifecycleRevision else { return }
         if let dnsmasqObservation, dnsmasqObservation.isRunning {
             observeRunning(.proxyDHCP, process: dnsmasqObservation)
             if dnsmasqHostsTFTP {
@@ -614,6 +713,9 @@ public actor PXEServiceCoordinator {
 
     private func observeSMB(shares: [String], at date: Date) {
         guard state == .running || state == .failed else { return }
+        // Teardown withdraws the publication before revocation. An empty
+        // share list cannot clear an explicit Stop failure.
+        if state == .failed, components[.smb]?.lifecycle == .failed { return }
         let running = !shares.isEmpty
         let protectedRecords = helperOwnedWindowsSMB.values
             .filter { shares.contains($0.shareName) }
@@ -724,7 +826,7 @@ public actor PXEServiceCoordinator {
                 at: date,
                 error: error.localizedDescription,
                 evidence: ServiceHealthEvidence(
-                    kind: .processRunning,
+                    kind: kind == .smb ? .notObserved : .processRunning,
                     summary: "The supervisor could not confirm that the resource stopped.",
                     observedAt: date
                 )

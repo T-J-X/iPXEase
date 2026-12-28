@@ -79,16 +79,497 @@ struct WindowsInstallTests {
         #expect(await prepared.mounter.unmountedDevices.count == 1)
     }
 
-    @Test("durable admission proof is reconciled by a restarted manager")
+    @Test("an elapsed admission budget never calls the provider")
+    func elapsedAdmissionBudget() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture, admissionTimeout: .zero)
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.providerUnavailable) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+            )
+        }
+        #expect(await prepared.provider.admitted.isEmpty)
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+    }
+
+    @Test("a late admission is revoked or retained exactly until Stop confirms cleanup",
+          arguments: [0, 2])
+    func lateAdmissionRollback(revokeFailures: Int) async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let issuedAt = Date(timeIntervalSince1970: 1_800_000_000.25)
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(
+                mode: .returnAfterCancellation, revokeFailuresRemaining: revokeFailures
+            ),
+            admissionTimeout: .milliseconds(100), now: { issuedAt }
+        )
+        let expected: WindowsSMBSessionAdmissionFailure =
+            revokeFailures == 0 ? .providerUnavailable : .cleanupIncomplete
+        await #expect(throws: expected) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+            )
+        }
+        let admissions = await prepared.provider.admitted
+        try #require(admissions.count == 1)
+        #expect(admissions[0].expiresAt <= issuedAt.addingTimeInterval(60))
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+        let ledger = fixture.root.appendingPathComponent("State/windows-admissions.json")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        func retained() throws -> [WindowsSMBSessionAdmission] {
+            try decoder.decode([WindowsSMBSessionAdmission].self, from: Data(contentsOf: ledger))
+        }
+        if revokeFailures > 0 {
+            #expect(try retained() == admissions)
+            await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+                try await prepared.manager.stopAll()
+            }
+            #expect(try retained() == admissions)
+        }
+        try await prepared.manager.stopAll()
+        try await prepared.manager.stopAll()
+        #expect(try retained().isEmpty)
+        #expect(await prepared.provider.revoked == admissions)
+    }
+
+    @Test("a provider's late cleanup failure remains visible after the source preparation timeout")
+    func lateProviderCleanupFailure() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeFullPreparationWindowsManager(
+            fixture: fixture,
+            provider: WindowsFullPreparationProvider(cleanupFailureOnCancellation: true),
+            sourcePreparationTimeout: .milliseconds(100)
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "525400600735"
+            )
+        }
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.runner.addedNames.isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+        for _ in 0..<2 {
+            await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+                try await prepared.manager.stopAll()
+            }
+        }
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.reconcileOrphanedAdmissions()
+        }
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "525400600735"
+            )
+        }
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+        #expect(await prepared.provider.revoked.isEmpty)
+    }
+
+    @Test("another session's admission never grants rollback authority", arguments: [false, true])
+    func foreignAdmissionCannotBeRevoked(late: Bool) async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(mode: late ? .foreignAfterCancellation : .foreign),
+            admissionTimeout: late ? .milliseconds(100) : .seconds(3)
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+            )
+        }
+        #expect(await prepared.provider.admitted.count == 1)
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.smb.activeShares().isEmpty)
+        #expect(await prepared.mounter.unmountedDevices.count == 1)
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.stopAll()
+        }
+        #expect(await prepared.provider.revoked.isEmpty)
+        let ledger = fixture.root.appendingPathComponent("State/windows-admissions.json")
+        #expect(!FileManager.default.fileExists(atPath: ledger.path))
+    }
+
+    @Test("Pending Windows cleanup stays visible during a retry without losing the live lease", arguments: [false, true])
+    func liveWindowsCleanup(active: Bool) async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(mode: active ? .normal : .cleanupWithProof, revokeFailuresRemaining: 1)
+        )
+        let coordinator = PXEServiceCoordinator(
+            dnsmasq: nil, http: nil, smb: prepared.smb, windowsSessions: prepared.manager
+        )
+        let lease = try await coordinator.start(.init(
+            proxyDHCP: .init(
+                interfaceName: "fixture0", subnetNetwork: "192.0.2.0", subnetMask: "255.255.255.0",
+                serverAddress: "192.0.2.2", tftpRoot: fixture.root, runsWithoutPrivileges: true
+            ),
+            httpProcess: .init(executableURL: fixture.root.appendingPathComponent("unused"), arguments: []),
+            ownerPID: 42
+        ))
+        if active {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+            )
+            await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+                try await prepared.manager.stopAll()
+            }
+        } else {
+            await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+                _ = try await prepared.manager.prepareAdditional(
+                    image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+                )
+            }
+        }
+        let snapshot = await coordinator.snapshot()
+        #expect(snapshot.state == .running)
+        #expect(snapshot.lease?.id == lease.id)
+        #expect(snapshot.activeSMBShares.isEmpty)
+        let smb = try #require(snapshot.services.first { $0.kind == .smb })
+        #expect(smb.lifecycle == .failed)
+        #expect(smb.healthEvidence.map(\.kind) == [.notObserved])
+        #expect(smb.lastError == WindowsSMBSessionAdmissionFailure.cleanupIncomplete.localizedDescription)
+        #expect(snapshot.lastError == smb.lastError)
+
+        await prepared.provider.pauseNextRevocation()
+        let retry = Task { try await prepared.manager.stopAll() }
+        #expect(await prepared.provider.waitUntilRevocationStarted())
+        let pending = await coordinator.snapshot()
+        await prepared.provider.releaseRevocation()
+        try await retry.value
+        #expect(pending.services.first { $0.kind == .smb }?.lifecycle == .failed)
+        let recovered = await coordinator.snapshot()
+        #expect(recovered.services.first { $0.kind == .smb }?.lifecycle == .stopped)
+        #expect(recovered.lastError == nil)
+        #expect(recovered.lease?.id == lease.id)
+        try await coordinator.stop(force: true)
+        let stopped = await coordinator.snapshot()
+        #expect(stopped.state == .idle)
+        #expect(stopped.lastError == nil)
+        #expect(await prepared.provider.revoked.count == 1)
+    }
+
+    @Test("an exact proof from a failed provider cleanup remains eligible for Stop")
+    func providerCleanupWithProof() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(mode: .cleanupWithProof, revokeFailuresRemaining: 1)
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+            )
+        }
+        let issued = await prepared.provider.admitted
+        try #require(issued.count == 1)
+        let ledger = fixture.root.appendingPathComponent("State/windows-admissions.json")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        #expect(try decoder.decode([WindowsSMBSessionAdmission].self, from: Data(contentsOf: ledger)) == issued)
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.provider.revoked.isEmpty)
+        try await prepared.manager.stopAll()
+        try await prepared.manager.stopAll()
+        #expect(await prepared.provider.revoked == issued)
+        #expect(try decoder.decode([WindowsSMBSessionAdmission].self, from: Data(contentsOf: ledger)).isEmpty)
+    }
+
+#if DEBUG
+    @Test("An unreadable Windows ledger cannot prove cleanup by disappearing or becoming empty", arguments: [false, true])
+    func unreadableWindowsRecovery(replaceWithEmpty: Bool) async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let url = state.appendingPathComponent("windows-admissions.json")
+        try Data("invalid".utf8).write(to: url, options: .atomic)
+        let provider = WindowsRecoveryTestProvider()
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root, interfaceResolver: IPv4InterfaceResolver(candidates: { [] }),
+            managementPolicy: ManagementOwnerPolicy(
+                store: ManagementPolicyStore(databaseURL: state.appendingPathComponent("management.sqlite3")),
+                accountResolver: WindowsRuntimeTestAccount()
+            ),
+            windowsSMBAdmissionProvider: provider
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 613, effectiveUserIdentifier: 501)
+        if replaceWithEmpty {
+            let stop = DaemonXPCRequest(payload: .stop(.init(reason: "operatorRetry", gracePeriod: 1)))
+            let refused = await runtime.handle(stop, client: owner)
+            #expect(refused.failure?.code == "windowsSessionCleanupIncomplete")
+        } else {
+            #expect(try await runtime.telemetrySnapshotForTesting().state == .failed)
+        }
+        try FileManager.default.moveItem(at: url, to: state.appendingPathComponent("held-fixture.json"))
+        if replaceWithEmpty { try Data("[]".utf8).write(to: url, options: .atomic) }
+
+        let status = try await runtime.telemetrySnapshotForTesting()
+        #expect(status.state == .failed)
+        #expect(status.activeTransferCount.value == nil)
+        let retry = DaemonXPCRequest(payload: .stop(.init(
+            reason: "helperMaintenance", gracePeriod: 1, holdForMaintenance: true
+        )))
+        let blocked = await runtime.handle(retry, client: owner)
+        #expect(blocked.failure?.code == "windowsSessionCleanupIncomplete")
+        #expect(await provider.reconciled.isEmpty)
+    }
+
+    @Test("A saved admission requires authorized, confirmed Stop after relaunch")
+    func savedWindowsAdmissionRecovery() async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = root.appendingPathComponent("State", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let url = state.appendingPathComponent("windows-admissions.json")
+        let proof = try windowsAdmission(
+            sessionID: UUID(), shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            expiresAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let saved = try encoder.encode([proof])
+        try saved.write(to: url, options: [.atomic])
+        let provider = WindowsRecoveryTestProvider()
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root, interfaceResolver: IPv4InterfaceResolver(candidates: { [] }),
+            managementPolicy: ManagementOwnerPolicy(
+                store: ManagementPolicyStore(databaseURL: state.appendingPathComponent("management.sqlite3")),
+                accountResolver: WindowsRuntimeTestAccount()
+            ),
+            windowsSMBAdmissionProvider: provider
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 613, effectiveUserIdentifier: 501)
+        let other = DaemonXPCClientIdentity(processIdentifier: 615, effectiveUserIdentifier: 502)
+        func status() async throws -> PXECore.ServiceSnapshot {
+            let request = DaemonXPCRequest(payload: .snapshot(.init()))
+            let response = await runtime.handle(request, client: owner)
+            guard case let .snapshot(snapshot) = try response.successPayload(for: request) else {
+                throw DaemonXPCContractError.kindMismatch
+            }
+            return snapshot
+        }
+        func stopRequest() -> DaemonXPCRequest {
+            DaemonXPCRequest(payload: .stop(.init(reason: "operatorRetry", gracePeriod: 8)))
+        }
+
+        let initial = try await status()
+        #expect(initial.state == .failed)
+        #expect(initial.services.first { $0.kind == .smb }?.lifecycle == .failed)
+        #expect(initial.activeTransferCount.value == nil)
+        #expect(initial.statusMessage?.contains("Stop Server") == true)
+
+        // Preserve and restore the original inode. Test the gap between
+        // observing a saved admission and making the first Stop request.
+        let held = state.appendingPathComponent("held-fixture.json")
+        let replacement = try windowsAdmission(
+            sessionID: UUID(), shareName: "PXEStudio-fedcba9876543210fedcba9876543210",
+            expiresAt: Date(timeIntervalSince1970: 1_700_000_001)
+        )
+        let alternatives: [Data?] = [nil, Data("[]".utf8), saved, try encoder.encode([replacement])]
+        for alternative in alternatives {
+            try FileManager.default.moveItem(at: url, to: held)
+            if let alternative { try alternative.write(to: url, options: [.atomic]) }
+            let changed = try await status()
+            #expect(changed.state == .failed)
+            #expect(changed.activeTransferCount.value == nil)
+            #expect(changed.statusMessage?.contains("evidence changed") == true)
+            let blocked = await runtime.handle(stopRequest(), client: owner)
+            #expect(blocked.failure?.code == "windowsSessionCleanupIncomplete")
+            #expect(await provider.reconciled.isEmpty)
+            if let alternative {
+                #expect(try Data(contentsOf: url) == alternative)
+                try FileManager.default.removeItem(at: url)
+            } else {
+                #expect(!FileManager.default.fileExists(atPath: url.path))
+            }
+            try FileManager.default.moveItem(at: held, to: url)
+        }
+
+        let denied = await runtime.handle(stopRequest(), client: other)
+        #expect(denied.failure?.code == "managementOwnerMismatch")
+        let start = DaemonStartPayload(interfaceName: "fixture0", address: "192.0.2.10")
+        let blocked = await runtime.handle(DaemonXPCRequest(payload: .start(start)), client: owner)
+        #expect(blocked.failure?.code == "windowsSessionCleanupIncomplete")
+        #expect(await provider.reconciled.isEmpty)
+        #expect(try Data(contentsOf: url) == saved)
+
+        let rejected = await runtime.handle(stopRequest(), client: owner)
+        #expect(rejected.failure?.code == "windowsSessionCleanupIncomplete")
+        #expect(rejected.failure?.message == initial.statusMessage)
+        #expect(try await status().state == .failed)
+        #expect(try Data(contentsOf: url) == saved)
+        await provider.accept(proof, hold: true)
+        let delayed = stopRequest()
+        let first = Task { await runtime.handle(delayed, client: owner) }
+        for _ in 0..<400 {
+            if await provider.reconciled.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await provider.reconciled == [proof, proof])
+        let overlapping = await runtime.handle(stopRequest(), client: owner)
+        #expect(overlapping.failure?.code == "busy")
+        await provider.accept(proof)
+        let stale = await first.value
+        #expect(stale.failure?.code == "busy")
+        #expect(try Data(contentsOf: url) == saved)
+        #expect(try await status().state == .failed)
+
+        let retry = stopRequest()
+        let result = await runtime.handle(retry, client: owner)
+        guard case let .serverStopped(stopped) = try result.successPayload(for: retry) else {
+            Issue.record("Expected the authorized Stop retry to confirm recovery.")
+            return
+        }
+        #expect(stopped.state == .stopped)
+        #expect(stopped.activeTransferCount.value == 0)
+        #expect(stopped.sessions.value?.isEmpty == true)
+        #expect(try WindowsAdmissionRecoveryEvidence.read(in: state) == nil)
+        #expect(try await status().state == .stopped)
+        #expect(await provider.reconciled == [proof, proof, proof])
+    }
+
+    @Test("Admission inspection rejects duplicate proofs and leaves empty history untouched")
+    func savedWindowsAdmissionInspection() throws {
+        let state = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: state) }
+        let url = state.appendingPathComponent("windows-admissions.json")
+        #expect(try WindowsAdmissionRecoveryEvidence.read(in: state) == nil)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let empty = Data("[  ]".utf8)
+        try empty.write(to: url, options: [.atomic])
+        #expect(try WindowsAdmissionRecoveryEvidence.read(in: state) == nil)
+        #expect(try Data(contentsOf: url) == empty)
+        let proof = try windowsAdmission(
+            sessionID: UUID(), shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
+            expiresAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let duplicate = try encoder.encode([proof, proof])
+        try duplicate.write(to: url, options: [.atomic])
+        #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try WindowsAdmissionRecoveryEvidence.read(in: state)
+        }
+        #expect(try Data(contentsOf: url) == duplicate)
+    }
+
+    @Test("Stop retries the exact Windows admission retained before coordinator startup",
+          arguments: [false, true])
+    func retainedWindowsPreparationStop(noProof: Bool) async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture,
+            provider: WindowsAdmissionProvider(
+                mode: noProof ? .foreign : .cleanupWithProof,
+                revokeFailuresRemaining: noProof ? 0 : 3
+            )
+        )
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            _ = try await prepared.manager.prepareAdditional(
+                image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+            )
+        }
+        // The failed startup path immediately tries stopAll before it
+        // retains the manager and returns the original startup failure.
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await prepared.manager.stopAll()
+        }
+        let root = fixture.root.appendingPathComponent("Runtime", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
+        let policy = ManagementOwnerPolicy(
+            store: ManagementPolicyStore(databaseURL: root.appendingPathComponent("State/management.sqlite3")),
+            accountResolver: WindowsRuntimeTestAccount()
+        )
+        let runtime = DaemonServiceRuntime(
+            baseRoot: root,
+            interfaceResolver: IPv4InterfaceResolver(candidates: { [] }),
+            managementPolicy: policy
+        )
+        let owner = DaemonXPCClientIdentity(processIdentifier: 613, effectiveUserIdentifier: 501)
+        try await runtime.retainFailedWindowsStartForTesting(prepared.manager, client: owner)
+        let failed = await runtime.handle(DaemonXPCRequest(payload: .stop(.init(
+            reason: "helperMaintenance", gracePeriod: 1, holdForMaintenance: true
+        ))), client: owner)
+        #expect(failed.failure?.code == "windowsSessionCleanupIncomplete")
+        #expect(await runtime.matchesWindowsPreparationForTesting(prepared.manager, owner: owner))
+        let status = DaemonXPCRequest(payload: .snapshot(.init()))
+        let response = await runtime.handle(status, client: owner)
+        guard case let .snapshot(snapshot) = try response.successPayload(for: status) else {
+            Issue.record("Expected the retained Windows cleanup state.")
+            return
+        }
+        #expect(snapshot.state == .failed)
+        #expect(snapshot.services.first { $0.kind == .smb }?.lifecycle == .failed)
+        #expect(snapshot.activeTransferCount.availability == .unavailable)
+        #expect(snapshot.activeTransferCount.value == nil)
+        #expect(snapshot.statusMessage?.contains("cleanup") == true)
+        let start = DaemonStartPayload(interfaceName: "fixture0", address: "192.0.2.10")
+        let blocked = await runtime.handle(DaemonXPCRequest(payload: .start(start)), client: owner)
+        #expect(blocked.failure?.code == "windowsSessionCleanupIncomplete")
+
+        let retry = DaemonXPCRequest(payload: .stop(.init(reason: "operatorRetry", gracePeriod: 1)))
+        let result = await runtime.handle(retry, client: owner)
+        if noProof {
+            #expect(result.failure?.code == "windowsSessionCleanupIncomplete")
+            #expect(await runtime.matchesWindowsPreparationForTesting(prepared.manager, owner: owner))
+            #expect(await prepared.provider.revoked.isEmpty)
+            return
+        }
+        guard case let .serverStopped(stopped) = try result.successPayload(for: retry) else {
+            Issue.record("Expected confirmed Stop after the exact revocation succeeded.")
+            return
+        }
+        #expect(stopped.state == .stopped)
+        #expect(stopped.services.first { $0.kind == .smb }?.lifecycle == .stopped)
+        #expect(stopped.activeTransferCount.value == 0)
+        #expect(await runtime.matchesWindowsPreparationForTesting(nil, owner: nil))
+        let issued = await prepared.provider.admitted
+        try #require(issued.count == 1)
+        #expect(await prepared.provider.revoked == issued)
+
+        // A new Start reaches the injected empty interface list. No system
+        // interface lookup, service identity resolution or listener is needed.
+        let admitted = await runtime.handle(DaemonXPCRequest(payload: .start(start)), client: owner)
+        #expect(admitted.failure?.message.contains("not active on fixture0") == true)
+        #expect(await prepared.provider.revoked == issued)
+    }
+#endif
+
+    @Test("A restarted manager cannot confirm Stop until every saved admission is reconciled")
     func durableAdmissionReconcilesAfterRestart() async throws {
         let fixture = try WindowsPublicationFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
-        let provider = WindowsAdmissionProvider()
+        let provider = WindowsAdmissionProvider(revokeFailuresRemaining: 1)
         _ = try await makeWindowsManager(fixture: fixture, provider: provider)
         let admission = try windowsAdmission(
             sessionID: UUID(),
             shareName: "PXEStudio-0123456789abcdef0123456789abcdef",
-            expiresAt: Date().addingTimeInterval(3_600)
+            expiresAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let other = try windowsAdmission(
+            sessionID: UUID(),
+            shareName: "PXEStudio-fedcba9876543210fedcba9876543210",
+            expiresAt: Date(timeIntervalSince1970: 1_700_000_001)
         )
         let stateRoot = fixture.root.appendingPathComponent("State", isDirectory: true)
         try FileManager.default.createDirectory(at: stateRoot, withIntermediateDirectories: true)
@@ -96,11 +577,21 @@ struct WindowsInstallTests {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode([admission]).write(to: ledgerURL, options: [.atomic])
+        try encoder.encode([admission, other]).write(to: ledgerURL, options: [.atomic])
 
         let restarted = try await makeWindowsManager(fixture: fixture, provider: provider)
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await restarted.manager.reconcileOrphanedAdmissions()
+        }
+        #expect(await provider.revoked == [other])
+        await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
+            try await restarted.manager.stopAll()
+        }
+        #expect(try WindowsAdmissionRecoveryEvidence.read(in: stateRoot)?.admissions == [admission])
+
         try await restarted.manager.reconcileOrphanedAdmissions()
-        #expect(await provider.revoked.count == 1)
+        try await restarted.manager.stopAll()
+        #expect(await provider.revoked == [other, admission])
         let remaining = try JSONDecoder().decode([WindowsSMBSessionAdmission].self, from: Data(contentsOf: ledgerURL))
         #expect(remaining.isEmpty)
     }
@@ -152,6 +643,58 @@ struct WindowsInstallTests {
         #expect(await runner.addedNames.isEmpty)
         try await manager.removeShare(named: reservation.name)
         #expect(await runner.addedNames.isEmpty)
+    }
+
+    @Test("Stop reserves an idle coordinator until local shares retire", arguments: [false, true])
+    func idleShareCleanup(failFirst: Bool) async throws {
+        let root = try windowsTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Source", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let runner = WindowsSharingRunner(removalFailuresRemaining: failFirst ? 1 : 0)
+        let manager = try TemporarySMBShareManager(
+            allowedRoot: folder, ledgerURL: root.appendingPathComponent("State/shares.json"),
+            sharingExecutable: root.appendingPathComponent("unused-sharing"),
+            runner: runner, canMutateExternalShares: true
+        )
+        let share = try await manager.createShare(directory: folder)
+        let coordinator = PXEServiceCoordinator(dnsmasq: nil, http: nil, smb: manager)
+        let configuration = BackendStartConfiguration(
+            proxyDHCP: .init(
+                interfaceName: "fixture0", subnetNetwork: "192.0.2.0", subnetMask: "255.255.255.0",
+                serverAddress: "192.0.2.2", tftpRoot: root, runsWithoutPrivileges: true
+            ),
+            httpProcess: .init(executableURL: root.appendingPathComponent("unused"), arguments: []),
+            ownerPID: 42
+        )
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        defer { resume.finish() }
+        await runner.onNextRemoval {
+            signal.yield(())
+            for await _ in release { break }
+        }
+        let stop = Task {
+            defer { signal.finish() }
+            try await coordinator.stop(force: true)
+        }
+        var removing = false
+        for await _ in started { removing = true; break }
+        try #require(removing)
+        #expect(await coordinator.snapshot().state == .stopping)
+        await #expect(throws: ServiceError.serviceAlreadyRunning) { _ = try await coordinator.start(configuration) }
+        resume.finish()
+        if failFirst {
+            await #expect(throws: ServiceError.self) { try await stop.value }
+            #expect(await coordinator.snapshot().state == .failed)
+            try await coordinator.stop(force: true)
+        } else {
+            try await stop.value
+        }
+        #expect(await runner.removedNames == [share.name])
+        #expect(await coordinator.snapshot().state == .idle)
+        let lease = try await coordinator.start(configuration)
+        try await coordinator.stop(leaseID: lease.id)
     }
 
     @Test("reserved SMB records survive restart and clean up an external crash-window share")
@@ -384,6 +927,17 @@ struct WindowsInstallTests {
         )
         #expect(replacement.newlyCreated)
         #expect(replacement.ownership != stale.ownership)
+        let manager = prepared.manager
+        #expect(!(await manager.acceptsExpiryCallback(for: stale.ownership)))
+        #expect(await manager.acceptsExpiryCallback(for: replacement.ownership))
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        let cancelled = Task {
+            for await _ in release { break }
+            return await manager.acceptsExpiryCallback(for: replacement.ownership)
+        }
+        cancelled.cancel()
+        resume.finish()
+        #expect(!(await cancelled.value))
 
         await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
             try await prepared.manager.rollback(stale)
@@ -464,6 +1018,61 @@ struct WindowsInstallTests {
         try await prepared.manager.stopAll()
     }
 
+    @Test("Stop keeps unconfirmed SMB visible after publication is withdrawn", arguments: [false, true])
+    func supervisedWindowsCleanup(started: Bool) async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(
+            fixture: fixture, provider: WindowsAdmissionProvider(revokeFailuresRemaining: 1)
+        )
+        let receipt = try await prepared.manager.prepareAdditional(
+            image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "windows-client-01"
+        )
+        let coordinator = PXEServiceCoordinator(
+            dnsmasq: nil, http: nil, smb: prepared.smb, windowsSessions: prepared.manager
+        )
+        let configuration = BackendStartConfiguration(
+            proxyDHCP: .init(
+                interfaceName: "fixture0", subnetNetwork: "192.0.2.0", subnetMask: "255.255.255.0",
+                serverAddress: "192.0.2.2", tftpRoot: fixture.root, runsWithoutPrivileges: true
+            ),
+            httpProcess: .init(executableURL: fixture.root.appendingPathComponent("unused"), arguments: []),
+            ownerPID: 42
+        )
+        if started { _ = try await coordinator.start(configuration) }
+
+        await #expect(throws: ServiceError.self) { try await coordinator.stop(force: true) }
+        #expect(await prepared.manager.activeContexts().isEmpty)
+        #expect(await prepared.provider.revoked.isEmpty)
+        for _ in 0..<2 {
+            let snapshot = await coordinator.snapshot()
+            #expect(snapshot.state == .failed)
+            let smb = try #require(snapshot.services.first { $0.kind == .smb })
+            #expect(smb.lifecycle == .failed)
+            #expect(smb.bindEndpoints.isEmpty)
+            #expect(smb.lastError == WindowsSMBSessionAdmissionFailure.cleanupIncomplete.localizedDescription)
+            #expect(smb.healthEvidence.map(\.kind) == [.notObserved])
+        }
+
+        if !started {
+            await #expect(throws: ServiceError.busy(retryAfterMilliseconds: 2_000)) {
+                _ = try await coordinator.start(configuration)
+            }
+            let pending = await coordinator.snapshot()
+            #expect(pending.state == .failed)
+            #expect(pending.lease == nil)
+        }
+        try await coordinator.stop(force: true)
+        let stopped = await coordinator.snapshot()
+        #expect(stopped.state == .idle)
+        #expect(stopped.services.first { $0.kind == .smb }?.lifecycle == .stopped)
+        #expect(await prepared.provider.revoked == [receipt.context.admission])
+        if !started {
+            let restarted = try await coordinator.start(configuration)
+            try await coordinator.stop(leaseID: restarted.id)
+        }
+    }
+
     @Test("teardown is unpublishable before the first cleanup await resumes")
     func teardownImmediatelyStopsPublicationAndReuse() async throws {
         let fixture = try WindowsPublicationFixture()
@@ -491,7 +1100,7 @@ struct WindowsInstallTests {
         let teardown = Task {
             try await prepared.manager.rollback(receiptB)
         }
-        await provider.waitUntilRevocationStarted()
+        #expect(await provider.waitUntilRevocationStarted())
 
         #expect(await prepared.manager.activeContexts() == [receiptA.context])
         await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) {
@@ -523,6 +1132,169 @@ struct WindowsInstallTests {
         #expect(await prepared.manager.activeContexts() == [receiptA.context])
 
         try await prepared.manager.stopAll()
+    }
+
+    @Test("Superseded health reads are bounded and preserve Stop authority", arguments: [false, true])
+    func supersededHealthRead(cancel: Bool) async throws {
+        let root = URL(fileURLWithPath: "/fixture/unused", isDirectory: true)
+        let smb = try TemporarySMBShareManager(
+            allowedRoot: root, ledgerURL: root.appendingPathComponent("unused.json"),
+            runner: WindowsSharingRunner(), canMutateExternalShares: false
+        )
+        let coordinator = PXEServiceCoordinator(dnsmasq: nil, http: nil, smb: smb)
+        let lease = try await coordinator.start(.init(
+            proxyDHCP: .init(
+                interfaceName: "fixture0", subnetNetwork: "192.0.2.0", subnetMask: "255.255.255.0",
+                serverAddress: "192.0.2.2", tftpRoot: root, runsWithoutPrivileges: true
+            ),
+            httpProcess: .init(executableURL: root.appendingPathComponent("unused"), arguments: []),
+            ownerPID: 42
+        ))
+        let (samples, observed) = AsyncStream<Void>.makeStream()
+        let (release, resume) = AsyncStream<Void>.makeStream()
+        let read = Task {
+            defer { observed.finish() }
+            return await coordinator.snapshot {
+                observed.yield(())
+                for await _ in release { break }
+            }
+        }
+        var attempts = 0
+        for await _ in samples {
+            attempts += 1
+            if attempts <= 4 { await coordinator.updateActiveGeneration(UUID()) }
+            if cancel { read.cancel() }
+            resume.yield(())
+        }
+        resume.finish()
+        let result = await read.value
+        #expect(attempts == (cancel ? 1 : 3))
+        #expect(result.services.first { $0.kind == .smb }?.lifecycle == .unavailable)
+        #expect(result.reportedState == .degraded)
+        #expect(result.lease == lease)
+        #expect(result.state == .running)
+        let fresh = await coordinator.snapshot()
+        #expect(fresh.services.first { $0.kind == .smb }?.lifecycle == .stopped)
+        #expect(fresh.reportedState == .running)
+        #expect(fresh.lastError == nil)
+        await #expect(throws: ServiceError.leaseRejected) { try await coordinator.stop(leaseID: UUID()) }
+        try await coordinator.stop(leaseID: lease.id)
+    }
+
+    @Test("The scheduled Stop retry reaches the retained mount without cancelling itself")
+    func scheduledWindowsCleanup() async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+        let receipt = try await prepared.manager.prepareAdditional(
+            image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+        )
+        let coordinator = PXEServiceCoordinator(
+            dnsmasq: nil, http: nil, smb: prepared.smb, windowsSessions: prepared.manager
+        )
+        let mounter = prepared.mounter
+        let (attempts, report) = AsyncStream<Bool>.makeStream()
+        await mounter.onNextUnmount {
+            await mounter.onNextUnmount {
+                report.yield(Task.isCancelled)
+                try Task.checkCancellation()
+            }
+            throw ServiceError.invalidConfiguration("Injected first detach failure.")
+        }
+        await #expect(throws: ServiceError.self) { try await coordinator.stop(force: true) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+        var snapshot = await coordinator.snapshot()
+        while snapshot.state != .idle, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+            snapshot = await coordinator.snapshot()
+        }
+        report.finish()
+        let cancellations = await attempts.reduce(into: [Bool]()) { $0.append($1) }
+        #expect(cancellations == [false])
+        #expect(snapshot.state == .idle)
+        #expect(snapshot.lastError == nil)
+        #expect(await prepared.provider.revoked == [receipt.context.admission])
+    }
+
+    @Test("A failed detach stays visible until exact cleanup finishes", arguments: [false, true])
+    func retainedWindowsDetach(otherActive: Bool) async throws {
+        let fixture = try WindowsPublicationFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let prepared = try await makeWindowsManager(fixture: fixture)
+        let coordinator = PXEServiceCoordinator(
+            dnsmasq: nil, http: nil, smb: prepared.smb, windowsSessions: prepared.manager
+        )
+        let lease = try await coordinator.start(.init(
+            proxyDHCP: .init(
+                interfaceName: "fixture0", subnetNetwork: "192.0.2.0", subnetMask: "255.255.255.0",
+                serverAddress: "192.0.2.2", tftpRoot: fixture.root, runsWithoutPrivileges: true
+            ),
+            httpProcess: .init(executableURL: fixture.root.appendingPathComponent("unused"), arguments: []),
+            ownerPID: 42
+        ))
+        var survivors: [WindowsBootPublicationContext] = []
+        if otherActive {
+            let other = try makeAdditionalWindowsImage(basedOn: prepared.image, fixtureRoot: fixture.root)
+            let receipt = try await prepared.manager.prepareAdditional(
+                image: other, serverAddress: "192.0.2.2", clientBinding: "other"
+            )
+            survivors.append(receipt.context)
+        }
+        let owner = try await prepared.manager.prepareAdditional(
+            image: prepared.image, serverAddress: "192.0.2.2", clientBinding: "fixture"
+        )
+        let healthy: ServiceComponentLifecycle = otherActive ? .running : .stopped
+        for retry in [false, true] {
+            let (sampled, signalSample) = AsyncStream<Void>.makeStream()
+            let (releaseSample, resumeSample) = AsyncStream<Void>.makeStream()
+            let earlier = Task {
+                defer { signalSample.finish() }
+                return await coordinator.snapshot {
+                    signalSample.yield(())
+                    for await _ in releaseSample { break }
+                }
+            }
+            for await _ in sampled { break }
+            defer { resumeSample.finish() }
+
+            let (started, signal) = AsyncStream<Void>.makeStream()
+            let (release, resume) = AsyncStream<Void>.makeStream()
+            await prepared.mounter.onNextUnmount {
+                signal.yield(())
+                for await _ in release { break }
+                if !retry { throw ServiceError.invalidConfiguration("Injected detach failure.") }
+            }
+            let cleanup = Task {
+                defer { signal.finish() }
+                return try await prepared.manager.rollback(owner)
+            }
+            for await _ in started { break }
+            let pending = await coordinator.snapshot()
+            resume.finish()
+            #expect(pending.state == .running)
+            #expect(pending.lease?.id == lease.id)
+            #expect(pending.activeSMBShares == survivors.map(\.shareName))
+            #expect(pending.services.first { $0.kind == .smb }?.lifecycle ==
+                (retry ? .failed : (otherActive ? .running : .stopping)))
+            if retry {
+                #expect(try await cleanup.value)
+            } else {
+                await #expect(throws: WindowsSMBSessionAdmissionFailure.cleanupIncomplete) { try await cleanup.value }
+            }
+            let settled = await coordinator.snapshot()
+            resumeSample.finish()
+            let delayed = await earlier.value
+            #expect(delayed.lease == lease)
+            #expect(delayed.activeSMBShares == settled.activeSMBShares)
+            #expect(delayed.lastError == settled.lastError)
+            #expect(delayed.reportedState == (retry ? .running : .degraded))
+            #expect(delayed.services.first { $0.kind == .smb }?.lifecycle == (retry ? healthy : .failed))
+            #expect(settled.services.first { $0.kind == .smb }?.lifecycle == (retry ? healthy : .failed))
+            #expect(settled.lastError == (retry ? nil : WindowsSMBSessionAdmissionFailure.cleanupIncomplete.localizedDescription))
+            #expect(await prepared.manager.activeContexts() == survivors)
+            #expect(await prepared.provider.revoked == [owner.context.admission])
+        }
+        try await coordinator.stop(force: true)
     }
 
     @Test("failed partial teardown stays unpublishable until exact retry completes")
@@ -1713,7 +2485,16 @@ private actor WindowsFakeMounter: DiskImageMounting {
         MountedDiskImage(deviceIdentifier: "/dev/disk99", mountPoint: mountPoint)
     }
 
+    private var nextUnmount: (@Sendable () async throws -> Void)?
+
+    func onNextUnmount(_ action: @escaping @Sendable () async throws -> Void) {
+        nextUnmount = action
+    }
+
     func unmount(_ image: MountedDiskImage) async throws {
+        let action = nextUnmount
+        nextUnmount = nil
+        try await action?()
         unmountedDevices.append(image.deviceIdentifier)
     }
 }
@@ -1723,6 +2504,11 @@ private actor WindowsSharingRunner: CommandRunning {
     private(set) var addedNames: [String] = []
     private(set) var removedNames: [String] = []
     private var removalFailuresRemaining: Int
+    private var beforeRemoval: (@Sendable () async -> Void)?
+
+    func onNextRemoval(_ body: @escaping @Sendable () async -> Void) {
+        beforeRemoval = body
+    }
 
     init(removalFailuresRemaining: Int = 0) {
         self.removalFailuresRemaining = removalFailuresRemaining
@@ -1737,6 +2523,9 @@ private actor WindowsSharingRunner: CommandRunning {
             return CommandResult(status: 0, standardOutput: Data(), standardError: Data())
         }
         if arguments.first == "-r", let name = arguments.dropFirst().first {
+            let callback = beforeRemoval
+            beforeRemoval = nil
+            await callback?()
             if removalFailuresRemaining > 0 {
                 removalFailuresRemaining -= 1
                 return CommandResult(
@@ -1776,6 +2565,56 @@ private actor WindowsSharingRunner: CommandRunning {
     }
 }
 
+// Model a reply that has already committed when cancellation arrives.
+// Wait for the actual signal rather than relying on a particular scheduling order.
+private func waitForWindowsProviderCancellation() async throws {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while !Task.isCancelled && ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+    try #require(Task.isCancelled)
+}
+
+#if DEBUG
+private actor WindowsRecoveryTestProvider: WindowsSMBSessionAdmissionProviding {
+    private(set) var reconciled: [WindowsSMBSessionAdmission] = []
+    private var expected: WindowsSMBSessionAdmission?
+    private var held = false
+
+    func accept(_ admission: WindowsSMBSessionAdmission, hold: Bool = false) {
+        expected = admission
+        held = hold
+    }
+
+    func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
+        Issue.record("Recovery must never create a session.")
+        throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+    }
+
+    func revoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        Issue.record("Recovery must not assume ownership of an earlier connection.")
+        throw WindowsSMBSessionAdmissionFailure.requirementsRejected
+    }
+
+    func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
+        reconciled.append(admission)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while held, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        guard !held, admission == expected else {
+            throw WindowsSMBSessionAdmissionFailure.providerUnavailable
+        }
+    }
+}
+
+private struct WindowsRuntimeTestAccount: LocalAccountIdentityResolving {
+    private let accountID = UUID()
+    func accountIdentifier(for userIdentifier: UInt32) throws -> UUID {
+        guard userIdentifier == 501 else { throw ServiceError.managementOwnerMismatch }
+        return accountID
+    }
+}
+#endif
+
 private actor WindowsAdmissionProvider:
     WindowsSMBSessionAdmissionProviding,
     WindowsSMBSessionCredentialHandoffProviding {
@@ -1783,13 +2622,17 @@ private actor WindowsAdmissionProvider:
         case normal
         case wrongClient
         case hang
+        case returnAfterCancellation
+        case foreign
+        case foreignAfterCancellation
+        case cleanupWithProof
         case waitForRelease
     }
     private(set) var admitted: [WindowsSMBSessionAdmission] = []
     private(set) var revoked: [WindowsSMBSessionAdmission] = []
     private var revokeFailuresRemaining: Int
     private let mode: Mode
-    private let suspendRevocation: Bool
+    private var suspendRevocation: Bool
     private var admissionStarted = false
     private var releaseAdmissionFlag = false
     private var revocationStarted = false
@@ -1820,7 +2663,7 @@ private actor WindowsAdmissionProvider:
     }
 
     func reconcileAndRevoke(_ admission: WindowsSMBSessionAdmission) async throws {
-        revoked.append(admission)
+        try await revoke(admission)
     }
 
     func waitUntilAdmissionStarted() async {
@@ -1834,11 +2677,18 @@ private actor WindowsAdmissionProvider:
         releaseAdmissionFlag = true
     }
 
-    func waitUntilRevocationStarted() async {
+    func pauseNextRevocation() {
+        revocationStarted = false
+        releaseRevocationFlag = false
+        suspendRevocation = true
+    }
+
+    func waitUntilRevocationStarted() async -> Bool {
         for _ in 0..<200 {
-            if revocationStarted { return }
+            if revocationStarted { return true }
             try? await Task.sleep(for: .milliseconds(5))
         }
+        return revocationStarted
     }
 
     func releaseRevocation() {
@@ -1847,6 +2697,9 @@ private actor WindowsAdmissionProvider:
 
     func admit(_ request: WindowsSMBSessionAdmissionRequest) async throws -> WindowsSMBSessionAdmission {
         admissionStarted = true
+        if mode == .returnAfterCancellation || mode == .foreignAfterCancellation {
+            try await waitForWindowsProviderCancellation()
+        }
         if mode == .hang {
             try await Task.sleep(for: .seconds(60))
             try Task.checkCancellation()
@@ -1855,8 +2708,9 @@ private actor WindowsAdmissionProvider:
             try await Task.sleep(for: .milliseconds(10))
             try Task.checkCancellation()
         }
+        let foreign = mode == .foreign || mode == .foreignAfterCancellation
         let admission = try WindowsSMBSessionAdmission(
-            sessionID: request.sessionID,
+            sessionID: foreign ? UUID() : request.sessionID,
             shareName: request.shareName,
             principal: "session-user",
             clientBinding: mode == .wrongClient ? "other-client" : request.clientBinding,
@@ -1865,6 +2719,9 @@ private actor WindowsAdmissionProvider:
         )
         serverAddresses[request.sessionID] = request.serverAddress
         admitted.append(admission)
+        if mode == .cleanupWithProof {
+            throw WindowsSMBPendingSessionCleanup(admission: admission)
+        }
         return admission
     }
 
@@ -1883,6 +2740,12 @@ private actor WindowsAdmissionProvider:
 }
 
 private actor WindowsFullPreparationProvider: WindowsSMBSessionPreparationProviding {
+    private let cleanupFailureOnCancellation: Bool
+
+    init(cleanupFailureOnCancellation: Bool = false) {
+        self.cleanupFailureOnCancellation = cleanupFailureOnCancellation
+    }
+
     private(set) var prepared: [WindowsSMBSessionAdmission] = []
     private(set) var revoked: [WindowsSMBSessionAdmission] = []
 
@@ -1895,6 +2758,10 @@ private actor WindowsFullPreparationProvider: WindowsSMBSessionPreparationProvid
         _ request: WindowsSMBSessionAdmissionRequest,
         sourceDirectory _: URL
     ) async throws -> WindowsSMBSessionProviderPreparation {
+        if cleanupFailureOnCancellation {
+            try await waitForWindowsProviderCancellation()
+            throw WindowsSMBSessionAdmissionFailure.cleanupIncomplete
+        }
         let admission = try WindowsSMBSessionAdmission(
             sessionID: request.sessionID,
             shareName: request.shareName,
@@ -2048,7 +2915,9 @@ private func makeAdditionalWindowsImage(
 }
 
 private func makeFullPreparationWindowsManager(
-    fixture: WindowsPublicationFixture
+    fixture: WindowsPublicationFixture,
+    provider: WindowsFullPreparationProvider = WindowsFullPreparationProvider(),
+    sourcePreparationTimeout: Duration = .seconds(2)
 ) async throws -> FullPreparedWindowsManager {
     let library = fixture.root.appendingPathComponent("Library", isDirectory: true)
     let images = library.appendingPathComponent("Images", isDirectory: true)
@@ -2079,7 +2948,6 @@ private func makeFullPreparationWindowsManager(
         runner: runner
     )
     let mounter = WindowsFakeMounter(mountPoint: mount)
-    let provider = WindowsFullPreparationProvider()
     let manager = try WindowsInstallSessionManager(
         libraryRoot: library,
         stateRoot: state,
@@ -2087,7 +2955,7 @@ private func makeFullPreparationWindowsManager(
         mounter: mounter,
         admissionProvider: provider,
         timeToLive: 60,
-        sourcePreparationTimeout: .seconds(2),
+        sourcePreparationTimeout: sourcePreparationTimeout,
         qualifications: [qualification],
         mediaBindingBuilder: WindowsFakeMediaBindingBuilder(
             root: state.appendingPathComponent("TestMediaBindings", isDirectory: true)
