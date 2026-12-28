@@ -1,3 +1,5 @@
+> **Recovered historical overview.** The maintained product overview is [README.md](README.md). Current qualification and unfinished native work are tracked in the [current native workboard](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue) and [current qualification handoff](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md). The claims below describe the recovered campaign and are not a release attestation.
+
 <p align="center">
   <img src="Resources/Design/PXEaseIconMaster.png" alt="IPXease app icon" width="128">
 </p>

@@ -1,6 +1,8 @@
+> **Historical campaign prompt.** Do not dispatch this prompt as current work. Begin with [current native workboard](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue) and [current qualification handoff](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md). Locate the active checkout using `git rev-parse --show-toplevel`; the recorded machine path and test counts below are historical, not current qualification claims.
+
 /teamwork-preview Complete the native macOS IPXease (`IPXease.app`) application into a polished, production-ready macOS developer utility with a complete `.pkg`, `.dmg`, Homebrew Cask (`Packaging/Homebrew/Casks/ipxease.rb`), and Sparkle 2 Ed25519 update stream (`appcast.xml`) publishing pipeline.
 
-Working directory: /Users/terry/Documents/IPXease/IPXease-App
+Historical working directory: /Users/terry/Documents/IPXease/IPXease-App
 Integrity mode: development
 
 Reference documents in repository:

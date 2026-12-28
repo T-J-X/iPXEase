@@ -1,9 +1,11 @@
 # IPXease Test Infrastructure Specification (TEST_INFRA.md)
 
+> **Historical specification (2026-10-18).** Keep this design as evidence; its test inventory and campaign paths are not current release claims. Follow the [current native workboard](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue) and [current qualification handoff](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md) for active qualification.
+
 **Document Version**: 1.0.0  
 **Date**: 2026-10-18  
 **Scope**: Native macOS IPXease (`IPXease.app`) Application & Release Pipeline  
-**Authoritative Sources**: `ORIGINAL_REQUEST.md`, `Docs/MASTER_ARCHITECT_PLAN.md`, `AGENTS.md`, `orchestrator_1/PROJECT.md`
+**Authoritative Sources**: `ORIGINAL_REQUEST.md`, `Docs/MASTER_ARCHITECT_PLAN.md`, `AGENTS.md`, `orchestrator_1/PROJECT.md` (historical campaign input, no longer tracked; use the current workboard above for active scope)
 
 ---
 

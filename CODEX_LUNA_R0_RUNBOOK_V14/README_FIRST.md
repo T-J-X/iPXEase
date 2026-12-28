@@ -1,12 +1,14 @@
 # PXEase R0 operator runbook V14
 
+> **Historical Pass 09–10 operator packet.** Retained unchanged in purpose as evidence of the original campaign. Do not execute the archived runbook against current master. Start with the [current native workboard](../Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue) and [qualification handoff](../Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md); locate the checkout using `git rev-parse --show-toplevel`.
+
 - **State authority:** [`PASS09_FINAL_IDENTITY.env`](PASS09_FINAL_IDENTITY.env)
 - **Entry state after strict `PASS_FINAL`:** `READY_FOR_PASS_10 / PASS09_FINALIZED`
-- **Checkout:** `/Users/terry/Documents/PXE`
+- **Historical checkout:** `/Users/terry/Documents/PXE`
 - **Branch:** `master` only
 - **First new execution pass:** **Pass 10**
 
-V14 is the current operator packet for completing PXEase R0 after the accepted
+V14 was the operator packet for completing PXEase R0 after the accepted
 Pass 00–09 work. It is intentionally not a replay packet. Start a fresh task at
 Pass 10 only after the central identity is `FINALIZED` and strict validation
 returns `PASS_FINAL`; then move forward only when the checkpoint for the

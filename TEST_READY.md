@@ -1,5 +1,7 @@
 # IPXease Test Ready Attestation (TEST_READY.md)
 
+> **Historical attestation (2026-10-18).** This records the earlier campaign, not current native, installed, physical-network or release readiness. Use the [current native workboard](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue) and [current qualification handoff](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md) for the active validation gates. Resolve the current checkout with `git rev-parse --show-toplevel` rather than using the recorded historical path.
+
 **Date**: 2026-10-18  
 **Status**: `TEST_READY` — Automated E2E & Unit Test Suites Implemented & Verified  
 **Target Repository**: `IPXease.app` native macOS application (`/Users/terry/Documents/IPXease/IPXease-App`)  
