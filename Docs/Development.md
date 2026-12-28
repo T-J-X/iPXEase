@@ -147,6 +147,15 @@ can still identify media. Reading does not rewrite an older file. The
 next successful save replaces it at `catalog-presentation-v1.plist`.
 Keep the catalog display projection separate from service authority.
 
+Use a disposable cache when testing storage. A linked app directory,
+a linked or shared-writable file, or a directory writable by another
+account must leave the first frame empty. System-managed links above
+the app directory can remain. The cache accepts owner-controlled legacy
+files, limits reads to 8 MiB and publishes new records at mode `0600`
+by atomic rename. An unchanged heartbeat can skip a write for 24 hours
+even after external cache removal. Check repair with a new cache instance
+or a changed catalog.
+
 `StudioAppInstanceLockTests` uses private temporary directories. The app
 retains the legacy `PXE Studio/app-instance.lock` path across upgrades. It
 checks the parent directory, file ownership and link count, then acquires
