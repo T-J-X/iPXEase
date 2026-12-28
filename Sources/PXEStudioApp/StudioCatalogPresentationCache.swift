@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import PXECore
 
@@ -140,6 +145,7 @@ actor StudioCatalogPresentationCache {
     // thirty-day expiration without rewriting it on every status heartbeat.
     nonisolated static let renewalInterval: TimeInterval = 24 * 60 * 60
     private let fileManager: FileManager
+    private static let maximumBytes = 8 * 1_024 * 1_024
     private var lastSavedRecord: StudioCatalogPresentationCacheRecord?
 
     init(
@@ -157,28 +163,79 @@ actor StudioCatalogPresentationCache {
             .appendingPathComponent("catalog-presentation-v1.plist", isDirectory: false)
     }
 
-    nonisolated func load() -> StudioCatalogPresentationCacheRecord? {
-        guard let values = try? fileURL.resourceValues(forKeys: [
-            .isRegularFileKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey
-        ]),
-        values.isRegularFile == true,
-        values.isSymbolicLink != true,
-        let byteCount = values.fileSize,
-        byteCount > 0,
-        byteCount <= 8 * 1_024 * 1_024,
-        let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
-        let record = try? PropertyListDecoder().decode(
-            StudioCatalogPresentationCacheRecord.self,
-            from: data
-        ),
-        record.schemaVersion == 1 || record.schemaVersion == StudioCatalogPresentationCacheRecord.schemaVersion,
-        record.savedAt <= Date().addingTimeInterval(60),
-        record.savedAt >= Date().addingTimeInterval(-30 * 24 * 60 * 60),
-        record.canPresent else {
+    // Pin the app's own cache folder. Its system-managed ancestors may
+    // include links such as /var on macOS.
+    private nonisolated func openDirectory(createIfMissing: Bool) -> Int32? {
+        let name = fileURL.lastPathComponent
+        guard fileURL.isFileURL, !fileURL.path.utf8.contains(0),
+              !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+        let folder = fileURL.deletingLastPathComponent()
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        var directory = open(folder.path, flags)
+        if directory < 0, errno == ENOENT, createIfMissing {
+            do {
+                try fileManager.createDirectory(
+                    at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+                )
+            } catch { return nil }
+            directory = open(folder.path, flags)
+        }
+        guard directory >= 0 else { return nil }
+        var info = stat()
+        guard fstat(directory, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else {
+            _ = close(directory)
             return nil
         }
+        return directory
+    }
+
+    private static func isCacheFile(_ item: stat) -> Bool {
+        item.st_mode & S_IFMT == S_IFREG && item.st_uid == geteuid()
+            && item.st_nlink == 1 && item.st_mode & 0o022 == 0
+    }
+
+    private nonisolated func acceptsEntry(in directory: Int32, allowMissing: Bool) -> Bool {
+        var item = stat()
+        guard fstatat(directory, fileURL.lastPathComponent, &item, AT_SYMLINK_NOFOLLOW) == 0 else {
+            return allowMissing && errno == ENOENT
+        }
+        return Self.isCacheFile(item)
+    }
+
+    private nonisolated func readData(in directory: Int32) -> Data? {
+        // An atomic replacement can retire the entry during lookup or
+        // after open. Retry once under the same pinned directory.
+        for _ in 0..<2 {
+            guard acceptsEntry(in: directory, allowMissing: false) else { continue }
+            let file = openat(directory, fileURL.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard file >= 0 else { return nil }
+            defer { _ = close(file) }
+            var item = stat()
+            guard fstat(file, &item) == 0 else { return nil }
+            if item.st_nlink == 0 { continue }
+            guard Self.isCacheFile(item), item.st_size > 0, item.st_size <= Self.maximumBytes else { return nil }
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: false)
+            let expected = Int(item.st_size)
+            guard var data = try? handle.read(upToCount: expected + 1) else { return nil }
+            while data.count < expected {
+                guard let chunk = try? handle.read(upToCount: expected - data.count + 1),
+                      !chunk.isEmpty else { return nil }
+                data.append(chunk)
+            }
+            return data.count == expected ? data : nil
+        }
+        return nil
+    }
+
+    nonisolated func load() -> StudioCatalogPresentationCacheRecord? {
+        guard let directory = openDirectory(createIfMissing: false) else { return nil }
+        defer { _ = close(directory) }
+        guard let data = readData(in: directory),
+              let record = try? PropertyListDecoder().decode(StudioCatalogPresentationCacheRecord.self, from: data),
+              record.schemaVersion == 1 || record.schemaVersion == StudioCatalogPresentationCacheRecord.schemaVersion,
+              record.savedAt <= Date().addingTimeInterval(60),
+              record.savedAt >= Date().addingTimeInterval(-30 * 24 * 60 * 60),
+              record.canPresent else { return nil }
         return record
     }
 
@@ -193,22 +250,27 @@ actor StudioCatalogPresentationCache {
             let elapsed = date.timeIntervalSince(lastSavedRecord.savedAt)
             if elapsed >= 0, elapsed < Self.renewalInterval { return }
         }
+        guard let directory = openDirectory(createIfMissing: true) else { return }
+        defer { _ = close(directory) }
         do {
-            let directory = fileURL.deletingLastPathComponent()
-            try fileManager.createDirectory(
-                at: directory,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            let values = try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard values?.isSymbolicLink != true else { return }
             let data = try PropertyListEncoder().encode(record)
-            guard data.count <= 8 * 1_024 * 1_024 else { return }
-            try data.write(to: fileURL, options: .atomic)
-            try fileManager.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: fileURL.path
-            )
+            guard data.count <= Self.maximumBytes else { return }
+
+            // Set permissions on the new descriptor before writing private
+            // data. The destination name might refer to a different file.
+            let temporary = ".catalog-" + UUID().uuidString
+            let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+            let file = openat(directory, temporary, flags, mode_t(0o600))
+            guard file >= 0 else { return }
+            let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+            var published = false
+            defer { if !published { _ = unlinkat(directory, temporary, 0) } }
+            guard fchmod(file, mode_t(0o600)) == 0 else { return }
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard acceptsEntry(in: directory, allowMissing: true),
+                  renameat(directory, temporary, directory, fileURL.lastPathComponent) == 0 else { return }
+            published = true
             lastSavedRecord = record
         } catch {
             // First paint remains an optimization. Cache failures must never

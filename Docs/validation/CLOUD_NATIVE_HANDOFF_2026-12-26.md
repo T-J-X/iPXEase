@@ -260,6 +260,10 @@ ORDER BY i.name, x.seqno;
   compact layout. Verify a fresh same-ID draft uses current arguments,
   profile links return and only display fields reach disk. Keep old caches
   and support data private.
+  In a disposable Mac account, test an ordinary cache, a linked app
+  directory and a group-writable entry. Verify safe fallback, an unchanged
+  link target and mode `0600` after a successful save in repaired storage.
+  Check effective ACLs and record cold and warm launch times.
 - In Profiles, edit a Ready profile containing historical notes. Confirm that
   the notes survive Save without becoming current blockers. Choose Boot Menu,
   then Details for the same row and reveal it through the command palette.

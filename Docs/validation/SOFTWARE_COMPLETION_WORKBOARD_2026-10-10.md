@@ -407,6 +407,7 @@ Record the owner's signed commit separately.
 | `eb4b0418cfc7682d69273304896717a51a717560` | Display-only startup catalog, current editing and Setup eligibility | 595 | 133 | 9 |
 | `deb818ccd43a7a2427880e8d6cf0edb8e539a1ab` | Schema 24 refusal evidence and reporting for skipped required tests | 595 | 134 | 9 |
 | `9a1ef4433db2c8d037606fc1784e093c2df9d6cb` | Reviewed ISO confirmation, wake status and unconfirmed server history | 596 | 134 | 9 |
+| `3ac4ee92ff58f15371d645b3086a5e894409741f` | Bind the private qualification bundle to its source commit and verify its layout | 596 | 136 | 9 |
 
 Two file operations require macOS. From the second run, the installer
 publication suite ran three portable cases and skipped seven Darwin cases.

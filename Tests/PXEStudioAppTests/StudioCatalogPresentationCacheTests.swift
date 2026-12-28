@@ -101,7 +101,9 @@ struct StudioCatalogPresentationCacheTests {
     func rejectsSymbolicCachePath() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("pxease-catalog-cache-link-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
         defer { try? FileManager.default.removeItem(at: root) }
         let target = root.appendingPathComponent("target.plist")
         let original = StudioCatalogPresentationCache(fileURL: target)
@@ -123,6 +125,110 @@ struct StudioCatalogPresentationCacheTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: cacheURL.path) == destination)
         #expect(try Data(contentsOf: target) == originalBytes)
         #expect(cache.load() == nil)
+
+        // A dangling link must not be mistaken for an unused cache name.
+        try FileManager.default.removeItem(at: target)
+        await cache.save(images: [image], profiles: [], at: Date())
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: cacheURL.path) == destination)
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+    }
+
+    @Test("a link to the cache directory cannot redirect reads or saves")
+    func rejectsLinkedCacheDirectory() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Library", isDirectory: true)
+        let target = folder.appendingPathComponent("catalog.plist")
+        let original = StudioCatalogPresentationCache(fileURL: target)
+        let image = sampleImage()
+        await original.save(images: [image], profiles: [], at: Date())
+        #expect(try #require(original.load()).images == [image])
+        let bytes = try Data(contentsOf: target)
+        let link = root.appendingPathComponent("Linked", isDirectory: true)
+        try files.createSymbolicLink(at: link, withDestinationURL: folder)
+        let destination = try files.destinationOfSymbolicLink(atPath: link.path)
+        let redirected = StudioCatalogPresentationCache(fileURL: link.appendingPathComponent("catalog.plist"))
+        #expect(redirected.load() == nil)
+        await redirected.save(images: [sampleImage()], profiles: [], at: Date())
+        #expect(try Data(contentsOf: target) == bytes)
+        #expect(try files.destinationOfSymbolicLink(atPath: link.path) == destination)
+
+        let absent = StudioCatalogPresentationCache(fileURL: link.appendingPathComponent("absent.plist"))
+        await absent.save(images: [image], profiles: [], at: Date())
+        #expect(try files.contentsOfDirectory(atPath: folder.path) == ["catalog.plist"])
+
+        // A normal user cache can have a system-provided alias farther up the path.
+        let nested = StudioCatalogPresentationCache(fileURL: link.appendingPathComponent("App/catalog.plist"))
+        await nested.save(images: [image], profiles: [], at: Date())
+        #expect(try #require(nested.load()).images == [image])
+    }
+
+    @Test("shared or multiply linked storage is ignored and can be retried after repair")
+    func requiresOwnerControlledStorage() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let folder = root.appendingPathComponent("Cache", isDirectory: true)
+        let entry = folder.appendingPathComponent("catalog.plist")
+        let alias = folder.appendingPathComponent("linked.plist")
+        let cache = StudioCatalogPresentationCache(fileURL: entry)
+        let image = sampleImage()
+        let replacement = sampleImage()
+        let now = Date()
+        await cache.save(images: [image], profiles: [], at: now)
+        let bytes = try Data(contentsOf: entry)
+        try files.linkItem(at: entry, to: alias)
+        #expect(cache.load() == nil)
+        await cache.save(images: [replacement], profiles: [], at: now)
+        #expect(try Data(contentsOf: entry) == bytes)
+        #expect(try Data(contentsOf: alias) == bytes)
+        try files.removeItem(at: alias)
+
+        for (item, mode, restored) in [(folder, 0o770, 0o700), (entry, 0o660, 0o600)] {
+            try files.setAttributes([.posixPermissions: mode], ofItemAtPath: item.path)
+            #expect(cache.load() == nil)
+            await cache.save(images: [replacement], profiles: [], at: now)
+            #expect(try Data(contentsOf: entry) == bytes)
+            let attributes = try files.attributesOfItem(atPath: item.path)
+            #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == mode)
+            try files.setAttributes([.posixPermissions: restored], ofItemAtPath: item.path)
+        }
+        await cache.save(images: [replacement], profiles: [], at: now)
+        #expect(try #require(cache.load()).images == [replacement])
+        #expect(try files.contentsOfDirectory(atPath: folder.path) == ["catalog.plist"])
+    }
+
+    @Test("invalid cache entries leave the catalog unavailable until safe storage returns")
+    func invalidEntriesAllowRecovery() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: root) }
+        let entry = root.appendingPathComponent("catalog.plist")
+        let cache = StudioCatalogPresentationCache(fileURL: entry)
+        let image = sampleImage()
+        let now = Date()
+        try Data("invalid".utf8).write(to: entry)
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: entry.path)
+        #expect(cache.load() == nil)
+        let handle = try FileHandle(forWritingTo: entry)
+        try handle.truncate(atOffset: 8 * 1_024 * 1_024 + 1)
+        try handle.close()
+        #expect(cache.load() == nil)
+
+        try files.removeItem(at: entry)
+        try files.createDirectory(at: entry, withIntermediateDirectories: false)
+        await cache.save(images: [image], profiles: [], at: now)
+        #expect(cache.load() == nil)
+        #expect(try files.contentsOfDirectory(atPath: entry.path).isEmpty)
+        #expect(try files.contentsOfDirectory(atPath: root.path) == ["catalog.plist"])
+
+        try files.removeItem(at: entry)
+        await cache.save(images: [image], profiles: [], at: now)
+        #expect(try #require(cache.load()).images == [image])
+        #expect(try files.contentsOfDirectory(atPath: root.path) == ["catalog.plist"])
     }
 
     @Test("the cache encodes only profile display fields, including disabled drafts")
@@ -239,7 +345,9 @@ struct StudioCatalogPresentationCacheTests {
             let profiles: [StudioBootProfile]
         }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+        )
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = StudioCatalogPresentationCache(fileURL: root.appendingPathComponent("catalog.plist"))
         let image = sampleImage()
@@ -257,12 +365,15 @@ struct StudioCatalogPresentationCacheTests {
         let legacy = LegacyRecord(savedAt: now, images: [legacyImage], profiles: [draft])
         let data = try PropertyListEncoder().encode(legacy)
         try data.write(to: cache.fileURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: cache.fileURL.path)
 
         #expect(try #require(cache.load()).profiles == [visible])
         #expect(try #require(cache.load()).images == [image])
         #expect(try Data(contentsOf: cache.fileURL) == data)
         await cache.save(images: [legacyImage], profiles: [draft], at: now)
         let updated = try Data(contentsOf: cache.fileURL)
+        let attributes = try FileManager.default.attributesOfItem(atPath: cache.fileURL.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
         let plist = try #require(try PropertyListSerialization.propertyList(from: updated, format: nil) as? [String: Any])
         #expect(plist["schemaVersion"] as? Int == 2)
         let row = try #require((plist["profiles"] as? [[String: Any]])?.first)
