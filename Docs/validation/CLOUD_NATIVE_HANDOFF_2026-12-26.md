@@ -42,11 +42,26 @@ display cache. The signed review `97859534e84f156d70545b18952afe0755e0eeaa`
 and the unsigned integration `bca39c5166eb53523788526ff8a0c7806a7f9a22`
 share the exact review 39 tree `a13015f2e8bd7bf2354e3663723dec978e19aba5`
 and the same PR #9 parent. Verify the signed review separately. The merge
-did not transfer its signature.
+did not transfer its signature. The verified non-release tag
+`archive/ipxease-q39-owner-20261228` preserves the original signed review.
+Its historical exact-tree cloud receipt remains 599 Swift, 136 Python and
+10 Rust passes with nine Darwin skips.
+
+[PR #11](https://github.com/T-J-X/iPXEase/pull/11) integrated Qualification 40
+at owner-signed master commit `e50bdcdea3bf61417e6e29f18c0b448b7a1647e2`
+with tree `87ee6a6674db2771c6ff8c055f7b3cc5ba676ad8`. Its separate cloud
+source receipt (28 December, 05:00:38-05:03:51 UTC) records 599 Swift, 136
+Python and 10 Rust passes with nine Darwin skips. The exact imported source
+was independently replayed; no independent full test rerun occurred during
+signing or the subsequent documentation-only cleanup. Test Boot admission
+and retirement of stale account responses changed; actual Mac UI, XPC, trust
+and cleanup are not qualified. Do not reapply Qualification 40 or earlier
+patches. Preserve the separately signed Q39 archive and all current source.
 
 Use the [current native queue](SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue).
-Reconcile any newer Mac changes before
-installation, including the owner's still-unverified S3 report. For new
+Reconcile any newer Mac changes non-destructively before installation,
+including the owner's still-unverified S3 report; preserve the original
+checkout, tracked diffs and untracked source. For new
 reviews only, use the verified current parent in a separate worktree.
 
 The V14 packet has the same Git tree in both sources. Historical validation
