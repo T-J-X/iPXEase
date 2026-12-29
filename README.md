@@ -20,8 +20,9 @@ offers and preview the menu a PC will see. Your router assigns IP addresses
 through DHCP. When you start the server, the Mac supplies boot instructions
 through **proxyDHCP**. Opening the app leaves the server off.
 
-> **October source recovery is integrated on `master`.**
-> Native installation and release qualification remain open.
+> **Qualification 40 is on `master`.** The [cloud run](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#reconcile-sources-before-installation)
+> recorded 745 passes and nine Mac-only skips. Installation, helper
+> trust and cleanup still need verification on a Mac before release.
 > [Current native queue](Docs/validation/SOFTWARE_COMPLETION_WORKBOARD_2026-10-10.md#current-native-queue)
 > · [Mac acceptance checklist](Docs/validation/CLOUD_NATIVE_HANDOFF_2026-12-26.md#mac-acceptance-checklist)
 
@@ -44,7 +45,7 @@ menu before booting a PC. After Stop, wait for cleanup confirmation before
 changing profiles.
 
 <details>
-<summary>Private design archive · Image Library and Boot Profiles, 29 July 2026</summary>
+<summary>Historical PXE Studio screenshots · 29 July 2026 · server offline</summary>
 
 These two windows show **PXE Studio** on Apple silicon before the
 [interface redesign](Docs/validation/UI_MODERNIZATION_2026-09-30.md).
