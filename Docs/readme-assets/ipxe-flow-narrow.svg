@@ -1,1 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="460" height="540" viewBox="0 0 460 540" role="img" aria-labelledby="title desc"><title id="title">From image to network boot</title><desc id="desc">iPXEase • workflow. Media library; Boot profile; Mac host; Network client.</desc><defs><linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#101523"/><stop offset="1" stop-color="#181728"/></linearGradient><linearGradient id="line"><stop stop-color="#73bbfb"/><stop offset="1" stop-color="#a9b8f6"/></linearGradient></defs><rect width="460" height="540" rx="24" fill="url(#bg)"/><text x="32" y="39" fill="#73bbfb" font-family="system-ui, sans-serif" font-size="11" letter-spacing="3" font-weight="700">IPXEASE • WORKFLOW</text><text x="32" y="74" fill="#f5f6fb" font-size="25" font-family="system-ui,sans-serif" font-weight="700">From image to network boot</text><rect x="32" y="98" width="396" height="86" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/><text x="46" y="117" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="11">01</text><text x="46" y="140" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="14">Media library</text><text x="46" y="159" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Inspect original ISO</text><text x="46" y="174" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Preserve source</text><path d="M230 188 v14 l-4 -4 m4 4 l4 -4" fill="none" stroke="#73bbfb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="32" y="206" width="396" height="86" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/><text x="46" y="225" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="11">02</text><text x="46" y="248" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="14">Boot profile</text><text x="46" y="267" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Review firmware</text><text x="46" y="282" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Select eligible route</text><path d="M230 296 v14 l-4 -4 m4 4 l4 -4" fill="none" stroke="#73bbfb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="32" y="314" width="396" height="86" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/><text x="46" y="333" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="11">03</text><text x="46" y="356" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="14">Mac host</text><text x="46" y="375" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Explicit service start</text><text x="46" y="390" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">ProxyDHCP only</text><path d="M230 404 v14 l-4 -4 m4 4 l4 -4" fill="none" stroke="#73bbfb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><rect x="32" y="422" width="396" height="86" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/><text x="46" y="441" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="11">04</text><text x="46" y="464" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="14">Network client</text><text x="46" y="483" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Boot and monitor</text><text x="46" y="498" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="11">Reconcile on stop</text><text x="32" y="528" fill="#8f9bb7" font-size="10" font-family="system-ui,sans-serif">Conceptual workflow - not a screenshot</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="766" viewBox="0 0 460 766" role="img" aria-labelledby="title desc">
+  <title id="title">From image to network boot</title>
+  <desc id="desc">iPXEase • workflow. Media library; Boot profile; Mac host; Network client.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#101523"/>
+      <stop offset="1" stop-color="#181728"/>
+    </linearGradient>
+    <linearGradient id="line">
+      <stop stop-color="#73bbfb"/>
+      <stop offset="1" stop-color="#a9b8f6"/>
+    </linearGradient>
+  </defs>
+  <rect width="460" height="766" rx="24" fill="url(#bg)"/>
+  <text x="24" y="34" fill="#73bbfb" font-family="system-ui, sans-serif" font-size="17" letter-spacing="2" font-weight="700">IPXEASE • WORKFLOW</text>
+  <text x="24" y="76" fill="#f5f6fb" font-size="31" font-family="system-ui,sans-serif" font-weight="700">
+    <tspan x="24" y="76">From image to</tspan>
+    <tspan x="24" y="116">network boot</tspan>
+  </text>
+  <rect x="24" y="138" width="412" height="126" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/>
+  <text x="43" y="172" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="20">01</text>
+  <text x="87" y="172" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="26">Media library</text>
+  <text x="87" y="210" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Inspect original ISO</text>
+  <text x="87" y="244" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Preserve source</text>
+  <path d="M230 269 v14 l-5 -5 m5 5 l5 -5" fill="none" stroke="#73bbfb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="288" width="412" height="126" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/>
+  <text x="43" y="322" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="20">02</text>
+  <text x="87" y="322" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="26">Boot profile</text>
+  <text x="87" y="360" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Review firmware</text>
+  <text x="87" y="394" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Select eligible route</text>
+  <path d="M230 419 v14 l-5 -5 m5 5 l5 -5" fill="none" stroke="#73bbfb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="438" width="412" height="126" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/>
+  <text x="43" y="472" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="20">03</text>
+  <text x="87" y="472" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="26">Mac host</text>
+  <text x="87" y="510" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Explicit service start</text>
+  <text x="87" y="544" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">ProxyDHCP only</text>
+  <path d="M230 569 v14 l-5 -5 m5 5 l5 -5" fill="none" stroke="#73bbfb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="24" y="588" width="412" height="126" rx="14" fill="#ffffff" fill-opacity=".055" stroke="#ffffff" stroke-opacity=".12"/>
+  <text x="43" y="622" fill="#73bbfb" font-family="system-ui,sans-serif" font-weight="700" font-size="20">04</text>
+  <text x="87" y="622" fill="#fff" font-family="system-ui,sans-serif" font-weight="700" font-size="26">Network client</text>
+  <text x="87" y="660" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Boot and monitor</text>
+  <text x="87" y="694" fill="#bfc7db" font-family="system-ui,sans-serif" font-size="23">Reconcile on stop</text>
+  <text x="230" y="745" fill="#8f9bb7" font-size="18" font-family="system-ui,sans-serif" text-anchor="middle">Conceptual workflow - not a screenshot</text>
+</svg>
